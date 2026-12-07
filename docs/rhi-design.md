@@ -1,0 +1,125 @@
+# 그래픽 API 추상화(RHI) 설계
+
+엔진은 DirectX 12와 Vulkan을 모두 지원한다. 렌더러는 공통 인터페이스(RHI)만 보고 그리고, 실제 API 호출은 백엔드가 맡는다.
+
+## 1. 레이어
+
+| 프로젝트 | 종류 | 역할 | 포함해도 되는 그래픽 헤더 |
+|---|---|---|---|
+| `CustomEngine` | 실행 파일 | 창, 메인 루프, 모듈(입력·그래픽스·물리), 렌더러, 백엔드 선택 | 없음 |
+| `RHI` | 정적 라이브러리 | 인터페이스와 공통 타입 | 없음 |
+| `RHID3D12` | 정적 라이브러리 | RHI의 DirectX 12 구현 | `d3d12.h`, `dxgi*.h` |
+| `RHIVulkan` | 정적 라이브러리 | RHI의 Vulkan 구현 | `vulkan/*.h` |
+| `RHID3D12Tests` | 콘솔 실행 파일 | 창 없이 도는 DirectX 12 백엔드 시험 | 없음 |
+| `MathTests` | 콘솔 실행 파일 | 수학 라이브러리([math-design.md](math-design.md))와 카메라 시험 | 없음 |
+| `InputTests` | 콘솔 실행 파일 | 입력 상태, 게임패드 데드존, 카메라 조작 시험 | 없음 |
+| `ReflectionGenerator` | 콘솔 실행 파일 | 리플렉션 코드 생성기([engine-architecture.md](engine-architecture.md) §4) | 없음 |
+| `ReflectionTests` | 콘솔 실행 파일 | 생성기 파서와 생성된 리플렉션 코드 시험 | 없음 |
+| `SceneTests` | 콘솔 실행 파일 | 게임오브젝트·컴포넌트·World·Level 저장·불러오기 시험([engine-architecture.md](engine-architecture.md)) | 없음 |
+| `PhysicsTests` | 콘솔 실행 파일 | 물리 모듈·컴포넌트·이벤트·레이캐스트 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
+
+의존 방향: `CustomEngine` → `RHI` ← `RHID3D12`, `RHIVulkan`.
+
+- 백엔드는 서로를 모른다. 공통 코드가 필요하면 `RHI`로 올린다.
+- `RHI` 인터페이스에는 `ID3D12*`, `DXGI_*`, `Vk*` 타입이 나오지 않는다. 창 핸들(`HWND`)은 스왑체인을 만들 때만 받는다.
+- `CustomEngine`이 백엔드에서 쓰는 것은 디바이스 생성 함수 하나씩뿐이다(`CreateD3D12Device`, `CreateVulkanDevice`). 나머지는 전부 `RHI` 인터페이스로 부른다.
+- 백엔드는 실행할 때 명령줄 옵션(`-dx12`, `-vulkan`)으로 고른다. 옵션이 없으면 DirectX 12다. 고른 백엔드를 만들 수 없으면 오류를 보여 주고 끝낸다. 다른 백엔드로 바꿔서 실행하지 않는다.
+
+## 2. GPU 요구 사항
+
+| 항목 | DirectX 12 | Vulkan |
+|---|---|---|
+| 버전 | Feature Level 12_0, 셰이더 모델 6.6 | Vulkan 1.3 |
+| 지오메트리 | Mesh Shader Tier 1 | `VK_EXT_mesh_shader`(태스크·메시) |
+| 바인드리스 | Resource Binding Tier 3 | `VK_EXT_mutable_descriptor_type`, descriptor indexing |
+| 배리어 | Enhanced Barriers | synchronization2(1.3 필수 기능) |
+| 렌더 패스 | — | dynamic rendering(1.3 필수 기능) |
+| 펜스 | `ID3D12Fence` | timeline semaphore |
+| 버퍼 구조체 배치 | — | `scalarBlockLayout` |
+
+디바이스를 만들 때 이 항목을 검사하고, 모자라면 무엇이 없는지 적은 예외를 던진다.
+
+## 3. 개념 대응
+
+| RHI | DirectX 12 | Vulkan |
+|---|---|---|
+| `Device` | `ID3D12Device` + 그래픽 큐 | `VkInstance`, `VkDevice` + 그래픽 큐 |
+| `SwapChain` | `IDXGISwapChain3` | `VkSwapchainKHR` + `VkSurfaceKHR` |
+| `CommandList` | `ID3D12GraphicsCommandList7` | `VkCommandBuffer` |
+| `Buffer`, `Texture` | `ID3D12Resource` | `VkBuffer`, `VkImage` + 메모리 |
+| `GraphicsPipeline` | 증폭·메시·픽셀 셰이더 PSO(파이프라인 상태 스트림) | 태스크·메시·프래그먼트 `VkPipeline` |
+| 메시 그리기 | `DispatchMesh` | `vkCmdDrawMeshTasksEXT` |
+| 제출 번호 | 펜스 값 | timeline semaphore 값 |
+| 렌더 타깃 시작·끝 | `OMSetRenderTargets` + Clear | `vkCmdBeginRendering`·`vkCmdEndRendering` |
+| 배리어 | `Barrier`(Enhanced Barriers) | `vkCmdPipelineBarrier2` |
+| 바인드리스 목록 | 셰이더에서 보이는 디스크립터 힙(리소스, 샘플러) | 디스크립터 셋 1개(바인딩 0 리소스, 1 샘플러) |
+| 드로우별 상수 | 루트 상수(`b0`) | 푸시 상수 |
+
+## 4. 인터페이스 규칙
+
+**범위.** 인터페이스에는 렌더러가 실제로 부르는 기능만 둔다. 기능을 넣을 때는 [rhi-mapping.md](rhi-mapping.md)에 양쪽 대응과 근거를 먼저 적고, 한쪽에만 있는 개념이면 넣지 않는다.
+
+**바인드리스.** 셰이더가 읽는 자원은 만들어질 때 전역 목록의 번호를 받는다. 프레임마다 바뀌는 버퍼는 진행 중인 프레임 수만큼 사본과 번호를 가지고, 값을 쓸 때 이번 프레임의 번호를 돌려준다. 렌더러는 번호를 드로우별 상수로 넘기고, 셰이더는 `ResourceDescriptorHeap[번호]`로 꺼낸다. 드로우별 상수는 Vulkan 1.3이 보장하는 128바이트까지만 쓴다. 바인딩 레이아웃이나 세트를 만드는 인터페이스는 없다. 버퍼는 상수까지 모두 `StructuredBuffer`로 읽고, 상수 버퍼 뷰는 두지 않는다. `ConstantBuffer`를 전역 목록에서 꺼내 배열 멤버를 반복문으로 읽으면 DXC가 잘못된 SPIR-V를 만들기 때문이다.
+
+**지오메트리.** 정점 셰이더를 쓰지 않는다. 태스크(DirectX 이름은 증폭) 셰이더가 그릴 메시렛을 고르고, 메시 셰이더가 정점과 삼각형을 만들고, 픽셀 셰이더가 색을 쓴다.
+- 입력 조립 단계가 없으므로 정점·인덱스 버퍼 바인딩, 입력 레이아웃, 인덱스 드로우도 없다. 정점과 메시렛 데이터는 셰이더가 전역 목록에서 읽는다.
+- 태스크 셰이더는 없어도 된다. 메시 셰이더와 픽셀 셰이더는 항상 있다.
+- 두 API에서 모두 되는 한도 안에서 쓴다: 그룹당 스레드 128개, 메시 셰이더 그룹당 출력 정점 256개·삼각형 256개, 태스크에서 메시로 넘기는 페이로드 16KB.
+
+**자원 해제.** GPU가 다 쓴 자원만 해제한다. 이 책임은 RHI 안에 있다.
+- 자원 객체가 소멸하면 백엔드는 네이티브 객체를 바로 놓지 않고, 해제 대기 목록에 넣는다. 함께 적는 번호는 기록 중인 프레임이 있으면 그 프레임의 제출 번호, 없으면 마지막 제출 번호다. 그 번호를 GPU가 끝낸 뒤에 해제한다. 목록의 번호도 이때 재사용할 수 있게 된다.
+- `Device`가 소멸할 때는 GPU를 기다린 다음 대기 목록을 비운다. 이 대기는 예외를 던지지 않는다.
+- 디바이스는 자기가 만든 모든 객체보다 오래 살아야 한다.
+- 스왑체인은 예외로, 소멸할 때 GPU를 기다리고 바로 해제한다. 창 하나에는 스왑체인이 하나만 있을 수 있기 때문이다.
+
+**상태와 배리어.** 텍스처 상태는 RHI의 열거형(`RenderTarget`, `DepthWrite`, `Present` 등)으로 표현하고 호출하는 쪽이 전·후 상태를 적는다. 백엔드는 열거형 하나를 자기 API의 동기화 단계·접근·레이아웃으로 바꾸는 표를 하나 가진다. 자동 상태 추적은 하지 않는다.
+
+**스왑체인.** "다음 이미지 얻기 → 그리기 → 제출 → 표시" 순서를 공통으로 쓴다. Vulkan에 필요한 이미지 획득·표시 세마포어는 백엔드 안에 숨긴다. 창 크기가 바뀌면 렌더러가 크기 변경을 부르고, Vulkan이 알려 주는 "스왑체인이 낡음"은 다음 이미지를 얻지 못하는 것으로 나타나고, 같은 크기 변경 경로로 처리한다. 이미지가 창보다 작으면 늘려서 보여 준다. Vulkan은 이 기능을 지원하지 않는 GPU가 있으므로, 백엔드가 따로 그린 이미지를 표시 직전에 늘려 복사하는 경로를 가진다.
+
+**오류.** 실패한 `HRESULT`·`VkResult`는 값과 호출 위치를 담은 표준 예외로 던지고 `wWinMain`에서만 잡는다. 디바이스 제거(DirectX 12)와 디바이스 손실(Vulkan)은 예외가 아니라 `Device`의 상태로 알리고, 그래픽스 모듈이 디바이스와 렌더러를 통째로 다시 만든다. 자원을 만드는 함수는 돌려줄 객체가 없으므로 손실 중에도 예외를 던진다.
+
+**Vulkan 로더와 메모리.** `vulkan-1.dll`은 링크하지 않고 Vulkan 백엔드를 고를 때 volk로 불러온다. 그래서 Vulkan이 없는 PC에서도 DirectX 12로 실행된다. 로더는 그래픽 드라이버가 Windows에 설치한 것을 쓰고 실행 파일과 함께 배포하지 않는다. 로더를 불러오지 못하면 이유를 적은 예외를 던진다. 메모리 할당은 VMA를 쓴다. 둘 다 Vulkan SDK(`$(VULKAN_SDK)`)에 들어 있는 것을 쓴다.
+
+**검증 레이어.** Debug 빌드는 백엔드에 맞는 검증 레이어(D3D12 디버그 레이어, `VK_LAYER_KHRONOS_validation`)를 켜고, 백엔드는 메시지 목록을 같은 형식으로 돌려준다. 앱이 정상 종료할 때 그래픽스 모듈이 그 목록을 `debug-layer.log`에 쓴다.
+
+## 5. 셰이더
+
+HLSL 원본 하나를 DXC로 두 번 컴파일한다.
+
+| 결과 | 컴파일러 | 비고 |
+|---|---|---|
+| DXIL | Windows SDK의 DXC | 셰이더 모델 6.6 |
+| SPIR-V | Vulkan SDK의 DXC(`$(VULKAN_SDK)\Bin\dxc.exe`) | Windows SDK의 DXC는 SPIR-V를 만들지 못한다 |
+
+- SPIR-V는 `-fvk-use-dx-layout`으로 만들어 구조체 배치를 DirectX와 같게 한다. C++ 쪽 구조체는 하나만 둔다.
+- SPIR-V는 진입점 이름을 `main`으로 통일하고(`-fspv-entrypoint-name=main`), 힙 바인딩을 `-fvk-bind-resource-heap 0 0`, `-fvk-bind-sampler-heap 1 0`으로 고정한다. 지정하지 않으면 DXC가 셰이더가 쓰는 힙부터 번호를 매겨 셰이더마다 달라진다.
+- 드로우별 상수 선언만 API마다 다르다(`register(b0)`와 `[[vk::push_constant]]`). 이 차이는 공용 헤더 한 곳의 매크로로 감춘다.
+
+## 6. 좌표와 행렬
+
+렌더러와 셰이더는 DirectX 기준을 쓴다: 클립 공간 Y는 위쪽이 양수, 깊이는 0~1. Vulkan은 Y가 반대라서 백엔드가 뷰포트 높이를 음수로 넣어 뒤집는다. 셰이더에서는 뒤집지 않는다.
+
+## 7. 구현 순서
+
+각 단계는 앞 단계가 끝나야 시작한다. 완료 조건에는 Debug·Release 빌드 경고 0, 종료 코드 0, 검증 레이어 메시지 0이 항상 포함된다.
+
+1. **DirectX 12를 RHI 아래로 옮기기**
+   - `RHI`와 `RHID3D12`를 만들고 `DeviceResources`·`Sample3DSceneRenderer`의 D3D12 코드를 옮긴다.
+   - 정점 셰이더를 메시 셰이더로 바꾼다. 큐브는 메시렛 하나로 그린다.
+   - 완료: 지금과 같은 회전 큐브가 나온다. `CustomEngine`과 `RHI`에 `d3d12`·`dxgi` 참조가 없다. 창 크기 변경·최소화·디바이스 재생성이 그대로 동작한다.
+
+   1단계가 끝나면 2단계 전에 엔진 자체 수학 라이브러리를 만들고 렌더러의 DirectXMath를 교체한다. 수학 타입은 그래픽 API나 그 SDK가 주는 것(DirectXMath, glm)을 쓰지 않고, 계산은 SIMD로 한다. RHI 인터페이스에는 벡터·행렬 타입이 나오지 않는다.
+
+   2단계를 시작하기 전에도 렌더링 기능은 DirectX 12로 계속 늘린다. 그동안 인터페이스에 넣는 기능은 [rhi-mapping.md](rhi-mapping.md)에 Vulkan 대응을 적고, 새 셰이더는 SPIR-V로도 컴파일되는지 확인한다.
+
+2. **Vulkan 백엔드**
+   - `RHIVulkan`을 만들고 `-vulkan` 옵션으로 같은 큐브를 그린다.
+   - 완료: 렌더러 코드를 API별로 나누지 않고 큐브가 나온다. 이 단계에서 인터페이스를 고쳐야 하면 고치고 DirectX 12 쪽도 함께 맞춘다.
+3. **양쪽 동등성 확인**
+   - 같은 장면·같은 시각의 화면을 두 백엔드로 저장해 비교하는 시험을 만든다.
+   - 완료: 두 화면의 차이가 정한 허용치 안이다. 이후 새 렌더링 기능은 두 백엔드에 함께 넣는다.
+
+## 8. 정하지 않은 것
+
+- 3단계 화면 비교의 허용치.
+- 모델을 메시렛으로 나누는 방법: 직접 만들지, meshoptimizer 같은 라이브러리를 쓸지(모델을 불러오기 전).

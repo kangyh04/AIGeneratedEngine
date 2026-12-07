@@ -1,0 +1,10 @@
+# core.autocrlf 설정과 관계없이 같은 바이트로 체크아웃한다.
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+*.png binary
+*.jpg binary
+*.dds binary

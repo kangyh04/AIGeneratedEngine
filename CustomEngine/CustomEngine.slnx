@@ -1,0 +1,15 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="CustomEngine.vcxproj" />
+  <Project Path="InputTests/InputTests.vcxproj" />
+  <Project Path="MathTests/MathTests.vcxproj" />
+  <Project Path="PhysicsTests/PhysicsTests.vcxproj" />
+  <Project Path="RHI/RHI.vcxproj" />
+  <Project Path="RHID3D12/RHID3D12.vcxproj" />
+  <Project Path="RHID3D12Tests/RHID3D12Tests.vcxproj" />
+  <Project Path="ReflectionGenerator/ReflectionGenerator.vcxproj" />
+  <Project Path="ReflectionTests/ReflectionTests.vcxproj" />
+  <Project Path="SceneTests/SceneTests.vcxproj" />
+</Solution>

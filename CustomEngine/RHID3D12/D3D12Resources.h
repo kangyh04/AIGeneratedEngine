@@ -1,0 +1,88 @@
+#pragma once
+
+#include "D3D12Common.h"
+#include "..\RHI\Resources.h"
+
+#include <array>
+
+namespace RHI
+{
+	class D3D12Device;
+
+	class D3D12Buffer final : public Buffer
+	{
+	public:
+		D3D12Buffer(D3D12Device& device, std::span<const std::byte> data, uint32_t stride, const char* name);
+		~D3D12Buffer() override;
+
+		uint32_t GetBindlessIndex() const override { return m_bindlessIndex; }
+
+	private:
+		D3D12Device& m_device;
+		ComPtr<ID3D12Resource> m_resource;
+		uint32_t m_bindlessIndex;
+	};
+
+	class D3D12PerFrameBuffer final : public PerFrameBuffer
+	{
+	public:
+		D3D12PerFrameBuffer(D3D12Device& device, uint32_t size, const char* name);
+		~D3D12PerFrameBuffer() override;
+
+		uint32_t Write(std::span<const std::byte> data) override;
+
+	private:
+		D3D12Device& m_device;
+		uint32_t m_size;
+
+		// One copy of the data after the other in memory that stays mapped, each with its own view.
+		ComPtr<ID3D12Resource> m_resource;
+		std::byte* m_mapped = nullptr;
+		std::array<uint32_t, c_frameCount> m_bindlessIndices;
+	};
+
+	// A texture and its render target or depth view. The owner of the view keeps the descriptor heap.
+	class D3D12Texture : public Texture
+	{
+	public:
+		D3D12Texture(ComPtr<ID3D12Resource> resource, D3D12_CPU_DESCRIPTOR_HANDLE view);
+
+		ID3D12Resource& GetResource() const { return *m_resource.Get(); }
+		D3D12_CPU_DESCRIPTOR_HANDLE GetView() const { return m_view; }
+
+	protected:
+		ComPtr<ID3D12Resource> m_resource;
+		D3D12_CPU_DESCRIPTOR_HANDLE m_view;
+	};
+
+	class D3D12DepthBuffer final : public D3D12Texture
+	{
+	public:
+		D3D12DepthBuffer(D3D12Device& device, uint32_t width, uint32_t height, Format format, const char* name);
+		~D3D12DepthBuffer() override;
+
+	private:
+		D3D12Device& m_device;
+
+		// Not kept for the GPU, which never reads it: recording a command copies the view.
+		ComPtr<ID3D12DescriptorHeap> m_viewHeap;
+	};
+
+	class D3D12GraphicsPipeline final : public GraphicsPipeline
+	{
+	public:
+		D3D12GraphicsPipeline(D3D12Device& device, const GraphicsPipelineDesc& desc, const char* name);
+		~D3D12GraphicsPipeline() override;
+
+		ID3D12PipelineState& GetNative() const { return *m_pipeline.Get(); }
+
+	private:
+		D3D12Device& m_device;
+		ComPtr<ID3D12PipelineState> m_pipeline;
+	};
+
+	DXGI_FORMAT ToNative(Format format);
+
+	// Descriptors for render target or depth views, which only the CPU reads.
+	ComPtr<ID3D12DescriptorHeap> CreateViewHeap(ID3D12Device10& device, D3D12_DESCRIPTOR_HEAP_TYPE type, uint32_t count);
+}

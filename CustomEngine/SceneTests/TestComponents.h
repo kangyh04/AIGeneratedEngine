@@ -1,0 +1,158 @@
+// Reflected components for the tests: a probe that counts and logs its calls, parents and children, a component that asks for
+// its game object too early, and components with properties to save and load.
+#pragma once
+
+#include "..\Scene\GameObject.h"
+
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Testing
+{
+	// Every call of the probes with a label, in order.
+	inline std::vector<std::string> g_log;
+
+	// Outlives the probe, so that the calls can be checked after the World deleted it.
+	struct Calls
+	{
+		int starts = 0;
+		int updates = 0;
+		int destroys = 0;
+		float deltaSeconds = 0.0f;
+	};
+
+	// Counts its calls, logs them with its label and runs the actions that a test gives it.
+	CLASS()
+	class Probe : public Scene::Component
+	{
+		GENERATED_BODY()
+	public:
+		Probe(Calls& calls, std::string label, Scene::TickGroup tickGroup) : Component(tickGroup), m_calls(calls), m_label(std::move(label)) {}
+
+		void Start() override
+		{
+			m_calls.starts++;
+			Log("Start");
+			if (onStart)
+			{
+				onStart();
+			}
+		}
+
+		void Update(float deltaSeconds) override
+		{
+			m_calls.updates++;
+			m_calls.deltaSeconds = deltaSeconds;
+			Log("Update");
+			if (onUpdate)
+			{
+				onUpdate();
+			}
+		}
+
+		void OnDestroy() override
+		{
+			m_calls.destroys++;
+			Log("OnDestroy");
+			if (onDestroy)
+			{
+				onDestroy();
+			}
+		}
+
+		std::function<void()> onStart;
+		std::function<void()> onUpdate;
+		std::function<void()> onDestroy;
+
+	private:
+		void Log(const char* call)
+		{
+			if (!m_label.empty())
+			{
+				g_log.push_back(m_label + "." + call);
+			}
+		}
+
+		Calls& m_calls;
+		std::string m_label;
+	};
+
+	CLASS()
+	class Base : public Scene::Component
+	{
+		GENERATED_BODY()
+	};
+
+	CLASS()
+	class Derived : public Base
+	{
+		GENERATED_BODY()
+	public:
+		explicit Derived(int number) : number(number) {}
+
+		int number;
+	};
+
+	// Calls GetGameObject in its constructor, before the game object takes it.
+	CLASS()
+	class Early : public Scene::Component
+	{
+		GENERATED_BODY()
+	public:
+		Early() { GetGameObject(); }
+	};
+
+	// A parent and a child that both have a property named `shared`.
+	CLASS()
+	class Parent : public Scene::Component
+	{
+		GENERATED_BODY()
+	public:
+		PROPERTY() int32_t shared = 1;
+		PROPERTY() float parentOnly = 2.0f;
+	};
+
+	CLASS()
+	class Child : public Parent
+	{
+		GENERATED_BODY()
+	public:
+		PROPERTY() int32_t shared = 3;
+	};
+
+	// Every type of property, and pointers to every kind of object in a level.
+	CLASS()
+	class AllTypes : public Scene::Component
+	{
+		GENERATED_BODY()
+	public:
+		PROPERTY() bool flag = false;
+		PROPERTY() int32_t signedNumber = -5;
+		PROPERTY() uint32_t unsignedNumber = 7;
+		PROPERTY() float scalar = 0.5f;
+		PROPERTY() Math::Vector2 uv = { 1.0f, 2.0f };
+		PROPERTY() Math::Vector3 position = { 1.0f, 2.0f, 3.0f };
+		PROPERTY() Math::Vector4 color = { 0.1f, 0.2f, 0.3f, 0.4f };
+		PROPERTY() Math::Quaternion rotation = { 0.0f, 0.0f, 0.0f, 1.0f };
+		PROPERTY() std::string label = "initial";
+		PROPERTY() Scene::GameObject* gameObject = nullptr;
+		PROPERTY() Scene::Transform* transform = nullptr;
+		PROPERTY() Scene::Component* component = nullptr;
+		PROPERTY() AllTypes* other = nullptr;
+		PROPERTY() Parent* parent = nullptr;
+	};
+
+	// Logs its Start and Update calls with its label.
+	CLASS()
+	class Labeled : public Scene::Component
+	{
+		GENERATED_BODY()
+	public:
+		void Start() override { g_log.push_back(label + ".Start"); }
+		void Update(float) override { g_log.push_back(label + ".Update"); }
+
+		PROPERTY() std::string label;
+	};
+}

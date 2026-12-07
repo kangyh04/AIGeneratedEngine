@@ -1,0 +1,58 @@
+#pragma once
+
+#include "Types.h"
+
+#include <cstddef>
+#include <span>
+
+namespace RHI
+{
+	// Base of the GPU objects that Device creates and the caller owns through unique_ptr.
+	// An object can be destroyed at any time, even while the GPU or the frame being recorded uses it: the backend keeps the
+	// native object and its bindless index until the GPU finished that frame.
+	// The device must outlive every object it created.
+	class Resource : NonCopyable
+	{
+	public:
+		virtual ~Resource() = default;
+	};
+
+	// Data that shaders read as StructuredBuffer<T>, set once at creation.
+	class Buffer : public Resource
+	{
+	public:
+		// Index for ResourceDescriptorHeap in shaders, fixed for the lifetime of the buffer.
+		virtual uint32_t GetBindlessIndex() const = 0;
+	};
+
+	// One T that shaders read as element 0 of StructuredBuffer<T> and the CPU sets every frame.
+	// Holds a copy for each frame in progress, so writing never touches data the GPU still reads.
+	class PerFrameBuffer : public Resource
+	{
+	public:
+		// Sets the contents for the frame being recorded and returns their index for ResourceDescriptorHeap, valid in that frame.
+		// The data has the size passed at creation. Call at most once per frame: a second call would also change earlier draws.
+		virtual uint32_t Write(std::span<const std::byte> data) = 0;
+	};
+
+	// A depth buffer or an image of a swap chain.
+	class Texture : public Resource
+	{
+	};
+
+	struct GraphicsPipelineDesc
+	{
+		// DXIL for the Direct3D 12 backend, SPIR-V with entry points named "main" for the Vulkan backend.
+		std::span<const std::byte> TaskShader;	// Amplification shader in HLSL. Empty if the mesh shader runs on its own.
+		std::span<const std::byte> MeshShader;
+		std::span<const std::byte> PixelShader;
+		Format RenderTargetFormat;
+		Format DepthFormat;
+	};
+
+	// Shaders with the state every draw uses: the mesh shader outputs triangles, solid fill, clockwise triangles are front faces,
+	// back faces are culled, depth test "less" with depth writes, no blending.
+	class GraphicsPipeline : public Resource
+	{
+	};
+}

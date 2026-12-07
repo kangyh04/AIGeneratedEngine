@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Reflection for a C++ project: builds ReflectionGenerator first, runs it on the ClInclude headers of the project before they
+  compile, and compiles the .generated.cpp files it writes into $(IntDir)Reflection.
+  Import it in the ExtensionSettings group of the project, before Microsoft.Cpp.targets: the generated files have to join ClCompile
+  before FixupCLCompileOptions, which sets metadata on the ClCompile items that exist when it runs.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <ReflectionGeneratorProject>$(MSBuildThisFileDirectory)..\ReflectionGenerator\ReflectionGenerator.vcxproj</ReflectionGeneratorProject>
+    <ComputeCompileInputsTargets>$(ComputeCompileInputsTargets);ReflectionCompileInputs</ComputeCompileInputsTargets>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(ReflectionGeneratorProject)">
+      <Project>{04133b94-95c5-415d-9cb5-031bc31040ae}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+
+  <!-- In a target so that it sees the final IntDir. -->
+  <Target Name="ReflectionPaths">
+    <PropertyGroup>
+      <ReflectionOutputDir>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntDir)', 'Reflection'))</ReflectionOutputDir>
+    </PropertyGroup>
+    <MSBuild Projects="$(ReflectionGeneratorProject)" Targets="GetTargetPath" Properties="Configuration=$(Configuration);Platform=$(Platform)">
+      <Output TaskParameter="TargetOutputs" PropertyName="ReflectionGenerator" />
+    </MSBuild>
+  </Target>
+
+  <!-- Runs only when a header, the project file or the generator is newer than the last run. The generator rewrites only the
+       files whose text changes, so only those compile again.
+       shortcut: the headers go on the command line, which Windows limits to 32767 characters; pass them in a response file when
+       a project has that many headers. -->
+  <Target Name="ReflectionGenerate" DependsOnTargets="ReflectionPaths"
+          Inputs="@(ClInclude);$(MSBuildProjectFullPath);$(ReflectionGenerator)" Outputs="$(ReflectionOutputDir)\headers.stamp">
+    <Exec Command="&quot;$(ReflectionGenerator)&quot; &quot;$(ReflectionOutputDir)&quot; @(ClInclude->'&quot;%(FullPath)&quot;', ' ')" />
+    <Touch Files="$(ReflectionOutputDir)\headers.stamp" AlwaysCreate="true" />
+  </Target>
+
+  <Target Name="ReflectionCompileInputs" DependsOnTargets="ReflectionGenerate">
+    <ItemGroup>
+      <ClCompile Include="$(ReflectionOutputDir)\*.generated.cpp">
+        <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      </ClCompile>
+    </ItemGroup>
+  </Target>
+
+  <Target Name="ReflectionClean" AfterTargets="Clean" DependsOnTargets="ReflectionPaths">
+    <RemoveDir Directories="$(ReflectionOutputDir)" />
+  </Target>
+</Project>

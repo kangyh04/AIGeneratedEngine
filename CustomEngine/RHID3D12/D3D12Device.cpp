@@ -1,0 +1,462 @@
+#include "D3D12Device.h"
+
+#include "CreateD3D12Device.h"
+#include "D3D12SwapChain.h"
+
+#include <cstring>
+
+#if defined(_DEBUG)
+#include <dxgidebug.h>
+#endif
+
+#pragma comment(lib, "d3d12.lib")
+#pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "dxguid.lib")
+
+namespace RHI
+{
+	namespace
+	{
+		constexpr D3D_FEATURE_LEVEL c_featureLevel = D3D_FEATURE_LEVEL_12_0;
+		constexpr D3D_SHADER_MODEL c_shaderModel = D3D_SHADER_MODEL_6_6;
+
+		// shortcut: fixed number of bindless resources, raise it when scenes need more (binding tier 3 allows the whole heap).
+		constexpr uint32_t c_bindlessCapacity = 65536;
+
+		constexpr uint32_t c_noBindlessIndex = UINT32_MAX;
+
+		// Submission of objects released while a frame is recorded, until SubmitFrame gives the frame its number.
+		constexpr uint64_t c_recordingSubmission = UINT64_MAX;
+
+		LUID GetDefaultAdapterLuid(IDXGIFactory4& factory)
+		{
+			ComPtr<IDXGIAdapter1> adapter;
+			ThrowIfFailed(factory.EnumAdapters1(0, &adapter));
+			DXGI_ADAPTER_DESC1 desc = {};
+			ThrowIfFailed(adapter->GetDesc1(&desc));
+			return desc.AdapterLuid;
+		}
+
+		ComPtr<ID3D12Device> CreateHardwareDevice(IDXGIFactory4& factory)
+		{
+			for (UINT index = 0;; index++)
+			{
+				ComPtr<IDXGIAdapter1> adapter;
+				const HRESULT hr = factory.EnumAdapters1(index, &adapter);
+				if (hr == DXGI_ERROR_NOT_FOUND)
+				{
+					throw std::runtime_error("No hardware GPU supports Direct3D 12 with feature level 12_0.");
+				}
+				ThrowIfFailed(hr);
+
+				DXGI_ADAPTER_DESC1 desc = {};
+				ThrowIfFailed(adapter->GetDesc1(&desc));
+				if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
+					SUCCEEDED(D3D12CreateDevice(adapter.Get(), c_featureLevel, __uuidof(ID3D12Device), nullptr)))
+				{
+					ComPtr<ID3D12Device> device;
+					ThrowIfFailed(D3D12CreateDevice(adapter.Get(), c_featureLevel, IID_PPV_ARGS(&device)));
+					return device;
+				}
+			}
+		}
+
+		// A failed query means that the runtime does not know the feature, so it counts as not supported.
+		void CheckRequirements(ID3D12Device& device)
+		{
+			std::string missing;
+			const auto require = [&missing](bool supported, const char* feature)
+			{
+				if (!supported)
+				{
+					missing += std::format("\n- {}", feature);
+				}
+			};
+
+			D3D12_FEATURE_DATA_SHADER_MODEL shaderModel = { c_shaderModel };
+			require(SUCCEEDED(device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) &&
+				shaderModel.HighestShaderModel >= c_shaderModel, "shader model 6.6");
+
+			D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
+			require(SUCCEEDED(device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) &&
+				options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3, "resource binding tier 3");
+
+			D3D12_FEATURE_DATA_D3D12_OPTIONS7 options7 = {};
+			require(SUCCEEDED(device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options7, sizeof(options7))) &&
+				options7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1, "mesh shader tier 1");
+
+			D3D12_FEATURE_DATA_D3D12_OPTIONS12 options12 = {};
+			require(SUCCEEDED(device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &options12, sizeof(options12))) &&
+				options12.EnhancedBarriersSupported, "enhanced barriers");
+
+			if (!missing.empty())
+			{
+				throw std::runtime_error("The GPU, its driver or this version of Windows does not support:" + missing);
+			}
+		}
+
+#if defined(_DEBUG)
+		const char* GetSeverityName(D3D12_MESSAGE_SEVERITY severity)
+		{
+			switch (severity)
+			{
+			case D3D12_MESSAGE_SEVERITY_CORRUPTION:	return "CORRUPTION";
+			case D3D12_MESSAGE_SEVERITY_ERROR:		return "ERROR";
+			case D3D12_MESSAGE_SEVERITY_WARNING:	return "WARNING";
+			case D3D12_MESSAGE_SEVERITY_INFO:		return "INFO";
+			case D3D12_MESSAGE_SEVERITY_MESSAGE:	return "MESSAGE";
+			}
+			throw std::logic_error("Unknown message severity.");
+		}
+#endif
+	}
+
+	std::unique_ptr<Device> CreateD3D12Device()
+	{
+		return std::make_unique<D3D12Device>();
+	}
+
+	D3D12Device::D3D12Device() :
+		m_bindlessIndices(c_bindlessCapacity)
+	{
+#if defined(_DEBUG)
+		ComPtr<ID3D12Debug> debug;
+		ThrowIfFailed(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)));
+		debug->EnableDebugLayer();
+#endif
+
+		ThrowIfFailed(CreateDXGIFactory1(IID_PPV_ARGS(&m_factory)));
+		m_defaultAdapterLuid = GetDefaultAdapterLuid(*m_factory.Get());
+
+		const ComPtr<ID3D12Device> device = CreateHardwareDevice(*m_factory.Get());
+		CheckRequirements(*device.Get());
+		ThrowIfFailed(device.As(&m_device));
+
+		D3D12_COMMAND_QUEUE_DESC queueDesc = {};
+		queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+		ThrowIfFailed(m_device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&m_queue)));
+		SetName(*m_queue.Get(), "Graphics queue");
+
+		CreateRootSignature();
+
+		D3D12_DESCRIPTOR_HEAP_DESC heapDesc = {};
+		heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+		heapDesc.NumDescriptors = c_bindlessCapacity;
+		heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+		ThrowIfFailed(m_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&m_bindlessHeap)));
+		SetName(*m_bindlessHeap.Get(), "Bindless resource heap");
+
+		ThrowIfFailed(m_device->CreateFence(m_lastSubmission, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_fence)));
+		SetName(*m_fence.Get(), "Submission fence");
+
+		for (Frame& frame : m_frames)
+		{
+			ThrowIfFailed(m_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&frame.Allocator)));
+			SetName(*frame.Allocator.Get(), "Frame command allocator");
+		}
+		m_commandList = std::make_unique<D3D12CommandList>(*m_device.Get());
+	}
+
+	D3D12Device::~D3D12Device()
+	{
+		FinishGpuWork();
+	}
+
+	// The same for every pipeline: the draw constants, and shaders that index the bindless heap directly.
+	void D3D12Device::CreateRootSignature()
+	{
+		D3D12_ROOT_PARAMETER1 drawConstants = {};
+		drawConstants.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+		drawConstants.Constants.Num32BitValues = c_maxDrawConstantsSize / sizeof(uint32_t);
+		drawConstants.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+		D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc = {};
+		desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+		desc.Desc_1_1.NumParameters = 1;
+		desc.Desc_1_1.pParameters = &drawConstants;
+		desc.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
+
+		ComPtr<ID3DBlob> signature;
+		ThrowIfFailed(D3D12SerializeVersionedRootSignature(&desc, &signature, nullptr));
+		ThrowIfFailed(m_device->CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(), IID_PPV_ARGS(&m_rootSignature)));
+		SetName(*m_rootSignature.Get(), "Bindless root signature");
+	}
+
+	std::unique_ptr<SwapChain> D3D12Device::CreateSwapChain(HWND window, uint32_t width, uint32_t height, Format format)
+	{
+		return std::make_unique<D3D12SwapChain>(*this, window, width, height, format);
+	}
+
+	std::unique_ptr<Texture> D3D12Device::CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name)
+	{
+		return std::make_unique<D3D12DepthBuffer>(*this, width, height, format, name);
+	}
+
+	std::unique_ptr<GraphicsPipeline> D3D12Device::CreateGraphicsPipeline(const GraphicsPipelineDesc& desc, const char* name)
+	{
+		return std::make_unique<D3D12GraphicsPipeline>(*this, desc, name);
+	}
+
+	std::unique_ptr<Buffer> D3D12Device::CreateBuffer(std::span<const std::byte> data, uint32_t stride, const char* name)
+	{
+		return std::make_unique<D3D12Buffer>(*this, data, stride, name);
+	}
+
+	std::unique_ptr<PerFrameBuffer> D3D12Device::CreatePerFrameBuffer(uint32_t size, const char* name)
+	{
+		return std::make_unique<D3D12PerFrameBuffer>(*this, size, name);
+	}
+
+	CommandList& D3D12Device::BeginFrame()
+	{
+		m_frameIndex = (m_frameIndex + 1) % c_frameCount;
+		Frame& frame = m_frames[m_frameIndex];
+		Succeeded(WaitForSubmission(frame.Submission));
+		ReleaseFinished();
+
+		ID3D12GraphicsCommandList7& list = m_commandList->GetNative();
+		Succeeded(frame.Allocator->Reset());
+		Succeeded(list.Reset(frame.Allocator.Get(), nullptr));
+		m_recording = true;
+
+		// Direct heap indexing requires the heap to be set before the root signature.
+		ID3D12DescriptorHeap* const heap = m_bindlessHeap.Get();
+		list.SetDescriptorHeaps(1, &heap);
+		list.SetGraphicsRootSignature(m_rootSignature.Get());
+		return *m_commandList;
+	}
+
+	void D3D12Device::SubmitFrame()
+	{
+		ID3D12GraphicsCommandList7& list = m_commandList->GetNative();
+		if (Succeeded(list.Close()) && Execute(list))
+		{
+			m_frames[m_frameIndex].Submission = m_lastSubmission;
+		}
+
+		for (Released& released : m_released)
+		{
+			if (released.Submission == c_recordingSubmission)
+			{
+				released.Submission = m_lastSubmission;
+			}
+		}
+		m_recording = false;
+	}
+
+	void D3D12Device::WaitForGpu()
+	{
+		if (Succeeded(SignalQueue()))
+		{
+			Succeeded(WaitForSubmission(m_lastSubmission));
+		}
+		ReleaseFinished();
+	}
+
+	bool D3D12Device::IsLost() const
+	{
+		return m_lost || FAILED(m_device->GetDeviceRemovedReason());
+	}
+
+	bool D3D12Device::HasDefaultGpuChanged() const
+	{
+		// A factory lists the GPUs of the moment it was created.
+		ComPtr<IDXGIFactory4> factory;
+		ThrowIfFailed(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
+		const LUID luid = GetDefaultAdapterLuid(*factory.Get());
+		return luid.LowPart != m_defaultAdapterLuid.LowPart || luid.HighPart != m_defaultAdapterLuid.HighPart;
+	}
+
+#if defined(_DEBUG)
+	std::vector<std::string> D3D12Device::GetValidationMessages() const
+	{
+		ComPtr<ID3D12InfoQueue> infoQueue;
+		ThrowIfFailed(m_device.As(&infoQueue));
+
+		std::vector<std::string> messages;
+		const UINT64 messageCount = infoQueue->GetNumStoredMessagesAllowedByRetrievalFilter();
+		for (UINT64 index = 0; index < messageCount; index++)
+		{
+			SIZE_T messageLength = 0;
+			ThrowIfFailed(infoQueue->GetMessage(index, nullptr, &messageLength));
+
+			std::vector<std::byte> buffer(messageLength);
+			const auto message = reinterpret_cast<D3D12_MESSAGE*>(buffer.data());
+			ThrowIfFailed(infoQueue->GetMessage(index, message, &messageLength));
+
+			messages.push_back(std::format("{} #{}: {}", GetSeverityName(message->Severity), static_cast<int>(message->ID), message->pDescription));
+		}
+
+		// The queue keeps a limited number of messages and pushes the oldest out.
+		const UINT64 discardedCount = infoQueue->GetNumMessagesDiscardedByMessageCountLimit();
+		if (discardedCount != 0)
+		{
+			messages.push_back(std::format("{} messages discarded by the message count limit", discardedCount));
+		}
+		return messages;
+	}
+
+	// Lists objects that are still alive in the debugger output. The report is empty if nothing leaked.
+	D3D12Device::LiveObjectReport::~LiveObjectReport()
+	{
+		ComPtr<IDXGIDebug1> debug;
+		if (SUCCEEDED(DXGIGetDebugInterface1(0, IID_PPV_ARGS(&debug))))
+		{
+			debug->ReportLiveObjects(DXGI_DEBUG_ALL, DXGI_DEBUG_RLO_FLAGS(DXGI_DEBUG_RLO_SUMMARY | DXGI_DEBUG_RLO_IGNORE_INTERNAL));
+		}
+	}
+#endif
+
+	uint32_t D3D12Device::GetFrameIndex() const
+	{
+		Require(m_recording, "This is only allowed between BeginFrame and SubmitFrame.");
+		return m_frameIndex;
+	}
+
+	bool D3D12Device::Succeeded(HRESULT hr, const std::source_location& location)
+	{
+		if (SUCCEEDED(hr))
+		{
+			return true;
+		}
+		if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || IsLost())
+		{
+			m_lost = true;
+			return false;
+		}
+		ThrowHResult(hr, location);
+	}
+
+	ComPtr<ID3D12Resource> D3D12Device::CreateBufferResource(D3D12_HEAP_TYPE heapType, uint64_t size, const char* name)
+	{
+		D3D12_HEAP_PROPERTIES heap = {};
+		heap.Type = heapType;
+
+		D3D12_RESOURCE_DESC1 desc = {};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		desc.Width = size;
+		desc.Height = 1;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.SampleDesc.Count = 1;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+		ComPtr<ID3D12Resource> resource;
+		ThrowIfFailed(m_device->CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED,
+			nullptr, nullptr, 0, nullptr, IID_PPV_ARGS(&resource)));
+		SetName(*resource.Get(), name);
+		return resource;
+	}
+
+	void D3D12Device::Upload(ID3D12Resource& destination, std::span<const std::byte> data)
+	{
+		// Loading many buffers between two frames must not pile up the memory of finished uploads.
+		ReleaseFinished();
+
+		const ComPtr<ID3D12Resource> source = CreateBufferResource(D3D12_HEAP_TYPE_UPLOAD, data.size(), "Upload buffer");
+		void* mapped = nullptr;
+		const D3D12_RANGE noRead = {};
+		ThrowIfFailed(source->Map(0, &noRead, &mapped));
+		std::memcpy(mapped, data.data(), data.size());
+		source->Unmap(0, nullptr);
+
+		ComPtr<ID3D12CommandAllocator> allocator;
+		ThrowIfFailed(m_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+		ComPtr<ID3D12GraphicsCommandList> list;
+		ThrowIfFailed(m_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)));
+
+		// No barriers: a buffer can be used without one in every ExecuteCommandLists call that did not use it before.
+		list->CopyResource(&destination, source.Get());
+		ThrowIfFailed(list->Close());
+		Execute(*list.Get());
+
+		// Not ReleaseAfterGpu, which would wait for the frame being recorded.
+		m_released.push_back({ m_lastSubmission, source, c_noBindlessIndex });
+		m_released.push_back({ m_lastSubmission, allocator, c_noBindlessIndex });
+	}
+
+	uint32_t D3D12Device::CreateStructuredView(ID3D12Resource& resource, uint64_t firstElement, uint32_t elementCount, uint32_t stride)
+	{
+		D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
+		desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+		desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		desc.Buffer.FirstElement = firstElement;
+		desc.Buffer.NumElements = elementCount;
+		desc.Buffer.StructureByteStride = stride;
+
+		const uint32_t index = m_bindlessIndices.Allocate();
+		D3D12_CPU_DESCRIPTOR_HANDLE descriptor = m_bindlessHeap->GetCPUDescriptorHandleForHeapStart();
+		descriptor.ptr += SIZE_T{ index } * m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+		m_device->CreateShaderResourceView(&resource, &desc, descriptor);
+		return index;
+	}
+
+	void D3D12Device::ReleaseAfterGpu(ComPtr<ID3D12Object> object)
+	{
+		m_released.push_back({ m_recording ? c_recordingSubmission : m_lastSubmission, std::move(object), c_noBindlessIndex });
+	}
+
+	void D3D12Device::ReleaseAfterGpu(uint32_t bindlessIndex)
+	{
+		m_released.push_back({ m_recording ? c_recordingSubmission : m_lastSubmission, nullptr, bindlessIndex });
+	}
+
+	void D3D12Device::FinishGpuWork() noexcept
+	{
+		// If this fails, the last number is all there is to wait for.
+		SignalQueue();
+
+		// Polls because setting an event can fail. A lost device reports UINT64_MAX.
+		while (m_fence->GetCompletedValue() < m_lastSubmission)
+		{
+			Sleep(1);
+		}
+	}
+
+	HRESULT D3D12Device::SignalQueue() noexcept
+	{
+		const HRESULT hr = m_queue->Signal(m_fence.Get(), m_lastSubmission + 1);
+		if (SUCCEEDED(hr))
+		{
+			m_lastSubmission++;
+		}
+		return hr;
+	}
+
+	HRESULT D3D12Device::WaitForSubmission(uint64_t submission) noexcept
+	{
+		// Without an event the call returns when the fence reached the number.
+		return m_fence->GetCompletedValue() >= submission ? S_OK : m_fence->SetEventOnCompletion(submission, nullptr);
+	}
+
+	// Submits the list and gives it the next number.
+	bool D3D12Device::Execute(ID3D12CommandList& list)
+	{
+		ID3D12CommandList* const lists[] = { &list };
+		m_queue->ExecuteCommandLists(1, lists);
+		const HRESULT hr = SignalQueue();
+		if (FAILED(hr))
+		{
+			// The list has no number to wait for, and the caller releases what it uses if this throws.
+			FinishGpuWork();
+		}
+		return Succeeded(hr);
+	}
+
+	void D3D12Device::ReleaseFinished()
+	{
+		const uint64_t completed = m_fence->GetCompletedValue();
+		std::erase_if(m_released, [this, completed](const Released& released)
+		{
+			if (released.Submission > completed)
+			{
+				return false;
+			}
+			if (released.BindlessIndex != c_noBindlessIndex)
+			{
+				m_bindlessIndices.Free(released.BindlessIndex);
+			}
+			return true;
+		});
+	}
+}

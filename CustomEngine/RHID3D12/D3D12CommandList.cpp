@@ -1,0 +1,124 @@
+#include "D3D12CommandList.h"
+
+#include "D3D12Resources.h"
+
+#include <pix.h>
+
+namespace RHI
+{
+	namespace
+	{
+		struct BarrierState
+		{
+			D3D12_BARRIER_SYNC Sync;
+			D3D12_BARRIER_ACCESS Access;
+			D3D12_BARRIER_LAYOUT Layout;
+		};
+
+		BarrierState ToBarrierState(TextureState state)
+		{
+			switch (state)
+			{
+			case TextureState::Undefined:
+				// SYNC_NONE would not allow the texture to have been used earlier in the same frame.
+				return { D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_LAYOUT_UNDEFINED };
+			case TextureState::RenderTarget:
+				return { D3D12_BARRIER_SYNC_RENDER_TARGET, D3D12_BARRIER_ACCESS_RENDER_TARGET, D3D12_BARRIER_LAYOUT_RENDER_TARGET };
+			case TextureState::DepthWrite:
+				return { D3D12_BARRIER_SYNC_DEPTH_STENCIL, D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE, D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE };
+			case TextureState::Present:
+				return { D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_LAYOUT_PRESENT };
+			}
+			throw std::invalid_argument("Unknown texture state.");
+		}
+
+		const D3D12Texture& ToNative(const Texture& texture)
+		{
+			return static_cast<const D3D12Texture&>(texture);
+		}
+	}
+
+	D3D12CommandList::D3D12CommandList(ID3D12Device10& device)
+	{
+		ThrowIfFailed(device.CreateCommandList1(0, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_FLAG_NONE, IID_PPV_ARGS(&m_list)));
+		SetName(*m_list.Get(), "Frame command list");
+	}
+
+	void D3D12CommandList::TextureBarrier(Texture& texture, TextureState before, TextureState after)
+	{
+		const BarrierState stateBefore = ToBarrierState(before);
+		const BarrierState stateAfter = ToBarrierState(after);
+
+		D3D12_TEXTURE_BARRIER barrier = {};
+		barrier.SyncBefore = stateBefore.Sync;
+		barrier.SyncAfter = stateAfter.Sync;
+		barrier.AccessBefore = stateBefore.Access;
+		barrier.AccessAfter = stateAfter.Access;
+		barrier.LayoutBefore = stateBefore.Layout;
+		barrier.LayoutAfter = stateAfter.Layout;
+		barrier.pResource = &ToNative(texture).GetResource();
+		barrier.Subresources.IndexOrFirstMipLevel = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+
+		D3D12_BARRIER_GROUP group = {};
+		group.Type = D3D12_BARRIER_TYPE_TEXTURE;
+		group.NumBarriers = 1;
+		group.pTextureBarriers = &barrier;
+		m_list->Barrier(1, &group);
+	}
+
+	void D3D12CommandList::BeginRendering(Texture& renderTarget, const Color& clearColor, Texture& depthBuffer)
+	{
+		const D3D12_CPU_DESCRIPTOR_HANDLE renderTargetView = ToNative(renderTarget).GetView();
+		const D3D12_CPU_DESCRIPTOR_HANDLE depthView = ToNative(depthBuffer).GetView();
+		const float color[] = { clearColor.Red, clearColor.Green, clearColor.Blue, clearColor.Alpha };
+		m_list->ClearRenderTargetView(renderTargetView, color, 0, nullptr);
+		m_list->ClearDepthStencilView(depthView, D3D12_CLEAR_FLAG_DEPTH, c_clearDepth, 0, 0, nullptr);
+		m_list->OMSetRenderTargets(1, &renderTargetView, FALSE, &depthView);
+	}
+
+	void D3D12CommandList::EndRendering()
+	{
+		// Render targets stay set until the next BeginRendering or the end of the frame.
+	}
+
+	void D3D12CommandList::SetViewport(const Viewport& viewport)
+	{
+		const D3D12_VIEWPORT native = { viewport.X, viewport.Y, viewport.Width, viewport.Height, D3D12_MIN_DEPTH, D3D12_MAX_DEPTH };
+		m_list->RSSetViewports(1, &native);
+	}
+
+	void D3D12CommandList::SetScissorRect(const ScissorRect& rect)
+	{
+		const D3D12_RECT native = { static_cast<LONG>(rect.X), static_cast<LONG>(rect.Y),
+			static_cast<LONG>(rect.X + rect.Width), static_cast<LONG>(rect.Y + rect.Height) };
+		m_list->RSSetScissorRects(1, &native);
+	}
+
+	void D3D12CommandList::SetPipeline(const GraphicsPipeline& pipeline)
+	{
+		m_list->SetPipelineState(&static_cast<const D3D12GraphicsPipeline&>(pipeline).GetNative());
+	}
+
+	void D3D12CommandList::SetDrawConstants(std::span<const std::byte> data)
+	{
+		Require(data.size() % sizeof(uint32_t) == 0 && data.size() <= c_maxDrawConstantsSize,
+			"The size of draw constants must be a multiple of 4 and at most c_maxDrawConstantsSize.");
+		m_list->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(data.size() / sizeof(uint32_t)), data.data(), 0);
+	}
+
+	void D3D12CommandList::DispatchMesh(uint32_t groupCount)
+	{
+		Require(groupCount <= c_maxMeshGroupCount, "The mesh group count must be at most c_maxMeshGroupCount.");
+		m_list->DispatchMesh(groupCount, 1, 1);
+	}
+
+	void D3D12CommandList::BeginEvent(const char* name)
+	{
+		PIXBeginEvent(m_list.Get(), PIX_COLOR_DEFAULT, ToWide(name).c_str());
+	}
+
+	void D3D12CommandList::EndEvent()
+	{
+		PIXEndEvent(m_list.Get());
+	}
+}

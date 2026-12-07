@@ -1,0 +1,15 @@
+# 빌드 산출물(Visual Studio: x64·ARM64는 플랫폼 폴더, Win32는 구성 폴더에 나온다)
+[Dd]ebug/
+[Rr]elease/
+x64/
+ARM64/
+AppPackages/
+
+# Visual Studio
+.vs/
+*.user
+
+# 그래픽 캡처·크래시 덤프
+*.wpix
+*.dmp
+*.stackdump

@@ -1,0 +1,80 @@
+#include "D3D12SwapChain.h"
+
+#include "D3D12Device.h"
+
+namespace RHI
+{
+	D3D12SwapChain::D3D12SwapChain(D3D12Device& device, HWND window, uint32_t width, uint32_t height, Format format) :
+		m_device(device),
+		m_viewHeap(CreateViewHeap(device.GetNative(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, c_frameCount))
+	{
+		DXGI_SWAP_CHAIN_DESC1 desc = {};
+		desc.Width = width;
+		desc.Height = height;
+		desc.Format = ToNative(format);
+		desc.SampleDesc.Count = 1;
+		desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+		desc.BufferCount = c_frameCount;
+		desc.Scaling = DXGI_SCALING_STRETCH;
+		desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+		desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+
+		IDXGIFactory4& factory = device.GetFactory();
+		ComPtr<IDXGISwapChain1> swapChain;
+		ThrowIfFailed(factory.CreateSwapChainForHwnd(&device.GetQueue(), window, &desc, nullptr, nullptr, &swapChain));
+
+		// Exclusive full screen is not supported, so DXGI must not switch modes on Alt+Enter.
+		ThrowIfFailed(factory.MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER));
+
+		ThrowIfFailed(swapChain.As(&m_swapChain));
+		CreateImages();
+	}
+
+	D3D12SwapChain::~D3D12SwapChain()
+	{
+		m_device.FinishGpuWork();
+	}
+
+	Texture* D3D12SwapChain::AcquireNextImage()
+	{
+		return m_device.IsLost() ? nullptr : &*m_images[m_swapChain->GetCurrentBackBufferIndex()];
+	}
+
+	void D3D12SwapChain::Present()
+	{
+		m_device.Succeeded(m_swapChain->Present(1, 0));
+	}
+
+	void D3D12SwapChain::Resize(uint32_t width, uint32_t height)
+	{
+		m_device.WaitForGpu();
+
+		// ResizeBuffers fails while anything references the images.
+		for (std::optional<D3D12Texture>& image : m_images)
+		{
+			image.reset();
+		}
+		if (m_device.Succeeded(m_swapChain->ResizeBuffers(c_frameCount, width, height, DXGI_FORMAT_UNKNOWN, 0)))
+		{
+			CreateImages();
+		}
+	}
+
+	void D3D12SwapChain::CreateImages()
+	{
+		ID3D12Device10& device = m_device.GetNative();
+		D3D12_CPU_DESCRIPTOR_HANDLE view = m_viewHeap->GetCPUDescriptorHandleForHeapStart();
+		for (uint32_t index = 0; index < c_frameCount; index++)
+		{
+			ComPtr<ID3D12Resource> resource;
+			if (!m_device.Succeeded(m_swapChain->GetBuffer(index, IID_PPV_ARGS(&resource))))
+			{
+				return;
+			}
+			SetName(*resource.Get(), std::format("Swap chain image {}", index).c_str());
+			device.CreateRenderTargetView(resource.Get(), nullptr, view);
+			m_images[index].emplace(std::move(resource), view);
+			view.ptr += device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+		}
+	}
+}

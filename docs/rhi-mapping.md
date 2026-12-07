@@ -1,0 +1,129 @@
+# RHI 대응표
+
+`RHI` 인터페이스의 함수와 열거형이 DirectX 12와 Vulkan에서 각각 무엇에 해당하는지 적는다. 구조와 규칙은 [rhi-design.md](rhi-design.md)에 있다.
+
+인터페이스에 기능을 넣을 때는 이 표에 양쪽 대응과 근거를 먼저 적는다. 문서에 그대로 나오지 않고 해석한 내용에는 **[추론]**을 붙인다. Vulkan 쪽 추론은 백엔드를 만들 때 검증 레이어와 화면으로 확인한다.
+
+근거 약어:
+
+| 약어 | 문서 |
+|---|---|
+| `EB` | https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html |
+| `MS` | https://microsoft.github.io/DirectX-Specs/d3d/MeshShader.html |
+| `SM66` | https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html |
+| `L/` | https://learn.microsoft.com/en-us/windows/win32/ |
+| `V/` | https://docs.vulkan.org/spec/latest/chapters/ |
+| `R/` | https://docs.vulkan.org/refpages/latest/refpages/source/ |
+
+## 1. Device
+
+| RHI | DirectX 12 | Vulkan | 근거 |
+|---|---|---|---|
+| `WaitForGpu` | `ID3D12CommandQueue::Signal` 뒤 `ID3D12Fence::SetEventOnCompletion`(이벤트 없이 부르면 도달할 때까지 기다린다) | `vkWaitSemaphores`(timeline semaphore). 디바이스를 잃어도 유한한 시간 안에 돌아온다 | L/api/d3d12/nf-d3d12-id3d12fence-seteventoncompletion, R/vkWaitSemaphores.html, V/devsandqueues.html(Lost Device) |
+| `~Device` | 위와 같되 예외를 던지지 않는다. `GetCompletedValue`는 디바이스가 제거되면 `UINT64_MAX`를 돌려준다 | 위와 같다. 자식 객체를 모두 없앤 뒤에만 `VkDevice`를 없앨 수 있다 | L/api/d3d12/nf-d3d12-id3d12fence-getcompletedvalue, V/devsandqueues.html |
+| `CreateSwapChain` | `CreateSwapChainForHwnd`, `FLIP_DISCARD`, `SCALING_STRETCH` | `vkCreateWin32SurfaceKHR`, `vkCreateSwapchainKHR`(FIFO) | L/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforhwnd, V/VK_KHR_surface/wsi.html |
+| `CreateDepthBuffer` | `CreateCommittedResource3`, 첫 레이아웃 `UNDEFINED`, 최적 지우기 값은 `c_clearDepth` | `vkCreateImage`. `initialLayout`은 `UNDEFINED`나 `PREINITIALIZED`만 된다 | L/api/d3d12/nf-d3d12-id3d12device10-createcommittedresource3, R/VkImageCreateInfo.html |
+| `CreateBuffer` | 기본 힙의 버퍼, 업로드 힙에서 복사, 구조체 SRV | 디바이스 로컬 `VkBuffer`, 스테이징 버퍼에서 복사, storage buffer 디스크립터 | L/api/d3d12/ns-d3d12-d3d12_buffer_srv, R/VkDescriptorBufferInfo.html |
+| ↳ 뒤의 프레임이 배리어 없이 읽는 것 | `ExecuteCommandLists`가 끝나면 전체 동기화와 캐시 비우기가 일어나고, 다음 호출에서 버퍼는 배리어 없이 쓸 수 있다 | 업로드 커맨드 끝에 복사에서 태스크·메시·프래그먼트 셰이더 읽기로 가는 배리어를 넣는다 **[추론]** | EB(Barrier-Free Access) |
+| ↳ `stride` | 필요하다. `StructureByteStride`가 셰이더 구조체의 크기와 같아야 한다 | 쓰지 않는다. 원소 간격은 SPIR-V의 `ArrayStride`에 들어 있다 | 위와 같음 |
+| `CreatePerFrameBuffer` | 업로드 힙 하나에 진행 중인 프레임 수만큼 사본을 두고 계속 매핑해 둔다. 사본마다 SRV가 있다 | host visible·coherent 메모리에 같은 구조로 둔다. 사본의 시작은 `minStorageBufferOffsetAlignment`(최대 256)에 맞춘다 | V/limits.html |
+| `CreateGraphicsPipeline` | `ID3D12Device2::CreatePipelineState`. 스트림에 증폭·메시·픽셀 셰이더를 넣는다. 입력 조립과 스트림 출력은 쓸 수 없고 정점·지오메트리·헐·도메인 셰이더를 함께 넣을 수 없다 | `vkCreateGraphicsPipelines`(태스크·메시·프래그먼트 단계). 메시 단계가 있으면 `pVertexInputState`와 `pInputAssemblyState`는 무시된다 | MS(CreatePipelineState), L/api/d3d12/ns-d3d12-d3d12_pipeline_state_stream_desc, R/VkGraphicsPipelineCreateInfo.html |
+| ↳ 고정 상태 | 뒷면 제거, `FrontCounterClockwise = FALSE`, 깊이 비교 `LESS` | 뒷면 제거, `VK_FRONT_FACE_CLOCKWISE`, `VK_COMPARE_OP_LESS`. 음수 높이 뷰포트를 쓰면 앞면 방향이 DirectX 12와 같다 **[추론]** | V/vertexpostproc.html |
+| `name` 인자 | `ID3D12Object::SetName`(UTF-16) | `vkSetDebugUtilsObjectNameEXT`(UTF-8) | L/api/d3d12/nf-d3d12-id3d12object-setname, R/vkSetDebugUtilsObjectNameEXT.html |
+| `BeginFrame` | 펜스 대기, 할당자와 리스트 `Reset`, `SetDescriptorHeaps`, `SetGraphicsRootSignature`. 힙을 루트 시그니처보다 먼저 설정해야 한다 | timeline semaphore 대기, 커맨드 풀 리셋, `vkBeginCommandBuffer`, 디스크립터 셋 바인드 | SM66(SetDescriptorHeaps and Set*RootSignature), R/vkWaitSemaphores.html |
+| `SubmitFrame` | `Close`, `ExecuteCommandLists`, `Signal` | `vkQueueSubmit2`. 획득 세마포어를 기다리고, 표시 세마포어와 timeline semaphore에 신호를 보낸다 | L/api/d3d12/nf-d3d12-id3d12commandqueue-signal, R/vkQueueSubmit2.html |
+| `IsLost` | `GetDeviceRemovedReason`, 또는 호출이 `DXGI_ERROR_DEVICE_REMOVED`·`DXGI_ERROR_DEVICE_RESET`을 돌려준 적이 있음 | 호출이 `VK_ERROR_DEVICE_LOST`를 돌려준 적이 있음 | L/api/d3d12/nf-d3d12-id3d12device-getdeviceremovedreason, V/devsandqueues.html(Lost Device) |
+| `HasDefaultGpuChanged` | 새로 만든 팩토리의 `EnumAdapters1(0)`과 디바이스를 만들 때의 LUID 비교 | 새로 만든 `VkInstance`의 첫 물리 디바이스와 `VkPhysicalDeviceIDProperties::deviceLUID` 비교 **[추론]** | L/api/dxgi/nf-dxgi-idxgifactory1-enumadapters1, R/VkPhysicalDeviceIDProperties.html |
+| `GetValidationMessages` | `ID3D12InfoQueue` | debug utils 콜백의 심각도, `messageIdNumber`, `pMessage` | L/api/d3d12sdklayers/nn-d3d12sdklayers-id3d12infoqueue, V/debugging.html |
+
+Vulkan 명세는 물리 디바이스의 순서를 정하지 않는다. Windows에서는 로더가 시스템이 선호하는 GPU를 앞에 두려고 하지만 보장은 아니다(https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderDriverInterface.md, Physical Device Sorting).
+
+## 2. SwapChain
+
+| RHI | DirectX 12 | Vulkan | 근거 |
+|---|---|---|---|
+| `AcquireNextImage` | `GetCurrentBackBufferIndex`. 디바이스를 잃었을 때만 null | `vkAcquireNextImageKHR`. `VK_ERROR_OUT_OF_DATE_KHR`는 이미지를 얻지 못한 것이므로 null, `VK_SUBOPTIMAL_KHR`는 얻은 것이므로 그대로 그린다 | L/api/dxgi1_4/nf-dxgi1_4-idxgiswapchain3-getcurrentbackbufferindex, V/VK_KHR_surface/wsi.html |
+| `Present` | `Present(1, 0)` | `vkQueuePresentKHR`. FIFO는 모든 구현이 지원한다. 스왑체인이 낡은 것을 여기서 알게 되면 다음 `AcquireNextImage`가 null을 돌려준다 | L/api/dxgi/nf-dxgi-idxgiswapchain-present, V/VK_KHR_surface/wsi.html |
+| `Resize` | GPU 대기, 이미지 참조 해제, `ResizeBuffers` | GPU 대기, `oldSwapchain`을 넘겨 다시 만들기 | L/api/dxgi/nf-dxgi-idxgiswapchain-resizebuffers, V/VK_KHR_surface/wsi.html |
+| `~SwapChain` | GPU 대기 뒤 바로 해제. 창 하나에 플립 모델 스왑체인은 하나만 된다 | GPU 대기 뒤 바로 해제. 이미 쓰는 창이면 `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR`가 나온다 | L/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforhwnd, V/VK_KHR_surface/wsi.html |
+
+Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두 끝나 있어야 한다(VUID-vkAcquireNextImageKHR-semaphore-01779). `AcquireNextImage`가 `BeginFrame`보다 먼저 불리므로, 스왑체인이 세마포어를 여러 개 돌려 쓰고 그 세마포어를 기다린 제출이 끝났는지 확인한다.
+
+### 이미지를 늘려서 보여 주기
+
+이미지가 창보다 작으면 표시할 때 창 크기로 늘린다.
+
+- DirectX 12는 `DXGI_SCALING_STRETCH`가 처리한다(L/api/dxgi1_2/ne-dxgi1_2-dxgi_scaling).
+- Vulkan의 Win32 표면은 `minImageExtent`, `maxImageExtent`, `currentExtent`가 모두 창 크기와 같아서, 다른 크기의 이미지를 만들려면 `VkSwapchainPresentScalingCreateInfoKHR`와 `VK_PRESENT_SCALING_STRETCH_BIT_KHR`가 필요하다(R/VkSwapchainPresentScalingCreateInfoKHR.html, V/VK_KHR_surface/wsi.html).
+- 확장 `VK_KHR_swapchain_maintenance1`이 있어도 `supportedPresentScaling`에 늘리기가 없는 GPU가 있다. 이때는 따로 만든 이미지에 그리고 표시 직전에 `vkCmdBlitImage`로 스왑체인 이미지에 늘려 복사한다.
+
+인터페이스는 "요청한 크기의 이미지를 받고, 표시할 때 늘어난다"만 약속하므로 두 방법 모두 백엔드 안에 숨는다.
+
+## 3. CommandList
+
+| RHI | DirectX 12 | Vulkan | 근거 |
+|---|---|---|---|
+| `TextureBarrier` | `ID3D12GraphicsCommandList7::Barrier` | `vkCmdPipelineBarrier2`. 렌더링 구간 안에서는 부를 수 없으므로 공통 규칙으로 한다 | EB, R/vkCmdPipelineBarrier2.html |
+| `BeginRendering` | `ClearRenderTargetView`, `ClearDepthStencilView`, `OMSetRenderTargets` | `vkCmdBeginRendering`(`VK_ATTACHMENT_LOAD_OP_CLEAR`) | R/vkCmdBeginRendering.html |
+| `EndRendering` | 할 일이 없다 | `vkCmdEndRendering` | R/vkCmdBeginRendering.html |
+| `SetViewport` | `RSSetViewports` | `vkCmdSetViewport`. `y`에 아래쪽 끝, `height`에 음수를 넣어 Y를 뒤집는다 | R/VkViewport.html, V/vertexpostproc.html |
+| `SetScissorRect` | `RSSetScissorRects` | `vkCmdSetScissor` | — |
+| `SetPipeline` | `SetPipelineState` | `vkCmdBindPipeline` | — |
+| `SetDrawConstants` | `SetGraphicsRoot32BitConstants`. 루트 파라미터의 가시성은 `D3D12_SHADER_VISIBILITY_ALL` | `vkCmdPushConstants`. 범위와 호출의 단계를 모두 태스크·메시·프래그먼트로 한다. 호출은 겹치는 범위의 단계를 빠짐없이 적어야 한다 | L/api/d3d12/ne-d3d12-d3d12_shader_visibility, R/vkCmdPushConstants.html(VUID 01795, 01796) |
+| `DispatchMesh(n)` | `DispatchMesh(n, 1, 1)` | `vkCmdDrawMeshTasksEXT(n, 1, 1)` | MS(DispatchMesh API), R/vkCmdDrawMeshTasksEXT.html |
+| `BeginEvent`, `EndEvent` | `PIXBeginEvent`, `PIXEndEvent` | `vkCmdBeginDebugUtilsLabelEXT`, `vkCmdEndDebugUtilsLabelEXT` | L/api/d3d12/nf-d3d12-id3d12graphicscommandlist-beginevent, R/vkCmdBeginDebugUtilsLabelEXT.html |
+
+## 4. TextureState
+
+| RHI | DirectX 12(동기화, 접근, 레이아웃) | Vulkan(단계, 접근, 레이아웃) |
+|---|---|---|
+| `Undefined`(전 상태만) | `SYNC_ALL`, `NO_ACCESS`, `UNDEFINED` | 텍스처를 쓴 단계를 포함하는 전 단계, 쓰기 접근, `UNDEFINED` |
+| `RenderTarget` | `SYNC_RENDER_TARGET`, `RENDER_TARGET`, `RENDER_TARGET` | `COLOR_ATTACHMENT_OUTPUT`, `COLOR_ATTACHMENT_READ`·`WRITE`, `COLOR_ATTACHMENT_OPTIMAL` |
+| `DepthWrite` | `SYNC_DEPTH_STENCIL`, `DEPTH_STENCIL_WRITE`, `DEPTH_STENCIL_WRITE` | `EARLY_FRAGMENT_TESTS`·`LATE_FRAGMENT_TESTS`, `DEPTH_STENCIL_ATTACHMENT_READ`·`WRITE`, `DEPTH_ATTACHMENT_OPTIMAL` |
+| `Present` | `SYNC_NONE`, `NO_ACCESS`, `PRESENT` | `NONE`, `NONE`, `PRESENT_SRC_KHR` |
+
+근거: EB, V/synchronization.html
+
+`Undefined`는 내용만 버리고 앞선 GPU 작업은 끝나기를 기다린다.
+
+- DirectX 12에서 `SYNC_NONE`은 같은 `ExecuteCommandLists` 안에서 그 텍스처를 먼저 쓴 적이 없을 때만 된다. 그래서 `SYNC_ALL`을 쓴다.
+- 깊이 버퍼 하나를 여러 프레임이 함께 쓴다. Vulkan은 제출 사이에 저절로 동기화되지 않으므로, 전 단계를 비워 두면 앞 프레임의 깊이 쓰기와 경합한다.
+
+## 5. Format
+
+| RHI | DirectX 12 | Vulkan |
+|---|---|---|
+| `B8G8R8A8Unorm` | `DXGI_FORMAT_B8G8R8A8_UNORM` | `VK_FORMAT_B8G8R8A8_UNORM`. 표면이 지원하는지 `vkGetPhysicalDeviceSurfaceFormatsKHR`로 확인한다 |
+| `D32Float` | `DXGI_FORMAT_D32_FLOAT` | `VK_FORMAT_D32_SFLOAT`. 깊이 첨부로 쓸 수 있는지 조회한다 |
+
+## 6. 바인드리스 번호
+
+`Buffer::GetBindlessIndex`와 `PerFrameBuffer::Write`가 돌려주는 번호가 셰이더의 `ResourceDescriptorHeap[번호]`다.
+
+| DirectX 12 | Vulkan | 근거 |
+|---|---|---|
+| 셰이더에서 보이는 CBV/SRV/UAV 힙의 번호. 루트 시그니처에 `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`를 켠다 | 디스크립터 셋 0의 바인딩 하나에 있는 배열의 번호 | SM66, https://github.com/microsoft/DirectXShaderCompiler/blob/main/docs/SPIR-V.rst |
+
+## 7. 지원 조회와 한도
+
+메시 셰이더 지원 조회:
+
+- DirectX 12: `D3D12_FEATURE_D3D12_OPTIONS7`의 `MeshShaderTier`가 `D3D12_MESH_SHADER_TIER_1` 이상(L/api/d3d12/ns-d3d12-d3d12_feature_data_d3d12_options7)
+- Vulkan: `VK_EXT_mesh_shader`의 `taskShader`와 `meshShader`(R/VkPhysicalDeviceMeshShaderFeaturesEXT.html)
+
+| 한도 | DirectX 12 | Vulkan이 보장하는 값 | RHI |
+|---|---|---|---|
+| 드로우별 상수 | 루트 시그니처 전체 64 DWORD(256바이트) | 1.3은 128바이트, 1.4는 256바이트 | `c_maxDrawConstantsSize` |
+| 버퍼 원소 크기 | 2048바이트(`D3D12_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES`) | 따로 없음 | `c_maxBufferStride`, 4의 배수 |
+| 버퍼 전체 크기(뷰) | 원소 수로 정해짐 | `maxStorageBufferRange` 2^27바이트 | — |
+| 차원당 메시 그룹 수 | 64K 미만 | 65535 | `c_maxMeshGroupCount` |
+| 전체 메시 그룹 수 | 2^22 | 2^22 | 한 차원만 쓰므로 걸리지 않음 |
+| 메시 그룹당 출력 정점, 도형 | 256, 256 | 256, 256 | 셰이더가 지킨다 |
+| 그룹당 스레드 | 128 | 128 | 셰이더가 지킨다 |
+| 태스크에서 메시로 넘기는 페이로드 | 16KB | 16384바이트 | 셰이더가 지킨다 |
+| 메시 셰이더 groupshared(페이로드 포함) | 28KB | 28672바이트 | 셰이더가 지킨다 |
+| 메시 그룹 출력 크기 | 32KB | 32768바이트 | 셰이더가 지킨다 |
+
+상수의 값은 `CustomEngine\RHI\Types.h`에 있고, 양쪽이 모두 보장하는 값 중 작은 쪽이다.
+
+근거: MS, L/direct3d12/root-signature-limits, L/direct3d12/constants, V/limits.html

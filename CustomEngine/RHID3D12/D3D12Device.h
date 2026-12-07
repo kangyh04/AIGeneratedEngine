@@ -1,0 +1,113 @@
+#pragma once
+
+#include "BindlessIndexAllocator.h"
+#include "D3D12CommandList.h"
+#include "..\RHI\Device.h"
+
+#include <array>
+#include <vector>
+
+namespace RHI
+{
+	class D3D12Device final : public Device
+	{
+	public:
+		D3D12Device();
+		~D3D12Device() override;
+
+		std::unique_ptr<SwapChain> CreateSwapChain(HWND window, uint32_t width, uint32_t height, Format format) override;
+		std::unique_ptr<Texture> CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name) override;
+		std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc, const char* name) override;
+		std::unique_ptr<Buffer> CreateBuffer(std::span<const std::byte> data, uint32_t stride, const char* name) override;
+		std::unique_ptr<PerFrameBuffer> CreatePerFrameBuffer(uint32_t size, const char* name) override;
+
+		CommandList& BeginFrame() override;
+		void SubmitFrame() override;
+		void WaitForGpu() override;
+		bool IsLost() const override;
+		bool HasDefaultGpuChanged() const override;
+#if defined(_DEBUG)
+		std::vector<std::string> GetValidationMessages() const override;
+#endif
+
+		// The rest is for the objects that this device creates.
+
+		ID3D12Device10& GetNative() const { return *m_device.Get(); }
+		IDXGIFactory4& GetFactory() const { return *m_factory.Get(); }
+		ID3D12CommandQueue& GetQueue() const { return *m_queue.Get(); }
+		ID3D12RootSignature& GetRootSignature() const { return *m_rootSignature.Get(); }
+
+		// Index of the frame being recorded, from 0 to c_frameCount - 1. Throws if no frame is being recorded.
+		uint32_t GetFrameIndex() const;
+
+		// Returns false if the call failed because the device is lost. Throws for every other failure.
+		bool Succeeded(HRESULT hr, const std::source_location& location = std::source_location::current());
+
+		ComPtr<ID3D12Resource> CreateBufferResource(D3D12_HEAP_TYPE heapType, uint64_t size, const char* name);
+
+		// Copies the data on the GPU. The copy is finished before any frame submitted later starts.
+		void Upload(ID3D12Resource& destination, std::span<const std::byte> data);
+
+		// Creates a view for StructuredBuffer<T> in shaders and returns its bindless index.
+		uint32_t CreateStructuredView(ID3D12Resource& resource, uint64_t firstElement, uint32_t elementCount, uint32_t stride);
+
+		// Keeps the object or the index until the GPU finished every frame that can use it.
+		void ReleaseAfterGpu(ComPtr<ID3D12Object> object);
+		void ReleaseAfterGpu(uint32_t bindlessIndex);
+
+		// For destructors: returns only when the GPU is done or the device is lost, and never throws.
+		void FinishGpuWork() noexcept;
+
+	private:
+		struct Frame
+		{
+			ComPtr<ID3D12CommandAllocator> Allocator;
+			uint64_t Submission = 0;
+		};
+
+		// What a destroyed object leaves behind: a native object or a bindless index.
+		struct Released
+		{
+			uint64_t Submission;
+			ComPtr<ID3D12Object> Object;
+			uint32_t BindlessIndex;
+		};
+
+		void CreateRootSignature();
+		HRESULT SignalQueue() noexcept;
+		HRESULT WaitForSubmission(uint64_t submission) noexcept;
+		bool Execute(ID3D12CommandList& list);
+		void ReleaseFinished();
+
+#if defined(_DEBUG)
+		// Declared first, so it is destroyed after every other member released its objects.
+		struct LiveObjectReport
+		{
+			~LiveObjectReport();
+		};
+		LiveObjectReport m_liveObjectReport;
+#endif
+
+		ComPtr<IDXGIFactory4> m_factory;
+		LUID m_defaultAdapterLuid;
+		ComPtr<ID3D12Device10> m_device;
+		ComPtr<ID3D12CommandQueue> m_queue;
+		ComPtr<ID3D12RootSignature> m_rootSignature;
+
+		ComPtr<ID3D12DescriptorHeap> m_bindlessHeap;
+		BindlessIndexAllocator m_bindlessIndices;
+
+		// The fence counts submissions: it reaches a number when the GPU finished everything submitted up to it.
+		ComPtr<ID3D12Fence> m_fence;
+		uint64_t m_lastSubmission = 0;
+
+		std::array<Frame, c_frameCount> m_frames;
+		uint32_t m_frameIndex = 0;
+		std::unique_ptr<D3D12CommandList> m_commandList;
+		bool m_recording = false;
+
+		std::vector<Released> m_released;
+
+		bool m_lost = false;
+	};
+}
