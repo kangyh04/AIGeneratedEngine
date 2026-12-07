@@ -75,6 +75,7 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="..\Json\Json.h" />
     <ClInclude Include="..\Scene\Component.h" />
     <ClInclude Include="..\Scene\GameObject.h" />
     <ClInclude Include="..\Scene\Level.h" />
@@ -91,6 +92,7 @@
     <ClInclude Include="TestListener.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\Json\Json.cpp" />
     <ClCompile Include="..\Scene\Component.cpp" />
     <ClCompile Include="..\Scene\GameObject.cpp" />
     <ClCompile Include="..\Scene\Level.cpp" />

@@ -4,6 +4,7 @@
   </Configurations>
   <Project Path="CustomEngine.vcxproj" />
   <Project Path="InputTests/InputTests.vcxproj" />
+  <Project Path="JsonTests/JsonTests.vcxproj" />
   <Project Path="MathTests/MathTests.vcxproj" />
   <Project Path="PhysicsTests/PhysicsTests.vcxproj" />
   <Project Path="RHI/RHI.vcxproj" />

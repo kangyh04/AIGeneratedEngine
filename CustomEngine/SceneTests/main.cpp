@@ -8,8 +8,6 @@
 #include <process.h>
 
 #include <array>
-#include <bit>
-#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -53,7 +51,6 @@ void operator delete(void* memory, size_t) noexcept
 
 namespace
 {
-	using Reflection::PropertyType;
 	using Scene::GameObject;
 	using Scene::Level;
 	using Scene::LevelFile;
@@ -980,85 +977,61 @@ namespace
 
 	// ---------------------------------------------------------------------------------------------------------------- Save and load
 
-	constexpr uint32_t c_none = 0xFFFFFFFF;	// A root's parent, and a null pointer, in level data.
+	constexpr int c_firstTransformId = 100;	// Of the game objects that WithParents writes.
 
-	// Level data written by hand, in the layout that LevelFile.cpp describes.
-	struct Bytes
+	std::vector<std::byte> Bytes(std::string_view text)
 	{
-		Bytes& UInt8(uint8_t value)
-		{
-			data.push_back(std::byte{ value });
-			return *this;
-		}
-
-		Bytes& UInt32(uint32_t value)
-		{
-			for (size_t i = 0; i < sizeof(value); i++)
-			{
-				UInt8(static_cast<uint8_t>(value >> (CHAR_BIT * i)));
-			}
-			return *this;
-		}
-
-		Bytes& Float(float value) { return UInt32(std::bit_cast<uint32_t>(value)); }
-
-		Bytes& String(std::string_view text)
-		{
-			UInt32(static_cast<uint32_t>(text.size()));
-			for (const char c : text)
-			{
-				UInt8(static_cast<uint8_t>(c));
-			}
-			return *this;
-		}
-
-		Bytes& Property(std::string_view className, std::string_view name, PropertyType type, const Bytes& value)
-		{
-			String(className).String(name).UInt8(static_cast<uint8_t>(type)).UInt32(static_cast<uint32_t>(value.data.size()));
-			data.insert(data.end(), value.data.begin(), value.data.end());
-			return *this;
-		}
-
-		std::vector<std::byte> data;
-	};
-
-	// The identifier, the version and the number of game objects.
-	Bytes LevelHeader(uint32_t gameObjectCount, uint32_t version = 1)
-	{
-		Bytes bytes;
-		bytes.UInt8('C').UInt8('E').UInt8('L').UInt8('V').UInt32(version).UInt32(gameObjectCount);
-		return bytes;
+		const std::span<const std::byte> bytes = std::as_bytes(std::span(text));
+		return std::vector<std::byte>(bytes.begin(), bytes.end());
 	}
 
-	// Game objects with these parents, without properties or components.
-	Bytes WithParents(std::initializer_list<uint32_t> parents)
+	// Level data written by hand, with these game objects, as JSON text.
+	std::string LevelText(std::string_view gameObjects, std::string_view version = "1")
 	{
-		Bytes bytes = LevelHeader(static_cast<uint32_t>(parents.size()));
-		for (const uint32_t parent : parents)
+		return std::format(R"({{"format": "CustomEngine.Level", "version": {}, "gameObjects": [{}]}})", version, gameObjects);
+	}
+
+	// A game object without properties, with these components given as JSON text.
+	std::string GameObjectText(int id, std::string_view parent, int transformId, std::string_view components = "")
+	{
+		return std::format(R"({{"id": {}, "parent": {}, "properties": {{}}, "transform": {{"id": {}, "properties": {{}}}}, "components": [{}]}})",
+			id, parent, transformId, components);
+	}
+
+	// Game objects with the ids 0, 1, ... and these parents, whose transforms have ids from c_firstTransformId, without
+	// properties or components.
+	std::string WithParents(std::initializer_list<std::string_view> parents)
+	{
+		std::string gameObjects;
+		int id = 0;
+		for (const std::string_view parent : parents)
 		{
-			bytes.UInt32(parent).UInt32(0).UInt32(0).UInt32(0);
+			gameObjects += (id == 0 ? "" : ", ") + GameObjectText(id, parent, c_firstTransformId + id);
+			id++;
 		}
-		return bytes;
+		return LevelText(gameObjects);
 	}
 
-	// A game object with a component of this type without properties.
-	Bytes OneComponent(std::string_view typeName)
+	// A game object with the id 0, whose transform has the id 1, with these components.
+	std::string OneGameObject(std::string_view components)
 	{
-		Bytes bytes = LevelHeader(1);
-		bytes.UInt32(c_none).UInt32(0).UInt32(0).UInt32(1).String(typeName).UInt32(0);
-		return bytes;
+		return LevelText(GameObjectText(0, "null", 1, components));
 	}
 
-	// A game object with an AllTypes component that has one property. Its objects are the game object (0), its transform (1) and
-	// the component (2).
-	Bytes OneProperty(std::string_view name, PropertyType type, const Bytes& value)
+	// A game object with a component of this type, with the id 2, without properties.
+	std::string OneComponent(std::string_view typeName)
 	{
-		Bytes bytes = LevelHeader(1);
-		bytes.UInt32(c_none).UInt32(0).UInt32(0).UInt32(1).String("Testing::AllTypes").UInt32(1).Property("Testing::AllTypes", name, type, value);
-		return bytes;
+		return OneGameObject(std::format(R"({{"id": 2, "type": "{}", "properties": {{}}}})", typeName));
 	}
 
-	void CheckLoadFails(std::span<const std::byte> data, std::string_view reason, const std::string& expectation,
+	// A game object with an AllTypes component that has these properties, given as JSON members. Its objects are the game object
+	// (id 0), its transform (1) and the component (2).
+	std::string AllTypesWith(std::string_view properties)
+	{
+		return OneGameObject(std::format(R"({{"id": 2, "type": "Testing::AllTypes", "properties": {{"Testing::AllTypes": {{{}}}}}}})", properties));
+	}
+
+	void CheckLoadFails(std::string_view text, std::string_view reason, const std::string& expectation,
 		const std::source_location& location = std::source_location::current())
 	{
 		World world;
@@ -1066,7 +1039,7 @@ namespace
 		std::string message;
 		try
 		{
-			LevelFile::Load(world, data);
+			LevelFile::Load(world, std::as_bytes(std::span(text)));
 		}
 		catch (const std::runtime_error& error)
 		{
@@ -1118,7 +1091,7 @@ namespace
 		values->position = { 5.0f, 6.0f, 7.0f };
 		values->color = { 0.5f, 0.6f, 0.7f, 0.8f };
 		values->rotation = { 0.5f, 0.5f, 0.5f, 0.5f };
-		values->label = "a label longer than the small string buffer";
+		values->label = "a label longer than the small string buffer, with \"quotes\", a \\ and a\nline break";
 
 		Child* const child = leaf->AddComponent<Child>();
 		child->shared = 30;
@@ -1194,7 +1167,8 @@ namespace
 			values->position.z == 7.0f, "the Vector2 and Vector3");
 		Check(values->color.x == 0.5f && values->color.y == 0.6f && values->color.z == 0.7f && values->color.w == 0.8f &&
 			values->rotation.x == 0.5f && values->rotation.w == 0.5f, "the Vector4 and Quaternion");
-		Check(values->label == "a label longer than the small string buffer" && labeled->label == "middle", "the strings");
+		Check(values->label == "a label longer than the small string buffer, with \"quotes\", a \\ and a\nline break" && labeled->label == "middle",
+			"the strings");
 		Check(child->shared == 30 && static_cast<const Parent&>(*child).shared == 10 && child->parentOnly == 20.0f,
 			"a property and the one of the same name in the parent");
 		Check(values->gameObject == &middle && values->transform == &leaf.transform && values->component == child &&
@@ -1202,7 +1176,7 @@ namespace
 		Check(second->other == values && second->component == second && second->gameObject == nullptr && second->parent == nullptr,
 			"pointers back, to the component itself, and nullptr");
 
-		Check(LevelFile::Save(loaded) == data, "saving the loaded level gives the same data");
+		Check(LevelFile::Save(loaded) == data, "saving the loaded level gives the same text");
 	}
 
 	void TestSavePointersToDestroyed()
@@ -1245,25 +1219,20 @@ namespace
 
 	void TestPropertyCompatibility()
 	{
-		Bytes bytes = LevelHeader(1);
-		bytes.UInt32(c_none);
-		bytes.UInt32(0);	// No properties of the game object.
-		bytes.UInt32(1).Property("Scene::Transform", "scale", PropertyType::Vector3, Bytes().Float(2.0f).Float(3.0f).Float(4.0f));
-		bytes.UInt32(2);
-		bytes.String("Testing::AllTypes").UInt32(5)
-			.Property("Testing::AllTypes", "scalar", PropertyType::Float, Bytes().Float(9.0f))
-			.Property("Testing::AllTypes", "flag", PropertyType::Int32, Bytes().UInt32(1))
-			.Property("Testing::AllTypes", "removed", PropertyType::String, Bytes().String("gone"))
-			.Property("Testing::Removed", "label", PropertyType::String, Bytes().String("from a removed class"))
-			.Property("Testing::Child", "unsignedNumber", PropertyType::UInt32, Bytes().UInt32(99));
-		bytes.String("Testing::Child").UInt32(4)
-			.Property("Testing::Child", "shared", PropertyType::Int32, Bytes().UInt32(30))
-			.Property("Testing::Parent", "shared", PropertyType::Int32, Bytes().UInt32(10))
-			.Property("Testing::Child", "parentOnly", PropertyType::Float, Bytes().Float(-1.0f))
-			.Property("Scene::Component", "shared", PropertyType::Int32, Bytes().UInt32(99));
+		const std::string text = LevelText(R"({"id": 0, "parent": null, "properties": {},
+			"transform": {"id": 1, "properties": {"Scene::Transform": {"scale": [2, 3, 4]}}},
+			"components": [
+				{"id": 2, "type": "Testing::AllTypes", "properties": {
+					"Testing::AllTypes": {"scalar": 9, "flag": 1, "removed": "gone"},
+					"Testing::Removed": {"label": "from a removed class"},
+					"Testing::Child": {"unsignedNumber": 99}}},
+				{"id": 3, "type": "Testing::Child", "properties": {
+					"Testing::Child": {"shared": 30, "parentOnly": -1},
+					"Testing::Parent": {"shared": 10},
+					"Scene::Component": {"shared": 99}}}]})");
 
 		World world;
-		Level& level = LevelFile::Load(world, bytes.data);
+		Level& level = LevelFile::Load(world, Bytes(text));
 		GameObject& gameObject = *level.GetGameObjects()[0];
 		Check(gameObject.name.empty() && gameObject.active, "a game object without saved properties keeps the initial values");
 		const Transform& transform = gameObject.transform;
@@ -1277,55 +1246,199 @@ namespace
 			Check(false, "the components load");
 			return;
 		}
-		Check(values->scalar == 9.0f, "a property whose class, name and type match loads");
-		Check(!values->flag, "a property whose type changed is skipped");
+		Check(values->scalar == 9.0f, "a property whose class and name match and whose value fits loads");
+		Check(!values->flag, "a property whose value is of another kind is skipped");
 		Check(values->label == "initial" && values->unsignedNumber == 7u && values->signedNumber == -5,
 			"properties of other names and classes are skipped, and missing ones keep the initial values");
 		Check(child->shared == 30 && static_cast<const Parent&>(*child).shared == 10,
 			"properties of the same name in a class and its parent load into their own classes");
 		Check(child->parentOnly == 2.0f, "a property saved with a class that does not declare it is skipped");
+
+		// Each value cannot be one of the type of its property, which keeps its initial value: the level saves as one with an
+		// AllTypes component that was just created.
+		std::vector<std::byte> initial;
+		{
+			World created;
+			Level& createdLevel = created.AddLevel();
+			createdLevel.CreateGameObject("")->AddComponent<AllTypes>();
+			initial = LevelFile::Save(createdLevel);
+		}
+		const std::string_view skipped[] =
+		{
+			R"("flag": 1)", R"("flag": "true")", R"("flag": null)",
+			R"("signedNumber": 2147483648)", R"("signedNumber": -2147483649)", R"("signedNumber": 1.5)", R"("signedNumber": 1.0)",
+			R"("signedNumber": 1e2)", R"("signedNumber": true)",
+			R"("unsignedNumber": -1)", R"("unsignedNumber": 4294967296)", R"("unsignedNumber": "7")",
+			R"("scalar": 1e39)", R"("scalar": [1])", R"("scalar": "1")",
+			R"("uv": [1])", R"("uv": [1, 2, 3])", R"("position": [1, 2, "3"])", R"("position": {})", R"("color": [1, 2, 3])",
+			R"("rotation": [1, 2, 3, 4, 5])", R"("rotation": [1, 2, 3, -1e39])",
+			R"("label": 5)", R"("label": null)", R"("label": ["text"])",
+			R"("other": "2")", R"("other": -1)", R"("other": 1.5)", R"("other": [2])", R"("other": false)",
+		};
+		for (const std::string_view property : skipped)
+		{
+			World other;
+			Check(LevelFile::Save(LevelFile::Load(other, Bytes(AllTypesWith(property)))) == initial,
+				std::format("the property {} is skipped", property));
+		}
+
+		World edges;
+		const AllTypes* const loaded = LevelFile::Load(edges, Bytes(AllTypesWith(R"(
+			"signedNumber": -2147483648, "unsignedNumber": 4294967295, "scalar": -0, "uv": [2, 1e-30],
+			"position": [3.4028235e+38, -1.4e-45, 0.1], "other": 2)"))).GetGameObjects()[0]->GetComponent<AllTypes>();
+		if (loaded == nullptr)
+		{
+			Check(false, "the component with the values at the edges loads");
+			return;
+		}
+		Check(loaded->signedNumber == std::numeric_limits<int32_t>::min() && loaded->unsignedNumber == std::numeric_limits<uint32_t>::max(),
+			"the ends of the integer types load");
+		Check(loaded->scalar == 0.0f && std::signbit(loaded->scalar) && loaded->uv.x == 2.0f && loaded->uv.y == 1e-30f,
+			"-0, an integer and an exponent load into floats");
+		Check(loaded->position.x == std::numeric_limits<float>::max() && loaded->position.y == -std::numeric_limits<float>::denorm_min() &&
+			loaded->position.z == 0.1f, "the largest float, a denormal and the nearest float to 0.1 load");
+		Check(loaded->other == loaded, "a pointer to the component itself");
+	}
+
+	// Written by hand: other indentation, the members in another order, ids that are not in order or numbered from 0.
+	constexpr std::string_view c_handWritten = R"(
+{"gameObjects":[
+	{"components": [{"properties": {"Testing::Labeled": {"label": "child"}}, "type": "Testing::Labeled", "id": 18446744073709551615}],
+	 "transform": {"properties": {"Scene::Transform": {"scale": [1, 1, 1], "position": [1, 2, 3]}}, "id": 30},
+	 "properties": {"Scene::GameObject": {"name": "Child"}}, "parent": 10, "id": 20},
+	{"id": 10, "parent": null, "transform": {"id": 11, "properties": {}}, "components": [
+		{"type": "Testing::AllTypes", "id": 12, "properties": {"Testing::AllTypes": {
+			"other": 12, "transform": 30, "gameObject": 20, "component": 18446744073709551615}}}],
+	 "properties": {"Scene::GameObject": {"active": false, "name": "Parent"}}}
+], "version": 1, "format": "CustomEngine.Level"}
+)";
+
+	// The same level without indentation, with a CR LF, and the members and the properties of each class in another order.
+	constexpr std::string_view c_reordered =
+		"{\"format\":\"CustomEngine.Level\",\"version\":1,\"gameObjects\":[{\"id\":20,\"parent\":10,\r\n\"properties\":{\"Scene::GameObject\":"
+		"{\"name\":\"Child\"}},\"transform\":{\"id\":30,\"properties\":{\"Scene::Transform\":{\"position\":[1,2,3],\"scale\":[1,1,1]}}},"
+		"\"components\":[{\"id\":18446744073709551615,\"type\":\"Testing::Labeled\",\"properties\":{\"Testing::Labeled\":{\"label\":\"child\"}}}]},"
+		"{\"id\":10,\"parent\":null,\"properties\":{\"Scene::GameObject\":{\"name\":\"Parent\",\"active\":false}},\"transform\":{\"id\":11,"
+		"\"properties\":{}},\"components\":[{\"id\":12,\"type\":\"Testing::AllTypes\",\"properties\":{\"Testing::AllTypes\":{\"component\":"
+		"18446744073709551615,\"gameObject\":20,\"transform\":30,\"other\":12}}}]}]}";
+
+	void TestHandWritten()
+	{
+		std::vector<std::byte> expected;
+		{
+			World world;
+			Level& level = world.AddLevel();
+			GameObject* const child = level.CreateGameObject("Child");
+			GameObject* const parent = level.CreateGameObject("Parent");
+			child->transform.SetParent(&parent->transform);
+			child->transform.position = { 1.0f, 2.0f, 3.0f };
+			Labeled* const labeled = child->AddComponent<Labeled>();
+			labeled->label = "child";
+			parent->active = false;
+			AllTypes* const values = parent->AddComponent<AllTypes>();
+			values->other = values;
+			values->transform = &child->transform;
+			values->gameObject = child;
+			values->component = labeled;
+			expected = LevelFile::Save(level);
+		}
+
+		World world;
+		Level& loaded = LevelFile::Load(world, Bytes(c_handWritten));
+		Check(loaded.GetGameObjects().size() == 2, "the hand-written level has both game objects");
+		if (loaded.GetGameObjects().size() != 2)
+		{
+			return;
+		}
+		GameObject& child = *loaded.GetGameObjects()[0];
+		GameObject& parent = *loaded.GetGameObjects()[1];
+		const AllTypes* const values = parent.GetComponent<AllTypes>();
+		const Labeled* const labeled = child.GetComponent<Labeled>();
+		Check(child.name == "Child" && parent.name == "Parent" && !parent.active && child.transform.GetParent() == &parent.transform &&
+			child.transform.position.y == 2.0f, "the game objects in the order of the data");
+		Check(values != nullptr && labeled != nullptr && labeled->label == "child" && values->other == values &&
+			values->transform == &child.transform && values->gameObject == &child && values->component == labeled, "the pointers by id");
+		Check(LevelFile::Save(loaded) == expected, "the hand-written level saves as the same level made in code, numbered from 0");
+
+		World other;
+		Check(LevelFile::Save(LevelFile::Load(other, Bytes(c_reordered))) == expected,
+			"the same level on one line, with CR LF and the properties in another order, loads the same");
 	}
 
 	void TestLoadErrors()
 	{
-		CheckLoadFails({}, "the identifier", "no data");
-		Bytes wrongIdentifier = WithParents({});
-		wrongIdentifier.data[0] = std::byte{ 'X' };
-		CheckLoadFails(wrongIdentifier.data, "identifier of a level", "another identifier");
-		CheckLoadFails(LevelHeader(0, 2).data, "version is 2", "another version");
+		CheckLoadFails("", "JSON line 1, column 1", "no data");
+		CheckLoadFails("level", "JSON line 1, column 1", "text that is not JSON");
+		CheckLoadFails(R"({"format": "CustomEngine.Level", "version": 1, "gameObjects": [] 0})", "expected , or } instead of '0'",
+			"a JSON error inside the level");
+		CheckLoadFails(LevelText("") + " 0", "goes on after the value", "data after the level");
+		CheckLoadFails(AllTypesWith(R"("flag": True)"), "expected a value instead of 'T'", "a bool that is not JSON");
+		CheckLoadFails(AllTypesWith(R"("label": "no end)"), "string does not end", "a string that does not end");
 
-		CheckLoadFails(OneComponent("Testing::Missing").data, "no type Testing::Missing", "a type that does not exist");
-		CheckLoadFails(OneComponent("Testing::Probe").data, "Testing::Probe has no public default constructor", "a type without a default constructor");
-		CheckLoadFails(OneComponent("Scene::Transform").data, "Scene::Transform has no public default constructor", "a transform as a component");
-		CheckLoadFails(OneComponent("Scene::GameObject").data, "Scene::GameObject is not a component", "a type that is not a component");
+		CheckLoadFails("[]", "the root: it is not an object", "an array instead of a level");
+		CheckLoadFails(R"({"version": 1, "gameObjects": []})", "the root: \"format\" is missing", "no format");
+		CheckLoadFails(R"({"format": "Other", "version": 1, "gameObjects": []})", "the format is not \"CustomEngine.Level\"", "another format");
+		CheckLoadFails(R"({"format": 1, "version": 1, "gameObjects": []})", "\"format\" is not a string", "a format that is not a string");
+		CheckLoadFails(LevelText("", "2"), "the version is 2 instead of 1", "another version");
+		CheckLoadFails(LevelText("", "\"1\""), "the version is not 1", "a version that is a string");
+		CheckLoadFails(LevelText("", "1.0"), "the version is not 1", "a version with a fraction");
+		CheckLoadFails(R"({"format": "CustomEngine.Level", "gameObjects": []})", "\"version\" is missing", "no version");
+		CheckLoadFails(R"({"format": "CustomEngine.Level", "version": 1, "gameObjects": {}})", "\"gameObjects\" is not an array",
+			"game objects that are not an array");
+		CheckLoadFails(LevelText("1"), "gameObjects[0]: it is not an object", "a game object that is not an object");
 
-		CheckLoadFails(WithParents({ c_none, 2 }).data, "parent of the game object 1 is 2", "a parent out of range");
-		CheckLoadFails(WithParents({ 0 }).data, "own ancestor", "a game object as its own parent");
-		CheckLoadFails(WithParents({ c_none, 2, 1 }).data, "own ancestor", "two game objects as each other's parent");
-		CheckLoadFails(WithParents({ 1, 2, 0, c_none }).data, "own ancestor", "a cycle of three parents");
+		const std::string gameObject = WithParents({ "null" });
+		const auto without = [&](std::string_view member)
+		{
+			std::string text = gameObject;
+			return text.replace(text.find(member), member.size(), "");
+		};
+		CheckLoadFails(without(R"("id": 0, )"), "gameObjects[0]: \"id\" is missing", "a game object without an id");
+		CheckLoadFails(without(R"("parent": null, )"), "gameObjects[0]: \"parent\" is missing", "a game object without a parent");
+		CheckLoadFails(without(R"("properties": {}, )"), "gameObjects[0]: \"properties\" is missing", "a game object without properties");
+		CheckLoadFails(without(R"(, "components": [])"), "gameObjects[0]: \"components\" is missing", "a game object without components");
+		CheckLoadFails(without(R"("transform": {"id": 100, "properties": {}}, )"), "gameObjects[0]: \"transform\" is missing",
+			"a game object without a transform");
+		CheckLoadFails(without(R"("id": 100, )"), "gameObjects[0].transform: \"id\" is missing", "a transform without an id");
+		CheckLoadFails(LevelText(R"({"id": "0", "parent": null})"), "gameObjects[0]: \"id\" is not an id", "an id that is a string");
+		CheckLoadFails(LevelText(R"({"id": -1, "parent": null})"), "\"id\" is not an id", "a negative id");
+		CheckLoadFails(LevelText(R"({"id": 1.5, "parent": null})"), "\"id\" is not an id", "an id with a fraction");
+		CheckLoadFails(LevelText(R"({"id": 18446744073709551616, "parent": null})"), "\"id\" is not an id", "an id beyond 64 bits");
+		CheckLoadFails(LevelText(R"({"id": 0, "parent": "1"})"), "\"parent\" is not an id", "a parent that is a string");
+		CheckLoadFails(LevelText(R"({"id": 0, "parent": null, "properties": []})"), "gameObjects[0].properties: it is not an object",
+			"properties that are not an object");
+		CheckLoadFails(LevelText(R"({"id": 0, "parent": null, "properties": {"Scene::GameObject": "Name"}})"),
+			"gameObjects[0].properties: \"Scene::GameObject\" is not an object", "the properties of a class that are not an object");
+		CheckLoadFails(LevelText(R"({"id": 0, "parent": null, "properties": {}, "transform": 1})"), "gameObjects[0].transform: it is not an object",
+			"a transform that is not an object");
+		CheckLoadFails(OneGameObject("1"), "gameObjects[0].components[0]: it is not an object", "a component that is not an object");
+		CheckLoadFails(OneGameObject(R"({"id": 2, "properties": {}})"), "gameObjects[0].components[0]: \"type\" is missing", "a component without a type");
+		CheckLoadFails(OneGameObject(R"({"id": 2, "type": 5, "properties": {}})"), "\"type\" is not a string", "a type that is not a string");
 
-		CheckLoadFails(OneProperty("other", PropertyType::Pointer, Bytes().UInt32(3)).data, "object 3, but the level has 3", "a pointer out of range");
-		CheckLoadFails(OneProperty("transform", PropertyType::Pointer, Bytes().UInt32(0)).data, "a Scene::GameObject, which is not a Scene::Transform",
+		CheckLoadFails(OneComponent("Testing::Missing"), "gameObjects[0].components[0]: there is no type Testing::Missing", "a type that does not exist");
+		CheckLoadFails(OneComponent("Testing::Probe"), "Testing::Probe has no public default constructor", "a type without a default constructor");
+		CheckLoadFails(OneComponent("Scene::Transform"), "Scene::Transform has no public default constructor", "a transform as a component");
+		CheckLoadFails(OneComponent("Scene::GameObject"), "Scene::GameObject is not a component", "a type that is not a component");
+
+		CheckLoadFails(LevelText(GameObjectText(0, "null", 100) + ", " + GameObjectText(0, "null", 101)),
+			"gameObjects[1]: the id 0 is the id of an object before it", "two game objects with the same id");
+		CheckLoadFails(LevelText(GameObjectText(0, "null", 100) + ", " + GameObjectText(1, "null", 0)),
+			"gameObjects[1].transform: the id 0 is the id of an object before it", "a transform with the id of a game object");
+		CheckLoadFails(OneGameObject(R"({"id": 1, "type": "Testing::Labeled", "properties": {}})"),
+			"gameObjects[0].components[0]: the id 1 is the id of an object before it", "a component with the id of its transform");
+
+		CheckLoadFails(WithParents({ "null", "2" }), "gameObjects[1]: the parent is 2, which is not the id of a game object", "a parent that is no id");
+		CheckLoadFails(WithParents({ "null", "100" }), "gameObjects[1]: the parent is 100, which is not the id of a game object",
+			"a transform as the parent");
+		CheckLoadFails(WithParents({ "0" }), "gameObjects[0]: the game object is its own ancestor", "a game object as its own parent");
+		CheckLoadFails(WithParents({ "null", "2", "1" }), "own ancestor", "two game objects as each other's parent");
+		CheckLoadFails(WithParents({ "1", "2", "0", "null" }), "own ancestor", "a cycle of three parents");
+
+		CheckLoadFails(AllTypesWith(R"("other": 3)"), "gameObjects[0].components[0].properties[\"Testing::AllTypes\"].other: the pointer is 3, "
+			"which is not an id in the level", "a pointer to an id that is not in the level");
+		CheckLoadFails(AllTypesWith(R"("transform": 0)"), "the pointer is 0, the id of a Scene::GameObject, which is not a Scene::Transform",
 			"a pointer to an object of another type");
-		CheckLoadFails(OneProperty("other", PropertyType::Pointer, Bytes().UInt32(1)).data, "a Scene::Transform, which is not a Testing::AllTypes",
-			"a pointer to a transform as a component");
-
-		Bytes longString = LevelHeader(1);
-		longString.UInt32(c_none).UInt32(1).UInt32(0xFFFFFFF0);
-		CheckLoadFails(longString.data, "a string needs 4294967280 bytes", "a string longer than the data");
-		Bytes unknownType = LevelHeader(1);
-		unknownType.UInt32(c_none).UInt32(1).String("Scene::GameObject").String("active").UInt8(200).UInt32(1).UInt8(0);
-		CheckLoadFails(unknownType.data, "unknown type 200", "an unknown type of property");
-		CheckLoadFails(OneProperty("flag", PropertyType::Bool, Bytes().UInt8(2)).data, "is 2 instead of 0 or 1", "a bool that is 2");
-		CheckLoadFails(OneProperty("scalar", PropertyType::Float, Bytes().Float(1.0f).Float(2.0f)).data, "longer than its type", "a value that is too long");
-		CheckLoadFails(OneProperty("signedNumber", PropertyType::Int32, Bytes().UInt8(1).UInt8(2)).data, "a number needs 4 bytes",
-			"a value that is too short");
-		Bytes valuePastEnd = LevelHeader(1);
-		valuePastEnd.UInt32(c_none).UInt32(1).String("Scene::GameObject").String("active").UInt8(0).UInt32(1000).UInt8(1);
-		CheckLoadFails(valuePastEnd.data, "a value needs 1000 bytes", "a value size beyond the data");
-		Bytes trailing = WithParents({ c_none });
-		trailing.UInt8(0);
-		CheckLoadFails(trailing.data, "ends before the data", "data after the level");
+		CheckLoadFails(AllTypesWith(R"("other": 1)"), "a Scene::Transform, which is not a Testing::AllTypes", "a pointer to a transform as a component");
 	}
 
 	void TestSaveErrors()
@@ -1337,13 +1450,24 @@ namespace
 		AllTypes* const values = level.CreateGameObject("A")->AddComponent<AllTypes>();
 
 		values->gameObject = otherLevel.CreateGameObject("Elsewhere");
-		CheckSaveFails(level, "Testing::AllTypes::gameObject of the game object \"A\"", "a pointer to a game object of another level");
+		CheckSaveFails(level, "Testing::AllTypes::gameObject of the game object \"A\" points to something that is not in the level",
+			"a pointer to a game object of another level");
 		values->gameObject = nullptr;
 
 		AllTypes loose;
 		values->other = &loose;
 		CheckSaveFails(level, "Testing::AllTypes::other", "a pointer to a component outside every level");
 		values->other = nullptr;
+
+		values->scalar = std::numeric_limits<float>::quiet_NaN();
+		CheckSaveFails(level, "Testing::AllTypes::scalar of the game object \"A\" holds nan", "a float that is NaN");
+		values->scalar = 0.0f;
+		values->position.y = -std::numeric_limits<float>::infinity();
+		CheckSaveFails(level, "Testing::AllTypes::position of the game object \"A\" holds -inf", "a vector with an infinity");
+		values->position.y = 0.0f;
+		values->label = "not \xFF UTF-8";
+		CheckSaveFails(level, "not UTF-8", "a string that is not UTF-8");
+		values->label.clear();
 
 		AddProbe(level.CreateGameObject("B"), calls);
 		CheckSaveFails(level, "Testing::Probe of the game object \"B\"", "a component without a default constructor");
@@ -1443,12 +1567,12 @@ namespace
 			World world;
 			Level& level = world.AddLevel();
 			FillSample(level);
-			LevelFile::SaveFile(level, folder.path / "level.bin");
-			const Level& loaded = LevelFile::LoadFile(world, folder.path / "level.bin");
+			LevelFile::SaveFile(level, folder.path / "level.json");
+			const Level& loaded = LevelFile::LoadFile(world, folder.path / "level.json");
 			Check(LevelFile::Save(loaded) == LevelFile::Save(level), "a level saved to a file loads the same");
 
-			CheckThrows<std::runtime_error>([&] { LevelFile::LoadFile(world, folder.path / "missing.bin"); }, "loading a missing file throws");
-			CheckThrows<std::runtime_error>([&] { LevelFile::SaveFile(level, folder.path / "missing folder" / "level.bin"); },
+			CheckThrows<std::runtime_error>([&] { LevelFile::LoadFile(world, folder.path / "missing.json"); }, "loading a missing file throws");
+			CheckThrows<std::runtime_error>([&] { LevelFile::SaveFile(level, folder.path / "missing folder" / "level.json"); },
 				"saving into a missing folder throws");
 			Check(world.GetLevels().size() == 2, "failed file loads leave the world as it was");
 		}
@@ -1619,6 +1743,7 @@ int main(int argumentCount, char* arguments[])
 		TestSaveAndLoad();
 		TestSavePointersToDestroyed();
 		TestPropertyCompatibility();
+		TestHandWritten();
 		TestLoadErrors();
 		TestSaveErrors();
 		TestTruncatedData();

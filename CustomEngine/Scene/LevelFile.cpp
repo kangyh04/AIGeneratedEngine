@@ -1,35 +1,38 @@
 #include "LevelFile.h"
 
-#include <algorithm>
+#include "..\Json\Json.h"
+
 #include <array>
-#include <bit>
-#include <climits>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <fstream>
 #include <initializer_list>
 #include <limits>
+#include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
 
-// A type added to PropertyType then fails to build here until WriteValue, ReadValue and the type check in ReadProperties take it.
+// A type added to PropertyType then fails to build here until WriteValue and ReadValue take it.
 #pragma warning(error : 4062)
 
-// The data, little endian:
-//   identifier "CELV", version (uint32)
-//   game object count (uint32), and for every game object:
-//     parent (uint32): the index of a game object, or c_none for a root
-//     properties of the game object, properties of its transform
-//     component count (uint32), and for every component: type name (string), properties
-//   properties: count (uint32), and for every property: class name (string), property name (string),
-//     type (uint8, Reflection::PropertyType), value size in bytes (uint32), value
-//   string: byte count (uint32), UTF-8 bytes
-//   value: Bool 1 byte, 0 or 1. Int32, UInt32 and Float 4 bytes. Vector2/3/4 and Quaternion their floats, x first. String a
-//     string. Pointer (uint32) the index of an object, or c_none for nullptr
-// The objects are numbered in order: every game object, then its transform, then its components.
+// The data is a JSON object (Json.h):
+//   "format": "CustomEngine.Level", "version": 1
+//   "gameObjects": an array of game objects, in order, each an object with
+//     "id", "parent" (the id of a game object, or null for a root), "properties",
+//     "transform": an object with "id" and "properties",
+//     "components": an array of objects with "id", "type" (the class name with its namespaces) and "properties"
+//   id: an integer from 0, unique in the level, by which parents and pointers name the objects
+//   properties: an object with a member for every class of the object that declares properties, named after the class and
+//     holding a member for every property of that class: a bool, a number or a string for those types, an array of numbers, x
+//     first, for Vector2/3/4 and Quaternion, and the id of an object or null for a pointer
+// Members of other names are ignored, and so is a property value of another shape, like an integer with a fraction or an
+// exponent or beyond the range of its type (Json::Value::AsNumber). Save numbers the objects in order: every game object, then
+// its transform, then its components.
 
 namespace Scene
 {
@@ -39,304 +42,10 @@ namespace Scene
 		using Reflection::PropertyType;
 		using Reflection::TypeInfo;
 
-		constexpr std::array c_identifier = { std::byte{ 'C' }, std::byte{ 'E' }, std::byte{ 'L' }, std::byte{ 'V' } };
-		constexpr size_t c_versionOffset = c_identifier.size();
+		using Id = uint64_t;
+
+		constexpr std::string_view c_format = "CustomEngine.Level";
 		constexpr uint32_t c_version = 1;
-		constexpr uint32_t c_none = std::numeric_limits<uint32_t>::max();
-
-		[[noreturn]] void Fail(size_t offset, std::string_view message)
-		{
-			throw std::runtime_error(std::format("Level data, byte {}: {}.", offset, message));
-		}
-
-		// Reads the data, and throws instead of reading past its end.
-		class Reader
-		{
-		public:
-			Reader(std::span<const std::byte> data, size_t offset) : m_data(data), m_offset(offset) {}
-
-			size_t Offset() const { return m_offset; }
-			bool AtEnd() const { return m_data.empty(); }
-
-			std::span<const std::byte> Take(size_t count, std::string_view what)
-			{
-				if (count > m_data.size())
-				{
-					Fail(m_offset, std::format("{} needs {} bytes, but {} are left", what, count, m_data.size()));
-				}
-				const std::span<const std::byte> taken = m_data.first(count);
-				m_data = m_data.subspan(count);
-				m_offset += count;
-				return taken;
-			}
-
-			// The next count bytes, to be read on their own.
-			Reader Part(size_t count, std::string_view what)
-			{
-				const size_t offset = m_offset;
-				return Reader(Take(count, what), offset);
-			}
-
-			uint8_t UInt8() { return std::to_integer<uint8_t>(Take(1, "a byte")[0]); }
-
-			uint32_t UInt32()
-			{
-				uint32_t value = 0;
-				const std::span<const std::byte> bytes = Take(sizeof(value), "a number");
-				for (size_t i = 0; i < bytes.size(); i++)
-				{
-					value |= std::to_integer<uint32_t>(bytes[i]) << (CHAR_BIT * i);
-				}
-				return value;
-			}
-
-			float Float() { return std::bit_cast<float>(UInt32()); }
-
-			std::string String()
-			{
-				const std::span<const std::byte> bytes = Take(UInt32(), "a string");
-				return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-			}
-
-		private:
-			std::span<const std::byte> m_data;	// What is left.
-			size_t m_offset;					// Of the first byte of m_data in the whole data.
-		};
-
-		// Also keeps counts and indices below c_none, which stands for no object.
-		uint32_t ToUInt32(size_t count, std::string_view what)
-		{
-			if (count >= c_none)
-			{
-				throw std::runtime_error(std::format("Cannot save the level: {} {} are too many.", count, what));
-			}
-			return static_cast<uint32_t>(count);
-		}
-
-		class Writer
-		{
-		public:
-			void Bytes(std::span<const std::byte> bytes) { m_bytes.insert(m_bytes.end(), bytes.begin(), bytes.end()); }
-			void UInt8(uint8_t value) { m_bytes.push_back(std::byte{ value }); }
-			void UInt32(uint32_t value) { Bytes(LittleEndian(value)); }
-
-			void Floats(std::initializer_list<float> values)
-			{
-				for (const float value : values)
-				{
-					UInt32(std::bit_cast<uint32_t>(value));
-				}
-			}
-
-			void String(std::string_view text)
-			{
-				UInt32(ToUInt32(text.size(), "bytes of a string"));
-				Bytes(std::as_bytes(std::span(text)));
-			}
-
-			// Writes a size that EndSize sets to the number of bytes written after it.
-			size_t BeginSize()
-			{
-				UInt32(0);
-				return m_bytes.size();
-			}
-
-			void EndSize(size_t start)
-			{
-				std::ranges::copy(LittleEndian(ToUInt32(m_bytes.size() - start, "bytes of a value")), m_bytes.begin() + (start - sizeof(uint32_t)));
-			}
-
-			std::vector<std::byte> Take() { return std::move(m_bytes); }
-
-		private:
-			static std::array<std::byte, sizeof(uint32_t)> LittleEndian(uint32_t value)
-			{
-				std::array<std::byte, sizeof(uint32_t)> bytes;
-				for (size_t i = 0; i < bytes.size(); i++)
-				{
-					bytes[i] = static_cast<std::byte>(value >> (CHAR_BIT * i));
-				}
-				return bytes;
-			}
-
-			std::vector<std::byte> m_bytes;
-		};
-
-		// ------------------------------------------------------------------------------------------------------------ Save
-
-		// The index of every object of the level by its complete object, which readPointer returns. c_none for a destroyed one.
-		using ObjectIndices = std::unordered_map<const void*, uint32_t>;
-
-		void WriteValue(Writer& writer, const PropertyInfo& property, void* part, const ObjectIndices& objects, const TypeInfo& declaring,
-			const GameObject& owner)
-		{
-			switch (property.type)
-			{
-			case PropertyType::Bool:
-				writer.UInt8(property.Value<bool>(part) ? 1 : 0);
-				break;
-			case PropertyType::Int32:
-				writer.UInt32(std::bit_cast<uint32_t>(property.Value<int32_t>(part)));
-				break;
-			case PropertyType::UInt32:
-				writer.UInt32(property.Value<uint32_t>(part));
-				break;
-			case PropertyType::Float:
-				writer.Floats({ property.Value<float>(part) });
-				break;
-			case PropertyType::Vector2:
-			{
-				const Math::Vector2& value = property.Value<Math::Vector2>(part);
-				writer.Floats({ value.x, value.y });
-				break;
-			}
-			case PropertyType::Vector3:
-			{
-				const Math::Vector3& value = property.Value<Math::Vector3>(part);
-				writer.Floats({ value.x, value.y, value.z });
-				break;
-			}
-			case PropertyType::Vector4:
-			{
-				const Math::Vector4& value = property.Value<Math::Vector4>(part);
-				writer.Floats({ value.x, value.y, value.z, value.w });
-				break;
-			}
-			case PropertyType::Quaternion:
-			{
-				const Math::Quaternion& value = property.Value<Math::Quaternion>(part);
-				writer.Floats({ value.x, value.y, value.z, value.w });
-				break;
-			}
-			case PropertyType::String:
-				writer.String(property.Value<std::string>(part));
-				break;
-			case PropertyType::Pointer:
-			{
-				const void* const pointee = property.readPointer(part);
-				uint32_t index = c_none;
-				if (pointee != nullptr)
-				{
-					const auto found = objects.find(pointee);
-					if (found == objects.end())
-					{
-						throw std::runtime_error(std::format("Cannot save the level: the pointer {}::{} of the game object \"{}\" points to "
-							"something that is not in the level.", declaring.name, property.name, owner.name));
-					}
-					index = found->second;
-				}
-				writer.UInt32(index);
-				break;
-			}
-			}
-		}
-
-		template <typename T>
-		void WriteProperties(Writer& writer, T& object, const ObjectIndices& objects, const GameObject& owner)
-		{
-			const TypeInfo& type = object.GetType();
-			size_t count = 0;
-			for (const TypeInfo* declaring = &type; declaring != nullptr; declaring = declaring->parent)
-			{
-				count += declaring->properties.size();
-			}
-			writer.UInt32(ToUInt32(count, "properties"));
-
-			for (const TypeInfo* declaring = &type; declaring != nullptr; declaring = declaring->parent)
-			{
-				void* const part = Reflection::PartOf(object, *declaring);
-				for (const PropertyInfo& property : declaring->properties)
-				{
-					writer.String(declaring->name);
-					writer.String(property.name);
-					writer.UInt8(static_cast<uint8_t>(property.type));
-					const size_t start = writer.BeginSize();
-					WriteValue(writer, property, part, objects, *declaring, owner);
-					writer.EndSize(start);
-				}
-			}
-		}
-
-		// ------------------------------------------------------------------------------------------------------------ Load
-
-		// An object that a pointer property can point to.
-		struct Target
-		{
-			void* object;	// The complete object.
-			const TypeInfo* type;
-		};
-
-		template <typename T>
-		Target TargetOf(T& object)
-		{
-			return { dynamic_cast<void*>(&object), &object.GetType() };
-		}
-
-		// A pointer property, set once all objects of the level exist.
-		struct PendingPointer
-		{
-			const PropertyInfo* property;
-			void* part;		// Of the class that declares the property.
-			size_t offset;	// Of the index in the data.
-			uint32_t index;
-		};
-
-		struct Parent
-		{
-			uint32_t index;	// Of a game object, or c_none.
-			size_t offset;	// Of the index in the data.
-		};
-
-		// Reads a value of the type of the property into it. The value has to take all of `value`.
-		void ReadValue(Reader& value, const PropertyInfo& property, void* part, std::vector<PendingPointer>& pointers)
-		{
-			switch (property.type)
-			{
-			case PropertyType::Bool:
-			{
-				const size_t offset = value.Offset();
-				const uint8_t byte = value.UInt8();
-				if (byte > 1)
-				{
-					Fail(offset, std::format("the bool {} is {} instead of 0 or 1", property.name, byte));
-				}
-				property.Value<bool>(part) = byte == 1;
-				break;
-			}
-			case PropertyType::Int32:
-				property.Value<int32_t>(part) = std::bit_cast<int32_t>(value.UInt32());
-				break;
-			case PropertyType::UInt32:
-				property.Value<uint32_t>(part) = value.UInt32();
-				break;
-			case PropertyType::Float:
-				property.Value<float>(part) = value.Float();
-				break;
-			// The elements of a braced list are read in order.
-			case PropertyType::Vector2:
-				property.Value<Math::Vector2>(part) = { value.Float(), value.Float() };
-				break;
-			case PropertyType::Vector3:
-				property.Value<Math::Vector3>(part) = { value.Float(), value.Float(), value.Float() };
-				break;
-			case PropertyType::Vector4:
-				property.Value<Math::Vector4>(part) = { value.Float(), value.Float(), value.Float(), value.Float() };
-				break;
-			case PropertyType::Quaternion:
-				property.Value<Math::Quaternion>(part) = { value.Float(), value.Float(), value.Float(), value.Float() };
-				break;
-			case PropertyType::String:
-				property.Value<std::string>(part) = value.String();
-				break;
-			case PropertyType::Pointer:
-				pointers.push_back({ &property, part, value.Offset(), value.UInt32() });
-				break;
-			}
-			if (!value.AtEnd())
-			{
-				Fail(value.Offset(), std::format("the value of {} is longer than its type", property.name));
-			}
-		}
 
 		// The property with this name declared in the class named className, which is `type` or one of its parents, and that
 		// class. nullptr for both if there is none.
@@ -360,31 +69,345 @@ namespace Scene
 			return { nullptr, nullptr };
 		}
 
-		void ReadProperties(Reader& reader, const Target& target, std::vector<PendingPointer>& pointers)
+		// ------------------------------------------------------------------------------------------------------------ Save
+
+		// The id of every object of the level by its complete object, which readPointer returns. Nothing for a destroyed one.
+		using ObjectIds = std::unordered_map<const void*, std::optional<Id>>;
+
+		[[noreturn]] void FailToSave(const TypeInfo& declaring, const PropertyInfo& property, const GameObject& owner, std::string_view reason)
 		{
-			const uint32_t count = reader.UInt32();
-			for (uint32_t i = 0; i < count; i++)
+			throw std::runtime_error(std::format("Cannot save the level: the property {}::{} of the game object \"{}\" {}.", declaring.name,
+				property.name, owner.name, reason));
+		}
+
+		Json::Value WriteValue(const PropertyInfo& property, void* part, const ObjectIds& objects, const TypeInfo& declaring,
+			const GameObject& owner)
+		{
+			const auto number = [&](float value) -> Json::Value
 			{
-				const std::string className = reader.String();
-				const std::string name = reader.String();
-				const size_t typeOffset = reader.Offset();
-				const uint8_t type = reader.UInt8();
-				// Pointer is the last PropertyType.
-				if (type > static_cast<uint8_t>(PropertyType::Pointer))
+				if (!std::isfinite(value))
 				{
-					Fail(typeOffset, std::format("the property {}::{} has the unknown type {}", className, name, type));
+					FailToSave(declaring, property, owner, std::format("holds {}, which JSON has no number for", value));
 				}
-				Reader value = reader.Part(reader.UInt32(), "a value");
-				const auto [property, declaring] = FindProperty(*target.type, className, name);
-				if (property != nullptr && property->type == static_cast<PropertyType>(type))
+				return value;
+			};
+			const auto numbers = [&](std::initializer_list<float> values) -> Json::Value
+			{
+				Json::Array array;
+				for (const float value : values)
 				{
-					ReadValue(value, *property, Reflection::Upcast(target.object, *target.type, *declaring), pointers);
+					array.push_back(number(value));
+				}
+				return array;
+			};
+
+			Json::Value value;
+			switch (property.type)
+			{
+			case PropertyType::Bool:
+				value = property.Value<bool>(part);
+				break;
+			case PropertyType::Int32:
+				value = property.Value<int32_t>(part);
+				break;
+			case PropertyType::UInt32:
+				value = property.Value<uint32_t>(part);
+				break;
+			case PropertyType::Float:
+				value = number(property.Value<float>(part));
+				break;
+			case PropertyType::Vector2:
+			{
+				const Math::Vector2& vector = property.Value<Math::Vector2>(part);
+				value = numbers({ vector.x, vector.y });
+				break;
+			}
+			case PropertyType::Vector3:
+			{
+				const Math::Vector3& vector = property.Value<Math::Vector3>(part);
+				value = numbers({ vector.x, vector.y, vector.z });
+				break;
+			}
+			case PropertyType::Vector4:
+			{
+				const Math::Vector4& vector = property.Value<Math::Vector4>(part);
+				value = numbers({ vector.x, vector.y, vector.z, vector.w });
+				break;
+			}
+			case PropertyType::Quaternion:
+			{
+				const Math::Quaternion& quaternion = property.Value<Math::Quaternion>(part);
+				value = numbers({ quaternion.x, quaternion.y, quaternion.z, quaternion.w });
+				break;
+			}
+			case PropertyType::String:
+				value = property.Value<std::string>(part);
+				break;
+			case PropertyType::Pointer:
+				if (const void* const pointee = property.readPointer(part))
+				{
+					const auto found = objects.find(pointee);
+					if (found == objects.end())
+					{
+						FailToSave(declaring, property, owner, "points to something that is not in the level");
+					}
+					if (found->second.has_value())
+					{
+						value = *found->second;
+					}
+				}
+				break;
+			}
+			return value;
+		}
+
+		template <typename T>
+		Json::Value WriteProperties(T& object, const ObjectIds& objects, const GameObject& owner)
+		{
+			Json::Object classes;
+			for (const TypeInfo* declaring = &object.GetType(); declaring != nullptr; declaring = declaring->parent)
+			{
+				if (declaring->properties.empty())
+				{
+					continue;
+				}
+				void* const part = Reflection::PartOf(object, *declaring);
+				Json::Object values;
+				for (const PropertyInfo& property : declaring->properties)
+				{
+					values.push_back({ std::string(property.name), WriteValue(property, part, objects, *declaring, owner) });
+				}
+				classes.push_back({ std::string(declaring->name), std::move(values) });
+			}
+			return classes;
+		}
+
+		// ------------------------------------------------------------------------------------------------------------ Load
+
+		// where: the path in the data, like gameObjects[2].transform.
+		[[noreturn]] void Fail(std::string_view where, std::string_view message)
+		{
+			throw std::runtime_error(std::format("Level data, {}: {}.", where, message));
+		}
+
+		// An object of the data, which reports the members that it lacks or that are of the wrong kind.
+		class Node
+		{
+		public:
+			Node(const Json::Value& value, std::string path) : m_value(value), m_path(std::move(path))
+			{
+				if (m_value.AsObject() == nullptr)
+				{
+					Fail("it is not an object");
+				}
+			}
+
+			const std::string& Path() const { return m_path; }
+			const Json::Object& Members() const { return *m_value.AsObject(); }
+
+			[[noreturn]] void Fail(std::string_view message) const
+			{
+				Scene::Fail(m_path, message);
+			}
+
+			const Json::Value& Get(std::string_view name) const
+			{
+				const Json::Value* const value = m_value.Find(name);
+				if (value == nullptr)
+				{
+					Fail(std::format("\"{}\" is missing", name));
+				}
+				return *value;
+			}
+
+			Node Child(std::string_view name) const
+			{
+				return Node(Get(name), std::format("{}.{}", m_path, name));
+			}
+
+			const Json::Array& GetArray(std::string_view name) const
+			{
+				return Expect(Get(name).AsArray(), name, "an array");
+			}
+
+			const std::string& GetString(std::string_view name) const
+			{
+				return Expect(Get(name).AsString(), name, "a string");
+			}
+
+			Id GetId(std::string_view name) const
+			{
+				const std::optional<Id> id = Get(name).AsNumber<Id>();
+				if (!id)
+				{
+					Fail(std::format("\"{}\" is not an id, an integer from 0 to {}", name, std::numeric_limits<Id>::max()));
+				}
+				return *id;
+			}
+
+		private:
+			template <typename T>
+			const T& Expect(const T* value, std::string_view name, std::string_view kind) const
+			{
+				if (value == nullptr)
+				{
+					Fail(std::format("\"{}\" is not {}", name, kind));
+				}
+				return *value;
+			}
+
+			const Json::Value& m_value;
+			std::string m_path;
+		};
+
+		// An object that a pointer property can point to.
+		struct Target
+		{
+			void* object;	// The complete object.
+			const TypeInfo* type;
+		};
+
+		template <typename T>
+		Target TargetOf(T& object)
+		{
+			return { dynamic_cast<void*>(&object), &object.GetType() };
+		}
+
+		// A pointer property, set once all objects of the level exist.
+		struct PendingPointer
+		{
+			const PropertyInfo* property;
+			void* part;		// Of the class that declares the property.
+			Id id;
+			std::string path;
+		};
+
+		// The floats of an array of N numbers that floats hold. Nothing for another value.
+		template <size_t N>
+		std::optional<std::array<float, N>> Floats(const Json::Value& value)
+		{
+			const Json::Array* const array = value.AsArray();
+			if (array == nullptr || array->size() != N)
+			{
+				return std::nullopt;
+			}
+			std::array<float, N> floats = {};
+			for (size_t i = 0; i < N; i++)
+			{
+				const std::optional<float> element = (*array)[i].AsNumber<float>();
+				if (!element)
+				{
+					return std::nullopt;
+				}
+				floats[i] = *element;
+			}
+			return floats;
+		}
+
+		template <typename T>
+		void SetIfPresent(T& property, const std::optional<T>& value)
+		{
+			if (value)
+			{
+				property = *value;
+			}
+		}
+
+		// Sets the property to the value if the value can be one of its type.
+		void ReadValue(const Json::Value& value, const PropertyInfo& property, void* part, std::vector<PendingPointer>& pointers,
+			std::string_view objectPath, std::string_view className)
+		{
+			switch (property.type)
+			{
+			case PropertyType::Bool:
+				if (const bool* const boolean = value.AsBool())
+				{
+					property.Value<bool>(part) = *boolean;
+				}
+				break;
+			case PropertyType::Int32:
+				SetIfPresent(property.Value<int32_t>(part), value.AsNumber<int32_t>());
+				break;
+			case PropertyType::UInt32:
+				SetIfPresent(property.Value<uint32_t>(part), value.AsNumber<uint32_t>());
+				break;
+			case PropertyType::Float:
+				SetIfPresent(property.Value<float>(part), value.AsNumber<float>());
+				break;
+			case PropertyType::Vector2:
+				if (const std::optional<std::array<float, 2>> floats = Floats<2>(value))
+				{
+					property.Value<Math::Vector2>(part) = { (*floats)[0], (*floats)[1] };
+				}
+				break;
+			case PropertyType::Vector3:
+				if (const std::optional<std::array<float, 3>> floats = Floats<3>(value))
+				{
+					property.Value<Math::Vector3>(part) = { (*floats)[0], (*floats)[1], (*floats)[2] };
+				}
+				break;
+			case PropertyType::Vector4:
+				if (const std::optional<std::array<float, 4>> floats = Floats<4>(value))
+				{
+					property.Value<Math::Vector4>(part) = { (*floats)[0], (*floats)[1], (*floats)[2], (*floats)[3] };
+				}
+				break;
+			case PropertyType::Quaternion:
+				if (const std::optional<std::array<float, 4>> floats = Floats<4>(value))
+				{
+					property.Value<Math::Quaternion>(part) = { (*floats)[0], (*floats)[1], (*floats)[2], (*floats)[3] };
+				}
+				break;
+			case PropertyType::String:
+				if (const std::string* const text = value.AsString())
+				{
+					property.Value<std::string>(part) = *text;
+				}
+				break;
+			case PropertyType::Pointer:
+				if (value.IsNull())
+				{
+					property.writePointer(part, nullptr);
+				}
+				else if (const std::optional<Id> id = value.AsNumber<Id>())
+				{
+					pointers.push_back({ &property, part, *id, std::format("{}.properties[\"{}\"].{}", objectPath, className, property.name) });
+				}
+				break;
+			}
+		}
+
+		void ReadProperties(const Node& node, const Target& target, std::vector<PendingPointer>& pointers)
+		{
+			const Node properties = node.Child("properties");
+			for (const Json::Member& classMember : properties.Members())
+			{
+				const Json::Object* const values = classMember.value.AsObject();
+				if (values == nullptr)
+				{
+					properties.Fail(std::format("\"{}\" is not an object", classMember.name));
+				}
+				for (const Json::Member& valueMember : *values)
+				{
+					const auto [property, declaring] = FindProperty(*target.type, classMember.name, valueMember.name);
+					if (property != nullptr)
+					{
+						ReadValue(valueMember.value, *property, Reflection::Upcast(target.object, *target.type, *declaring), pointers, node.Path(),
+							classMember.name);
+					}
 				}
 			}
 		}
 
-		// Throws if the parents form a cycle. Every index is a game object or c_none.
-		void CheckParents(const std::vector<Parent>& parents)
+		std::string GameObjectPath(size_t index)
+		{
+			return std::format("gameObjects[{}]", index);
+		}
+
+		constexpr size_t c_root = std::numeric_limits<size_t>::max();	// The parent of a root.
+
+		// Throws if the parents form a cycle. Every parent is the index of a game object or c_root.
+		void CheckParents(const std::vector<size_t>& parents)
 		{
 			enum class Visit : uint8_t
 			{
@@ -393,21 +416,21 @@ namespace Scene
 				Done,	// Reaches a root.
 			};
 			std::vector<Visit> visits(parents.size(), Visit::NotYet);
-			std::vector<uint32_t> path;
-			for (uint32_t start = 0; start < parents.size(); start++)
+			std::vector<size_t> path;
+			for (size_t start = 0; start < parents.size(); start++)
 			{
-				uint32_t current = start;
-				while (current != c_none && visits[current] == Visit::NotYet)
+				size_t current = start;
+				while (current != c_root && visits[current] == Visit::NotYet)
 				{
 					visits[current] = Visit::OnPath;
 					path.push_back(current);
-					current = parents[current].index;
+					current = parents[current];
 				}
-				if (current != c_none && visits[current] == Visit::OnPath)
+				if (current != c_root && visits[current] == Visit::OnPath)
 				{
-					Fail(parents[current].offset, std::format("the game object {} is its own ancestor", current));
+					Fail(GameObjectPath(current), "the game object is its own ancestor");
 				}
-				for (const uint32_t visited : path)
+				for (const size_t visited : path)
 				{
 					visits[visited] = Visit::Done;
 				}
@@ -415,28 +438,23 @@ namespace Scene
 			}
 		}
 
-		void ResolvePointers(const std::vector<PendingPointer>& pointers, const std::vector<Target>& objects)
+		void ResolvePointers(const std::vector<PendingPointer>& pointers, const std::map<Id, Target>& objects)
 		{
 			for (const PendingPointer& pointer : pointers)
 			{
-				void* pointee = nullptr;
-				if (pointer.index != c_none)
+				const auto found = objects.find(pointer.id);
+				if (found == objects.end())
 				{
-					if (pointer.index >= objects.size())
-					{
-						Fail(pointer.offset, std::format("the pointer {} points to the object {}, but the level has {} objects",
-							pointer.property->name, pointer.index, objects.size()));
-					}
-					const Target& target = objects[pointer.index];
-					const TypeInfo& pointeeType = pointer.property->pointeeType();
-					if (!target.type->IsA(pointeeType))
-					{
-						Fail(pointer.offset, std::format("the pointer {} points to the object {}, a {}, which is not a {}",
-							pointer.property->name, pointer.index, target.type->name, pointeeType.name));
-					}
-					pointee = Reflection::Upcast(target.object, *target.type, pointeeType);
+					Fail(pointer.path, std::format("the pointer is {}, which is not an id in the level", pointer.id));
 				}
-				pointer.property->writePointer(pointer.part, pointee);
+				const Target& target = found->second;
+				const TypeInfo& pointeeType = pointer.property->pointeeType();
+				if (!target.type->IsA(pointeeType))
+				{
+					Fail(pointer.path, std::format("the pointer is {}, the id of a {}, which is not a {}", pointer.id, target.type->name,
+						pointeeType.name));
+				}
+				pointer.property->writePointer(pointer.part, Reflection::Upcast(target.object, *target.type, pointeeType));
 			}
 		}
 
@@ -449,21 +467,19 @@ namespace Scene
 
 	std::vector<std::byte> LevelFile::Save(const Level& level)
 	{
-		// Numbered as Load creates them. The destroyed ones get c_none, so that pointers to them are saved as nullptr.
-		ObjectIndices objects;
-		std::unordered_map<const GameObject*, uint32_t> gameObjects;
+		// Numbered as Load creates them. The destroyed ones get nothing, so that pointers to them are saved as null.
+		ObjectIds objects;
 		std::vector<GameObject*> saved;
-		size_t objectCount = 0;
+		Id nextId = 0;
 		const auto number = [&](const void* object, bool destroyed)
 		{
-			objects.emplace(object, destroyed ? c_none : ToUInt32(objectCount++, "objects"));
+			objects.emplace(object, destroyed ? std::nullopt : std::optional<Id>(nextId++));
 		};
 		for (const std::unique_ptr<GameObject>& gameObject : level.m_gameObjects)
 		{
 			const bool destroyed = World::IsDestroyRequestedInHierarchy(*gameObject);
 			if (!destroyed)
 			{
-				gameObjects.emplace(gameObject.get(), ToUInt32(saved.size(), "game objects"));
 				saved.push_back(gameObject.get());
 			}
 			number(dynamic_cast<const void*>(gameObject.get()), destroyed);
@@ -473,33 +489,27 @@ namespace Scene
 				number(dynamic_cast<const void*>(component.get()), destroyed || component->m_destroyRequested);
 			}
 		}
+		const auto idOf = [&](const void* object) { return *objects.at(object); };
 
-		Writer writer;
-		writer.Bytes(c_identifier);
-		writer.UInt32(c_version);
-		writer.UInt32(ToUInt32(saved.size(), "game objects"));
+		Json::Array gameObjects;
 		for (GameObject* const gameObject : saved)
 		{
-			uint32_t parent = c_none;
+			Json::Value parent;
 			if (const Transform* const parentTransform = gameObject->transform.GetParent())
 			{
-				const auto found = gameObjects.find(&parentTransform->GetGameObject());
-				if (found == gameObjects.end())
+				const auto found = objects.find(dynamic_cast<const void*>(&parentTransform->GetGameObject()));
+				if (found == objects.end() || !found->second.has_value())
 				{
 					throw std::runtime_error(std::format("Cannot save the level: the parent of the game object \"{}\" is not in the level.",
 						gameObject->name));
 				}
-				parent = found->second;
+				parent = *found->second;
 			}
-			writer.UInt32(parent);
-			WriteProperties(writer, *gameObject, objects, *gameObject);
-			WriteProperties(writer, gameObject->transform, objects, *gameObject);
 
-			const auto isKept = [](const std::unique_ptr<Component>& component) { return !component->m_destroyRequested; };
-			writer.UInt32(ToUInt32(static_cast<size_t>(std::ranges::count_if(gameObject->m_components, isKept)), "components"));
+			Json::Array components;
 			for (const std::unique_ptr<Component>& component : gameObject->m_components)
 			{
-				if (!isKept(component))
+				if (component->m_destroyRequested)
 				{
 					continue;
 				}
@@ -509,88 +519,129 @@ namespace Scene
 					throw std::runtime_error(std::format("Cannot save the level: the component {} of the game object \"{}\" has no public "
 						"default constructor, which loading needs.", type.name, gameObject->name));
 				}
-				writer.String(type.name);
-				WriteProperties(writer, *component, objects, *gameObject);
+				Json::Object entry;
+				entry.push_back({ "id", idOf(dynamic_cast<const void*>(component.get())) });
+				entry.push_back({ "type", std::string(type.name) });
+				entry.push_back({ "properties", WriteProperties(*component, objects, *gameObject) });
+				components.push_back(std::move(entry));
 			}
+
+			Json::Object transform;
+			transform.push_back({ "id", idOf(dynamic_cast<const void*>(&gameObject->transform)) });
+			transform.push_back({ "properties", WriteProperties(gameObject->transform, objects, *gameObject) });
+
+			Json::Object object;
+			object.push_back({ "id", idOf(dynamic_cast<const void*>(gameObject)) });
+			object.push_back({ "parent", std::move(parent) });
+			object.push_back({ "properties", WriteProperties(*gameObject, objects, *gameObject) });
+			object.push_back({ "transform", std::move(transform) });
+			object.push_back({ "components", std::move(components) });
+			gameObjects.push_back(std::move(object));
 		}
-		return writer.Take();
+
+		Json::Object file;
+		file.push_back({ "format", std::string(c_format) });
+		file.push_back({ "version", c_version });
+		file.push_back({ "gameObjects", std::move(gameObjects) });
+		const std::string text = Json::Write(file);
+		const std::span<const std::byte> bytes = std::as_bytes(std::span(text));
+		return std::vector<std::byte>(bytes.begin(), bytes.end());
 	}
 
 	Level& LevelFile::Load(World& world, std::span<const std::byte> data)
 	{
-		Reader reader(data, 0);
-		if (!std::ranges::equal(reader.Take(c_identifier.size(), "the identifier"), c_identifier))
+		const Json::Value root = Json::Parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
+		const Node file(root, "the root");
+		if (file.GetString("format") != c_format)
 		{
-			Fail(0, "the data does not start with the identifier of a level");
+			file.Fail(std::format("the format is not \"{}\"", c_format));
 		}
-		const uint32_t version = reader.UInt32();
+		const std::optional<uint32_t> version = file.Get("version").AsNumber<uint32_t>();
 		if (version != c_version)
 		{
-			Fail(c_versionOffset, std::format("the version is {} instead of {}", version, c_version));
+			file.Fail(version ? std::format("the version is {} instead of {}", *version, c_version) : std::format("the version is not {}", c_version));
 		}
+		const Json::Array& gameObjectValues = file.GetArray("gameObjects");
 
 		// The world gets the level once all of it is read. Until then an exception deletes the level and what it holds.
 		std::unique_ptr<Level> level(new Level(world));
-		std::vector<Parent> parents;
-		std::vector<Target> objects;
+		std::map<Id, Target> objects;
+		std::map<Id, size_t> gameObjectIndices;
+		std::vector<std::optional<Id>> parentIds;
 		std::vector<PendingPointer> pointers;
-		const uint32_t gameObjectCount = reader.UInt32();
-		for (uint32_t i = 0; i < gameObjectCount; i++)
+		const auto add = [&](const Node& node, const Target& target)
 		{
-			const size_t parentOffset = reader.Offset();
-			const uint32_t parent = reader.UInt32();
-			if (parent != c_none && parent >= gameObjectCount)
+			const Id id = node.GetId("id");
+			if (!objects.emplace(id, target).second)
 			{
-				Fail(parentOffset, std::format("the parent of the game object {} is {}, but the level has {} game objects", i, parent,
-					gameObjectCount));
+				node.Fail(std::format("the id {} is the id of an object before it", id));
 			}
-			parents.push_back({ parent, parentOffset });
+			return id;
+		};
 
+		for (size_t i = 0; i < gameObjectValues.size(); i++)
+		{
+			const Node node(gameObjectValues[i], GameObjectPath(i));
 			GameObject* const gameObject = level->CreateGameObject({});
-			objects.push_back(TargetOf(*gameObject));
-			ReadProperties(reader, objects.back(), pointers);
-			objects.push_back(TargetOf(gameObject->transform));
-			ReadProperties(reader, objects.back(), pointers);
+			gameObjectIndices.emplace(add(node, TargetOf(*gameObject)), i);
+			parentIds.push_back(node.Get("parent").IsNull() ? std::nullopt : std::optional<Id>(node.GetId("parent")));
+			ReadProperties(node, TargetOf(*gameObject), pointers);
 
-			const uint32_t componentCount = reader.UInt32();
-			for (uint32_t j = 0; j < componentCount; j++)
+			const Node transform = node.Child("transform");
+			add(transform, TargetOf(gameObject->transform));
+			ReadProperties(transform, TargetOf(gameObject->transform), pointers);
+
+			const Json::Array& components = node.GetArray("components");
+			for (size_t j = 0; j < components.size(); j++)
 			{
-				const size_t typeOffset = reader.Offset();
-				const std::string typeName = reader.String();
+				const Node componentNode(components[j], std::format("{}.components[{}]", node.Path(), j));
+				const std::string& typeName = componentNode.GetString("type");
 				const TypeInfo* const type = Reflection::FindType(typeName);
 				if (type == nullptr)
 				{
-					Fail(typeOffset, std::format("there is no type {}", typeName));
+					componentNode.Fail(std::format("there is no type {}", typeName));
 				}
 				if (!type->IsA(Component::StaticType()))
 				{
-					Fail(typeOffset, std::format("{} is not a component", typeName));
+					componentNode.Fail(std::format("{} is not a component", typeName));
 				}
 				if (type->create == nullptr)
 				{
-					Fail(typeOffset, std::format("the component {} has no public default constructor", typeName));
+					componentNode.Fail(std::format("the component {} has no public default constructor", typeName));
 				}
 				std::unique_ptr<Component> component = type->Create<Component>();
 				component->m_gameObject = gameObject;
-				objects.push_back(TargetOf(*component));
+				const Target target = TargetOf(*component);
 				gameObject->m_components.push_back(std::move(component));
-				ReadProperties(reader, objects.back(), pointers);
+				add(componentNode, target);
+				ReadProperties(componentNode, target, pointers);
 			}
 		}
 
+		std::vector<size_t> parents;
+		for (size_t i = 0; i < parentIds.size(); i++)
+		{
+			if (!parentIds[i])
+			{
+				parents.push_back(c_root);
+				continue;
+			}
+			const auto found = gameObjectIndices.find(*parentIds[i]);
+			if (found == gameObjectIndices.end())
+			{
+				Fail(GameObjectPath(i), std::format("the parent is {}, which is not the id of a game object in the level", *parentIds[i]));
+			}
+			parents.push_back(found->second);
+		}
 		CheckParents(parents);
 		for (size_t i = 0; i < parents.size(); i++)
 		{
-			if (parents[i].index != c_none)
+			if (parents[i] != c_root)
 			{
-				level->m_gameObjects[i]->transform.SetParent(&level->m_gameObjects[parents[i].index]->transform);
+				level->m_gameObjects[i]->transform.SetParent(&level->m_gameObjects[parents[i]]->transform);
 			}
 		}
 		ResolvePointers(pointers, objects);
-		if (!reader.AtEnd())
-		{
-			Fail(reader.Offset(), "the level ends before the data");
-		}
 
 		world.m_levels.push_back(std::move(level));
 		return *world.m_levels.back();
@@ -615,6 +666,11 @@ namespace Scene
 		// Each step does nothing on a stream that failed before, so one check at the end covers them all.
 		std::ifstream file(path, std::ios::binary | std::ios::ate);
 		const std::streamoff size = file.tellg();
+		if (size > static_cast<std::streamoff>(Json::c_maxTextBytes))
+		{
+			throw std::runtime_error(std::format("Cannot read the level file {}: it has {} bytes, more than the {} that JSON reading allows.",
+				Utf8(path), size, Json::c_maxTextBytes));
+		}
 		std::vector<std::byte> data(size > 0 ? static_cast<size_t>(size) : 0);
 		file.seekg(0);
 		file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));

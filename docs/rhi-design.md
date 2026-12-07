@@ -15,6 +15,7 @@
 | `InputTests` | 콘솔 실행 파일 | 입력 상태, 게임패드 데드존, 카메라 조작 시험 | 없음 |
 | `ReflectionGenerator` | 콘솔 실행 파일 | 리플렉션 코드 생성기([engine-architecture.md](engine-architecture.md) §4) | 없음 |
 | `ReflectionTests` | 콘솔 실행 파일 | 생성기 파서와 생성된 리플렉션 코드 시험 | 없음 |
+| `JsonTests` | 콘솔 실행 파일 | JSON 읽기·쓰기 시험 | 없음 |
 | `SceneTests` | 콘솔 실행 파일 | 게임오브젝트·컴포넌트·World·Level 저장·불러오기 시험([engine-architecture.md](engine-architecture.md)) | 없음 |
 | `PhysicsTests` | 콘솔 실행 파일 | 물리 모듈·컴포넌트·이벤트·레이캐스트·넓은 단계·충돌 레이어·CCD 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 

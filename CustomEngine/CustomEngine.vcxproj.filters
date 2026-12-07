@@ -10,6 +10,9 @@
     <Filter Include="Input">
       <UniqueIdentifier>e2b6f1c4-8d37-4a95-b0e2-5c19d7a4f863</UniqueIdentifier>
     </Filter>
+    <Filter Include="Json">
+      <UniqueIdentifier>f465c864-8c6d-4155-b4af-ca25d91c717b</UniqueIdentifier>
+    </Filter>
     <Filter Include="Math">
       <UniqueIdentifier>7f3c2a9d-5e41-4b86-9c07-1d8a64e2b5f3</UniqueIdentifier>
     </Filter>
@@ -54,6 +57,9 @@
     </ClInclude>
     <ClInclude Include="Input\InputSystem.h">
       <Filter>Input</Filter>
+    </ClInclude>
+    <ClInclude Include="Json\Json.h">
+      <Filter>Json</Filter>
     </ClInclude>
     <ClInclude Include="Math\Matrix4x4.h">
       <Filter>Math</Filter>
@@ -141,6 +147,9 @@
     </ClCompile>
     <ClCompile Include="Input\InputSystem.cpp">
       <Filter>Input</Filter>
+    </ClCompile>
+    <ClCompile Include="Json\Json.cpp">
+      <Filter>Json</Filter>
     </ClCompile>
     <ClCompile Include="Modules\NullGraphics.cpp">
       <Filter>Modules</Filter>

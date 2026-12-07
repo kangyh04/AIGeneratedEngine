@@ -31,19 +31,20 @@ private:
 
 namespace Reflection
 {
-	// Level files store these values (Scene/LevelFile.cpp): never change one, and give a new type the next value.
+	// Level files hold each type as a JSON value of its own shape (Scene/LevelFile.cpp), which fails to build until it takes a
+	// new type.
 	enum class PropertyType
 	{
-		Bool = 0,
-		Int32 = 1,
-		UInt32 = 2,
-		Float = 3,
-		Vector2 = 4,
-		Vector3 = 5,
-		Vector4 = 6,
-		Quaternion = 7,
-		String = 8,
-		Pointer = 9,	// to a CLASS() class
+		Bool,
+		Int32,
+		UInt32,
+		Float,
+		Vector2,
+		Vector3,
+		Vector4,
+		Quaternion,
+		String,
+		Pointer,	// to a CLASS() class
 	};
 
 	namespace Internal
