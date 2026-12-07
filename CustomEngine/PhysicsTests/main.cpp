@@ -1,10 +1,14 @@
 // Tests the physics modules through worlds that use them: falling, resting, stacking, bouncing, friction, kinematic bodies, inactive
-// game objects, the lifetime of the components, fixed steps, determinism, the null module, rays, triggers, contact events, saving
-// and loading, and invalid setups. Prints every failed check and returns 1 if there is one.
+// game objects, the lifetime of the components, fixed steps, determinism, the null module, rays, triggers, contact events, layers,
+// continuous bodies, saving and loading, and invalid setups; the tests in which pairs start and end run with every broad phase.
+// Also tests the distance and the time of impact of shapes, the broad phases themselves and that they give the same results.
+// Prints every failed check and returns 1 if there is one.
 
 #include "TestListener.h"
 
+#include "..\Physics\BroadPhase.h"
 #include "..\Physics\Collider.h"
+#include "..\Physics\Collision.h"
 #include "..\Physics\PhysicsModule.h"
 #include "..\Physics\Rigidbody.h"
 #include "..\Scene\LevelFile.h"
@@ -17,11 +21,15 @@
 #include <cstdio>
 #include <format>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <optional>
+#include <random>
 #include <source_location>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace
@@ -105,6 +113,23 @@ namespace
 			location);
 	}
 
+	struct BroadPhaseName
+	{
+		Physics::BroadPhaseKind kind;
+		const char* name;
+	};
+
+	// The first is the default of the app.
+	constexpr BroadPhaseName c_broadPhases[] =
+	{
+		{ Physics::BroadPhaseKind::AabbTree, "tree" },
+		{ Physics::BroadPhaseKind::SweepAndPrune, "sweep and prune" },
+		{ Physics::BroadPhaseKind::AllPairs, "all pairs" },
+	};
+
+	// Of the worlds that the tests make.
+	Physics::BroadPhaseKind g_broadPhase = c_broadPhases[0].kind;
+
 	constexpr float c_step = Physics::c_fixedStepSeconds;
 	constexpr Quaternion c_noRotation = { 0.0f, 0.0f, 0.0f, 1.0f };
 	constexpr Vector3 c_unitSize = { 1.0f, 1.0f, 1.0f };
@@ -117,7 +142,7 @@ namespace
 
 		explicit TestWorld(Physics::CreatePhysicsFunction createPhysics = Physics::CreateImpulsePhysicsModule) : level(world.AddLevel())
 		{
-			world.AddModule(createPhysics());
+			world.AddModule(createPhysics(g_broadPhase));
 		}
 
 		void Run(float seconds)
@@ -462,7 +487,8 @@ namespace
 		~CountingPhysics() override { m_countAtDestruction = m_count; }
 
 		void SetGravity(const Vector3&) override {}
-		std::optional<Physics::RaycastHit> Raycast(const Vector3&, const Vector3&, float) const override { return std::nullopt; }
+		void SetLayersCollide(int32_t, int32_t, bool) override {}
+		std::optional<Physics::RaycastHit> Raycast(const Vector3&, const Vector3&, float, uint32_t) const override { return std::nullopt; }
 
 	private:
 		void AddRigidbody(Rigidbody&) override { m_count++; }
@@ -652,6 +678,7 @@ namespace
 		GameObject* const box = AddBox(scene.level, "Box", { 0.0f, 3.0f, 0.0f }, c_unitSize, true);
 		RigidbodyOf(box).linearVelocity = { 1.0f, 0.0f, 0.0f };
 		scene.world.GetModule<Physics::PhysicsModule>().SetGravity({ 0.0f, -1.0f, 0.0f });
+		scene.world.GetModule<Physics::PhysicsModule>().SetLayersCollide(0, 1, false);
 		const std::vector<uint32_t> start = State(scene.level);
 		scene.Run(1.0f);
 		Check(State(scene.level) == start, "the null physics module moves nothing");
@@ -716,73 +743,73 @@ namespace
 		GameObject* const hidden = AddBox(scene.level, "Hidden", { 0.5f, 0.0f, 20.0f }, { 0.5f, 0.5f, 0.5f }, false);
 		GameObject* const falling = AddBox(scene.level, "Falling", { -10.0f, 5.0f, 0.0f }, c_unitSize, true);
 
-		Check(!physics.Raycast({ -5.0f, 0.2f, 0.1f }, c_right, c_far), "a collider is not hit before it starts");
+		Check(!physics.Raycast({ -5.0f, 0.2f, 0.1f }, c_right, c_far, Physics::c_allLayers), "a collider is not hit before it starts");
 		scene.world.Update(c_step);
 
-		CheckHit(physics.Raycast({ -5.0f, 0.2f, 0.1f }, c_right, c_far), wide, { -1.0f, 0.2f, 0.1f }, { -1.0f, 0.0f, 0.0f }, 4.0f,
+		CheckHit(physics.Raycast({ -5.0f, 0.2f, 0.1f }, c_right, c_far, Physics::c_allLayers), wide, { -1.0f, 0.2f, 0.1f }, { -1.0f, 0.0f, 0.0f }, 4.0f,
 			"a ray along x to a box");
-		CheckHit(physics.Raycast({ -5.0f, 0.2f, 0.1f }, c_right, 4.0f), wide, { -1.0f, 0.2f, 0.1f }, { -1.0f, 0.0f, 0.0f }, 4.0f,
+		CheckHit(physics.Raycast({ -5.0f, 0.2f, 0.1f }, c_right, 4.0f, Physics::c_allLayers), wide, { -1.0f, 0.2f, 0.1f }, { -1.0f, 0.0f, 0.0f }, 4.0f,
 			"a ray as long as the distance to the box");
-		Check(!physics.Raycast({ -5.0f, 0.2f, 0.1f }, c_right, 3.9f), "a ray that ends before the box does not hit it");
-		CheckHit(physics.Raycast({ 0.3f, 5.0f, -5.0f }, c_down, c_far), ball, { 0.3f, 0.4f, -5.0f }, { 0.6f, 0.8f, 0.0f }, 4.6f,
+		Check(!physics.Raycast({ -5.0f, 0.2f, 0.1f }, c_right, 3.9f, Physics::c_allLayers), "a ray that ends before the box does not hit it");
+		CheckHit(physics.Raycast({ 0.3f, 5.0f, -5.0f }, c_down, c_far, Physics::c_allLayers), ball, { 0.3f, 0.4f, -5.0f }, { 0.6f, 0.8f, 0.0f }, 4.6f,
 			"a ray down onto the side of a ball");
-		CheckHit(physics.Raycast({ 10.2f, 5.0f, 0.0f }, c_down, c_far), turned, { 10.2f, halfDiagonal - 0.2f, 0.0f },
+		CheckHit(physics.Raycast({ 10.2f, 5.0f, 0.0f }, c_down, c_far, Physics::c_allLayers), turned, { 10.2f, halfDiagonal - 0.2f, 0.0f },
 			{ halfDiagonal, halfDiagonal, 0.0f }, 5.0f - (halfDiagonal - 0.2f), "a ray down onto a turned box");
-		Check(!physics.Raycast({ -5.0f, 3.0f, 0.0f }, c_right, c_far), "a ray above everything hits nothing");
-		Check(!physics.Raycast({ -5.0f, 0.2f, 0.1f }, { -1.0f, 0.0f, 0.0f }, c_far), "a ray away from the box hits nothing");
+		Check(!physics.Raycast({ -5.0f, 3.0f, 0.0f }, c_right, c_far, Physics::c_allLayers), "a ray above everything hits nothing");
+		Check(!physics.Raycast({ -5.0f, 0.2f, 0.1f }, { -1.0f, 0.0f, 0.0f }, c_far, Physics::c_allLayers), "a ray away from the box hits nothing");
 
 		// The row: the trigger is skipped, and so is a game object while it is inactive.
 		constexpr Vector3 c_rowStart = { -2.0f, 0.0f, 20.0f };
-		CheckHit(physics.Raycast(c_rowStart, c_right, c_far), hidden, { 0.25f, 0.0f, 20.0f }, { -1.0f, 0.0f, 0.0f }, 2.25f,
+		CheckHit(physics.Raycast(c_rowStart, c_right, c_far, Physics::c_allLayers), hidden, { 0.25f, 0.0f, 20.0f }, { -1.0f, 0.0f, 0.0f }, 2.25f,
 			"a ray along the row");
 		hidden->active = false;
-		CheckHit(physics.Raycast(c_rowStart, c_right, c_far), nearer, { 2.5f, 0.0f, 20.0f }, { -1.0f, 0.0f, 0.0f }, 4.5f,
+		CheckHit(physics.Raycast(c_rowStart, c_right, c_far, Physics::c_allLayers), nearer, { 2.5f, 0.0f, 20.0f }, { -1.0f, 0.0f, 0.0f }, 4.5f,
 			"a ray along the row past an inactive box and a trigger to the nearer of two boxes");
 		sensor->GetComponent<BoxCollider>()->trigger = false;
-		CheckHit(physics.Raycast(c_rowStart, c_right, c_far), sensor, { 1.0f, 0.0f, 20.0f }, { -1.0f, 0.0f, 0.0f }, 3.0f,
+		CheckHit(physics.Raycast(c_rowStart, c_right, c_far, Physics::c_allLayers), sensor, { 1.0f, 0.0f, 20.0f }, { -1.0f, 0.0f, 0.0f }, 3.0f,
 			"a ray along the row to a collider that is no longer a trigger");
 		sensor->GetComponent<BoxCollider>()->trigger = true;
 		nearer->transform.position.z = 30.0f;
-		CheckHit(physics.Raycast(c_rowStart, c_right, c_far), farther, { 5.5f, 0.0f, 20.0f }, { -1.0f, 0.0f, 0.0f }, 7.5f,
+		CheckHit(physics.Raycast(c_rowStart, c_right, c_far, Physics::c_allLayers), farther, { 5.5f, 0.0f, 20.0f }, { -1.0f, 0.0f, 0.0f }, 7.5f,
 			"a ray along the row after the nearer box moved away, without a step between");
 
 		// Inside and on the surface.
-		Check(!physics.Raycast({ 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, c_far), "a ray from inside a box does not hit it");
-		Check(!physics.Raycast({ 0.0f, 0.0f, -5.0f }, { 0.0f, 1.0f, 0.0f }, c_far), "a ray from inside a ball does not hit it");
-		CheckHit(physics.Raycast({ 0.0f, 0.0f, -5.0f }, { 0.0f, 0.0f, 1.0f }, c_far), wide, { 0.0f, 0.0f, -0.5f }, { 0.0f, 0.0f, -1.0f },
+		Check(!physics.Raycast({ 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, c_far, Physics::c_allLayers), "a ray from inside a box does not hit it");
+		Check(!physics.Raycast({ 0.0f, 0.0f, -5.0f }, { 0.0f, 1.0f, 0.0f }, c_far, Physics::c_allLayers), "a ray from inside a ball does not hit it");
+		CheckHit(physics.Raycast({ 0.0f, 0.0f, -5.0f }, { 0.0f, 0.0f, 1.0f }, c_far, Physics::c_allLayers), wide, { 0.0f, 0.0f, -0.5f }, { 0.0f, 0.0f, -1.0f },
 			4.5f, "a ray from inside a ball to a box beyond it");
-		CheckHit(physics.Raycast({ -1.0f, 0.0f, 0.0f }, c_right, c_far), wide, { -1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, 0.0f,
+		CheckHit(physics.Raycast({ -1.0f, 0.0f, 0.0f }, c_right, c_far, Physics::c_allLayers), wide, { -1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, 0.0f,
 			"a ray from the surface of a box into it");
-		Check(!physics.Raycast({ -1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, c_far), "a ray from the surface of a box out of it");
+		Check(!physics.Raycast({ -1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, c_far, Physics::c_allLayers), "a ray from the surface of a box out of it");
 
 		// Where the steps leave a falling body.
 		scene.Run(0.5f);
 		const float top = falling->transform.position.y + 0.5f;
 		CheckBelow("the top of the falling box", top, 5.0f);
-		CheckHit(physics.Raycast({ -10.0f, 10.0f, 0.0f }, c_down, c_far), falling, { -10.0f, top, 0.0f }, { 0.0f, 1.0f, 0.0f }, 10.0f - top,
+		CheckHit(physics.Raycast({ -10.0f, 10.0f, 0.0f }, c_down, c_far, Physics::c_allLayers), falling, { -10.0f, top, 0.0f }, { 0.0f, 1.0f, 0.0f }, 10.0f - top,
 			"a ray down onto a falling box after the steps");
-		CheckHit(physics.Raycast({ -5.0f, 0.2f, 0.1f }, c_right, std::numeric_limits<float>::infinity()), wide, { -1.0f, 0.2f, 0.1f },
+		CheckHit(physics.Raycast({ -5.0f, 0.2f, 0.1f }, c_right, std::numeric_limits<float>::infinity(), Physics::c_allLayers), wide, { -1.0f, 0.2f, 0.1f },
 			{ -1.0f, 0.0f, 0.0f }, 4.0f, "a ray of infinite length");
 
 		const float nan = std::numeric_limits<float>::quiet_NaN();
-		CheckThrows<std::invalid_argument>([&] { physics.Raycast({ 0.0f, 5.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, c_far); },
+		CheckThrows<std::invalid_argument>([&] { physics.Raycast({ 0.0f, 5.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, c_far, Physics::c_allLayers); },
 			"direction (0, 0, 0), which is not of length 1", "a ray without a direction throws");
-		CheckThrows<std::invalid_argument>([&] { physics.Raycast({ 0.0f, 5.0f, 0.0f }, { 0.0f, -2.0f, 0.0f }, c_far); },
+		CheckThrows<std::invalid_argument>([&] { physics.Raycast({ 0.0f, 5.0f, 0.0f }, { 0.0f, -2.0f, 0.0f }, c_far, Physics::c_allLayers); },
 			"direction (0, -2, 0)", "a direction of length 2 throws");
-		CheckThrows<std::invalid_argument>([&] { physics.Raycast({ nan, 5.0f, 0.0f }, c_down, c_far); },
+		CheckThrows<std::invalid_argument>([&] { physics.Raycast({ nan, 5.0f, 0.0f }, c_down, c_far, Physics::c_allLayers); },
 			"starts at (nan, 5, 0), which is not finite", "an origin of NaN throws");
-		CheckThrows<std::invalid_argument>([&] { physics.Raycast({ 0.0f, 5.0f, 0.0f }, c_down, -1.0f); },
+		CheckThrows<std::invalid_argument>([&] { physics.Raycast({ 0.0f, 5.0f, 0.0f }, c_down, -1.0f, Physics::c_allLayers); },
 			"distance -1 instead of 0 or more", "a negative distance throws");
-		CheckThrows<std::invalid_argument>([&] { physics.Raycast({ 0.0f, 5.0f, 0.0f }, c_down, nan); },
+		CheckThrows<std::invalid_argument>([&] { physics.Raycast({ 0.0f, 5.0f, 0.0f }, c_down, nan, Physics::c_allLayers); },
 			"distance nan", "a distance of NaN throws");
 		turned->transform.SetParent(&wide->transform);
-		CheckThrows<std::logic_error>([&] { physics.Raycast({ 10.2f, 5.0f, 0.0f }, c_down, c_far); }, "has a parent",
+		CheckThrows<std::logic_error>([&] { physics.Raycast({ 10.2f, 5.0f, 0.0f }, c_down, c_far, Physics::c_allLayers); }, "has a parent",
 			"a ray throws for a collider with a parent, as a step does");
 
 		TestWorld nullScene(Physics::CreateNullPhysicsModule);
 		AddBox(nullScene.level, "Box", { 0.0f, 0.0f, 0.0f }, c_unitSize, false);
 		nullScene.world.Update(c_step);
-		Check(!nullScene.world.GetModule<Physics::PhysicsModule>().Raycast({ -5.0f, 0.0f, 0.0f }, c_right, c_far),
+		Check(!nullScene.world.GetModule<Physics::PhysicsModule>().Raycast({ -5.0f, 0.0f, 0.0f }, c_right, c_far, Physics::c_allLayers),
 			"the null physics module hits nothing");
 	}
 
@@ -1039,6 +1066,19 @@ namespace
 		}
 	}
 
+	// A ball that touches only the corner of a turned box, outside the box as it would be unturned.
+	void TestTurnedBoxCorner()
+	{
+		g_events.clear();
+		TestWorld scene;
+		SetNoGravity(scene);
+		Listen(AddBox(scene.level, "Diamond", { 0.0f, 0.0f, 0.0f }, c_unitSize, false,
+			Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, std::numbers::pi_v<float> / 4.0f)));
+		Listen(AddBall(scene.level, "Ball", { 0.65f, 0.0f, 0.0f }, 0.1f));
+		scene.world.Update(c_step);
+		CheckEvents({ "Diamond CollisionEnter Ball", "Ball CollisionEnter Diamond" }, "a ball at the corner of a turned box");
+	}
+
 	void TestEventsInOneFrame()
 	{
 		g_events.clear();
@@ -1089,6 +1129,593 @@ namespace
 		Check(first == run(), "the same scene makes the same events in the same frames and order");
 	}
 
+
+	// ------------------------------------------------------------------------------------------------------------- Layers
+
+	// Moves the balls towards each other without gravity.
+	void Approach(GameObject* left, GameObject* right)
+	{
+		constexpr float c_speed = 2.0f;
+		RigidbodyOf(left).linearVelocity = { c_speed, 0.0f, 0.0f };
+		RigidbodyOf(right).linearVelocity = { -c_speed, 0.0f, 0.0f };
+	}
+
+	bool HeardBy(const std::string& prefix)
+	{
+		return std::ranges::any_of(g_events, [&](const std::string& event) { return event.starts_with(prefix); });
+	}
+
+	void TestLayers()
+	{
+		// Balls on layers that do not collide pass through each other, also on the same layer, and make no events.
+		{
+			g_events.clear();
+			TestWorld scene;
+			SetNoGravity(scene);
+			Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+			physics.SetLayersCollide(2, 1, false);
+			physics.SetLayersCollide(4, 4, false);
+			const auto addPair = [&](const char* leftName, const char* rightName, float z, int32_t leftLayer, int32_t rightLayer)
+			{
+				GameObject* const left = AddBall(scene.level, leftName, { -1.0f, 0.0f, z }, 0.25f);
+				GameObject* const right = AddBall(scene.level, rightName, { 1.0f, 0.0f, z }, 0.25f);
+				ColliderOf(left)->layer = leftLayer;
+				ColliderOf(right)->layer = rightLayer;
+				Approach(left, right);
+				Listen(left);
+				Listen(right);
+				return std::pair(left, right);
+			};
+			const auto [passingLeft, passingRight] = addPair("Passing left", "Passing right", 0.0f, 1, 2);
+			const auto [sameLeft, sameRight] = addPair("Same left", "Same right", 5.0f, 4, 4);
+			const auto [hittingLeft, hittingRight] = addPair("Hitting left", "Hitting right", 10.0f, 1, 3);
+			scene.Run(1.0f);
+			CheckAbove("x of a ball after it passed through one on a layer it does not collide with", passingLeft->transform.position.x, 0.9);
+			CheckBelow("x of the other ball", passingRight->transform.position.x, -0.9);
+			CheckAbove("x of a ball after it passed through one on its own layer, which does not collide with itself",
+				sameLeft->transform.position.x, 0.9);
+			CheckBelow("x of the other ball on that layer", sameRight->transform.position.x, -0.9);
+			CheckBelow("x of a ball that hit one on a layer it collides with", hittingLeft->transform.position.x, 0.0);
+			CheckAbove("x of the ball that it hit", hittingRight->transform.position.x, 0.0);
+			Check(!HeardBy("Passing") && !HeardBy("Same") && HeardBy("Hitting left CollisionEnter Hitting right"),
+				"only the balls on layers that collide make events");
+			g_events.clear();
+		}
+
+		// A trigger on a layer that does not collide with that of a ball makes no events and does not slow the ball.
+		{
+			g_events.clear();
+			TestWorld scene;
+			SetNoGravity(scene);
+			scene.world.GetModule<Physics::PhysicsModule>().SetLayersCollide(5, 1, false);
+			for (const auto& [gateName, ballName, z, ballLayer] : { std::tuple("Gate", "Ball", 0.0f, 0), std::tuple("Closed gate", "Ghost", 5.0f, 1) })
+			{
+				GameObject* const gate = AddBox(scene.level, gateName, { 0.0f, 0.0f, z }, c_unitSize, false);
+				ColliderOf(gate)->trigger = true;
+				ColliderOf(gate)->layer = 5;
+				Listen(gate);
+				GameObject* const ball = AddBall(scene.level, ballName, { -2.0f, 0.0f, z }, 0.25f);
+				ColliderOf(ball)->layer = ballLayer;
+				RigidbodyOf(ball).linearVelocity = { 3.0f, 0.0f, 0.0f };
+				Listen(ball);
+			}
+			scene.Run(2.0f);
+			CheckEvents({ "Gate TriggerEnter Ball", "Ball TriggerEnter Gate", "Gate TriggerExit Ball", "Ball TriggerExit Gate" },
+				"of two balls through triggers, only the one on a layer that collides with that of the trigger");
+		}
+
+		// The table changes while a box rests on the floor: the pair exits in the next step, and the box falls through the floor.
+		{
+			g_events.clear();
+			TestWorld scene;
+			Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+			Listen(AddFloor(scene.level));
+			GameObject* const box = AddBox(scene.level, "Box", { 0.0f, 0.5f, 0.0f }, c_unitSize, true);
+			ColliderOf(box)->layer = 1;
+			Listen(box);
+			scene.Run(0.5f);
+			CheckEvents({ "Floor CollisionEnter Box", "Box CollisionEnter Floor" }, "a box on the floor");
+			physics.SetLayersCollide(0, 1, false);
+			CheckEvents({}, "a change of the table waits for the next step");
+			scene.world.Update(c_step);
+			CheckEvents({ "Floor CollisionExit Box", "Box CollisionExit Floor" }, "a pair whose layers stopped colliding exits");
+			scene.Run(1.5f);
+			CheckBelow("the top of the box after it fell through the floor", box->transform.position.y + 0.5f, -1.0f);
+			physics.SetLayersCollide(1, 0, true);
+			scene.Run(0.5f);
+			CheckEvents({}, "a box that fell through the floor, after the layers collide again");
+		}
+
+		// A collider that moves to a layer that does not collide with that of a trigger exits it, and enters it when it moves back.
+		{
+			g_events.clear();
+			TestWorld scene;
+			scene.world.GetModule<Physics::PhysicsModule>().SetLayersCollide(0, 6, false);
+			GameObject* const zone = AddBox(scene.level, "Zone", { 0.0f, 0.0f, 0.0f }, { 3.0f, 3.0f, 3.0f }, false);
+			ColliderOf(zone)->trigger = true;
+			Listen(zone);
+			GameObject* const visitor = AddBox(scene.level, "Visitor", { 0.0f, 0.0f, 0.0f }, c_unitSize, true);
+			RigidbodyOf(visitor).kinematic = true;
+			Listen(visitor);
+			scene.world.Update(c_step);
+			CheckEvents({ "Zone TriggerEnter Visitor", "Visitor TriggerEnter Zone" }, "a kinematic box in a trigger");
+			ColliderOf(visitor)->layer = 6;
+			scene.world.Update(c_step);
+			CheckEvents({ "Zone TriggerExit Visitor", "Visitor TriggerExit Zone" }, "a collider moved to a layer that does not collide");
+			ColliderOf(visitor)->layer = 0;
+			scene.world.Update(c_step);
+			CheckEvents({ "Zone TriggerEnter Visitor", "Visitor TriggerEnter Zone" }, "a collider moved back");
+		}
+
+		// Rays skip the layers outside the mask; the table does not apply to them.
+		{
+			constexpr Vector3 c_start = { 0.0f, 0.0f, 0.0f };
+			constexpr Vector3 c_right = { 1.0f, 0.0f, 0.0f };
+			constexpr float c_far = 100.0f;
+			TestWorld scene;
+			Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+			physics.SetLayersCollide(1, 1, false);
+			GameObject* const nearer = AddBox(scene.level, "Near", { 2.0f, 0.0f, 0.0f }, c_unitSize, false);
+			ColliderOf(nearer)->layer = 1;
+			GameObject* const farther = AddBox(scene.level, "Far", { 4.0f, 0.0f, 0.0f }, c_unitSize, false);
+			ColliderOf(farther)->layer = 31;
+			scene.world.Update(c_step);
+			CheckHit(physics.Raycast(c_start, c_right, c_far, Physics::c_allLayers), nearer, { 1.5f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, 1.5f,
+				"a ray with every layer, to a box on a layer that collides with nothing");
+			CheckHit(physics.Raycast(c_start, c_right, c_far, Physics::c_allLayers & ~(1u << 1)), farther, { 3.5f, 0.0f, 0.0f },
+				{ -1.0f, 0.0f, 0.0f }, 3.5f, "a ray without the layer of the nearer box");
+			CheckHit(physics.Raycast(c_start, c_right, c_far, 1u << 31), farther, { 3.5f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, 3.5f,
+				"a ray with only the last layer");
+			Check(!physics.Raycast(c_start, c_right, c_far, 0), "a ray without layers hits nothing");
+		}
+	}
+
+	// ------------------------------------------------------------------------------------------------------------- Continuous
+
+	constexpr float c_slop = 0.01f;	// The overlap that resting contacts of the impulse module keep, for TimeOfImpact.
+
+	Physics::Shape BoxShape(const Vector3& center, const Vector3& size, const Quaternion& rotation = c_noRotation)
+	{
+		Physics::Shape shape = { .type = Physics::ShapeType::Box, .center = center, .halfExtents = { 0.5f * size.x, 0.5f * size.y, 0.5f * size.z } };
+		for (int axis = 0; axis < 3; axis++)
+		{
+			const Vector3 unit = { axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f };
+			shape.axes[axis] = Math::Rotate(unit, rotation);
+		}
+		return shape;
+	}
+
+	Physics::Shape BallShape(const Vector3& center, float radius)
+	{
+		Physics::Shape shape = BoxShape(center, c_unitSize);
+		shape.type = Physics::ShapeType::Sphere;
+		shape.radius = radius;
+		return shape;
+	}
+
+	// The distance from the point to the box, from the point clamped into the box.
+	float PointBoxDistance(const Vector3& point, const Physics::Shape& box)
+	{
+		const Vector3 offset = point - box.center;
+		float squared = 0.0f;
+		for (int axis = 0; axis < 3; axis++)
+		{
+			const float along = Math::Dot(offset, box.axes[axis]);
+			const float outside = std::max(std::abs(along) - box.halfExtents[axis], 0.0f);
+			squared += outside * outside;
+		}
+		return std::sqrt(squared);
+	}
+
+	// The smallest distance from points on a grid over the faces of box a to box b, which is at most the spacing more than the
+	// distance of the boxes.
+	float SampledBoxDistance(const Physics::Shape& a, const Physics::Shape& b, int pointsPerEdge)
+	{
+		float nearest = FLT_MAX;
+		for (int face = 0; face < 6; face++)
+		{
+			const int normal = face / 2;
+			const int u = (normal + 1) % 3;
+			const int v = (normal + 2) % 3;
+			for (int i = 0; i < pointsPerEdge; i++)
+			{
+				for (int j = 0; j < pointsPerEdge; j++)
+				{
+					const float s = 2.0f * static_cast<float>(i) / static_cast<float>(pointsPerEdge - 1) - 1.0f;
+					const float t = 2.0f * static_cast<float>(j) / static_cast<float>(pointsPerEdge - 1) - 1.0f;
+					const Vector3 point = a.center + a.axes[normal] * (face % 2 == 0 ? a.halfExtents[normal] : -a.halfExtents[normal]) +
+						a.axes[u] * (s * a.halfExtents[u]) + a.axes[v] * (t * a.halfExtents[v]);
+					nearest = std::min(nearest, PointBoxDistance(point, b));
+				}
+			}
+		}
+		return nearest;
+	}
+
+	void TestDistance()
+	{
+		constexpr double c_tolerance = 1e-5;
+		CheckNear("the distance of two balls", Physics::Distance(BallShape({ 0.0f, 0.0f, 0.0f }, 0.5f), BallShape({ 3.0f, 4.0f, 0.0f }, 1.0f)),
+			3.5, c_tolerance);
+		Check(Physics::Distance(BallShape({ 0.0f, 0.0f, 0.0f }, 0.5f), BallShape({ 0.8f, 0.0f, 0.0f }, 0.5f)) == 0.0f, "overlapping balls are 0 apart");
+
+		// Balls around a turned box, against the distance of their centers clamped into the box.
+		const Physics::Shape turned = BoxShape({ 1.0f, 2.0f, -1.0f }, { 2.0f, 1.0f, 3.0f }, Math::QuaternionFromAxisAngle({ 1.0f, 2.0f, 0.5f }, 0.7f));
+		for (const Vector3& center : { Vector3{ 4.0f, 4.0f, 2.0f }, Vector3{ 1.0f, 5.0f, -1.0f }, Vector3{ -2.0f, 0.0f, -4.0f } })
+		{
+			CheckNear(std::format("the distance of a ball at ({}, {}, {}) and a turned box", center.x, center.y, center.z),
+				Physics::Distance(BallShape(center, 0.25f), turned), PointBoxDistance(center, turned) - 0.25f, c_tolerance);
+			CheckNear("the same with the shapes swapped", Physics::Distance(turned, BallShape(center, 0.25f)), PointBoxDistance(center, turned) - 0.25f,
+				c_tolerance);
+		}
+		Check(Physics::Distance(BallShape({ 1.0f, 2.0f, -1.0f }, 0.1f), turned) == 0.0f, "a ball inside a box is 0 away from it");
+
+		// A corner of a cube that stands on it above a face, and two edges across each other.
+		constexpr float c_half = 0.5f;
+		const Quaternion onCorner = Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, -1.0f }, std::acos(1.0f / std::sqrt(3.0f)));
+		CheckNear("the distance of a corner from a face", Physics::Distance(BoxShape({ 0.0f, 0.0f, 0.0f }, c_unitSize),
+			BoxShape({ 0.0f, 3.0f, 0.0f }, c_unitSize, onCorner)), 3.0 - c_half - c_half * std::sqrt(3.0), c_tolerance);
+		constexpr float c_eighthTurn = 0.25f * std::numbers::pi_v<float>;
+		const Physics::Shape edgeAlongZ = BoxShape({ 0.0f, 0.0f, 0.0f }, c_unitSize, Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, c_eighthTurn));
+		const Physics::Shape edgeAlongY = BoxShape({ 3.0f, 0.0f, 0.0f }, c_unitSize, Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, c_eighthTurn));
+		CheckNear("the distance of two edges across each other", Physics::Distance(edgeAlongZ, edgeAlongY), 3.0 - 2.0 * c_half * std::sqrt(2.0),
+			c_tolerance);
+		Check(Physics::Distance(edgeAlongZ, BoxShape({ 1.0f, 0.2f, 0.0f }, c_unitSize, onCorner)) == 0.0f, "overlapping boxes are 0 apart");
+
+		// Turned boxes in a few places, against the distance of points sampled on one of them.
+		constexpr int c_pointsPerEdge = 41;
+		constexpr double c_spacing = 2.0 * 1.5 / (c_pointsPerEdge - 1);	// Of the grid on the longest edge.
+		const Physics::Shape other = BoxShape({ 0.0f, 0.0f, 0.0f }, { 3.0f, 0.5f, 1.0f }, Math::QuaternionFromAxisAngle({ -0.3f, 1.0f, 0.8f }, 2.1f));
+		// The last two take GJK through four corners that do not hold the origin.
+		for (const Vector3& center : { Vector3{ 2.5f, 3.0f, -3.0f }, Vector3{ 4.0f, 1.0f, 1.5f }, Vector3{ 1.0f, 4.5f, 0.5f },
+			Vector3{ -2.5f, -1.5f, -2.5f }, Vector3{ -2.5f, -0.5f, 0.0f } })
+		{
+			Physics::Shape moved = turned;
+			moved.center = center;
+			const float distance = Physics::Distance(other, moved);
+			const float sampled = SampledBoxDistance(other, moved, c_pointsPerEdge);
+			CheckBelow("the distance of turned boxes minus the one of sampled points", distance - sampled, c_tolerance);
+			CheckBelow("the one of sampled points minus the distance of turned boxes", sampled - distance, c_spacing);
+		}
+
+		// Near a face of a box 200 m wide, where rounding can hide from the test of progress that GJK found a corner again.
+		constexpr double c_bigTolerance = 1e-4;	// Coordinates near 100 m round to about 1e-5 m.
+		const Quaternion tilt = Math::QuaternionFromAxisAngle({ 1.0f, 2.0f, 3.0f }, 0.4f);
+		const Physics::Shape big = BoxShape({ 0.0f, 0.0f, 0.0f }, { 200.0f, 200.0f, 200.0f }, tilt);
+		const Vector3 onFace = big.axes[0] * 100.0f + big.axes[1] * 30.0f;
+		constexpr float c_smallRadius = 0.01f;
+		for (const float gap : { 1e-3f, 1e-2f, 1e-1f })
+		{
+			CheckNear(std::format("the distance of a small ball {} m from a face of a box 200 m wide", gap),
+				Physics::Distance(big, BallShape(onFace + big.axes[0] * (c_smallRadius + gap) + big.axes[2] * -20.0f, c_smallRadius)), gap,
+				c_bigTolerance);
+			CheckNear(std::format("the distance of a small box turned like it {} m from the face", gap),
+				Physics::Distance(big, BoxShape(onFace + big.axes[0] * (0.5f + gap), c_unitSize, tilt)), gap, c_bigTolerance);
+		}
+	}
+
+	Physics::Sweep Still(const Physics::Shape& shape)
+	{
+		return { shape, c_noRotation, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f } };
+	}
+
+	void TestTimeOfImpact()
+	{
+		constexpr float c_seconds = 1.0f;
+		constexpr float c_speed = 10.0f;
+		constexpr float c_depth = 3.0f * c_slop;
+		constexpr double c_timeTolerance = 0.25 * c_slop / c_speed + 1e-6;
+
+		// A ball straight at a face of a box 2.5 m away, at a resting box and at a box that comes the other way.
+		Physics::Sweep ball = Still(BallShape({ 0.0f, 0.0f, 0.0f }, 0.5f));
+		ball.linearVelocity = { c_speed, 0.0f, 0.0f };
+		Physics::Sweep wall = Still(BoxShape({ 3.5f, 0.0f, 0.0f }, { 1.0f, 4.0f, 4.0f }));
+		std::optional<float> time = Physics::TimeOfImpact(ball, wall, c_seconds, c_slop);
+		CheckNear("the time of a ball moving straight into a box", time.value_or(-1.0f), (2.5f + c_depth) / c_speed, c_timeTolerance);
+		wall.linearVelocity = { -c_speed, 0.0f, 0.0f };
+		time = Physics::TimeOfImpact(wall, ball, c_seconds, c_slop);
+		CheckNear("the time of a ball and a box moving into each other", time.value_or(-1.0f), (2.5f + c_depth) / (2.0f * c_speed), c_timeTolerance);
+		wall.linearVelocity = { 0.0f, 0.0f, 0.0f };
+
+		// A ball coming up at a resting one.
+		Physics::Sweep other = Still(BallShape({ 0.0f, -4.0f, 0.0f }, 0.25f));
+		other.linearVelocity = { 0.0f, c_speed, 0.0f };
+		ball.linearVelocity = { 0.0f, 0.0f, 0.0f };
+		time = Physics::TimeOfImpact(ball, other, c_seconds, c_slop);
+		CheckNear("the time of a ball moving into another one", time.value_or(-1.0f), (4.0f - 0.75f + c_depth) / c_speed, c_timeTolerance);
+
+		// What does not meet within the time.
+		ball.linearVelocity = { c_speed, 0.0f, 0.0f };
+		Check(!Physics::TimeOfImpact(ball, wall, 0.2f, c_slop), "a ball that does not get to a box within the time does not meet it");
+		ball.linearVelocity = { -c_speed, 0.0f, 0.0f };
+		Check(!Physics::TimeOfImpact(ball, wall, c_seconds, c_slop), "a ball moving away from a box does not meet it");
+		ball.linearVelocity = { 0.0f, 0.0f, c_speed };
+		Check(!Physics::TimeOfImpact(ball, wall, c_seconds, c_slop), "a ball moving past a box does not meet it");
+		Physics::Sweep deep = ball;
+		deep.shape.center = { 3.0f - 0.5f + 4.0f * c_slop, 0.0f, 0.0f };
+		deep.linearVelocity = { c_speed, 0.0f, 0.0f };
+		Check(!Physics::TimeOfImpact(deep, wall, c_seconds, c_slop), "a ball already in a box is left to the contact");
+		Physics::Sweep resting = deep;
+		resting.shape.center.x = 3.0f - 0.5f + c_slop;
+		resting.linearVelocity = { 0.1f, 0.0f, 0.0f };
+		Check(!Physics::TimeOfImpact(resting, wall, Physics::c_fixedStepSeconds, c_slop),
+			"a ball resting on a box as deep as contacts keep it and pressing slowly does not meet it again");
+
+		// A long thin box turning into a small ball: its side reaches the ball when the line along the box is the radius of the
+		// ball plus half its thickness minus the depth away from the center of the ball.
+		constexpr float c_angularSpeed = 40.0f;
+		constexpr float c_ballAngle = 0.35f;
+		constexpr float c_distance = 1.5f;
+		constexpr float c_radius = 0.05f;
+		constexpr float c_thickness = 0.1f;
+		Physics::Sweep stick = Still(BoxShape({ 0.0f, 0.0f, 0.0f }, { 4.0f, c_thickness, c_thickness }));
+		stick.angularVelocity = { 0.0f, c_angularSpeed, 0.0f };
+		const Physics::Sweep small = Still(BallShape(Math::Rotate({ c_distance, 0.0f, 0.0f }, Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f },
+			c_ballAngle)), c_radius));
+		const float angle = c_ballAngle - std::asin((c_radius + 0.5f * c_thickness - c_depth) / c_distance);
+		time = Physics::TimeOfImpact(stick, small, Physics::c_fixedStepSeconds, c_slop);
+		CheckNear("the time of a turning box that meets a ball", time.value_or(-1.0f), angle / c_angularSpeed,
+			0.25 * c_slop / (c_angularSpeed * c_distance * 0.9) + 1e-6);
+		Check(!Physics::TimeOfImpact(stick, small, 0.5f * angle / c_angularSpeed, c_slop), "a turning box that does not get to the ball in time");
+	}
+
+	// A small body much faster than its size per step, and thin colliders, all without gravity: 300 m/s is 5 m per step.
+	constexpr float c_bulletSpeed = 300.0f;
+	constexpr float c_bulletRadius = 0.05f;
+	constexpr float c_thinWall = 0.05f;
+	constexpr float c_wallX = 7.3f;	// Between two steps of a body that starts at 0, which are at 5 and 10.
+
+	GameObject* AddBullet(Level& level, const char* name, const Vector3& position, float velocityX, bool continuous, bool box = false)
+	{
+		GameObject* const bullet = box ? AddBox(level, name, position, { 2.0f * c_bulletRadius, 2.0f * c_bulletRadius, 2.0f * c_bulletRadius }, true) :
+			AddBall(level, name, position, c_bulletRadius);
+		RigidbodyOf(bullet).linearVelocity = { velocityX, 0.0f, 0.0f };
+		RigidbodyOf(bullet).continuous = continuous;
+		return bullet;
+	}
+
+	GameObject* AddThinWall(Level& level, const char* name, float x, bool dynamic)
+	{
+		return AddBox(level, name, { x, 0.0f, 0.0f }, { c_thinWall, 2.0f, 2.0f }, dynamic);
+	}
+
+	// Both walls are in the second step of the bullet; it meets the first one earlier.
+	void TestTunneling()
+	{
+		constexpr float c_restingSpeed = 0.1f;
+		constexpr float c_secondWallX = c_wallX + 1.0f;
+		// An impact is 3 slops deep, and pushes out 0.75 of the overlap beyond the slop in the rest of its step.
+		constexpr float c_impactDepth = 3.0f * c_slop;
+		constexpr float c_depthAfterImpact = c_impactDepth - 0.75f * (c_impactDepth - c_slop);
+		for (const bool box : { false, true })
+		{
+			const std::string shape = box ? "box" : "ball";
+			for (const bool continuous : { false, true })
+			{
+				TestWorld scene;
+				SetNoGravity(scene);
+				AddThinWall(scene.level, "Wall", c_wallX, false);
+				AddThinWall(scene.level, "Second wall", c_secondWallX, false);
+				GameObject* const bullet = AddBullet(scene.level, "Bullet", { 0.0f, 0.0f, 0.0f }, c_bulletSpeed, continuous, box);
+				scene.Run(2.0f * c_step);
+				const float x = bullet->transform.position.x;
+				if (!continuous)
+				{
+					CheckAbove("the x of a fast " + shape + " that is not continuous, which passes through two thin walls", x, c_secondWallX);
+					continue;
+				}
+				CheckNear("how deep a fast continuous " + shape + " is in the first of two thin walls after the step in which it hit it",
+					x + c_bulletRadius - (c_wallX - 0.5f * c_thinWall), c_depthAfterImpact, 0.1f * c_slop);
+				CheckBelow("the speed of the " + shape + " that the wall stopped", Math::Length(RigidbodyOf(bullet).linearVelocity), c_restingSpeed);
+			}
+		}
+	}
+
+	void TestImpactPushesDynamicBox()
+	{
+		TestWorld scene;
+		SetNoGravity(scene);
+		GameObject* const wall = AddThinWall(scene.level, "Wall", c_wallX, true);
+		GameObject* const bullet = AddBullet(scene.level, "Bullet", { 0.0f, 0.0f, 0.0f }, c_bulletSpeed, true);
+		scene.Run(2.0f * c_step);
+		CheckAbove("the velocity of a thin dynamic box that a fast continuous ball hit", RigidbodyOf(wall).linearVelocity.x, 0.0);
+		// Both have the mass 1.
+		CheckNear("the momentum of the ball and the box", RigidbodyOf(bullet).linearVelocity.x + RigidbodyOf(wall).linearVelocity.x, c_bulletSpeed,
+			1e-3 * c_bulletSpeed);
+		scene.Run(3.0f * c_step);
+		CheckBelow("the x of the ball minus the one of the box that it pushes", bullet->transform.position.x - wall->transform.position.x, 0.0);
+	}
+
+	void TestHeadOnImpact()
+	{
+		constexpr float c_restingSpeed = 0.1f;
+		for (const bool continuous : { false, true })
+		{
+			TestWorld scene;
+			SetNoGravity(scene);
+			GameObject* const left = AddBullet(scene.level, "Left", { -c_wallX, 0.0f, 0.0f }, c_bulletSpeed, continuous);
+			GameObject* const right = AddBullet(scene.level, "Right", { c_wallX, 0.0f, 0.0f }, -c_bulletSpeed, continuous);
+			scene.Run(3.0f * c_step);
+			const float order = left->transform.position.x - right->transform.position.x;
+			if (!continuous)
+			{
+				CheckAbove("the x of a fast ball minus the one of a ball that it passed through", order, 0.0);
+				continue;
+			}
+			CheckBelow("the x of a fast continuous ball minus the one of the ball that it hit head-on", order, 0.0);
+			CheckBelow("the speed of a ball after a head-on hit of equal balls", Math::Length(RigidbodyOf(left).linearVelocity), c_restingSpeed);
+			CheckBelow("the speed of the other ball", Math::Length(RigidbodyOf(right).linearVelocity), c_restingSpeed);
+		}
+	}
+
+	// A long thin box turns 0.67 radians per step past a small ball, which no step of it touches.
+	void TestTurningImpact()
+	{
+		constexpr float c_angularSpeed = 40.0f;
+		constexpr float c_ballAngle = 0.35f;
+		constexpr int c_frames = 8;	// Before the stick comes near the ball at the start of a step.
+		constexpr float c_minHitSpeed = 10.0f;
+		for (const bool continuous : { false, true })
+		{
+			TestWorld scene;
+			SetNoGravity(scene);
+			GameObject* const stick = AddBox(scene.level, "Stick", { 0.0f, 0.0f, 0.0f }, { 4.0f, 0.1f, 0.1f }, true);
+			RigidbodyOf(stick).angularVelocity = { 0.0f, c_angularSpeed, 0.0f };
+			RigidbodyOf(stick).continuous = continuous;
+			GameObject* const ball = AddBall(scene.level, "Ball", Math::Rotate({ 1.5f, 0.0f, 0.0f },
+				Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, c_ballAngle)), c_bulletRadius);
+			scene.Run(c_frames * c_step);
+			if (!continuous)
+			{
+				Check(SameBits(RigidbodyOf(ball).linearVelocity, { 0.0f, 0.0f, 0.0f }), "a fast turning box that is not continuous misses a small ball");
+				continue;
+			}
+			CheckAbove("the speed of a small ball that a fast turning continuous box swept", Math::Length(RigidbodyOf(ball).linearVelocity),
+				c_minHitSpeed);
+		}
+	}
+
+	// A long thin box turns from -0.33 to 0.33 radians in one step past a small ball beyond where its end is at the start and at the
+	// end of the step.
+	void TestTurningImpactBetweenEnds()
+	{
+		constexpr float c_angularSpeed = 40.0f;
+		constexpr float c_minHitSpeed = 10.0f;
+		constexpr float c_halfLength = 2.0f;
+		TestWorld scene;
+		SetNoGravity(scene);
+		GameObject* const stick = AddBox(scene.level, "Stick", { 0.0f, 0.0f, 0.0f }, { 2.0f * c_halfLength, 0.1f, 0.1f }, true,
+			Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, -0.5f * c_angularSpeed * c_step));
+		RigidbodyOf(stick).angularVelocity = { 0.0f, c_angularSpeed, 0.0f };
+		RigidbodyOf(stick).continuous = true;
+		GameObject* const ball = AddBall(scene.level, "Ball", { c_halfLength, 0.0f, 0.0f }, c_bulletRadius);
+		scene.world.Update(c_step);
+		CheckAbove("the speed of a small ball that a turning continuous box swept between where its end was at the start and at the end of the step",
+			Math::Length(RigidbodyOf(ball).linearVelocity), c_minHitSpeed);
+	}
+
+	// Code moves a thin kinematic wall 1 m in each frame across a ball.
+	void TestKinematicImpact()
+	{
+		constexpr float c_wallStep = 1.0f;
+		constexpr float c_wallStart = -3.5f;
+		constexpr int c_frames = 6;
+		constexpr int c_framesBeforeBall = 3;	// The wall is at -0.5 then, and gets to the ball in the next step.
+		for (const bool continuous : { false, true })
+		{
+			TestWorld scene;
+			SetNoGravity(scene);
+			GameObject* const wall = AddThinWall(scene.level, "Wall", c_wallStart, true);
+			RigidbodyOf(wall).kinematic = true;
+			GameObject* const ball = AddBullet(scene.level, "Ball", { 0.0f, 0.0f, 0.0f }, 0.0f, continuous);
+			for (int frame = 1; frame <= c_frames; frame++)
+			{
+				wall->transform.position.x = c_wallStart + c_wallStep * static_cast<float>(frame);
+				scene.world.Update(c_step);
+				if (frame == c_framesBeforeBall)
+				{
+					Check(SameBits(RigidbodyOf(ball).linearVelocity, { 0.0f, 0.0f, 0.0f }), "a ball that a fast kinematic wall has not got to yet rests");
+				}
+			}
+			const float order = ball->transform.position.x - wall->transform.position.x;
+			if (!continuous)
+			{
+				CheckBelow("the x of a ball minus the one of a fast kinematic wall that passed through it", order, 0.0);
+				continue;
+			}
+			CheckAbove("the x of a continuous ball minus the one of the fast kinematic wall that pushes it", order, 0.0);
+			CheckNear("the velocity of the ball that the wall pushes", RigidbodyOf(ball).linearVelocity.x, c_wallStep / c_step, 1e-2);
+		}
+	}
+
+	void TestImpactsSkipLayersAndTriggers()
+	{
+		for (const bool trigger : { false, true })
+		{
+			TestWorld scene;
+			SetNoGravity(scene);
+			GameObject* const wall = AddThinWall(scene.level, "Wall", c_wallX, false);
+			GameObject* const bullet = AddBullet(scene.level, "Bullet", { 0.0f, 0.0f, 0.0f }, c_bulletSpeed, true);
+			if (trigger)
+			{
+				ColliderOf(wall)->trigger = true;
+			}
+			else
+			{
+				ColliderOf(wall)->layer = 1;
+				scene.world.GetModule<Physics::PhysicsModule>().SetLayersCollide(0, 1, false);
+			}
+			scene.Run(3.0f * c_step);
+			const std::string wallKind = trigger ? "a thin trigger" : "a thin wall on a layer that it does not collide with";
+			CheckAbove("the x of a fast continuous ball that passes through " + wallKind, bullet->transform.position.x, c_wallX);
+			Check(SameBits(RigidbodyOf(bullet).linearVelocity, { c_bulletSpeed, 0.0f, 0.0f }), "the ball keeps its velocity through " + wallKind);
+		}
+	}
+
+	// A bouncy fast ball hits a thin wall and leaves it again within one step.
+	void TestImpactEvents()
+	{
+		g_events.clear();
+		TestWorld scene;
+		SetNoGravity(scene);
+		Listen(AddThinWall(scene.level, "Wall", c_wallX, false));
+		GameObject* const bullet = AddBullet(scene.level, "Bullet", { 0.0f, 0.0f, 0.0f }, c_bulletSpeed, true);
+		ColliderOf(bullet)->restitution = 1.0f;
+		Listen(bullet);
+		scene.world.Update(c_step);
+		CheckEvents({}, "a fast ball on its way to a wall");
+		scene.world.Update(c_step);
+		CheckEvents({ "Wall CollisionEnter Bullet", "Bullet CollisionEnter Wall" }, "a fast continuous ball that hits a wall and bounces off in one step");
+		CheckNear("the velocity of the ball that bounced", RigidbodyOf(bullet).linearVelocity.x, -c_bulletSpeed, 1e-3 * c_bulletSpeed);
+		CheckBelow("the x of the ball that bounced", bullet->transform.position.x, c_wallX - 1.0f);
+		scene.world.Update(c_step);
+		CheckEvents({ "Wall CollisionExit Bullet", "Bullet CollisionExit Wall" }, "the ball away from the wall in the next step");
+	}
+
+	void TestRestingContinuous()
+	{
+		constexpr float c_restSeconds = 2.0f;
+		const auto rest = [](bool continuous)
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			RigidbodyOf(AddBox(scene.level, "Box", { 0.0f, 0.5f, 0.0f }, c_unitSize, true)).continuous = continuous;
+			RigidbodyOf(AddBall(scene.level, "Ball", { 2.0f, 0.5f, 0.0f }, 0.5f)).continuous = continuous;
+			scene.Run(c_restSeconds);
+			return State(scene.level);
+		};
+		Check(rest(true) == rest(false), "a continuous box and ball resting on the floor stay where they would without it, to the bit");
+
+		// Fast enough when it lands to be more than an impact deep after the step.
+		TestWorld scene;
+		AddFloor(scene.level);
+		GameObject* const box = AddBox(scene.level, "Box", { 0.0f, 2.0f, 0.0f }, c_unitSize, true,
+			Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 1.0f }, 0.6f));
+		RigidbodyOf(box).continuous = true;
+		scene.Run(4.0f);
+		CheckBelow("the speed of a dropped continuous box after it settled", Math::Length(RigidbodyOf(box).linearVelocity), c_restSpeed);
+		CheckBelow("the angular speed of the box", Math::Length(RigidbodyOf(box).angularVelocity), c_restAngularSpeed);
+		CheckNear("the height of the box resting on a face", box->transform.position.y, 0.5, c_restingOverlap);
+	}
+
+	// A bouncy ball between two thin walls 0.6 m apart at 3000 m/s would bounce about eighty times in a step; after the impacts that its
+	// pairs may solve, it passes through a wall.
+	void TestManyImpactsInOneStep()
+	{
+		constexpr float c_speed = 3000.0f;
+		constexpr float c_halfGap = 0.3f;
+		TestWorld scene;
+		SetNoGravity(scene);
+		AddThinWall(scene.level, "Left", -c_halfGap, false);
+		AddThinWall(scene.level, "Right", c_halfGap, false);
+		GameObject* const ball = AddBullet(scene.level, "Ball", { 0.0f, 0.0f, 0.0f }, c_speed, true);
+		ColliderOf(ball)->restitution = 1.0f;
+		scene.Run(2.0f * c_step);
+		Check(std::isfinite(ball->transform.position.x), "a step with more impacts than a pair may solve ends");
+		// It meets the right wall first; after the impacts that each of its pairs may solve, it goes on through the right wall.
+		CheckAbove("the x of the ball after the impacts that its pairs may solve", ball->transform.position.x, c_halfGap);
+	}
+
 	// ------------------------------------------------------------------------------------------------------------- Level files
 
 	void TestSaveAndLoad()
@@ -1099,6 +1726,7 @@ namespace
 		Rigidbody* const rigidbody = box->AddComponent<Rigidbody>();
 		rigidbody->mass = 2.5f;
 		rigidbody->kinematic = true;
+		rigidbody->continuous = true;
 		rigidbody->linearVelocity = { 1.0f, 2.0f, 3.0f };
 		BoxCollider* const boxCollider = box->AddComponent<BoxCollider>();
 		boxCollider->size = { 1.0f, 2.0f, 3.0f };
@@ -1109,6 +1737,7 @@ namespace
 		sphereCollider->friction = 0.0f;
 		sphereCollider->restitution = 1.0f;
 		sphereCollider->trigger = true;
+		sphereCollider->layer = Physics::c_layerCount - 1;
 
 		const Level& loaded = Scene::LevelFile::Load(world, Scene::LevelFile::Save(level));
 		Check(loaded.GetGameObjects().size() == 2, "the loaded level has both game objects");
@@ -1124,13 +1753,317 @@ namespace
 		{
 			return;
 		}
-		Check(loadedRigidbody->mass == 2.5f && loadedRigidbody->kinematic, "the settings of the Rigidbody");
+		Check(loadedRigidbody->mass == 2.5f && loadedRigidbody->kinematic && loadedRigidbody->continuous, "the settings of the Rigidbody");
 		Check(SameBits(loadedRigidbody->linearVelocity, { 0.0f, 0.0f, 0.0f }), "the velocity is not saved");
 		Check(SameBits(loadedBox->size, { 1.0f, 2.0f, 3.0f }) && loadedBox->friction == 0.25f && loadedBox->restitution == 0.75f,
 			"the settings of the BoxCollider");
 		Check(loadedSphere->radius == 1.5f && loadedSphere->friction == 0.0f && loadedSphere->restitution == 1.0f,
 			"the settings of the SphereCollider");
 		Check(!loadedBox->trigger && loadedSphere->trigger, "whether a collider is a trigger");
+		Check(loadedBox->layer == 0 && loadedSphere->layer == Physics::c_layerCount - 1, "the layers of the colliders");
+	}
+
+	// ------------------------------------------------------------------------------------------------------------- Broad phases
+
+	struct TestProxy
+	{
+		uint32_t id;
+		int32_t proxy;
+		Physics::Bounds bounds;
+	};
+
+	// Checks that the broad phase finds the pairs of the proxies whose bounds overlap or touch, each once, and no others.
+	void CheckPairs(Physics::BroadPhase& broadPhase, const std::vector<TestProxy>& proxies, const std::string& when,
+		const std::source_location& location = std::source_location::current())
+	{
+		std::vector<uint64_t> expected;
+		for (size_t i = 0; i < proxies.size(); i++)
+		{
+			for (size_t j = i + 1; j < proxies.size(); j++)
+			{
+				if (Physics::Overlap(proxies[i].bounds, proxies[j].bounds))
+				{
+					expected.push_back(Physics::PairKey(proxies[i].id, proxies[j].id));
+				}
+			}
+		}
+		std::ranges::sort(expected);
+
+		std::vector<uint64_t> found;
+		broadPhase.FindPairs(found);
+		std::ranges::sort(found);
+		Check(found == expected, std::format("{}: the {} pairs found are the {} whose bounds overlap", when, found.size(), expected.size()),
+			location);
+	}
+
+	Physics::Bounds Moved(const Physics::Bounds& bounds, const Vector3& offset)
+	{
+		return { bounds.min + offset, bounds.max + offset };
+	}
+
+	void TestBroadPhases()
+	{
+		constexpr int c_count = 60;
+		constexpr float c_spread = 10.0f;		// The edge of the cube that the proxies start in.
+		constexpr float c_minSize = 0.2f;
+		constexpr float c_maxSize = 1.5f;
+		constexpr float c_nudge = 0.05f;		// Less than the room of a leaf of the tree.
+		constexpr float c_jump = 2.0f;			// More than that room.
+		constexpr float c_far = 100.0f;
+		constexpr float c_lineSpacing = 0.5f;
+		constexpr int c_manyMoves = 500;
+		constexpr uint32_t c_firstNewId = 1000;
+
+		for (const BroadPhaseName& broadPhaseName : c_broadPhases)
+		{
+			const std::string name = broadPhaseName.name;
+			const std::unique_ptr<Physics::BroadPhase> broadPhase = Physics::CreateBroadPhase(broadPhaseName.kind);
+			std::minstd_rand random(1);
+			const auto uniform = [&](float low, float high)
+			{
+				return low + (high - low) * static_cast<float>(random() - std::minstd_rand::min()) /
+					static_cast<float>(std::minstd_rand::max() - std::minstd_rand::min());
+			};
+			const auto randomBounds = [&](const Vector3& center)
+			{
+				const Vector3 half = Vector3{ uniform(c_minSize, c_maxSize), uniform(c_minSize, c_maxSize), uniform(c_minSize, c_maxSize) } * 0.5f;
+				return Physics::Bounds{ center - half, center + half };
+			};
+			const auto randomOffset = [&](float length)
+			{
+				return Vector3{ uniform(-length, length), uniform(-length, length), uniform(-length, length) };
+			};
+
+			std::vector<TestProxy> proxies;
+			int32_t peak = 0;
+			const auto add = [&](uint32_t id, const Physics::Bounds& bounds)
+			{
+				proxies.push_back({ id, broadPhase->Add(id, bounds), bounds });
+				peak = std::max(peak, static_cast<int32_t>(proxies.size()));
+			};
+			const auto move = [&](TestProxy& proxy, const Physics::Bounds& bounds)
+			{
+				proxy.bounds = bounds;
+				broadPhase->Move(proxy.proxy, bounds);
+			};
+
+			// Ids that are not indices.
+			for (uint32_t i = 0; i < c_count; i++)
+			{
+				add(3 * i + 7, randomBounds(randomOffset(0.5f * c_spread)));
+			}
+			// Two boxes that only touch.
+			add(1, { { 50.0f, 0.0f, 0.0f }, { 51.0f, 1.0f, 1.0f } });
+			add(2, { { 51.0f, 0.0f, 0.0f }, { 52.0f, 1.0f, 1.0f } });
+			CheckPairs(*broadPhase, proxies, name + " after adding");
+
+			for (TestProxy& proxy : proxies)
+			{
+				move(proxy, Moved(proxy.bounds, randomOffset(c_nudge)));
+			}
+			CheckPairs(*broadPhase, proxies, name + " after small moves");
+			CheckPairs(*broadPhase, proxies, name + " again without changes");
+
+			// Between two calls, one is added and removed, and another takes its place where the first proxy overlaps.
+			constexpr uint32_t c_briefId = 900;
+			add(c_briefId, proxies.front().bounds);
+			broadPhase->Remove(proxies.back().proxy);
+			proxies.pop_back();
+			add(c_briefId + 1, proxies.front().bounds);
+			CheckPairs(*broadPhase, proxies, name + " after adding, removing and adding again between two calls");
+
+			for (size_t i = 0; i < proxies.size(); i += 2)
+			{
+				move(proxies[i], Moved(proxies[i].bounds, randomOffset(c_jump)));
+			}
+			CheckPairs(*broadPhase, proxies, name + " after moves out of the room of the tree");
+
+			constexpr size_t c_teleported = 5;
+			for (size_t i = 0; i < proxies.size(); i += c_teleported)
+			{
+				move(proxies[i], Moved(proxies[i].bounds, { 0.0f, c_far, 0.0f }));
+			}
+			CheckPairs(*broadPhase, proxies, name + " after moving some far away");
+			for (size_t i = 0; i < proxies.size(); i += c_teleported)
+			{
+				move(proxies[i], Moved(proxies[i].bounds, { 0.0f, -c_far, 0.0f }));
+			}
+			CheckPairs(*broadPhase, proxies, name + " after moving them back");
+
+			// In lines along y and then x, so that sweep and prune changes its axis.
+			for (const Vector3& direction : { Vector3{ 0.0f, 1.0f, 0.0f }, Vector3{ 1.0f, 0.0f, 0.0f } })
+			{
+				for (size_t i = 0; i < proxies.size(); i++)
+				{
+					move(proxies[i], randomBounds(direction * (c_lineSpacing * static_cast<float>(i))));
+				}
+				CheckPairs(*broadPhase, proxies, name + " after lining them up");
+			}
+
+			constexpr size_t c_removed = 3;
+			for (size_t i = proxies.size(); i-- > 0;)
+			{
+				if (i % c_removed == 0)
+				{
+					broadPhase->Remove(proxies[i].proxy);
+					proxies.erase(proxies.begin() + static_cast<std::ptrdiff_t>(i));
+				}
+			}
+			CheckPairs(*broadPhase, proxies, name + " after removing some");
+			const TestProxy readded = proxies.front();
+			broadPhase->Remove(readded.proxy);
+			proxies.erase(proxies.begin());
+			add(readded.id, Moved(readded.bounds, randomOffset(c_nudge)));
+			CheckPairs(*broadPhase, proxies, name + " after removing one and adding it again with its id");
+			for (uint32_t id = c_firstNewId; peak > static_cast<int32_t>(proxies.size()); id++)
+			{
+				add(id, randomBounds(randomOffset(0.5f * c_spread)));
+			}
+			CheckPairs(*broadPhase, proxies, name + " after adding others in their place");
+
+			for (int i = 0; i < c_manyMoves; i++)
+			{
+				TestProxy& proxy = proxies[random() % proxies.size()];
+				move(proxy, Moved(proxy.bounds, randomOffset(c_jump)));
+			}
+			CheckPairs(*broadPhase, proxies, name + " after many moves");
+			// The tree holds a leaf for each proxy and one fewer branches.
+			Check(std::ranges::all_of(proxies, [&](const TestProxy& proxy) { return proxy.proxy >= 0 && proxy.proxy < 2 * peak; }),
+				name + ": removed and moved proxies leave their memory to new ones");
+
+			for (const TestProxy& proxy : proxies)
+			{
+				broadPhase->Remove(proxy.proxy);
+			}
+			proxies.clear();
+			CheckPairs(*broadPhase, proxies, name + " after removing every proxy");
+			add(c_firstNewId, { { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } });
+			CheckPairs(*broadPhase, proxies, name + " with one proxy");
+		}
+	}
+
+	// Bodies that tumble, stack, roll and pass through triggers on layers that partly collide, while one is deactivated, one moved
+	// far, one loses its collider, one moves to another layer and the table changes. Continuous bodies fly through them into a thin
+	// wall, and a continuous stick turns fast among them. Returns the state and the events by frame.
+	std::pair<std::vector<uint32_t>, std::vector<std::string>> RunChangingScene(Physics::BroadPhaseKind broadPhase)
+	{
+		constexpr int c_frames = 90;
+		constexpr int c_bodies = 24;
+		constexpr int c_columns = 6;
+		constexpr int c_heights = 4;
+		constexpr int c_layers = 4;
+		constexpr int c_stacked = 4;
+		constexpr float c_sweeperSpeed = 0.05f;	// Meters per frame.
+		enum Frame { Deactivate = 15, Activate = 30, Teleport = 40, CollideAgain = 50, RemoveCollider = 55, ChangeLayer = 60,
+			StopFloor = 70 };
+
+		g_broadPhase = broadPhase;
+		g_events.clear();
+		TestWorld scene;
+		Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+		physics.SetLayersCollide(1, 2, false);
+		physics.SetLayersCollide(3, 3, false);
+		AddFloor(scene.level);
+		std::vector<GameObject*> bodies;
+		for (int i = 0; i < c_bodies; i++)
+		{
+			const float column = static_cast<float>(i % c_columns);
+			const Vector3 position = { -4.0f + 1.3f * column + 0.1f * static_cast<float>(i % 3), 1.0f + 0.9f * static_cast<float>(i % c_heights),
+				-2.0f + 1.2f * static_cast<float>(i / c_columns) };
+			const std::string name = std::format("Body {}", i);
+			GameObject* const body = i % 2 == 0 ? AddBox(scene.level, name.c_str(), position, { 0.8f, 0.6f, 0.7f }, true,
+				Math::QuaternionFromAxisAngle({ 1.0f, static_cast<float>(i), 0.5f }, 0.3f * static_cast<float>(i))) :
+				AddBall(scene.level, name.c_str(), position, 0.35f);
+			ColliderOf(body)->layer = i % c_layers;
+			RigidbodyOf(body).linearVelocity = { 0.5f * column - 1.0f, 0.0f, 0.3f };
+			bodies.push_back(body);
+		}
+		for (int i = 0; i < c_stacked; i++)
+		{
+			AddBox(scene.level, std::format("Stacked {}", i).c_str(), { 6.0f, 0.5f + static_cast<float>(i), 0.0f }, c_unitSize, true);
+		}
+		ColliderOf(AddBox(scene.level, "Sensor", { 0.0f, 0.5f, 0.0f }, { 4.0f, 1.0f, 4.0f }, false))->trigger = true;
+		GameObject* const sweeper = AddBox(scene.level, "Sweeper", { -6.0f, 0.5f, 0.0f }, { 0.5f, 1.0f, 6.0f }, true);
+		RigidbodyOf(sweeper).kinematic = true;
+		ColliderOf(sweeper)->trigger = true;
+		ColliderOf(sweeper)->layer = 3;
+		AddBox(scene.level, "Thin wall", { 9.0f, 2.0f, 0.0f }, { c_thinWall, 4.0f, 6.0f }, false);
+		const auto addContinuous = [&](GameObject* body, const Vector3& velocity, int32_t layer)
+		{
+			RigidbodyOf(body).linearVelocity = velocity;
+			RigidbodyOf(body).continuous = true;
+			ColliderOf(body)->layer = layer;
+		};
+		addContinuous(AddBall(scene.level, "Bullet", { -8.0f, 1.0f, -0.5f }, 0.1f), { 150.0f, 1.0f, 0.2f }, 1);
+		addContinuous(AddBox(scene.level, "Brick", { -8.0f, 0.4f, 1.0f }, { 0.2f, 0.2f, 0.2f }, true), { 120.0f, 2.0f, -0.4f }, 0);
+		addContinuous(AddBall(scene.level, "High bullet", { -8.0f, 3.0f, 0.0f }, 0.1f), { 200.0f, 0.0f, 0.0f }, 2);
+		GameObject* const stick = AddBox(scene.level, "Stick", { 2.0f, 4.5f, 1.0f }, { 3.0f, 0.1f, 0.1f }, true);
+		addContinuous(stick, { 0.0f, 0.0f, 0.0f }, 0);
+		RigidbodyOf(stick).angularVelocity = { 0.5f, 30.0f, 0.0f };
+		for (const std::unique_ptr<GameObject>& gameObject : scene.level.GetGameObjects())
+		{
+			Listen(gameObject.get());
+		}
+
+		std::vector<std::string> log;
+		for (int frame = 0; frame < c_frames; frame++)
+		{
+			switch (frame)
+			{
+			case Deactivate:
+				bodies[3]->active = false;
+				break;
+			case Activate:
+				bodies[3]->active = true;
+				break;
+			case Teleport:
+				bodies[5]->transform.position = { 0.0f, 8.0f, 0.0f };
+				break;
+			case CollideAgain:
+				physics.SetLayersCollide(1, 2, true);
+				break;
+			case RemoveCollider:
+				ColliderOf(bodies[7])->Destroy();
+				break;
+			case ChangeLayer:
+				ColliderOf(bodies[8])->layer = 3;
+				break;
+			case StopFloor:
+				physics.SetLayersCollide(0, 2, false);
+				break;
+			default:
+				break;
+			}
+			sweeper->transform.position.x = -6.0f + c_sweeperSpeed * static_cast<float>(frame);
+			scene.world.Update(c_step);
+			for (const std::string& event : g_events)
+			{
+				log.push_back(std::format("{} {}", frame, event));
+			}
+			g_events.clear();
+		}
+		return { State(scene.level), log };
+	}
+
+	void TestSameResultsWithEachBroadPhase()
+	{
+		constexpr size_t c_minEvents = 50;
+		const auto reference = RunChangingScene(c_broadPhases[0].kind);
+		Check(reference.second.size() > c_minEvents, std::format("the changing scene makes many events, {} of them", reference.second.size()));
+		for (const char* hit : { "Thin wall CollisionEnter Bullet", "Thin wall CollisionEnter High bullet" })
+		{
+			Check(std::ranges::any_of(reference.second, [&](const std::string& event) { return event.ends_with(hit); }),
+				std::format("a continuous body of the changing scene hits the thin wall: {}", hit));
+		}
+		Check(RunChangingScene(c_broadPhases[0].kind) == reference, "the changing scene gives the same positions, rotations and events again");
+		for (size_t other = 1; other < std::size(c_broadPhases); other++)
+		{
+			const auto result = RunChangingScene(c_broadPhases[other].kind);
+			Check(result.first == reference.first, std::format("{} gives the same positions and rotations to the bit as {}",
+				c_broadPhases[other].name, c_broadPhases[0].name));
+			Check(result.second == reference.second, std::format("{} gives the same events in the same frames and order as {}",
+				c_broadPhases[other].name, c_broadPhases[0].name));
+		}
 	}
 
 	// ------------------------------------------------------------------------------------------------------------- Invalid setups
@@ -1193,6 +2126,32 @@ namespace
 			{
 				AddBox(scene.level, "Box", { 0.0f, 2.0f, 0.0f }, c_unitSize, true)->GetComponent<BoxCollider>()->restitution = 2.0f;
 			}); }, "restitution is 2", "a restitution above 1 throws");
+		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
+			{
+				ColliderOf(AddBox(scene.level, "Box", { 0.0f, 2.0f, 0.0f }, c_unitSize, true))->layer = Physics::c_layerCount;
+			}); }, "on the layer 32 instead of 0 to 31", "a layer above the last throws");
+		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
+			{
+				ColliderOf(AddBox(scene.level, "Box", { 0.0f, 2.0f, 0.0f }, c_unitSize, false))->layer = -1;
+			}); }, "on the layer -1 instead of 0 to 31", "a negative layer throws, also of a static collider");
+		CheckThrows<std::invalid_argument>([]
+			{
+				TestWorld scene;
+				GameObject* const box = AddBox(scene.level, "Box", { 0.0f, 0.0f, 0.0f }, c_unitSize, false);
+				scene.world.Update(c_step);
+				ColliderOf(box)->layer = Physics::c_layerCount;
+				scene.world.GetModule<Physics::PhysicsModule>().Raycast({ -5.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, 10.0f, 1u);
+			}, "on the layer 32", "a ray throws for a collider on a layer that does not exist, also outside its mask");
+		CheckThrows<std::invalid_argument>([]
+			{
+				TestWorld scene;
+				scene.world.GetModule<Physics::PhysicsModule>().SetLayersCollide(-1, 0, false);
+			}, "There is no layer -1. The layers are 0 to 31.", "a negative layer in the table throws");
+		CheckThrows<std::invalid_argument>([]
+			{
+				TestWorld scene;
+				scene.world.GetModule<Physics::PhysicsModule>().SetLayersCollide(0, Physics::c_layerCount, true);
+			}, "There is no layer 32.", "a layer above the last in the table throws");
 
 		// Near the floor, where a NaN would otherwise pass the separating axis test.
 		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
@@ -1213,36 +2172,70 @@ namespace
 
 int main()
 {
+	const char* broadPhaseName = c_broadPhases[0].name;
 	try
 	{
+		// With each broad phase, the tests in which colliders start, stop and leave, and pairs start and end.
+		for (const BroadPhaseName& broadPhase : c_broadPhases)
+		{
+			g_broadPhase = broadPhase.kind;
+			broadPhaseName = broadPhase.name;
+			const int failures = g_failures;
+			TestInactive();
+			TestRemovalStopsSimulation();
+			TestRaycast();
+			TestTriggers();
+			TestCollisionEvents();
+			TestEventsAfterRemoval();
+			TestChangesDuringEvents();
+			TestTurnedBoxCorner();
+			TestEventsInOneFrame();
+			TestLayers();
+			TestTunneling();
+			TestImpactPushesDynamicBox();
+			TestHeadOnImpact();
+			TestTurningImpact();
+			TestTurningImpactBetweenEnds();
+			TestKinematicImpact();
+			TestImpactsSkipLayersAndTriggers();
+			TestImpactEvents();
+			TestManyImpactsInOneStep();
+			TestInvalidSetups();
+			if (g_failures != failures)
+			{
+				std::printf("The failures above are with the broad phase \"%s\".\n", broadPhaseName);
+			}
+		}
+
+		// The others with the default broad phase; TestSameResultsWithEachBroadPhase compares the broad phases on a scene of every kind
+		// of pair.
+		g_broadPhase = c_broadPhases[0].kind;
+		broadPhaseName = c_broadPhases[0].name;
 		TestGravity();
 		TestBoxComesToRest();
 		TestStack();
 		TestRestitution();
 		TestFriction();
 		TestKinematic();
-		TestInactive();
 		TestWithoutCollider();
 		TestScale();
 		TestLifetime();
-		TestRemovalStopsSimulation();
 		TestAddOrder();
 		TestFixedSteps();
 		TestDeterminism();
 		TestNullModule();
-		TestRaycast();
-		TestTriggers();
-		TestCollisionEvents();
-		TestEventsAfterRemoval();
-		TestChangesDuringEvents();
-		TestEventsInOneFrame();
 		TestEventDeterminism();
+		TestRestingContinuous();
 		TestSaveAndLoad();
-		TestInvalidSetups();
+		TestDistance();
+		TestTimeOfImpact();
+		broadPhaseName = "of each test";
+		TestBroadPhases();
+		TestSameResultsWithEachBroadPhase();
 	}
 	catch (const std::exception& exception)
 	{
-		std::printf("FAILED with an exception: %s\n", exception.what());
+		std::printf("FAILED with an exception with the broad phase \"%s\": %s\n", broadPhaseName, exception.what());
 		return 1;
 	}
 

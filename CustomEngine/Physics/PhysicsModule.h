@@ -3,6 +3,7 @@
 #include "..\Math\Vector.h"
 #include "..\Scene\Module.h"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -18,6 +19,19 @@ namespace Physics
 
 	// Right-handed with y up, in meters per second squared.
 	constexpr Math::Vector3 c_defaultGravity = { 0.0f, -9.81f, 0.0f };
+
+	// A collider is on one layer, from 0 to c_layerCount - 1. A layer mask has the bit 1 << layer of each layer it holds.
+	constexpr int32_t c_layerCount = 32;
+	constexpr uint32_t c_allLayers = 0xFFFFFFFF;
+
+	// How the physics module finds the pairs of colliders whose bounds overlap, which it then tests exactly. The results are the
+	// same to the bit; only the time differs.
+	enum class BroadPhaseKind
+	{
+		AllPairs,		// Tests the bounds of every pair.
+		SweepAndPrune,	// Sorts the bounds along one axis and tests the pairs that overlap on it.
+		AabbTree,		// A tree of bounds with room to move, which it updates only for colliders that leave their room.
+	};
 
 	// Where a ray hit a collider.
 	struct RaycastHit
@@ -35,14 +49,20 @@ namespace Physics
 	public:
 		virtual void SetGravity(const Math::Vector3& gravity) = 0;
 
+		// Whether colliders on the two layers collide, trigger and make events, both ways round; rays take a mask instead. Every
+		// pair of layers does until this says otherwise. Takes effect with the next step: a pair that it ends exits with an event.
+		// Not saved in level files. Throws std::invalid_argument for a layer outside 0 to c_layerCount - 1.
+		virtual void SetLayersCollide(int32_t layerA, int32_t layerB, bool collide) = 0;
+
 		// The nearest collider that the ray from the origin along the direction hits within the distance, or nothing. Reads the
 		// transforms when it is called, so between frames and in any Update it sees the bodies where the last step left them plus
-		// whatever code moved since. Skips triggers, colliders that have not started, colliders of inactive game objects and
-		// colliders that the origin is inside; a ray that starts on a surface hits it if it points inwards. A collider destroyed in
-		// this frame is hit, as it collides, until World deletes it at the end of the frame. Throws std::invalid_argument if the
-		// origin is not finite, the direction is not of length 1 or the distance is negative or NaN, and like a step for a collider
-		// it cannot use.
-		virtual std::optional<RaycastHit> Raycast(const Math::Vector3& origin, const Math::Vector3& direction, float maxDistance) const = 0;
+		// whatever code moved since. Skips triggers, colliders on layers outside the mask, colliders that have not started,
+		// colliders of inactive game objects and colliders that the origin is inside; a ray that starts on a surface hits it if it
+		// points inwards. A collider destroyed in this frame is hit, as it collides, until World deletes it at the end of the frame.
+		// Throws std::invalid_argument if the origin is not finite, the direction is not of length 1 or the distance is negative or
+		// NaN, and like a step for a collider it cannot use.
+		virtual std::optional<RaycastHit> Raycast(const Math::Vector3& origin, const Math::Vector3& direction, float maxDistance,
+			uint32_t layerMask) const = 0;
 
 	private:
 		friend class Collider;
@@ -57,11 +77,11 @@ namespace Physics
 	};
 
 	// Each implementation has one function that creates it.
-	using CreatePhysicsFunction = std::unique_ptr<PhysicsModule> (*)();
+	using CreatePhysicsFunction = std::unique_ptr<PhysicsModule> (*)(BroadPhaseKind broadPhase);
 
 	// Rigid bodies with boxes and spheres, solved with impulses.
-	std::unique_ptr<PhysicsModule> CreateImpulsePhysicsModule();
+	std::unique_ptr<PhysicsModule> CreateImpulsePhysicsModule(BroadPhaseKind broadPhase);
 
-	// Moves nothing, collides nothing and hits nothing with rays.
-	std::unique_ptr<PhysicsModule> CreateNullPhysicsModule();
+	// Moves nothing, collides nothing and hits nothing with rays; the broad phase and the layers change nothing.
+	std::unique_ptr<PhysicsModule> CreateNullPhysicsModule(BroadPhaseKind broadPhase);
 }

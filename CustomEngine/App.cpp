@@ -79,16 +79,16 @@ namespace
 		}
 	};
 
-	template <typename TCreate>
-	struct ModuleChoice
+	template <typename T>
+	struct Choice
 	{
 		std::wstring_view name;
-		TCreate create;
+		T value;
 	};
 
 	// -graphics=<name> chooses one. Without the option, the first.
 	constexpr std::wstring_view c_graphicsOption = L"-graphics=";
-	constexpr ModuleChoice<CreateModuleFunction> c_graphicsModules[] =
+	constexpr Choice<CreateModuleFunction> c_graphicsModules[] =
 	{
 		{ L"rhi", CreateRhiGraphicsModule },
 		{ L"null", CreateNullGraphicsModule },
@@ -96,16 +96,26 @@ namespace
 
 	// -physics=<name> chooses one. Without the option, the first.
 	constexpr std::wstring_view c_physicsOption = L"-physics=";
-	constexpr ModuleChoice<Physics::CreatePhysicsFunction> c_physicsModules[] =
+	constexpr Choice<Physics::CreatePhysicsFunction> c_physicsModules[] =
 	{
 		{ L"impulse", Physics::CreateImpulsePhysicsModule },
 		{ L"null", Physics::CreateNullPhysicsModule },
 	};
 
-	// The module that `option` names on the command line, or the first choice without the option. Throws for a name it does not
-	// know, instead of running another module. `kind` names the modules in the messages.
-	template <typename TCreate, size_t choiceCount>
-	TCreate ChooseModule(std::wstring_view option, const ModuleChoice<TCreate> (&choices)[choiceCount], std::string_view kind)
+	// -broadphase=<name> chooses how the physics module finds the pairs of colliders that it tests, also with -physics=null, which
+	// ignores it. Without the option, the first: the fastest of them in scenes of thousands of bodies.
+	constexpr std::wstring_view c_broadPhaseOption = L"-broadphase=";
+	constexpr Choice<Physics::BroadPhaseKind> c_broadPhases[] =
+	{
+		{ L"tree", Physics::BroadPhaseKind::AabbTree },
+		{ L"sap", Physics::BroadPhaseKind::SweepAndPrune },
+		{ L"allpairs", Physics::BroadPhaseKind::AllPairs },
+	};
+
+	// The choice that `option` names on the command line, or the first without the option. Throws for a name it does not know,
+	// instead of running another choice. `kind` names a choice in the messages.
+	template <typename T, size_t choiceCount>
+	T Choose(std::wstring_view option, const Choice<T> (&choices)[choiceCount], std::string_view kind)
 	{
 		int count = 0;
 		const std::unique_ptr<LPWSTR[], LocalFreeDeleter> arguments(CommandLineToArgvW(GetCommandLineW(), &count));
@@ -130,19 +140,19 @@ namespace
 		}
 		if (!name)
 		{
-			return choices[0].create;
+			return choices[0].value;
 		}
 
 		std::string known;
-		for (const ModuleChoice<TCreate>& choice : choices)
+		for (const Choice<T>& choice : choices)
 		{
 			if (choice.name == *name)
 			{
-				return choice.create;
+				return choice.value;
 			}
 			known += (known.empty() ? "" : ", ") + WideToUtf8(choice.name);
 		}
-		throw std::runtime_error(std::format("There is no {} module \"{}\" for {}. The {} modules are {}.", kind, WideToUtf8(*name),
+		throw std::runtime_error(std::format("There is no {} \"{}\" for {}. The {}s are {}.", kind, WideToUtf8(*name),
 			WideToUtf8(option), kind, known));
 	}
 
@@ -202,8 +212,9 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ LPWSTR, _I
 App::App(HINSTANCE instance, int showCommand)
 {
 	// Before the window, so that a wrong command line ends the app before anything shows.
-	const CreateModuleFunction createGraphicsModule = ChooseModule(c_graphicsOption, c_graphicsModules, "graphics");
-	const Physics::CreatePhysicsFunction createPhysicsModule = ChooseModule(c_physicsOption, c_physicsModules, "physics");
+	const CreateModuleFunction createGraphicsModule = Choose(c_graphicsOption, c_graphicsModules, "graphics module");
+	const Physics::CreatePhysicsFunction createPhysicsModule = Choose(c_physicsOption, c_physicsModules, "physics module");
+	const Physics::BroadPhaseKind broadPhase = Choose(c_broadPhaseOption, c_broadPhases, "broad phase");
 	CreateScene(m_world);
 
 	WNDCLASSEXW windowClass = {};
@@ -230,7 +241,7 @@ App::App(HINSTANCE instance, int showCommand)
 
 	m_world.AddModule(CreateWin32InputModule(m_window.get()));
 	m_world.AddModule(createGraphicsModule(m_window.get()));
-	m_world.AddModule(createPhysicsModule());
+	m_world.AddModule(createPhysicsModule(broadPhase));
 
 	ShowWindow(m_window.get(), showCommand);
 }

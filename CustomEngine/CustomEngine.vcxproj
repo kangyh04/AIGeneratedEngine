@@ -108,6 +108,7 @@
     <ClInclude Include="Math\Vector.h" />
     <ClInclude Include="Modules\AppModule.h" />
     <ClInclude Include="pch.h" />
+    <ClInclude Include="Physics\BroadPhase.h" />
     <ClInclude Include="Physics\Collider.h" />
     <ClInclude Include="Physics\Collision.h" />
     <ClInclude Include="Physics\ContactListener.h" />
@@ -143,6 +144,9 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
     <!-- SceneTests and PhysicsTests compile the same sources, which include what they use instead of pch.h. -->
+    <ClCompile Include="Physics\BroadPhase.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Physics\Collider.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

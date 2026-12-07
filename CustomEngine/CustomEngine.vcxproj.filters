@@ -67,6 +67,9 @@
     <ClInclude Include="Modules\AppModule.h">
       <Filter>Modules</Filter>
     </ClInclude>
+    <ClInclude Include="Physics\BroadPhase.h">
+      <Filter>Physics</Filter>
+    </ClInclude>
     <ClInclude Include="Physics\Collider.h">
       <Filter>Physics</Filter>
     </ClInclude>
@@ -147,6 +150,9 @@
     </ClCompile>
     <ClCompile Include="Modules\Win32Input.cpp">
       <Filter>Modules</Filter>
+    </ClCompile>
+    <ClCompile Include="Physics\BroadPhase.cpp">
+      <Filter>Physics</Filter>
     </ClCompile>
     <ClCompile Include="Physics\Collider.cpp">
       <Filter>Physics</Filter>

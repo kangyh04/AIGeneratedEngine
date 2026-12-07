@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cfloat>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace Physics
@@ -279,6 +280,262 @@ namespace Physics
 			}
 			return contact.pointCount > 0;
 		}
+
+		// GJK (van den Bergen, "Collision Detection in Interactive 3D Environments", 4.3) measures the distance between cores, the
+		// shapes without a rounded skin: the core of a sphere is its center, which its radius grows into the sphere.
+		constexpr int c_maxDistanceIterations = 20;	// Box2D's b2Distance; a point or a box has at most eight support points.
+		// A support point that comes closer than the current one by less than this part of the distance ends the search.
+		constexpr float c_distanceTolerance = 1e-5f;
+		constexpr float c_touchingDistance = 1e-6f;	// Meters: closer cores touch.
+
+		// Box2D's b2TimeOfImpact in units of its b2_linearSlop: an impact leaves the shapes three slops deep, deeper than contacts
+		// keep them at rest, so that resting contacts never make impacts, and is found to within a quarter of a slop. A box has a
+		// skin of two slops, Box2D's b2_polygonRadius, so that the distance of the cores sees how deep the boxes are.
+		constexpr float c_impactDepthSlops = 3.0f;
+		constexpr float c_impactToleranceSlops = 0.25f;
+		constexpr float c_boxSkinSlops = 2.0f;
+		constexpr int c_maxImpactIterations = 20;	// Box2D's k_maxIterations.
+
+		// A point of the shape b minus a point of the shape a.
+		struct SimplexPoint
+		{
+			Math::Vector3 point;
+			int cornerA;	// Which corners of the cores give it, to see when GJK comes back to a point that it has.
+			int cornerB;
+		};
+
+		// The point of the core furthest along the direction.
+		Math::Vector3 Support(const Shape& core, const Math::Vector3& direction, int& corner)
+		{
+			corner = 0;
+			if (core.type == ShapeType::Sphere)
+			{
+				return core.center;
+			}
+			Math::Vector3 point = core.center;
+			for (int axis = 0; axis < 3; axis++)
+			{
+				const bool positive = Math::Dot(direction, core.axes[axis]) >= 0.0f;
+				point = point + core.axes[axis] * (positive ? core.halfExtents[axis] : -core.halfExtents[axis]);
+				corner |= positive ? 1 << axis : 0;
+			}
+			return point;
+		}
+
+		// The point of the difference of the cores, b minus a, furthest along the direction.
+		SimplexPoint Support(const Shape& a, const Shape& b, const Math::Vector3& direction)
+		{
+			SimplexPoint result;
+			const Math::Vector3 onA = Support(a, direction * -1.0f, result.cornerA);
+			result.point = Support(b, direction, result.cornerB) - onA;
+			return result;
+		}
+
+		// The point of the segment closest to the origin. `kept` gets a bit for each end that the point needs.
+		Math::Vector3 ClosestOnSegment(const Math::Vector3& a, const Math::Vector3& b, int& kept)
+		{
+			const Math::Vector3 ab = b - a;
+			const float along = -Math::Dot(a, ab);
+			if (along <= 0.0f)
+			{
+				kept = 0b01;
+				return a;
+			}
+			const float lengthSquared = Math::Dot(ab, ab);
+			if (along >= lengthSquared)
+			{
+				kept = 0b10;
+				return b;
+			}
+			kept = 0b11;
+			return a + ab * (along / lengthSquared);
+		}
+
+		// The point of the triangle closest to the origin, from the region of the origin (Ericson, Real-Time Collision Detection,
+		// 5.1.5). `kept` gets a bit for each corner that the point needs.
+		Math::Vector3 ClosestOnTriangle(const Math::Vector3& a, const Math::Vector3& b, const Math::Vector3& c, int& kept)
+		{
+			const Math::Vector3 ab = b - a;
+			const Math::Vector3 ac = c - a;
+			const float d1 = -Math::Dot(ab, a);
+			const float d2 = -Math::Dot(ac, a);
+			if (d1 <= 0.0f && d2 <= 0.0f)
+			{
+				kept = 0b001;
+				return a;
+			}
+			const float d3 = -Math::Dot(ab, b);
+			const float d4 = -Math::Dot(ac, b);
+			if (d3 >= 0.0f && d4 <= d3)
+			{
+				kept = 0b010;
+				return b;
+			}
+			const float vc = d1 * d4 - d3 * d2;
+			if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f)
+			{
+				kept = 0b011;
+				return a + ab * (d1 / (d1 - d3));
+			}
+			const float d5 = -Math::Dot(ab, c);
+			const float d6 = -Math::Dot(ac, c);
+			if (d6 >= 0.0f && d5 <= d6)
+			{
+				kept = 0b100;
+				return c;
+			}
+			const float vb = d5 * d2 - d1 * d6;
+			if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f)
+			{
+				kept = 0b101;
+				return a + ac * (d2 / (d2 - d6));
+			}
+			const float va = d3 * d6 - d5 * d4;
+			if (va <= 0.0f && d4 - d3 >= 0.0f && d5 - d6 >= 0.0f)
+			{
+				kept = 0b110;
+				return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+			}
+			kept = 0b111;
+			const float sum = va + vb + vc;
+			return a + ab * (vb / sum) + ac * (vc / sum);
+		}
+
+		// The point of the tetrahedron closest to the origin: the closest of the points of the faces that have the origin outside
+		// (Ericson, 5.1.6). `kept` gets a bit for each corner that the point needs, all four if the origin is inside.
+		Math::Vector3 ClosestOnTetrahedron(const std::array<SimplexPoint, 4>& corners, int& kept)
+		{
+			// Each face, and the corner opposite it.
+			constexpr int c_faces[4][4] = { { 0, 1, 2, 3 }, { 0, 2, 3, 1 }, { 0, 3, 1, 2 }, { 1, 3, 2, 0 } };
+			kept = 0b1111;
+			Math::Vector3 closest = { 0.0f, 0.0f, 0.0f };
+			float closestSquared = FLT_MAX;
+			for (const auto& face : c_faces)
+			{
+				const Math::Vector3& a = corners[face[0]].point;
+				const Math::Vector3& b = corners[face[1]].point;
+				const Math::Vector3& c = corners[face[2]].point;
+				const Math::Vector3 normal = Math::Cross(b - a, c - a);
+				const float opposite = Math::Dot(corners[face[3]].point - a, normal);
+				// The face of a flat tetrahedron cannot tell the sides apart, so the origin counts as outside it.
+				if (opposite != 0.0f && -Math::Dot(a, normal) * opposite >= 0.0f)
+				{
+					continue;
+				}
+				int faceKept;
+				const Math::Vector3 point = ClosestOnTriangle(a, b, c, faceKept);
+				const float squared = Math::Dot(point, point);
+				if (squared < closestSquared)
+				{
+					closestSquared = squared;
+					closest = point;
+					kept = 0;
+					for (int corner = 0; corner < 3; corner++)
+					{
+						kept |= (faceKept >> corner & 1) << face[corner];
+					}
+				}
+			}
+			return closest;
+		}
+
+		// The point of the simplex closest to the origin. Drops the corners that the point does not need.
+		Math::Vector3 Reduce(std::array<SimplexPoint, 4>& simplex, int& count)
+		{
+			int kept = 0b1;
+			Math::Vector3 closest = simplex[0].point;
+			if (count == 2)
+			{
+				closest = ClosestOnSegment(simplex[0].point, simplex[1].point, kept);
+			}
+			else if (count == 3)
+			{
+				closest = ClosestOnTriangle(simplex[0].point, simplex[1].point, simplex[2].point, kept);
+			}
+			else if (count == 4)
+			{
+				closest = ClosestOnTetrahedron(simplex, kept);
+			}
+			int keptCount = 0;
+			for (int corner = 0; corner < count; corner++)
+			{
+				if (kept >> corner & 1)
+				{
+					simplex[keptCount++] = simplex[corner];
+				}
+			}
+			count = keptCount;
+			return closest;
+		}
+
+		// The distance between the cores, and in `normal` the unit direction of it from a to b if it is more than 0. 0 if they
+		// touch or overlap.
+		float CoreDistance(const Shape& a, const Shape& b, Math::Vector3& normal)
+		{
+			std::array<SimplexPoint, 4> simplex;
+			simplex[0] = Support(a, b, a.center - b.center);
+			int count = 1;
+			Math::Vector3 closest = simplex[0].point;
+			float lastSquared = FLT_MAX;
+			for (int iteration = 0; iteration < c_maxDistanceIterations; iteration++)
+			{
+				const Math::Vector3 reduced = Reduce(simplex, count);
+				const float squared = Math::Dot(reduced, reduced);
+				if (count == 4 || squared <= c_touchingDistance * c_touchingDistance)
+				{
+					return 0.0f;
+				}
+				// Rounding in a flat simplex of large shapes can take the point further away, which GJK never does, so it ends with
+				// the last point (Bullet's btGjkPairDetector).
+				if (squared >= lastSquared)
+				{
+					break;
+				}
+				closest = reduced;
+				lastSquared = squared;
+				const SimplexPoint next = Support(a, b, closest * -1.0f);
+				const bool repeated = std::any_of(simplex.begin(), simplex.begin() + count, [&](const SimplexPoint& point)
+					{
+						return point.cornerA == next.cornerA && point.cornerB == next.cornerB;
+					});
+				if (repeated || squared - Math::Dot(closest, next.point) <= c_distanceTolerance * squared)
+				{
+					break;
+				}
+				simplex[count++] = next;
+			}
+			const float distance = Math::Length(closest);
+			normal = closest / distance;
+			return distance;
+		}
+
+		// The core that GJK measures and the radius around it. A box has a skin of up to twice the slop, less if it is thinner.
+		Shape Core(const Shape& shape, float slop, float& radius)
+		{
+			if (shape.type == ShapeType::Sphere)
+			{
+				radius = shape.radius;
+				return shape;
+			}
+			Shape core = shape;
+			radius = std::min({ c_boxSkinSlops * slop, shape.halfExtents[0], shape.halfExtents[1], shape.halfExtents[2] });
+			for (float& halfExtent : core.halfExtents)
+			{
+				halfExtent -= radius;
+			}
+			return core;
+		}
+
+		// How far the core reaches from its center: turning moves none of its points faster than this times the angular speed.
+		float Reach(const Shape& core)
+		{
+			if (core.type == ShapeType::Sphere)
+			{
+				return 0.0f;
+			}
+			const std::array<float, 3>& half = core.halfExtents;
+			return std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
+		}
 	}
 
 	// Ericson, "Real-Time Collision Detection", 5.3.2 (sphere) and 5.3.3 (slabs of a box).
@@ -368,5 +625,77 @@ namespace Physics
 		}
 		contact.normal = contact.normal * -1.0f;
 		return true;
+	}
+
+	float Distance(const Shape& a, const Shape& b)
+	{
+		Math::Vector3 normal;
+		const float radii = (a.type == ShapeType::Sphere ? a.radius : 0.0f) + (b.type == ShapeType::Sphere ? b.radius : 0.0f);
+		return std::max(CoreDistance(a, b, normal) - radii, 0.0f);
+	}
+
+	Math::Quaternion Integrate(const Math::Quaternion& rotation, const Math::Vector3& angularVelocity, float seconds)
+	{
+		const float speedSquared = Math::Dot(angularVelocity, angularVelocity);
+		if (speedSquared < FLT_MIN)
+		{
+			return rotation;
+		}
+		return Math::Normalize(rotation * Math::QuaternionFromAxisAngle(angularVelocity, std::sqrt(speedSquared) * seconds));
+	}
+
+	Sweep Advance(const Sweep& sweep, float seconds)
+	{
+		Sweep advanced = sweep;
+		advanced.shape.center = sweep.shape.center + sweep.linearVelocity * seconds;
+		advanced.rotation = Integrate(sweep.rotation, sweep.angularVelocity, seconds);
+		const Math::Matrix4x4 rotationMatrix = Math::ToMatrix(advanced.rotation);
+		for (int axis = 0; axis < 3; axis++)
+		{
+			advanced.shape.axes[axis] = { rotationMatrix.m[axis][0], rotationMatrix.m[axis][1], rotationMatrix.m[axis][2] };
+		}
+		return advanced;
+	}
+
+	// Conservative advancement (Mirtich, "Impulse-based Dynamic Simulation of Rigid Body Systems", 1996) on the distance of
+	// the cores: no point of a core comes closer along the direction between the closest points faster than the linear velocities
+	// along it plus the angular speeds times the reach of the cores, so a step of the distance beyond the target over that speed
+	// never passes the first time at which the target is reached.
+	std::optional<float> TimeOfImpact(const Sweep& a, const Sweep& b, float seconds, float slop)
+	{
+		float radiusA;
+		float radiusB;
+		Sweep coreA = a;
+		Sweep coreB = b;
+		coreA.shape = Core(a.shape, slop, radiusA);
+		coreB.shape = Core(b.shape, slop, radiusB);
+		const float target = std::max(slop, radiusA + radiusB - c_impactDepthSlops * slop);
+		const float tolerance = c_impactToleranceSlops * slop;
+		const float turning = Math::Length(a.angularVelocity) * Reach(coreA.shape) + Math::Length(b.angularVelocity) * Reach(coreB.shape);
+
+		float time = 0.0f;
+		for (int iteration = 0; iteration < c_maxImpactIterations; iteration++)
+		{
+			Math::Vector3 normal;
+			const float distance = CoreDistance(Advance(coreA, time).shape, Advance(coreB, time).shape, normal);
+			if (distance < target + tolerance)
+			{
+				// Shapes that are that deep at the start are left to their contact.
+				return iteration == 0 ? std::nullopt : std::optional<float>(time);
+			}
+			const float approach = Math::Dot(a.linearVelocity - b.linearVelocity, normal) + turning;
+			if (approach <= 0.0f)
+			{
+				return std::nullopt;
+			}
+			time += (distance - target) / approach;
+			if (time > seconds)
+			{
+				return std::nullopt;
+			}
+		}
+		// shortcut: advancement takes many steps while the shapes turn fast and their closest points approach slowly, and gives up
+		// here like Box2D's root finder, missing the impact; port Box2D's separating functions if fast turning bodies pass through.
+		return std::nullopt;
 	}
 }

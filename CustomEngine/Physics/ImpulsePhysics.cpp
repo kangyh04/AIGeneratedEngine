@@ -1,5 +1,6 @@
 #include "PhysicsModule.h"
 
+#include "BroadPhase.h"
 #include "Collider.h"
 #include "Collision.h"
 #include "ContactListener.h"
@@ -9,6 +10,7 @@
 #include "..\Scene\World.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cfloat>
 #include <cmath>
@@ -46,6 +48,22 @@ namespace Physics
 		// How far the squared length of a ray direction can be from 1, far above the rounding of Math::Normalize.
 		constexpr float c_unitDirectionTolerance = 1e-3f;
 
+		// The bounds of a shape reach this far beyond it, so that their rounding never drops a pair that Collide finds touching.
+		// shortcut: a fixed length covers the rounding only within a few kilometers of the origin; scale it with the coordinates if
+		// worlds grow larger.
+		constexpr float c_boundsMargin = 1e-3f;	// Meters.
+
+		// A pair of a continuous body solves at most this many impacts in a step and then passes on (Box2D's b2_maxSubSteps).
+		constexpr int c_maxImpactsPerPair = 8;
+
+		// An impact removes this part of the overlap beyond c_allowedOverlap in the rest of the step (Box2D's b2_toiBaumgarte).
+		constexpr float c_impactCorrectionRate = 0.75f;
+
+		// Impacts later than this in a step are left to the next one, whose contacts see them (Box2D's 10 * b2_epsilon of the step).
+		constexpr float c_lastImpactSeconds = c_fixedStepSeconds * (1.0f - 10.0f * FLT_EPSILON);
+
+		constexpr float c_noImpact = FLT_MAX;
+
 		struct Motion
 		{
 			Math::Vector3 linear;
@@ -60,6 +78,7 @@ namespace Physics
 			Rigidbody* rigidbody = nullptr;
 			Collider* collider = nullptr;
 			ShapeType shapeType = ShapeType::Box;
+			int32_t proxy = c_noProxy;	// In the broad phase while it has a collider and its game object was active in the last step.
 
 			// Of a kinematic body in the last step, which give its velocity.
 			Math::Vector3 lastPosition = {};
@@ -76,12 +95,15 @@ namespace Physics
 			bool dynamic;
 			bool collides;
 			bool trigger;
+			bool continuous;		// A dynamic body with a collider that is not a trigger and whose Rigidbody asks for impacts.
+			int32_t layer;
 			float inverseMass;
 			std::array<float, 3> inverseInertia;	// Along the axes of the shape.
 			float friction;
 			float restitution;
 			Motion velocity;
 			Motion pseudoVelocity;	// Moves the body out of overlaps in this step and is then dropped.
+			float sweepTime;		// Seconds into the step at which the body is where the shape is. It moves at both velocities around it.
 
 			Math::Vector3 InverseInertiaTimes(const Math::Vector3& vector) const
 			{
@@ -179,6 +201,16 @@ namespace Physics
 			uint32_t b;
 		};
 
+		// Two step bodies, one of them continuous, whose bounds overlap while they move in a step.
+		struct ImpactPair
+		{
+			uint64_t key;
+			uint32_t a;		// Indices of the step bodies, a before b.
+			uint32_t b;
+			float time;		// Seconds into the step of the next impact, or c_noImpact.
+			int impacts;	// Solved in this step.
+		};
+
 		enum class ContactEventType
 		{
 			CollisionEnter,
@@ -216,6 +248,33 @@ namespace Physics
 			throw std::invalid_argument(std::format("The game object \"{}\" has {}.", gameObject.name, what));
 		}
 
+		bool IsLayer(int32_t layer)
+		{
+			return layer >= 0 && layer < c_layerCount;
+		}
+
+		bool HasLayer(uint32_t layerMask, int32_t layer)
+		{
+			return (layerMask >> layer & 1u) != 0;
+		}
+
+		// The axis-aligned box around the shape, widened by c_boundsMargin.
+		Bounds ShapeBounds(const Shape& shape)
+		{
+			Math::Vector3 extent = { shape.radius, shape.radius, shape.radius };
+			if (shape.type == ShapeType::Box)
+			{
+				extent = { 0.0f, 0.0f, 0.0f };
+				for (int axis = 0; axis < 3; axis++)
+				{
+					const Math::Vector3& direction = shape.axes[axis];
+					extent = extent + Math::Vector3{ std::abs(direction.x), std::abs(direction.y), std::abs(direction.z) } * shape.halfExtents[axis];
+				}
+			}
+			extent = extent + Math::Vector3{ c_boundsMargin, c_boundsMargin, c_boundsMargin };
+			return { shape.center - extent, shape.center + extent };
+		}
+
 		// Two unit vectors that make a right-handed basis with the unit normal.
 		void Tangents(const Math::Vector3& normal, Math::Vector3& tangent1, Math::Vector3& tangent2)
 		{
@@ -224,17 +283,6 @@ namespace Physics
 			tangent1 = Math::Normalize(std::abs(normal.x) >= c_minElement ? Math::Vector3{ normal.y, -normal.x, 0.0f } :
 				Math::Vector3{ 0.0f, normal.z, -normal.y });
 			tangent2 = Math::Cross(normal, tangent1);
-		}
-
-		// Turns by the angular velocity for the time, around the world axes.
-		Math::Quaternion Integrate(const Math::Quaternion& rotation, const Math::Vector3& angularVelocity, float seconds)
-		{
-			const float speedSquared = Math::Dot(angularVelocity, angularVelocity);
-			if (speedSquared < FLT_MIN)
-			{
-				return rotation;
-			}
-			return Math::Normalize(rotation * Math::QuaternionFromAxisAngle(angularVelocity, std::sqrt(speedSquared) * seconds));
 		}
 
 		// The angular velocity that turns from one rotation to the other in the time, the shorter way.
@@ -255,9 +303,30 @@ namespace Physics
 		class ImpulsePhysics : public PhysicsModule
 		{
 		public:
+			explicit ImpulsePhysics(BroadPhaseKind broadPhase) :
+				m_broadPhase(CreateBroadPhase(broadPhase))
+			{
+				m_layerMasks.fill(c_allLayers);
+			}
+
 			void SetGravity(const Math::Vector3& gravity) override
 			{
 				m_gravity = gravity;
+			}
+
+			void SetLayersCollide(int32_t layerA, int32_t layerB, bool collide) override
+			{
+				for (const int32_t layer : { layerA, layerB })
+				{
+					if (!IsLayer(layer))
+					{
+						throw std::invalid_argument(std::format("There is no layer {}. The layers are 0 to {}.", layer, c_layerCount - 1));
+					}
+				}
+				const uint32_t bitA = 1u << layerA;
+				const uint32_t bitB = 1u << layerB;
+				m_layerMasks[layerA] = collide ? m_layerMasks[layerA] | bitB : m_layerMasks[layerA] & ~bitB;
+				m_layerMasks[layerB] = collide ? m_layerMasks[layerB] | bitA : m_layerMasks[layerB] & ~bitA;
 			}
 
 			void Simulate(float deltaSeconds) override
@@ -275,7 +344,8 @@ namespace Physics
 				SendEvents();
 			}
 
-			std::optional<RaycastHit> Raycast(const Math::Vector3& origin, const Math::Vector3& direction, float maxDistance) const override
+			std::optional<RaycastHit> Raycast(const Math::Vector3& origin, const Math::Vector3& direction, float maxDistance,
+				uint32_t layerMask) const override
 			{
 				if (!IsFinite(origin))
 				{
@@ -299,6 +369,10 @@ namespace Physics
 						continue;
 					}
 					CheckRoot(*body.gameObject);
+					if (!HasLayer(layerMask, ReadLayer(body)))
+					{
+						continue;
+					}
 					Shape shape = {};
 					ReadTransform(*body.gameObject, shape);
 					ReadShape(body, shape);
@@ -366,6 +440,11 @@ namespace Physics
 			{
 				const auto body = FindBody(collider.GetGameObject());
 				assert(body != m_bodies.end() && body->collider == &collider && "the collider was not added");
+				if (body->proxy != c_noProxy)
+				{
+					m_broadPhase->Remove(body->proxy);
+					body->proxy = c_noProxy;
+				}
 				// Its pairs end without exit events.
 				const uint32_t id = body->id;
 				std::erase_if(m_pairs, [id](const Pair& pair)
@@ -402,7 +481,6 @@ namespace Physics
 				GatherBodies();
 				// Before gravity, so that restitution reflects the velocity of the impact, not that plus the gravity of this step.
 				FindContacts();
-				FindEvents();
 				for (StepBody& body : m_stepBodies)
 				{
 					if (body.dynamic)
@@ -415,14 +493,20 @@ namespace Physics
 				{
 					SolveContacts();
 				}
+				if (m_continuousBodies > 0)
+				{
+					SolveImpacts();
+				}
+				FindEvents();
 				MoveBodies();
 				KeepImpulses();
 			}
 
-			// Reads the transforms and the components of the active bodies.
+			// Reads the transforms and the components of the active bodies, and gives the bounds of their colliders to the broad phase.
 			void GatherBodies()
 			{
 				m_stepBodies.clear();
+				m_continuousBodies = 0;
 				for (Body& body : m_bodies)
 				{
 					Scene::GameObject& gameObject = *body.gameObject;
@@ -435,6 +519,11 @@ namespace Physics
 					}
 					if (!active)
 					{
+						if (body.proxy != c_noProxy)
+						{
+							m_broadPhase->Remove(body.proxy);
+							body.proxy = c_noProxy;
+						}
 						continue;
 					}
 
@@ -450,13 +539,26 @@ namespace Physics
 					if (step.collides)
 					{
 						ReadCollider(body, step);
+						const Bounds bounds = ShapeBounds(step.shape);
+						if (body.proxy == c_noProxy)
+						{
+							body.proxy = m_broadPhase->Add(body.id, bounds);
+						}
+						else
+						{
+							m_broadPhase->Move(body.proxy, bounds);
+						}
 					}
 					if (step.dynamic)
 					{
 						ReadDynamic(*body.rigidbody, step);
+						step.continuous = step.collides && !step.trigger && body.rigidbody->continuous;
+						m_continuousBodies += step.continuous ? 1 : 0;
 					}
 					else if (kinematic)
 					{
+						// Code put it where it is for the end of the step, and it comes from where it was.
+						step.sweepTime = c_fixedStepSeconds;
 						// shortcut: a kinematic body that code moves once per frame gets the whole move in the first step of the frame and
 						// stands still in the others; spread the move over the steps if pushing looks uneven when frames take several steps.
 						if (body.hasLast)
@@ -517,7 +619,18 @@ namespace Physics
 				step.friction = collider.friction;
 				step.restitution = collider.restitution;
 				step.trigger = collider.trigger;
+				step.layer = ReadLayer(body);
 				ReadShape(body, step.shape);
+			}
+
+			static int32_t ReadLayer(const Body& body)
+			{
+				const int32_t layer = body.collider->layer;
+				if (!IsLayer(layer))
+				{
+					ThrowInvalid(*body.gameObject, std::format("a collider on the layer {} instead of 0 to {}", layer, c_layerCount - 1));
+				}
+				return layer;
 			}
 
 			// The size of the collider times the scale of its game object.
@@ -588,52 +701,58 @@ namespace Physics
 				}
 			}
 
-			// shortcut: every pair of colliders is tested, which takes time in the square of their number; add a broad phase (sweep and
-			// prune, or a grid) when worlds hold more than a few hundred colliders.
 			void FindContacts()
 			{
 				m_manifolds.clear();
 				m_points.clear();
 				m_stepPairs.clear();
-				for (uint32_t i = 0; i < m_stepBodies.size(); i++)
+				// Every broad phase finds the same pairs, those whose bounds overlap; testing them in the order of their keys makes the
+				// results the same to the bit whichever broad phase found them.
+				m_broadPhase->FindPairs(m_candidates);
+				std::ranges::sort(m_candidates);
+				for (const uint64_t key : m_candidates)
 				{
-					if (!m_stepBodies[i].collides)
+					const uint32_t i = StepIndex(static_cast<uint32_t>(key >> 32));
+					const uint32_t j = StepIndex(static_cast<uint32_t>(key));
+					const StepBody& a = m_stepBodies[i];
+					const StepBody& b = m_stepBodies[j];
+					// A contact needs a body that it can push, and a trigger a body that something can move.
+					const bool trigger = a.trigger || b.trigger;
+					const bool paired = trigger ? (a.body->rigidbody != nullptr || b.body->rigidbody != nullptr) : (a.dynamic || b.dynamic);
+					ContactManifold contact;
+					if (!paired || !HasLayer(m_layerMasks[a.layer], b.layer) || !Collide(a.shape, b.shape, contact))
 					{
 						continue;
 					}
-					for (uint32_t j = i + 1; j < m_stepBodies.size(); j++)
+					m_stepPairs.push_back({ key, trigger, i, j });
+					if (!trigger)
 					{
-						const StepBody& a = m_stepBodies[i];
-						const StepBody& b = m_stepBodies[j];
-						if (!b.collides)
-						{
-							continue;
-						}
-						// A contact needs a body that it can push, and a trigger a body that something can move.
-						const bool trigger = a.trigger || b.trigger;
-						const bool paired = trigger ? (a.body->rigidbody != nullptr || b.body->rigidbody != nullptr) : (a.dynamic || b.dynamic);
-						ContactManifold contact;
-						if (!paired || !Collide(a.shape, b.shape, contact))
-						{
-							continue;
-						}
-						m_stepPairs.push_back({ PairKey(a, b), trigger, i, j });
-						if (!trigger)
-						{
-							AddManifold(i, j, contact);
-						}
+						AddManifold(i, j, contact);
 					}
 				}
 			}
 
-			static uint64_t PairKey(const StepBody& a, const StepBody& b)
+			// Of the step body of a body in the broad phase.
+			uint32_t StepIndex(uint32_t id) const
 			{
-				return (static_cast<uint64_t>(a.body->id) << 32) | b.body->id;
+				const StepBody* const step = FindStepBody(id);
+				assert(step != nullptr && step->collides && "the broad phase holds only the colliders of active bodies");
+				return static_cast<uint32_t>(step - m_stepBodies.data());
 			}
 
-			// Compares the pairs of this step with those of the last one. Both ascend by key, because the bodies ascend by id.
+			// Compares the pairs of this step with those of the last one. Both ascend by key (FindContacts). A pair that met only in
+			// an impact touched in this step.
 			void FindEvents()
 			{
+				for (const Pair& impact : m_impacts)
+				{
+					const auto at = std::ranges::lower_bound(m_stepPairs, impact.key, {}, &Pair::key);
+					if (at == m_stepPairs.end() || at->key != impact.key)
+					{
+						m_stepPairs.insert(at, impact);
+					}
+				}
+				m_impacts.clear();
 				size_t last = 0;
 				for (const Pair& pair : m_stepPairs)
 				{
@@ -742,18 +861,35 @@ namespace Physics
 				const Manifold& manifold = m_manifolds.emplace_back(Manifold{
 					.a = indexA,
 					.b = indexB,
-					.key = PairKey(a, b),
-					.friction = std::sqrt(a.friction * b.friction),
-					.restitution = std::max(a.restitution, b.restitution),
+					.key = PairKey(a.body->id, b.body->id),
+					.friction = Friction(a, b),
+					.restitution = Restitution(a, b),
 					.firstPoint = m_points.size(),
 					.pointCount = contact.pointCount });
 
+				// FindContacts tests the pairs in the order of their keys, so manifolds and kept points ascend by key.
+				const std::span<const KeptPoint> kept = std::ranges::equal_range(m_keptPoints, manifold.key, {}, &KeptPoint::key);
+				AddPoints(a, b, contact, kept, c_overlapCorrectionRate / c_fixedStepSeconds, manifold.restitution, m_points);
+			}
+
+			static float Friction(const StepBody& a, const StepBody& b)
+			{
+				return std::sqrt(a.friction * b.friction);
+			}
+
+			static float Restitution(const StepBody& a, const StepBody& b)
+			{
+				return std::max(a.restitution, b.restitution);
+			}
+
+			// Adds the points of the contact of the step bodies, each with the impulses of the kept point that matches it, and with
+			// the push velocity of the push rate times the overlap beyond c_allowedOverlap.
+			static void AddPoints(const StepBody& a, const StepBody& b, const ContactManifold& contact, std::span<const KeptPoint> kept,
+				float pushRate, float restitution, std::vector<Point>& points)
+			{
 				Math::Vector3 tangent1;
 				Math::Vector3 tangent2;
 				Tangents(contact.normal, tangent1, tangent2);
-
-				// Bodies are gathered in the order of their ids, so manifolds and kept points ascend by key.
-				const std::span<const KeptPoint> kept = std::ranges::equal_range(m_keptPoints, manifold.key, {}, &KeptPoint::key);
 				std::array<bool, c_maxContactPoints> taken = {};
 
 				for (int i = 0; i < contact.pointCount; i++)
@@ -784,19 +920,19 @@ namespace Physics
 						tangentImpulse = match->tangentImpulse;
 					}
 
-					Point& point = m_points.emplace_back(Point{
+					Point& point = points.emplace_back(Point{
 						.normal = Row(a, b, contactPoint.position, contact.normal, normalImpulse),
 						.tangent1 = Row(a, b, contactPoint.position, tangent1, Math::Dot(tangentImpulse, tangent1)),
 						.tangent2 = Row(a, b, contactPoint.position, tangent2, Math::Dot(tangentImpulse, tangent2)),
 						.pseudoImpulse = 0.0f,
 						.bounceVelocity = 0.0f,
-						.pushVelocity = c_overlapCorrectionRate / c_fixedStepSeconds * std::max(contactPoint.depth - c_allowedOverlap, 0.0f),
+						.pushVelocity = pushRate * std::max(contactPoint.depth - c_allowedOverlap, 0.0f),
 						.localA = localA,
 						.localB = localB });
 					const float approach = point.normal.Velocity(a.velocity, b.velocity);
 					if (approach < -c_restitutionThreshold)
 					{
-						point.bounceVelocity = -manifold.restitution * approach;
+						point.bounceVelocity = -restitution * approach;
 					}
 				}
 			}
@@ -822,45 +958,234 @@ namespace Physics
 			{
 				for (const Manifold& manifold : m_manifolds)
 				{
-					StepBody& a = m_stepBodies[manifold.a];
-					StepBody& b = m_stepBodies[manifold.b];
-					const std::span<Point> points = std::span(m_points).subspan(manifold.firstPoint, manifold.pointCount);
+					SolvePoints(manifold.friction, std::span(m_points).subspan(manifold.firstPoint, manifold.pointCount), m_stepBodies[manifold.a],
+						m_stepBodies[manifold.b]);
+				}
+			}
 
-					// Friction first, because not overlapping matters more (Box2D). Both tangents together, so that the friction can be
-					// limited to a circle.
-					for (Point& point : points)
+			// One iteration over the points of a contact of the step bodies.
+			static void SolvePoints(float friction, std::span<Point> points, StepBody& a, StepBody& b)
+			{
+				// Friction first, because not overlapping matters more (Box2D). Both tangents together, so that the friction can be
+				// limited to a circle.
+				for (Point& point : points)
+				{
+					const float limit = friction * point.normal.impulse;
+					float impulse1 = point.tangent1.impulse - point.tangent1.mass * point.tangent1.Velocity(a.velocity, b.velocity);
+					float impulse2 = point.tangent2.impulse - point.tangent2.mass * point.tangent2.Velocity(a.velocity, b.velocity);
+					const float length = std::sqrt(impulse1 * impulse1 + impulse2 * impulse2);
+					if (length > limit)
 					{
-						const float limit = manifold.friction * point.normal.impulse;
-						float impulse1 = point.tangent1.impulse - point.tangent1.mass * point.tangent1.Velocity(a.velocity, b.velocity);
-						float impulse2 = point.tangent2.impulse - point.tangent2.mass * point.tangent2.Velocity(a.velocity, b.velocity);
-						const float length = std::sqrt(impulse1 * impulse1 + impulse2 * impulse2);
-						if (length > limit)
-						{
-							impulse1 *= limit / length;
-							impulse2 *= limit / length;
-						}
-						point.tangent1.Apply(a.velocity, a.inverseMass, b.velocity, b.inverseMass, impulse1 - point.tangent1.impulse);
-						point.tangent2.Apply(a.velocity, a.inverseMass, b.velocity, b.inverseMass, impulse2 - point.tangent2.impulse);
-						point.tangent1.impulse = impulse1;
-						point.tangent2.impulse = impulse2;
+						impulse1 *= limit / length;
+						impulse2 *= limit / length;
 					}
+					point.tangent1.Apply(a.velocity, a.inverseMass, b.velocity, b.inverseMass, impulse1 - point.tangent1.impulse);
+					point.tangent2.Apply(a.velocity, a.inverseMass, b.velocity, b.inverseMass, impulse2 - point.tangent2.impulse);
+					point.tangent1.impulse = impulse1;
+					point.tangent2.impulse = impulse2;
+				}
 
-					for (Point& point : points)
+				for (Point& point : points)
+				{
+					Row& normal = point.normal;
+					const float impulse = std::max(normal.impulse - normal.mass * (normal.Velocity(a.velocity, b.velocity) - point.bounceVelocity), 0.0f);
+					normal.Apply(a.velocity, a.inverseMass, b.velocity, b.inverseMass, impulse - normal.impulse);
+					normal.impulse = impulse;
+
+					const float pseudoImpulse = std::max(point.pseudoImpulse +
+						normal.mass * (point.pushVelocity - normal.Velocity(a.pseudoVelocity, b.pseudoVelocity)), 0.0f);
+					normal.Apply(a.pseudoVelocity, a.inverseMass, b.pseudoVelocity, b.inverseMass, pseudoImpulse - point.pseudoImpulse);
+					point.pseudoImpulse = pseudoImpulse;
+				}
+			}
+
+			// Box2D's b2World::SolveTOI with Box2D's b2Island::SolveTOI for the pair alone: the pair of the earliest impact moves to it
+			// and solves its contact for the rest of the step, and the pairs of its bodies look again along their new sweeps, until no
+			// pair meets before the end of the step. Pairs that touch at the start of their sweeps are left to their contacts.
+			void SolveImpacts()
+			{
+				// The broad phase with the bounds that each body sweeps in the step finds the pairs that can meet in it. The next
+				// step gives it the bounds where the bodies are again.
+				for (const StepBody& step : m_stepBodies)
+				{
+					if (step.collides && !step.trigger && step.body->rigidbody != nullptr)
 					{
-						Row& normal = point.normal;
-						const float impulse = std::max(normal.impulse - normal.mass * (normal.Velocity(a.velocity, b.velocity) - point.bounceVelocity), 0.0f);
-						normal.Apply(a.velocity, a.inverseMass, b.velocity, b.inverseMass, impulse - normal.impulse);
-						normal.impulse = impulse;
+						m_broadPhase->Move(step.body->proxy, SweptBounds(step));
+					}
+				}
+				m_broadPhase->FindPairs(m_candidates);
+				std::ranges::sort(m_candidates);
+				m_impactPairs.clear();
+				for (const uint64_t key : m_candidates)
+				{
+					const uint32_t i = StepIndex(static_cast<uint32_t>(key >> 32));
+					const uint32_t j = StepIndex(static_cast<uint32_t>(key));
+					if (CanMeet(m_stepBodies[i], m_stepBodies[j]))
+					{
+						m_impactPairs.push_back({ key, i, j, c_noImpact, 0 });
+					}
+				}
+				for (ImpactPair& pair : m_impactPairs)
+				{
+					pair.time = FindImpact(pair);
+				}
 
-						const float pseudoImpulse = std::max(point.pseudoImpulse +
-							normal.mass * (point.pushVelocity - normal.Velocity(a.pseudoVelocity, b.pseudoVelocity)), 0.0f);
-						normal.Apply(a.pseudoVelocity, a.inverseMass, b.pseudoVelocity, b.inverseMass, pseudoImpulse - point.pseudoImpulse);
-						point.pseudoImpulse = pseudoImpulse;
+				for (;;)
+				{
+					// The earliest; of two at the same time, the one of the smaller key.
+					ImpactPair* next = nullptr;
+					for (ImpactPair& pair : m_impactPairs)
+					{
+						if (pair.time <= c_lastImpactSeconds && (next == nullptr || pair.time < next->time))
+						{
+							next = &pair;
+						}
+					}
+					if (next == nullptr)
+					{
+						break;
+					}
+					next->impacts++;
+					if (!SolveImpact(*next))
+					{
+						next->time = c_noImpact;
+						continue;
+					}
+					m_impacts.push_back({ next->key, false, next->a, next->b });
+					const uint32_t movedA = m_stepBodies[next->a].dynamic ? next->a : UINT32_MAX;
+					const uint32_t movedB = m_stepBodies[next->b].dynamic ? next->b : UINT32_MAX;
+					// The new sweeps of the moved bodies can reach colliders that the old ones did not (b2Body::SynchronizeFixtures
+					// and b2ContactManager::FindNewContacts).
+					// shortcut: each impact finds all pairs again, which with AllPairs or SweepAndPrune costs about what their search
+					// of a step costs; skip bodies whose new bounds lie within the old ones, or give the broad phase a query of one
+					// box, if scenes with many impacts make steps slow.
+					for (const uint32_t moved : { movedA, movedB })
+					{
+						if (moved != UINT32_MAX)
+						{
+							m_broadPhase->Move(m_stepBodies[moved].body->proxy, SweptBounds(m_stepBodies[moved]));
+						}
+					}
+					m_broadPhase->FindPairs(m_candidates);
+					for (const uint64_t key : m_candidates)
+					{
+						const uint32_t i = StepIndex(static_cast<uint32_t>(key >> 32));
+						const uint32_t j = StepIndex(static_cast<uint32_t>(key));
+						if ((i == movedA || i == movedB || j == movedA || j == movedB) && CanMeet(m_stepBodies[i], m_stepBodies[j]))
+						{
+							const auto at = std::ranges::lower_bound(m_impactPairs, key, {}, &ImpactPair::key);
+							if (at == m_impactPairs.end() || at->key != key)
+							{
+								m_impactPairs.insert(at, { key, i, j, c_noImpact, 0 });
+							}
+						}
+					}
+					for (ImpactPair& pair : m_impactPairs)
+					{
+						if (pair.a == movedA || pair.a == movedB || pair.b == movedA || pair.b == movedB)
+						{
+							pair.time = FindImpact(pair);
+						}
 					}
 				}
 			}
 
-			// Semi-implicit Euler: the new velocities move the dynamic bodies, which write their transforms and velocities back.
+			// Whether the bodies of a pair can have an impact.
+			bool CanMeet(const StepBody& a, const StepBody& b) const
+			{
+				return (a.continuous || b.continuous) && !a.trigger && !b.trigger && HasLayer(m_layerMasks[a.layer], b.layer);
+			}
+
+			// The bounds of the shape of a moving step body for the rest of the step: from the start of the step, or from the sweep
+			// time of a dynamic body, which an impact moves.
+			static Bounds SweptBounds(const StepBody& body)
+			{
+				const Sweep sweep = SweepOf(body);
+				const float start = body.dynamic ? body.sweepTime : 0.0f;
+				const Bounds bounds = Union(ShapeBounds(Advance(sweep, start - body.sweepTime).shape),
+					ShapeBounds(Advance(sweep, c_fixedStepSeconds - body.sweepTime).shape));
+				// Turning by an angle moves a point at a distance r from the center at most r (1 - cos(angle / 2)) off the line
+				// between where it starts and ends, which is at most r angle^2 / 8, and never further than r from the center.
+				constexpr float c_arcDivisor = 8.0f;
+				const float angle = Math::Length(sweep.angularVelocity) * c_fixedStepSeconds;
+				float reach = 0.0f;
+				if (body.shape.type == ShapeType::Box)
+				{
+					const std::array<float, 3>& half = body.shape.halfExtents;
+					reach = std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
+				}
+				const float margin = reach * std::min(angle * angle / c_arcDivisor, 1.0f);
+				const Math::Vector3 grow = { margin, margin, margin };
+				return { bounds.min - grow, bounds.max + grow };
+			}
+
+			// How the step body moves around its sweep time.
+			static Sweep SweepOf(const StepBody& body)
+			{
+				return { body.shape, body.rotation, body.velocity.linear + body.pseudoVelocity.linear,
+					body.velocity.angular + body.pseudoVelocity.angular };
+			}
+
+			// The step body where its sweep has it at the time, with that as its sweep time.
+			static StepBody At(const StepBody& body, float time)
+			{
+				const Sweep sweep = Advance(SweepOf(body), time - body.sweepTime);
+				StepBody moved = body;
+				moved.shape = sweep.shape;
+				moved.rotation = sweep.rotation;
+				moved.sweepTime = time;
+				return moved;
+			}
+
+			// Seconds into the step of the next impact of the pair, from the later start of the sweeps of its bodies; those of
+			// kinematic and static bodies hold for the whole step.
+			float FindImpact(const ImpactPair& pair) const
+			{
+				if (pair.impacts >= c_maxImpactsPerPair)
+				{
+					return c_noImpact;
+				}
+				const StepBody& a = m_stepBodies[pair.a];
+				const StepBody& b = m_stepBodies[pair.b];
+				const float start = std::max(a.dynamic ? a.sweepTime : 0.0f, b.dynamic ? b.sweepTime : 0.0f);
+				const std::optional<float> impact = TimeOfImpact(Advance(SweepOf(a), start - a.sweepTime), Advance(SweepOf(b), start - b.sweepTime),
+					c_fixedStepSeconds - start, c_allowedOverlap);
+				return impact ? start + *impact : c_noImpact;
+			}
+
+			// Moves the dynamic bodies of the pair to the time of its impact and solves their contact there without the others, for
+			// the rest of the step. Its impulses start from 0 and are not kept, because they can be large (Box2D). False, moving
+			// nothing, if the shapes do not touch there.
+			bool SolveImpact(const ImpactPair& pair)
+			{
+				StepBody a = At(m_stepBodies[pair.a], pair.time);
+				StepBody b = At(m_stepBodies[pair.b], pair.time);
+				ContactManifold contact;
+				if (!Collide(a.shape, b.shape, contact))
+				{
+					return false;
+				}
+				m_impactPoints.clear();
+				AddPoints(a, b, contact, {}, c_impactCorrectionRate / (c_fixedStepSeconds - pair.time), Restitution(a, b), m_impactPoints);
+				const float friction = Friction(a, b);
+				for (int iteration = 0; iteration < c_velocityIterations; iteration++)
+				{
+					SolvePoints(friction, m_impactPoints, a, b);
+				}
+				// A kinematic body keeps the sweep that its transform gives.
+				if (a.dynamic)
+				{
+					m_stepBodies[pair.a] = a;
+				}
+				if (b.dynamic)
+				{
+					m_stepBodies[pair.b] = b;
+				}
+				return true;
+			}
+
+			// Semi-implicit Euler: the new velocities move the dynamic bodies from their sweep times on, and they write their
+			// transforms and velocities back.
 			void MoveBodies()
 			{
 				for (StepBody& step : m_stepBodies)
@@ -870,8 +1195,9 @@ namespace Physics
 						continue;
 					}
 					Scene::Transform& transform = step.body->gameObject->transform;
-					transform.position = step.shape.center + (step.velocity.linear + step.pseudoVelocity.linear) * c_fixedStepSeconds;
-					transform.rotation = Integrate(step.rotation, step.velocity.angular + step.pseudoVelocity.angular, c_fixedStepSeconds);
+					const float seconds = c_fixedStepSeconds - step.sweepTime;
+					transform.position = step.shape.center + (step.velocity.linear + step.pseudoVelocity.linear) * seconds;
+					transform.rotation = Integrate(step.rotation, step.velocity.angular + step.pseudoVelocity.angular, seconds);
 					step.body->rigidbody->linearVelocity = step.velocity.linear;
 					step.body->rigidbody->angularVelocity = step.velocity.angular;
 				}
@@ -892,6 +1218,8 @@ namespace Physics
 
 			std::vector<Body> m_bodies;	// In the order of their ids.
 			uint32_t m_nextBodyId = 0;
+			std::unique_ptr<BroadPhase> m_broadPhase;
+			std::array<uint32_t, c_layerCount> m_layerMasks;	// The layers that each layer collides with.
 			Math::Vector3 m_gravity = c_defaultGravity;
 			float m_unsimulatedSeconds = 0.0f;
 			std::vector<Pair> m_pairs;					// Of the last step, ascending by key.
@@ -904,11 +1232,16 @@ namespace Physics
 			std::vector<Point> m_points;
 			std::vector<KeptPoint> m_keptPoints;	// Of the previous step until KeepImpulses.
 			std::vector<Pair> m_stepPairs;
+			std::vector<uint64_t> m_candidates;	// Keys of the pairs from the broad phase.
+			int m_continuousBodies = 0;
+			std::vector<ImpactPair> m_impactPairs;	// Ascending by key.
+			std::vector<Point> m_impactPoints;
+			std::vector<Pair> m_impacts;		// The pairs whose impacts SolveImpacts solved, until FindEvents.
 		};
 	}
 
-	std::unique_ptr<PhysicsModule> CreateImpulsePhysicsModule()
+	std::unique_ptr<PhysicsModule> CreateImpulsePhysicsModule(BroadPhaseKind broadPhase)
 	{
-		return std::make_unique<ImpulsePhysics>();
+		return std::make_unique<ImpulsePhysics>(broadPhase);
 	}
 }

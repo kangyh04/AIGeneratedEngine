@@ -82,6 +82,7 @@
     <ClInclude Include="..\Scene\Module.h" />
     <ClInclude Include="..\Scene\Transform.h" />
     <ClInclude Include="..\Scene\World.h" />
+    <ClInclude Include="..\Physics\BroadPhase.h" />
     <ClInclude Include="..\Physics\Collider.h" />
     <ClInclude Include="..\Physics\Collision.h" />
     <ClInclude Include="..\Physics\ContactListener.h" />
@@ -96,6 +97,7 @@
     <ClCompile Include="..\Scene\LevelFile.cpp" />
     <ClCompile Include="..\Scene\Transform.cpp" />
     <ClCompile Include="..\Scene\World.cpp" />
+    <ClCompile Include="..\Physics\BroadPhase.cpp" />
     <ClCompile Include="..\Physics\Collider.cpp" />
     <ClCompile Include="..\Physics\Collision.cpp" />
     <ClCompile Include="..\Physics\ImpulsePhysics.cpp" />
