@@ -101,6 +101,13 @@ namespace Scene
 					module->Simulate(deltaSeconds);
 				}
 			}
+			else if (group == static_cast<size_t>(TickGroup::PostPhysics))
+			{
+				for (const std::unique_ptr<Module>& module : m_modules)
+				{
+					module->Animate(deltaSeconds);
+				}
+			}
 			for (Component* component : m_ticking[group])
 			{
 				if (component->m_started && CanTick(*component))

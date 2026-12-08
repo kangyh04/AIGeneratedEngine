@@ -26,6 +26,9 @@ namespace
 	int g_checks = 0;
 	int g_failures = 0;
 
+	// The name of the texts in the errors of Parse.
+	constexpr std::string_view c_source = "Test text";
+
 	void Check(bool condition, const std::string& expectation, const std::source_location& location = std::source_location::current())
 	{
 		g_checks++;
@@ -56,7 +59,7 @@ namespace
 	{
 		try
 		{
-			Json::Parse(text);
+			Json::Parse(text, c_source);
 		}
 		catch (const std::runtime_error& error)
 		{
@@ -139,7 +142,7 @@ namespace
 		Check(text == c_sampleText, "Write indents, puts an array of scalars on one line, escapes and uses LF:\n" + text);
 		Check(Json::Write(Sample()) == text, "equal values give equal text");
 
-		const Value parsed = Json::Parse(text);
+		const Value parsed = Json::Parse(text, c_source);
 		Check(Json::Write(parsed) == text, "the parsed text writes back the same");
 		Check(parsed.Find("null") != nullptr && parsed.Find("null")->IsNull(), "null");
 		Check(parsed.Find("true")->AsBool() != nullptr && *parsed.Find("true")->AsBool() && !*parsed.Find("false")->AsBool(), "the bools");
@@ -158,7 +161,7 @@ namespace
 		Check(Value(1).AsString() == nullptr && Value("1").AsNumber<int>() == std::nullopt && Value(true).AsNumber<int>() == std::nullopt &&
 			Value().AsBool() == nullptr && Value(1).AsArray() == nullptr && Value(1).AsObject() == nullptr, "the kinds do not convert");
 
-		const Value whitespace = Json::Parse(" \t\r\n{ \"b\" :\r\n[ 1 ,2 ] , \"a\":{}}\n ");
+		const Value whitespace = Json::Parse(" \t\r\n{ \"b\" :\r\n[ 1 ,2 ] , \"a\":{}}\n ", c_source);
 		Check(Json::Write(whitespace) == "{\n  \"b\": [1, 2],\n  \"a\": {}\n}", "whitespace is skipped and the order of the members kept");
 	}
 
@@ -166,12 +169,12 @@ namespace
 
 	void TestEscapes()
 	{
-		const Value escaped = Json::Parse(R"("\"\\\/\b\f\n\r\tAé€😀\u0000")");
+		const Value escaped = Json::Parse(R"("\"\\\/\b\f\n\r\tAé€😀\u0000")", c_source);
 		const std::string expected = std::string("\"\\/\b\f\n\r\tA\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80") + '\0';
 		Check(escaped.AsString() != nullptr && *escaped.AsString() == expected, "the escapes, surrogate pairs and \\u0000");
 
 		const std::string raw = "\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80";
-		Check(*Json::Parse("\"" + raw + "\"").AsString() == raw, "UTF-8 of two, three and four bytes");
+		Check(*Json::Parse("\"" + raw + "\"", c_source).AsString() == raw, "UTF-8 of two, three and four bytes");
 
 		std::string ascii;
 		for (int c = 0; c <= std::numeric_limits<signed char>::max(); c++)
@@ -182,8 +185,8 @@ namespace
 		Check(written.starts_with(R"("\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e)") &&
 			written.find(R"(\u001f !\"#)") != std::string::npos && written.find(R"(./0)") != std::string::npos &&
 			written.find(R"([\\])") != std::string::npos && written.ends_with("}~\x7F\""), "Write escapes the control characters, quotes and backslashes: " + written);
-		Check(*Json::Parse(written).AsString() == ascii, "every ASCII character goes through Write and Parse");
-		Check(*Json::Parse(Json::Write(expected)).AsString() == expected, "every escape goes through Write and Parse");
+		Check(*Json::Parse(written, c_source).AsString() == ascii, "every ASCII character goes through Write and Parse");
+		Check(*Json::Parse(Json::Write(expected), c_source).AsString() == expected, "every escape goes through Write and Parse");
 
 		CheckThrows([] { Json::Write(std::string("bad \xFF")); }, "writing a string that is not UTF-8 throws");
 		CheckThrows([] { Json::Write(std::string("half \xE2\x82")); }, "writing a string that ends inside a UTF-8 sequence throws");
@@ -225,7 +228,7 @@ namespace
 	template <typename T>
 	std::optional<T> Read(std::string_view text)
 	{
-		return Json::Parse(text).AsNumber<T>();
+		return Json::Parse(text, c_source).AsNumber<T>();
 	}
 
 	template <typename T>
@@ -371,6 +374,9 @@ namespace
 
 		CheckRejects("{\n  \"a\": 1,\n  \"\xED\x95\x9C\": tru\n}", "line 3, column 8", "expected true", "an error after a Hangul syllable on the third line");
 		CheckRejects("[\r\n1,\r\n]", "line 3, column 1", "expected a value", "an error after CR LF line ends");
+
+		const std::string named = ParseError("[1");
+		Check(named.starts_with("Test text, JSON line 1, column 3: "), "the error starts with the name of the text: " + named);
 	}
 
 	void TestLimits()
@@ -390,7 +396,7 @@ namespace
 		{
 			deep = Array{ std::move(deep) };
 		}
-		Check(Json::Parse(Json::Write(deep)).AsArray() != nullptr, "Write writes arrays nested as deep as the limit");
+		Check(Json::Parse(Json::Write(deep), c_source).AsArray() != nullptr, "Write writes arrays nested as deep as the limit");
 		deep = Array{ std::move(deep) };
 		CheckThrows([&] { Json::Write(deep); }, "writing arrays nested deeper than the limit throws");
 

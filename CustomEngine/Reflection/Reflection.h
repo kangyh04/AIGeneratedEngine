@@ -16,7 +16,8 @@
 #include <type_traits>
 #include <unordered_map>
 
-// Marks a class for reflection. The class needs GENERATED_BODY() and can have one public parent, which is reflected too.
+// Marks a class for reflection. The class needs GENERATED_BODY() and can have one public parent, which is reflected too, followed
+// by public interfaces (Reflection::Interface): class Name : public Parent, public Interface1, public Interface2.
 #define CLASS()
 
 // Declares the functions that the generated code defines. Put it first in the class body: it leaves the access private.
@@ -70,6 +71,16 @@ namespace Reflection
 	// A constraint, so that the compiler reports a wrong type where the generated code or a caller uses it.
 	template <typename T>
 	concept PropertyValue = Internal::TypeOf<T>().has_value();
+
+	// A CLASS() class or a class derived from one.
+	template <typename T>
+	concept Reflected = requires { T::StaticType(); };
+
+	// A base of a CLASS() class after its parent: virtual functions and no data members (its size is the virtual table pointer),
+	// and a destructor that is not public, because the object is not deleted through it. Code that wants the interface of an
+	// object finds it with dynamic_cast. The generated code checks this and that it is not Reflected.
+	template <typename T>
+	concept Interface = std::is_polymorphic_v<T> && sizeof(T) == sizeof(void*) && !std::is_destructible_v<T>;
 
 	struct TypeInfo;
 

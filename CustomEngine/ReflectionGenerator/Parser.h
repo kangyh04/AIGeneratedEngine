@@ -18,10 +18,18 @@ namespace ReflectionGenerator
 		int line;
 	};
 
+	// A base after the parent, which has to be an interface (Reflection::Interface).
+	struct Interface
+	{
+		std::string name;	// as written after "public"
+		int line;
+	};
+
 	struct Class
 	{
 		std::string qualifiedName;	// with the enclosing namespaces, like "Game::Player"
 		std::string parent;			// as written after "public", empty for a class without a parent
+		std::vector<Interface> interfaces;
 		int line;					// of the class name
 		std::vector<Property> properties;
 	};

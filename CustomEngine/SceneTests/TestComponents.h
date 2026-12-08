@@ -1,5 +1,5 @@
 // Reflected components for the tests: a probe that counts and logs its calls, parents and children, a component that asks for
-// its game object too early, and components with properties to save and load.
+// its game object too early, components with properties to save and load, and one with interfaces.
 #pragma once
 
 #include "..\Scene\GameObject.h"
@@ -142,6 +142,38 @@ namespace Testing
 		PROPERTY() Scene::Component* component = nullptr;
 		PROPERTY() AllTypes* other = nullptr;
 		PROPERTY() Parent* parent = nullptr;
+	};
+
+	class Named
+	{
+	public:
+		virtual std::string Name() const = 0;
+
+	protected:
+		~Named() = default;
+	};
+
+	class Counted
+	{
+	public:
+		virtual int32_t Count() const = 0;
+
+	protected:
+		~Counted() = default;
+	};
+
+	// A reflected parent with properties, two interfaces, and a pointer to its own class.
+	CLASS()
+	class Interfaced : public Parent, public Named, public Counted
+	{
+		GENERATED_BODY()
+	public:
+		std::string Name() const override { return label; }
+		int32_t Count() const override { return count; }
+
+		PROPERTY() std::string label = "initial";
+		PROPERTY() int32_t count = 0;
+		PROPERTY() Interfaced* other = nullptr;
 	};
 
 	// Logs its Start and Update calls with its label.

@@ -91,10 +91,20 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="Animation\AnimationEventListener.h" />
+    <ClInclude Include="Animation\AnimationModule.h" />
+    <ClInclude Include="Animation\Animator.h" />
+    <ClInclude Include="Animation\Clip.h" />
+    <ClInclude Include="Animation\Controller.h" />
+    <ClInclude Include="Animation\Curve.h" />
+    <ClInclude Include="Animation\Fade.h" />
+    <ClInclude Include="Animation\Pose.h" />
+    <ClInclude Include="Animation\Tracks.h" />
     <ClInclude Include="App.h" />
     <ClInclude Include="Common\StepTimer.h" />
     <ClInclude Include="Common\Win32Helper.h" />
     <ClInclude Include="Content\CubeRenderer.h" />
+    <ClInclude Include="Content\AnimationDemo.h" />
     <ClInclude Include="Content\FreeCameraController.h" />
     <ClInclude Include="Content\PhysicsDemo.h" />
     <ClInclude Include="Content\Rotator.h" />
@@ -115,6 +125,7 @@
     <ClInclude Include="Physics\ContactListener.h" />
     <ClInclude Include="Physics\PhysicsModule.h" />
     <ClInclude Include="Physics\Rigidbody.h" />
+    <ClInclude Include="Scene\AssetPath.h" />
     <ClInclude Include="Scene\Camera.h" />
     <ClInclude Include="Scene\CameraComponent.h" />
     <ClInclude Include="Scene\CameraController.h" />
@@ -131,6 +142,7 @@
   <ItemGroup>
     <ClCompile Include="App.cpp" />
     <ClCompile Include="Content\CubeRenderer.cpp" />
+    <ClCompile Include="Content\AnimationDemo.cpp" />
     <ClCompile Include="Content\FreeCameraController.cpp" />
     <ClCompile Include="Content\PhysicsDemo.cpp" />
     <ClCompile Include="Input\CameraControls.cpp" />
@@ -144,7 +156,28 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
-    <!-- SceneTests, PhysicsTests and JsonTests compile the same sources, which include what they use instead of pch.h. -->
+    <!-- SceneTests, PhysicsTests, AnimationTests and JsonTests compile the same sources, which include what they use instead of pch.h. -->
+    <ClCompile Include="Animation\Animator.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Animation\Clip.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Animation\Controller.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Animation\Curve.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Animation\KeyframeAnimation.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Animation\Pose.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Animation\Tracks.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Json\Json.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -164,6 +197,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Physics\Rigidbody.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Scene\AssetPath.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Scene\Component.cpp">
@@ -197,6 +233,24 @@
     </FxCompile>
     <None Include="Content\Cube.hlsli" />
     <None Include="Content\DrawConstants.hlsli" />
+  </ItemGroup>
+  <!-- Assets\ goes to $(OutDir)Assets\ with its folders, where the app reads it. -->
+  <ItemGroup>
+    <CopyFileToFolders Include="Assets\Animations\DemoController.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\Hop.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\Shake.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\Sway.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\SwayWide.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
   </ItemGroup>
   <ItemGroup>
     <!-- RHI has headers only, so there is no library to link. -->

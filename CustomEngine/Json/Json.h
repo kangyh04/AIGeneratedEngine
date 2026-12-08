@@ -82,9 +82,10 @@ namespace Json
 		Value value;
 	};
 
-	// Reads a JSON text. A UTF-8 byte order mark at the start is skipped. Throws std::runtime_error with the line and the column
-	// for a text that is not JSON, is not UTF-8, has an object with a name that repeats, or exceeds c_maxTextBytes or c_maxDepth.
-	Value Parse(std::string_view text);
+	// Reads a JSON text. A UTF-8 byte order mark at the start is skipped. Throws std::runtime_error with `source`, which names
+	// the text (like a file), the line and the column for a text that is not JSON, is not UTF-8, has an object with a name that
+	// repeats, or exceeds c_maxTextBytes or c_maxDepth.
+	Value Parse(std::string_view text, std::string_view source);
 
 	// Writes the value indented, with LF line ends and no byte order mark; equal values give equal text. An array of numbers,
 	// bools, strings and nulls takes one line. Throws std::runtime_error for a string or a name that is not UTF-8, and for nesting

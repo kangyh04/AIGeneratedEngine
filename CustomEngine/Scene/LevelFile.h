@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace Scene
@@ -36,5 +37,9 @@ namespace Scene
 		// Save and Load with a file. They also throw std::runtime_error if the file cannot be written or read.
 		static void SaveFile(const Level& level, const std::filesystem::path& path);
 		static Level& LoadFile(World& world, const std::filesystem::path& path);
+
+	private:
+		// `source` names the data in its errors.
+		static Level& Load(World& world, std::span<const std::byte> data, std::string_view source);
 	};
 }

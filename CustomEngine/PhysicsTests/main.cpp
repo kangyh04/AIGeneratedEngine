@@ -922,6 +922,23 @@ namespace
 			"a floor that becomes a trigger under a box");
 	}
 
+	// The physics module finds a listener with dynamic_cast, also in a component that has another interface first.
+	void TestListenerWithAnotherInterface()
+	{
+		g_events.clear();
+		TestWorld scene;
+		Listen(AddFloor(scene.level));
+		GameObject* const box = AddBox(scene.level, "Box", { 0.0f, 1.0f, 0.0f }, c_unitSize, true);
+		box->AddComponent<Testing::NamedEventLog>();
+		scene.Run(2.0f);
+		CheckEvents({ "Floor CollisionEnter Box", "Named Box CollisionEnter Floor" }, "a listener with another interface on a box that lands");
+
+		box->transform.position.y = 3.0f;
+		RigidbodyOf(box).linearVelocity = { 0.0f, 0.0f, 0.0f };
+		scene.world.Update(c_step);
+		CheckEvents({ "Floor CollisionExit Box", "Named Box CollisionExit Floor" }, "a listener with another interface on a box lifted off");
+	}
+
 	void TestEventsAfterRemoval()
 	{
 		enum class Removal { FloorCollider, FloorInactive, BoxCollider, BoxGameObject, BoxInactive };
@@ -2186,6 +2203,7 @@ int main()
 			TestRaycast();
 			TestTriggers();
 			TestCollisionEvents();
+			TestListenerWithAnotherInterface();
 			TestEventsAfterRemoval();
 			TestChangesDuringEvents();
 			TestTurnedBoxCorner();

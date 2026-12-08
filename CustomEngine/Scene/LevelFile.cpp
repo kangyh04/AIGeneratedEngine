@@ -47,6 +47,9 @@ namespace Scene
 		constexpr std::string_view c_format = "CustomEngine.Level";
 		constexpr uint32_t c_version = 1;
 
+		// Names data that does not come from a file in errors.
+		constexpr std::string_view c_dataSource = "Level data";
+
 		// The property with this name declared in the class named className, which is `type` or one of its parents, and that
 		// class. nullptr for both if there is none.
 		std::pair<const PropertyInfo*, const TypeInfo*> FindProperty(const TypeInfo& type, std::string_view className, std::string_view name)
@@ -184,17 +187,17 @@ namespace Scene
 
 		// ------------------------------------------------------------------------------------------------------------ Load
 
-		// where: the path in the data, like gameObjects[2].transform.
-		[[noreturn]] void Fail(std::string_view where, std::string_view message)
+		// source: names the data, like a file. where: the path in the data, like gameObjects[2].transform.
+		[[noreturn]] void Fail(std::string_view source, std::string_view where, std::string_view message)
 		{
-			throw std::runtime_error(std::format("Level data, {}: {}.", where, message));
+			throw std::runtime_error(std::format("{}, {}: {}.", source, where, message));
 		}
 
 		// An object of the data, which reports the members that it lacks or that are of the wrong kind.
 		class Node
 		{
 		public:
-			Node(const Json::Value& value, std::string path) : m_value(value), m_path(std::move(path))
+			Node(const Json::Value& value, std::string_view source, std::string path) : m_value(value), m_source(source), m_path(std::move(path))
 			{
 				if (m_value.AsObject() == nullptr)
 				{
@@ -207,7 +210,7 @@ namespace Scene
 
 			[[noreturn]] void Fail(std::string_view message) const
 			{
-				Scene::Fail(m_path, message);
+				Scene::Fail(m_source, m_path, message);
 			}
 
 			const Json::Value& Get(std::string_view name) const
@@ -222,7 +225,7 @@ namespace Scene
 
 			Node Child(std::string_view name) const
 			{
-				return Node(Get(name), std::format("{}.{}", m_path, name));
+				return Node(Get(name), m_source, std::format("{}.{}", m_path, name));
 			}
 
 			const Json::Array& GetArray(std::string_view name) const
@@ -257,6 +260,7 @@ namespace Scene
 			}
 
 			const Json::Value& m_value;
+			std::string_view m_source;
 			std::string m_path;
 		};
 
@@ -407,7 +411,7 @@ namespace Scene
 		constexpr size_t c_root = std::numeric_limits<size_t>::max();	// The parent of a root.
 
 		// Throws if the parents form a cycle. Every parent is the index of a game object or c_root.
-		void CheckParents(const std::vector<size_t>& parents)
+		void CheckParents(const std::vector<size_t>& parents, std::string_view source)
 		{
 			enum class Visit : uint8_t
 			{
@@ -428,7 +432,7 @@ namespace Scene
 				}
 				if (current != c_root && visits[current] == Visit::OnPath)
 				{
-					Fail(GameObjectPath(current), "the game object is its own ancestor");
+					Fail(source, GameObjectPath(current), "the game object is its own ancestor");
 				}
 				for (const size_t visited : path)
 				{
@@ -438,20 +442,20 @@ namespace Scene
 			}
 		}
 
-		void ResolvePointers(const std::vector<PendingPointer>& pointers, const std::map<Id, Target>& objects)
+		void ResolvePointers(const std::vector<PendingPointer>& pointers, const std::map<Id, Target>& objects, std::string_view source)
 		{
 			for (const PendingPointer& pointer : pointers)
 			{
 				const auto found = objects.find(pointer.id);
 				if (found == objects.end())
 				{
-					Fail(pointer.path, std::format("the pointer is {}, which is not an id in the level", pointer.id));
+					Fail(source, pointer.path, std::format("the pointer is {}, which is not an id in the level", pointer.id));
 				}
 				const Target& target = found->second;
 				const TypeInfo& pointeeType = pointer.property->pointeeType();
 				if (!target.type->IsA(pointeeType))
 				{
-					Fail(pointer.path, std::format("the pointer is {}, the id of a {}, which is not a {}", pointer.id, target.type->name,
+					Fail(source, pointer.path, std::format("the pointer is {}, the id of a {}, which is not a {}", pointer.id, target.type->name,
 						pointeeType.name));
 				}
 				pointer.property->writePointer(pointer.part, Reflection::Upcast(target.object, *target.type, pointeeType));
@@ -550,8 +554,13 @@ namespace Scene
 
 	Level& LevelFile::Load(World& world, std::span<const std::byte> data)
 	{
-		const Json::Value root = Json::Parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
-		const Node file(root, "the root");
+		return Load(world, data, c_dataSource);
+	}
+
+	Level& LevelFile::Load(World& world, std::span<const std::byte> data, std::string_view source)
+	{
+		const Json::Value root = Json::Parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), source);
+		const Node file(root, source, "the root");
 		if (file.GetString("format") != c_format)
 		{
 			file.Fail(std::format("the format is not \"{}\"", c_format));
@@ -581,7 +590,7 @@ namespace Scene
 
 		for (size_t i = 0; i < gameObjectValues.size(); i++)
 		{
-			const Node node(gameObjectValues[i], GameObjectPath(i));
+			const Node node(gameObjectValues[i], source, GameObjectPath(i));
 			GameObject* const gameObject = level->CreateGameObject({});
 			gameObjectIndices.emplace(add(node, TargetOf(*gameObject)), i);
 			parentIds.push_back(node.Get("parent").IsNull() ? std::nullopt : std::optional<Id>(node.GetId("parent")));
@@ -594,7 +603,7 @@ namespace Scene
 			const Json::Array& components = node.GetArray("components");
 			for (size_t j = 0; j < components.size(); j++)
 			{
-				const Node componentNode(components[j], std::format("{}.components[{}]", node.Path(), j));
+				const Node componentNode(components[j], source, std::format("{}.components[{}]", node.Path(), j));
 				const std::string& typeName = componentNode.GetString("type");
 				const TypeInfo* const type = Reflection::FindType(typeName);
 				if (type == nullptr)
@@ -629,11 +638,11 @@ namespace Scene
 			const auto found = gameObjectIndices.find(*parentIds[i]);
 			if (found == gameObjectIndices.end())
 			{
-				Fail(GameObjectPath(i), std::format("the parent is {}, which is not the id of a game object in the level", *parentIds[i]));
+				Fail(source, GameObjectPath(i), std::format("the parent is {}, which is not the id of a game object in the level", *parentIds[i]));
 			}
 			parents.push_back(found->second);
 		}
-		CheckParents(parents);
+		CheckParents(parents, source);
 		for (size_t i = 0; i < parents.size(); i++)
 		{
 			if (parents[i] != c_root)
@@ -641,7 +650,7 @@ namespace Scene
 				level->m_gameObjects[i]->transform.SetParent(&level->m_gameObjects[parents[i]]->transform);
 			}
 		}
-		ResolvePointers(pointers, objects);
+		ResolvePointers(pointers, objects, source);
 
 		world.m_levels.push_back(std::move(level));
 		return *world.m_levels.back();
@@ -678,6 +687,6 @@ namespace Scene
 		{
 			throw std::runtime_error(std::format("Cannot read the level file {}.", Utf8(path)));
 		}
-		return Load(world, data);
+		return Load(world, data, std::format("Level file {}", Utf8(path)));
 	}
 }

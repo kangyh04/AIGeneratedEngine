@@ -1,0 +1,52 @@
+{
+  "format": "CustomEngine.AnimatorController",
+  "version": 1,
+  "parameters": [
+    { "name": "speed", "type": "float", "value": 0 },
+    { "name": "hop", "type": "trigger", "value": false }
+  ],
+  "layers": [
+    {
+      "name": "Base",
+      "blending": "override",
+      "weight": 1,
+      "mask": [],
+      "defaultState": "Patrol",
+      "states": [
+        {
+          "name": "Patrol",
+          "blendTree": {
+            "type": "1d",
+            "parameter": "speed",
+            "children": [
+              { "clip": "Animations/Sway.json", "threshold": 0 },
+              { "clip": "Animations/SwayWide.json", "threshold": 1 }
+            ]
+          },
+          "transitions": [
+            { "to": "Hop", "duration": 0.15, "conditions": [{ "parameter": "hop", "mode": "set" }] }
+          ]
+        },
+        {
+          "name": "Hop",
+          "clip": "Animations/Hop.json",
+          "transitions": [
+            { "to": "Patrol", "duration": 0.3, "exitTime": 1, "conditions": [] }
+          ]
+        }
+      ],
+      "anyStateTransitions": []
+    },
+    {
+      "name": "Shake",
+      "blending": "additive",
+      "weight": 1,
+      "mask": ["Body/Head"],
+      "defaultState": "Shake",
+      "states": [
+        { "name": "Shake", "clip": "Animations/Shake.json", "transitions": [] }
+      ],
+      "anyStateTransitions": []
+    }
+  ]
+}

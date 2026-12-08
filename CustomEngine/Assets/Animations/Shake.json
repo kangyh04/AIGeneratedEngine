@@ -1,0 +1,24 @@
+{
+  "format": "CustomEngine.AnimationClip",
+  "version": 1,
+  "length": 0.3,
+  "loop": true,
+  "tracks": [
+    {
+      "kind": "transform",
+      "target": "Body/Head",
+      "channel": "rotation",
+      "interpolation": "linear",
+      "times": [0, 0.075, 0.15, 0.225, 0.3],
+      "values": [[0, 0, 0, 1], [0, 0, 0.17410813, 0.98472593], [0, 0, 0, 1], [0, 0, -0.17410813, 0.98472593], [0, 0, 0, 1]]
+    },
+    {
+      "kind": "transform",
+      "target": "Body",
+      "channel": "rotation",
+      "interpolation": "linear",
+      "times": [0, 0.075, 0.15, 0.225, 0.3],
+      "values": [[0, 0, 0, 1], [0, 0, 0.17410813, 0.98472593], [0, 0, 0, 1], [0, 0, -0.17410813, 0.98472593], [0, 0, 0, 1]]
+    }
+  ]
+}

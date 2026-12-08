@@ -20,6 +20,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Physics
@@ -825,13 +826,13 @@ namespace Physics
 				{
 					if (ContactListener* const listener = dynamic_cast<ContactListener*>(component.get()))
 					{
-						m_listeners.push_back(listener);
+						m_listeners.push_back({ component.get(), listener });
 					}
 				}
-				for (ContactListener* const listener : m_listeners)
+				for (const auto& [component, listener] : m_listeners)
 				{
 					// Checked at each call, because a listener can deactivate or destroy either game object or another listener.
-					if (!listener->HasStarted() || !Scene::World::CanTick(*listener) || !Scene::World::CanTick(own) ||
+					if (!component->HasStarted() || !Scene::World::CanTick(*component) || !Scene::World::CanTick(own) ||
 						!Scene::World::CanTick(other))
 					{
 						continue;
@@ -1224,7 +1225,8 @@ namespace Physics
 			float m_unsimulatedSeconds = 0.0f;
 			std::vector<Pair> m_pairs;					// Of the last step, ascending by key.
 			std::vector<ContactEvent> m_events;			// Of the steps of this frame, in order, until they are sent.
-			std::vector<ContactListener*> m_listeners;	// Of the game object that an event is being sent to.
+			// Of the game object that an event is being sent to, with the component that each is.
+			std::vector<std::pair<Scene::Component*, ContactListener*>> m_listeners;
 
 			// Lists of one step, kept so that their memory is reused.
 			std::vector<StepBody> m_stepBodies;

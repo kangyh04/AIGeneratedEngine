@@ -141,7 +141,7 @@ namespace Json
 	class Parser
 	{
 	public:
-		explicit Parser(std::string_view text) : m_text(text) {}
+		Parser(std::string_view text, std::string_view source) : m_text(text), m_source(source) {}
 
 		Value Document()
 		{
@@ -187,7 +187,7 @@ namespace Json
 					column++;
 				}
 			}
-			throw std::runtime_error(std::format("JSON line {}, column {}: {}.", line, column, message));
+			throw std::runtime_error(std::format("{}, JSON line {}, column {}: {}.", m_source, line, column, message));
 		}
 
 		// The message for what is at the position, where `expected` should be.
@@ -531,6 +531,7 @@ namespace Json
 		}
 
 		std::string_view m_text;
+		std::string_view m_source;
 		size_t m_position = 0;
 		std::vector<size_t> m_namePositions;	// Of the objects that are open, the outermost first.
 		std::vector<size_t> m_order;	// For CheckNames, kept to save allocations.
@@ -717,9 +718,9 @@ namespace Json
 		return nullptr;
 	}
 
-	Value Parse(std::string_view text)
+	Value Parse(std::string_view text, std::string_view source)
 	{
-		return Parser(text).Document();
+		return Parser(text, source).Document();
 	}
 
 	std::string Write(const Value& value)

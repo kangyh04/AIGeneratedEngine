@@ -1,13 +1,11 @@
 #pragma once
 
-#include "..\Scene\GameObject.h"
-
 namespace Physics
 {
 	class Collider;
 
-	// A component that hears the contacts of the collider on its game object. A component that wants them derives from this
-	// instead of Scene::Component, because a reflected class has one parent.
+	// An interface for a component that hears the contacts of the collider on its game object. The component derives from it
+	// besides its reflected parent: class Listener : public Scene::Component, public Physics::ContactListener.
 	// A pair of colliders makes events only if one of them has a Rigidbody: collision events while they touch and push each other
 	// (one of them dynamic, neither a trigger), trigger events while they overlap and one of them is a trigger. Each step compares
 	// the pairs with those of the step before. A pair that meets within a step only because a body is continuous
@@ -18,10 +16,8 @@ namespace Physics
 	// between collision and trigger exits as one and enters as the other in the same step.
 	// A listener hears an event only while World would update it and both colliders can tick (Scene::World::CanTick), checked
 	// at each call: a listener can destroy or deactivate either game object, move it or add components during an event.
-	CLASS()
-	class ContactListener : public Scene::Component
+	class ContactListener
 	{
-		GENERATED_BODY()
 	public:
 		virtual void OnCollisionEnter([[maybe_unused]] Collider& other) {}
 		virtual void OnCollisionExit([[maybe_unused]] Collider& other) {}
@@ -29,6 +25,7 @@ namespace Physics
 		virtual void OnTriggerExit([[maybe_unused]] Collider& other) {}
 
 	protected:
-		ContactListener() = default;
+		// The game object owns the component, which is not deleted through the interface.
+		~ContactListener() = default;
 	};
 }

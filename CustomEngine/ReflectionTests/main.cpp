@@ -1,6 +1,7 @@
 // Tests the parser of ReflectionGenerator on header text, the code it writes, and the type information that the build generated
-// from Shapes.h and Values.h. Prints every failed check and returns 1 if there is one.
+// from Shapes.h, Values.h and Interfaces.h. Prints every failed check and returns 1 if there is one.
 
+#include "Interfaces.h"
 #include "Values.h"
 
 #include "..\ReflectionGenerator\CodeWriter.h"
@@ -16,6 +17,7 @@
 #include <source_location>
 #include <sstream>
 #include <string>
+#include <utility>
 
 using Reflection::PropertyInfo;
 using Reflection::TypeInfo;
@@ -76,7 +78,12 @@ namespace
 		std::string text;
 		for (const ReflectionGenerator::Class& type : classes)
 		{
-			text += std::format("{} : {} @{}\n", type.qualifiedName, type.parent, type.line);
+			text += std::format("{} : {}", type.qualifiedName, type.parent);
+			for (const ReflectionGenerator::Interface& base : type.interfaces)
+			{
+				text += std::format(" + {}@{}", base.name, base.line);
+			}
+			text += std::format(" @{}\n", type.line);
 			for (const ReflectionGenerator::Property& property : type.properties)
 			{
 				text += std::format("  {} {} @{}\n", property.type, property.name, property.line);
@@ -154,6 +161,34 @@ namespace
 		CheckText("the parsed classes of a header without CLASS()", Describe(ReflectionGenerator::Parse("struct A { int b; };")), "");
 	}
 
+	void TestParseInterfaces()
+	{
+		const std::string source = Lines({
+			"namespace Game",
+			"{",
+			"\tCLASS()",
+			"\tclass Player : public Scene::Component, public Physics::ContactListener,",
+			"\t\tpublic ::Animation::EventListener",
+			"\t{",
+			"\t\tGENERATED_BODY()",
+			"\t\tPROPERTY() float speed;",
+			"\t};",
+			"}",
+			"CLASS()",
+			"class A : public B",
+			"\t, public C",
+			"{",
+			"\tGENERATED_BODY()",
+			"};",
+		});
+		const std::string expected =
+			"Game::Player : Scene::Component + Physics::ContactListener@4 + ::Animation::EventListener@5 @4\n"
+			"  float speed @8\n"
+			"A : B + C@13 @12\n";
+		CheckText("the parsed classes with interfaces", Describe(ReflectionGenerator::Parse(source)), expected);
+		CheckText("the parsed classes with interfaces with CRLF", Describe(ReflectionGenerator::Parse(WithCrLf(source))), expected);
+	}
+
 	void CheckParseError(const std::string& name, const std::string& source, int line, std::string_view message,
 		const std::source_location& location = std::source_location::current())
 	{
@@ -209,8 +244,17 @@ namespace
 		CheckParseError("array", ClassWith("\tPROPERTY() float a[3];"), 5, "one member variable");
 		CheckParseError("marker after the marker", ClassWith("\tPROPERTY() PROPERTY() float f;"), 5, "one member variable");
 
-		CheckParseError("multiple inheritance", Lines({ "CLASS()", "class A : public B", "\t, public C", "{", "\tGENERATED_BODY()", "};" }), 3,
-			"multiple inheritance is not supported");
+		// A class with `base` as its second base, which is on line 3.
+		const auto withInterface = [](std::string_view base) { return Lines({ "CLASS()", "class A : public B,", base, "{", "\tGENERATED_BODY()", "};" }); };
+		CheckParseError("private interface", withInterface("\tprivate C"), 3, "the interface has to be public");
+		CheckParseError("protected interface", withInterface("\tprotected C"), 3, "the interface has to be public");
+		CheckParseError("interface without access", withInterface("\tC"), 3, "the interface has to be public");
+		CheckParseError("virtual interface", withInterface("\tpublic virtual C"), 3, "virtual inheritance is not supported");
+		CheckParseError("virtual before public", withInterface("\tvirtual public C"), 3, "virtual inheritance is not supported");
+		CheckParseError("template interface", withInterface("\tpublic C<int>"), 3, "template interfaces are not supported");
+		CheckParseError("no interface name", withInterface("\tpublic"), 4, "expected the name of the interface after 'public'");
+		CheckParseError("virtual parent", Lines({ "CLASS()", "class A : public virtual B", "{", "\tGENERATED_BODY()", "};" }), 2,
+			"virtual inheritance is not supported");
 		CheckParseError("private parent", Lines({ "CLASS()", "class A : B", "{", "\tGENERATED_BODY()", "};" }), 2, "has to be public");
 		CheckParseError("struct", "CLASS() struct A { GENERATED_BODY() };", 1, "'class Name'");
 		CheckParseError("declaration without definition", "\nCLASS() class A;", 2, "needs a class definition");
@@ -226,26 +270,10 @@ namespace
 		CheckParseError("unterminated comment", Lines({ "int a;", "/* comment" }), 2, "unterminated comment");
 	}
 
-	void TestWriter()
+	// Checks the #line directives of generated text and returns the lines of the header that they give, in order. A #line naming the
+	// generated file gives the number of the line after it. Those naming the header give the declarations.
+	std::vector<int> HeaderLines(const std::string& text, const std::string& header, const std::string& output)
 	{
-		const std::vector<ReflectionGenerator::Class> classes = ReflectionGenerator::Parse(Lines({
-			"namespace Game",
-			"{",
-			"\tCLASS()",
-			"\tclass Shape",
-			"\t{",
-			"\t\tGENERATED_BODY()",
-			"\t\tPROPERTY() float radius;",
-			"\t\tPROPERTY() Shape* next;",
-			"\t};",
-			"\tCLASS() class Empty : public Shape { GENERATED_BODY() };",
-			"}",
-		}));
-		const std::string header = "C:/Source/Shapes.h";
-		const std::string output = "C:/Build/Shapes.generated.cpp";
-		const std::string text = ReflectionGenerator::WriteGenerated(header, output, classes);
-
-		// A #line naming the generated file gives the number of the line after it. Those naming the header give the declarations.
 		std::istringstream lines(text);
 		std::string line;
 		std::vector<int> headerLines;
@@ -268,7 +296,28 @@ namespace
 				}
 			}
 		}
-		Check(headerLines == std::vector<int>{ 7, 8 }, "the property entries point at the lines of their declarations");
+		return headerLines;
+	}
+
+	void TestWriter()
+	{
+		const std::vector<ReflectionGenerator::Class> classes = ReflectionGenerator::Parse(Lines({
+			"namespace Game",
+			"{",
+			"\tCLASS()",
+			"\tclass Shape",
+			"\t{",
+			"\t\tGENERATED_BODY()",
+			"\t\tPROPERTY() float radius;",
+			"\t\tPROPERTY() Shape* next;",
+			"\t};",
+			"\tCLASS() class Empty : public Shape { GENERATED_BODY() };",
+			"}",
+		}));
+		const std::string header = "C:/Source/Shapes.h";
+		const std::string output = "C:/Build/Shapes.generated.cpp";
+		const std::string text = ReflectionGenerator::WriteGenerated(header, output, classes);
+		Check(HeaderLines(text, header, output) == std::vector<int>{ 7, 8 }, "the property entries point at the lines of their declarations");
 
 		const auto contains = [&](std::string_view part) { Check(text.find(part) != std::string::npos, std::format("the generated code has \"{}\"", part)); };
 		contains("#include \"C:/Source/Shapes.h\"");
@@ -279,6 +328,36 @@ namespace
 		contains("Reflection::MakeType<Game::Empty, Shape>(\"Game::Empty\", {});");
 		contains("const Reflection::TypeInfo& Game::Empty::GetType() const");
 		contains("const Reflection::Registrar c_registrar{ &Game::Shape::StaticType(), &Game::Empty::StaticType() };");
+	}
+
+	void TestWriterInterfaces()
+	{
+		const std::vector<ReflectionGenerator::Class> classes = ReflectionGenerator::Parse(Lines({
+			"namespace Game",
+			"{",
+			"\tCLASS()",
+			"\tclass Player : public Shape, public Events::First,",
+			"\t\tpublic Second",
+			"\t{",
+			"\t\tGENERATED_BODY()",
+			"\t\tPROPERTY() float speed;",
+			"\t};",
+			"}",
+		}));
+		const std::string header = "C:/Source/Player.h";
+		const std::string output = "C:/Build/Player.generated.cpp";
+		const std::string text = ReflectionGenerator::WriteGenerated(header, output, classes);
+		Check(HeaderLines(text, header, output) == std::vector<int>{ 4, 5, 8 },
+			"the checks of the interfaces and the property entry point at the lines of their declarations");
+
+		const auto contains = [&](std::string_view part) { Check(text.find(part) != std::string::npos, std::format("the generated code has \"{}\"", part)); };
+		for (const auto& [base, line] : { std::pair{ "Events::First", 4 }, std::pair{ "Second", 5 } })
+		{
+			contains(std::format("#line {0} \"C:/Source/Player.h\"\n\tstatic_assert(!Reflection::Reflected<{1}>, \"{1} is a CLASS() class or derives "
+				"from one, which only the first base can be\"); static_assert(Reflection::Interface<{1}>, \"{1} is not an interface: it needs virtual "
+				"functions, no data members and a destructor that is not public\");\n", line, base));
+		}
+		contains("Reflection::MakeType<Game::Player, Shape>(\"Game::Player\", properties);");
 	}
 
 	// ---------------------------------------------------------------------------------------------------------------- Generated code
@@ -447,6 +526,64 @@ namespace
 		Check(object.target == nullptr, "writePointer with nullptr clears the pointer");
 	}
 
+	// The reflected parts of an object with interfaces are those that the compiler gives, also when it is reached through an interface.
+	void TestInterfaces()
+	{
+		const TypeInfo& button = Game::Button::StaticType();
+		const TypeInfo& circle = Game::Circle::StaticType();
+		const TypeInfo& shape = Game::Shape::StaticType();
+		Check(Reflection::FindType("Game::Button") == &button, "FindType finds a class with interfaces");
+		Check(button.size == sizeof(Game::Button), "the size of a class with interfaces");
+		Check(button.parent == &circle && circle.parent == &shape, "the parents of a class with interfaces follow its first base");
+		Check(button.IsA(circle) && button.IsA(shape), "a class with interfaces is a Circle and a Shape");
+		CheckText("the properties of Button", DescribeProperties(button), "layer:Int32 text:String");
+
+		Game::Button object;
+		Game::Shape& base = object;
+		Game::Drawable* const drawable = &object;
+		Game::Clickable* const clickable = &object;
+		void* const buttonPart = Reflection::PartOf(base, button);
+		void* const circlePart = Reflection::PartOf(base, circle);
+		void* const shapePart = Reflection::PartOf(base, shape);
+		Check(buttonPart == &object, "PartOf with the type of the object gives the object");
+		Check(circlePart == static_cast<Game::Circle*>(&object), "PartOf with the parent gives the parent part");
+		Check(shapePart == static_cast<Game::Shape*>(&object), "PartOf with the grandparent gives the grandparent part");
+		Check(static_cast<void*>(drawable) != circlePart && static_cast<void*>(clickable) != circlePart &&
+			static_cast<void*>(drawable) != static_cast<void*>(clickable), "the interfaces are other parts of the object than its parent");
+
+		// From an interface, dynamic_cast<void*> gives the complete object, which is where Upcast starts.
+		void* const complete = dynamic_cast<void*>(clickable);
+		Check(complete == buttonPart, "dynamic_cast<void*> of an interface gives the complete object");
+		Check(Reflection::Upcast(complete, button, circle) == circlePart && Reflection::Upcast(complete, button, shape) == shapePart,
+			"Upcast from the complete object of an interface gives the parts of the parents");
+		Check(dynamic_cast<Game::Shape*>(clickable) == &base, "dynamic_cast from an interface to the reflected grandparent");
+
+		const PropertyInfo& layer = FindProperty(button, "layer");
+		Check(layer.Value<int32_t>(buttonPart) == 2 && FindProperty(button, "text").Value<std::string>(buttonPart) == "button",
+			"reads the properties of a class with interfaces");
+		layer.Value<int32_t>(buttonPart) = 5;
+		FindProperty(button, "text").Value<std::string>(buttonPart) = "a text longer than the small string buffer";
+		FindProperty(circle, "radius").Value<float>(circlePart) = 3.0f;
+		FindProperty(circle, "segments").Value<int32_t>(circlePart) = 8;
+		FindProperty(shape, "visible").Value<bool>(shapePart) = false;
+		Check(object.layer == 5 && object.text == "a text longer than the small string buffer", "writes the properties of a class with interfaces");
+		Check(object.radius == 3.0f && object.Segments() == 8 && !object.IsVisible(), "writes the properties of its parents");
+
+		Check(dynamic_cast<Game::Drawable*>(&base) == drawable && dynamic_cast<Game::Drawable*>(&base)->Layer() == 5,
+			"dynamic_cast from the reflected grandparent finds an interface");
+		Check(dynamic_cast<Game::Clickable*>(&base) == clickable && dynamic_cast<Game::Clickable*>(&base)->Click() && object.clicks == 1,
+			"dynamic_cast from the reflected grandparent finds the other interface");
+		Game::Circle plain;
+		Check(dynamic_cast<Game::Drawable*>(static_cast<Game::Shape*>(&plain)) == nullptr, "dynamic_cast finds no interface that the object does not have");
+
+		// A pointer property set to the object as Level files set it: through the complete object and Upcast.
+		Game::Testing::Values values;
+		const PropertyInfo& target = FindProperty(Game::Testing::Values::StaticType(), "target");
+		void* const valuesPart = Reflection::PartOf(values, Game::Testing::Values::StaticType());
+		target.writePointer(valuesPart, Reflection::Upcast(complete, button, target.pointeeType()));
+		Check(values.target == &object && target.readPointer(valuesPart) == complete, "a pointer property to an object with interfaces");
+	}
+
 	// FindType for a test that goes on with the type.
 	const TypeInfo& FindRegistered(std::string_view name)
 	{
@@ -469,6 +606,11 @@ namespace
 
 		const std::unique_ptr<Game::Circle> circle = FindRegistered("Game::Circle").Create<Game::Circle>();
 		Check(&circle->GetType() == &Game::Circle::StaticType() && circle->radius == 1.0f, "creates a Circle by name");
+
+		const std::unique_ptr<Game::Shape> button = FindRegistered("Game::Button").Create<Game::Shape>();
+		const auto* const drawable = dynamic_cast<const Game::Drawable*>(button.get());
+		Check(&button->GetType() == &Game::Button::StaticType() && drawable != nullptr && drawable->Layer() == 2,
+			"creates a class with interfaces by name and finds its interface");
 
 		Check(Game::Shape::StaticType().create != nullptr, "a class with a default constructor can be created");
 		Check(NoDefault::StaticType().create == nullptr, "a class without a default constructor cannot be created");
@@ -536,11 +678,14 @@ int main(int argumentCount, char* arguments[])
 	try
 	{
 		TestParse();
+		TestParseInterfaces();
 		TestParseErrors();
 		TestWriter();
+		TestWriterInterfaces();
 		TestTypes();
 		TestValues();
 		TestPointers();
+		TestInterfaces();
 		TestCreate();
 	}
 	catch (const std::exception& exception)

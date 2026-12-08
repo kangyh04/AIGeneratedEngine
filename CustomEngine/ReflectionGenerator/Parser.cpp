@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <utility>
 
 namespace ReflectionGenerator
 {
@@ -320,32 +321,49 @@ namespace ReflectionGenerator
 				const Token& name = m_tokens[m_next + 1];
 				m_next += 2;
 
+				// "public Parent", then ", public Interface" for each interface.
 				std::string parent;
+				std::vector<Interface> interfaces;
 				if (Text(m_next) == ":")
 				{
-					m_next++;
-					if (Text(m_next) != "public")
+					do
 					{
-						throw ParseError(Line(m_next), "the parent class has to be public: 'class Name : public Parent'");
-					}
-					m_next++;
-					parent = ReadQualifiedName();
-					if (parent.empty() || parent.ends_with("::"))
-					{
-						throw ParseError(Line(m_next), "expected the name of the parent class after 'public'");
-					}
-					if (Text(m_next) == "<")
-					{
-						throw ParseError(Line(m_next), "template parent classes are not supported");
-					}
-					if (Text(m_next) == ",")
-					{
-						throw ParseError(Line(m_next), "multiple inheritance is not supported");
-					}
+						m_next++;
+						const bool isParent = parent.empty();
+						const std::string kind = isParent ? "parent class" : "interface";
+						if (Text(m_next) == "virtual" || (Text(m_next) == "public" && Text(m_next + 1) == "virtual"))
+						{
+							throw ParseError(Line(m_next), "virtual inheritance is not supported");
+						}
+						// A dynamic_cast to a base that is not public fails, so an interface has to be public too.
+						if (Text(m_next) != "public")
+						{
+							throw ParseError(Line(m_next), "the " + kind + " has to be public: 'class Name : public Parent, public Interface'");
+						}
+						m_next++;
+						const int baseLine = Line(m_next);
+						std::string base = ReadQualifiedName();
+						if (base.empty() || base.ends_with("::"))
+						{
+							throw ParseError(Line(m_next), "expected the name of the " + kind + " after 'public'");
+						}
+						if (Text(m_next) == "<")
+						{
+							throw ParseError(Line(m_next), isParent ? "template parent classes are not supported" : "template interfaces are not supported");
+						}
+						if (isParent)
+						{
+							parent = std::move(base);
+						}
+						else
+						{
+							interfaces.push_back({ std::move(base), baseLine });
+						}
+					} while (Text(m_next) == ",");
 				}
 				if (Text(m_next) != "{")
 				{
-					throw ParseError(name.line, "expected '{' after 'class " + std::string(name.text) + "' or its parent: CLASS() needs a class definition");
+					throw ParseError(name.line, "expected '{' after 'class " + std::string(name.text) + "' or its bases: CLASS() needs a class definition");
 				}
 
 				std::string qualifiedName;
@@ -353,7 +371,7 @@ namespace ReflectionGenerator
 				{
 					qualifiedName += scope.name + "::";
 				}
-				m_classes.push_back({ qualifiedName + std::string(name.text), parent, name.line, {} });
+				m_classes.push_back({ qualifiedName + std::string(name.text), parent, std::move(interfaces), name.line, {} });
 				m_scopes.push_back({ ScopeKind::ReflectedClass });
 				m_next++;
 			}

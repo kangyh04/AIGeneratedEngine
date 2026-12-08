@@ -1,6 +1,12 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="Animation">
+      <UniqueIdentifier>b7e2c9a4-61d3-4f58-9a0e-3c8d5f1b7e26</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Assets">
+      <UniqueIdentifier>3e9c4b71-8d25-4a6f-b0e3-71c5a2d94f18</UniqueIdentifier>
+    </Filter>
     <Filter Include="Common">
       <UniqueIdentifier>4998b06d-f495-41e3-b0b5-767b7f4769fd</UniqueIdentifier>
     </Filter>
@@ -25,6 +31,33 @@
     <Filter Include="Scene">
       <UniqueIdentifier>c41e7b52-9a3d-4f68-8e15-2b7d0c93a6f4</UniqueIdentifier>
     </Filter>
+    <ClInclude Include="Animation\AnimationEventListener.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="Animation\AnimationModule.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="Animation\Animator.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="Animation\Clip.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="Animation\Controller.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="Animation\Curve.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="Animation\Fade.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="Animation\Pose.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="Animation\Tracks.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
     <ClInclude Include="Common\StepTimer.h">
       <Filter>Common</Filter>
     </ClInclude>
@@ -32,6 +65,9 @@
       <Filter>Common</Filter>
     </ClInclude>
     <ClInclude Include="Content\CubeRenderer.h">
+      <Filter>Content</Filter>
+    </ClInclude>
+    <ClInclude Include="Content\AnimationDemo.h">
       <Filter>Content</Filter>
     </ClInclude>
     <ClInclude Include="Content\FreeCameraController.h">
@@ -91,6 +127,9 @@
     <ClInclude Include="Physics\Rigidbody.h">
       <Filter>Physics</Filter>
     </ClInclude>
+    <ClInclude Include="Scene\AssetPath.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
     <ClInclude Include="Scene\Camera.h">
       <Filter>Scene</Filter>
     </ClInclude>
@@ -127,7 +166,31 @@
     <ClInclude Include="Scene\World.h">
       <Filter>Scene</Filter>
     </ClInclude>
+    <ClCompile Include="Animation\Animator.cpp">
+      <Filter>Animation</Filter>
+    </ClCompile>
+    <ClCompile Include="Animation\Clip.cpp">
+      <Filter>Animation</Filter>
+    </ClCompile>
+    <ClCompile Include="Animation\Controller.cpp">
+      <Filter>Animation</Filter>
+    </ClCompile>
+    <ClCompile Include="Animation\Curve.cpp">
+      <Filter>Animation</Filter>
+    </ClCompile>
+    <ClCompile Include="Animation\KeyframeAnimation.cpp">
+      <Filter>Animation</Filter>
+    </ClCompile>
+    <ClCompile Include="Animation\Pose.cpp">
+      <Filter>Animation</Filter>
+    </ClCompile>
+    <ClCompile Include="Animation\Tracks.cpp">
+      <Filter>Animation</Filter>
+    </ClCompile>
     <ClCompile Include="Content\CubeRenderer.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Content\AnimationDemo.cpp">
       <Filter>Content</Filter>
     </ClCompile>
     <ClCompile Include="Content\FreeCameraController.cpp">
@@ -178,6 +241,9 @@
     <ClCompile Include="Physics\Rigidbody.cpp">
       <Filter>Physics</Filter>
     </ClCompile>
+    <ClCompile Include="Scene\AssetPath.cpp">
+      <Filter>Scene</Filter>
+    </ClCompile>
     <ClCompile Include="Scene\Component.cpp">
       <Filter>Scene</Filter>
     </ClCompile>
@@ -208,5 +274,22 @@
     <None Include="Content\DrawConstants.hlsli">
       <Filter>Content</Filter>
     </None>
+  </ItemGroup>
+  <ItemGroup>
+    <CopyFileToFolders Include="Assets\Animations\DemoController.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\Hop.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\Shake.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\Sway.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\SwayWide.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
   </ItemGroup>
 </Project>

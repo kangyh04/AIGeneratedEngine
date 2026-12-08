@@ -1,0 +1,41 @@
+{
+  "format": "CustomEngine.AnimationClip",
+  "version": 1,
+  "length": 2,
+  "loop": true,
+  "tracks": [
+    {
+      "kind": "transform",
+      "target": "Body",
+      "channel": "position",
+      "interpolation": "linear",
+      "times": [0, 1, 2],
+      "values": [[-0.2, 0, 0], [0.2, 0, 0], [-0.2, 0, 0]]
+    },
+    {
+      "kind": "transform",
+      "target": "Body",
+      "channel": "rotation",
+      "interpolation": "step",
+      "times": [0],
+      "values": [[0, 0, 0, 1]]
+    },
+    {
+      "kind": "property",
+      "target": "Spinner",
+      "component": "CustomEngine::Rotator",
+      "class": "CustomEngine::Rotator",
+      "property": "radiansPerSecond",
+      "interpolation": "step",
+      "times": [0],
+      "values": [0.5]
+    },
+    {
+      "kind": "event",
+      "events": [
+        { "time": 0, "name": "pulse", "float": 0.12 },
+        { "time": 1, "name": "pulse", "float": 0.05 }
+      ]
+    }
+  ]
+}

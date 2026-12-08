@@ -78,6 +78,7 @@
     <ClInclude Include="..\Reflection\Reflection.h" />
     <ClInclude Include="..\ReflectionGenerator\CodeWriter.h" />
     <ClInclude Include="..\ReflectionGenerator\Parser.h" />
+    <ClInclude Include="Interfaces.h" />
     <ClInclude Include="Shapes.h" />
     <ClInclude Include="Values.h" />
   </ItemGroup>

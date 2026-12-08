@@ -20,6 +20,9 @@ namespace Scene
 		// After the updates of the PrePhysics group and before those of DuringPhysics, with the time of the frame.
 		virtual void Simulate([[maybe_unused]] float deltaSeconds) {}
 
+		// After the updates of the DuringPhysics group and before those of PostPhysics, with the time of the frame.
+		virtual void Animate([[maybe_unused]] float deltaSeconds) {}
+
 		// After the updates of the frame and the deletes at its end.
 		virtual void EndUpdate() {}
 

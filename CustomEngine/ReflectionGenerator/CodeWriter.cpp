@@ -37,6 +37,16 @@ namespace ReflectionGenerator
 			add("const Reflection::TypeInfo& " + name + "::StaticType()");
 			add("{");
 
+			// The compiler reports a base that is not an interface at its line in the header, so both checks share the line.
+			for (const Interface& base : type.interfaces)
+			{
+				add(std::format("#line {} \"{}\"", base.line, headerPath));
+				add(std::format("\tstatic_assert(!Reflection::Reflected<{0}>, \"{0} is a CLASS() class or derives from one, which only the first "
+					"base can be\"); static_assert(Reflection::Interface<{0}>, \"{0} is not an interface: it needs virtual functions, no data "
+					"members and a destructor that is not public\");", base.name));
+				add(std::format("#line {} \"{}\"", lines + 2, outputPath));
+			}
+
 			// A member function names the private members. The template arguments are looked up from inside the class, as the
 			// declarations in the header are.
 			std::string properties = "{}";

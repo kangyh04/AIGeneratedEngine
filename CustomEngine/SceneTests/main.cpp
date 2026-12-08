@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <limits>
 #include <new>
 #include <numbers>
@@ -63,6 +64,7 @@ namespace
 	using Testing::Child;
 	using Testing::Derived;
 	using Testing::g_log;
+	using Testing::Interfaced;
 	using Testing::Labeled;
 	using Testing::Parent;
 	using Testing::Probe;
@@ -148,9 +150,11 @@ namespace
 	{
 		int beginFrames = 0;
 		int simulates = 0;
+		int animates = 0;
 		int endUpdates = 0;
 		int renders = 0;
 		float deltaSeconds = 0.0f;
+		float animateSeconds = 0.0f;
 	};
 
 	// Counts the calls of its world, logs them and its destruction with its label unless the label is empty, and runs the actions
@@ -180,6 +184,13 @@ namespace
 			m_calls.simulates++;
 			m_calls.deltaSeconds = deltaSeconds;
 			Log("Simulate");
+		}
+
+		void Animate(float deltaSeconds) override
+		{
+			m_calls.animates++;
+			m_calls.animateSeconds = deltaSeconds;
+			Log("Animate");
 		}
 
 		void EndUpdate() override
@@ -878,6 +889,7 @@ namespace
 		GameObject* const doomed = level.CreateGameObject("Doomed");
 		AddProbe(gameObject, calls, "Pre", TickGroup::PrePhysics);
 		AddProbe(gameObject, calls, "Last", TickGroup::PostUpdateWork)->onUpdate = [&] { doomed->Destroy(); };
+		AddProbe(gameObject, calls, "Post", TickGroup::PostPhysics);
 		AddProbe(doomed, calls, "Doomed");
 
 		world.Update([]
@@ -885,15 +897,16 @@ namespace
 			g_log.push_back("time");
 			return c_deltaSeconds;
 		});
-		CheckLog({ "M.BeginFrame", "time", "Pre.Start", "Last.Start", "Doomed.Start", "Pre.Update", "M.Simulate", "Doomed.Update",
-			"Last.Update", "Doomed.OnDestroy", "M.EndUpdate", "M.Render" });
+		CheckLog({ "M.BeginFrame", "time", "Pre.Start", "Last.Start", "Post.Start", "Doomed.Start", "Pre.Update", "M.Simulate",
+			"Doomed.Update", "M.Animate", "Post.Update", "Last.Update", "Doomed.OnDestroy", "M.EndUpdate", "M.Render" });
 		Check(renderedGameObjects == 1, "Render comes after the deletes of the frame");
 		CheckNear("delta seconds read after BeginFrame", calls.deltaSeconds, c_deltaSeconds, 0.0);
 		CheckNear("delta seconds of Simulate", moduleCalls.deltaSeconds, c_deltaSeconds, 0.0);
+		CheckNear("delta seconds of Animate", moduleCalls.animateSeconds, c_deltaSeconds, 0.0);
 
 		world.Update(c_deltaSeconds);
-		Check(moduleCalls.beginFrames == 2 && moduleCalls.simulates == 2 && moduleCalls.endUpdates == 2 && moduleCalls.renders == 2,
-			"every frame calls every point once");
+		Check(moduleCalls.beginFrames == 2 && moduleCalls.simulates == 2 && moduleCalls.animates == 2 && moduleCalls.endUpdates == 2 &&
+			moduleCalls.renders == 2, "every frame calls every point once");
 		g_log.clear();
 	}
 
@@ -1177,6 +1190,57 @@ namespace
 			"pointers back, to the component itself, and nullptr");
 
 		Check(LevelFile::Save(loaded) == data, "saving the loaded level gives the same text");
+	}
+
+	// The reflected parts of a component with interfaces, and pointers to it through its parents.
+	void TestSaveAndLoadInterfaces()
+	{
+		World world;
+		Level& level = world.AddLevel();
+		Interfaced* const first = level.CreateGameObject("First")->AddComponent<Interfaced>();
+		GameObject* const secondObject = level.CreateGameObject("Second");
+		Interfaced* const second = secondObject->AddComponent<Interfaced>();
+		AllTypes* const pointing = secondObject->AddComponent<AllTypes>();
+		first->label = "first";
+		first->count = 7;
+		first->shared = 11;
+		first->parentOnly = 12.5f;
+		first->other = second;
+		second->label = "second";
+		second->other = first;
+		pointing->component = first;
+		pointing->parent = first;
+		const std::vector<std::byte> data = LevelFile::Save(level);
+
+		World other;
+		Level& loaded = LevelFile::Load(other, data);
+		Check(loaded.GetGameObjects().size() == 2, "the loaded level has both game objects");
+		if (loaded.GetGameObjects().size() != 2)
+		{
+			return;
+		}
+		Interfaced* const loadedFirst = loaded.GetGameObjects()[0]->GetComponent<Interfaced>();
+		Interfaced* const loadedSecond = loaded.GetGameObjects()[1]->GetComponent<Interfaced>();
+		const AllTypes* const loadedPointing = loaded.GetGameObjects()[1]->GetComponent<AllTypes>();
+		Check(loadedFirst != nullptr && loadedSecond != nullptr && loadedPointing != nullptr, "the components with interfaces and their types");
+		if (loadedFirst == nullptr || loadedSecond == nullptr || loadedPointing == nullptr)
+		{
+			return;
+		}
+		Check(loadedFirst->label == "first" && loadedFirst->count == 7 && loadedSecond->label == "second" && loadedSecond->count == 0,
+			"the properties of a component with interfaces");
+		Check(loadedFirst->shared == 11 && loadedFirst->parentOnly == 12.5f, "the properties of its reflected parent");
+		Check(loadedFirst->other == loadedSecond && loadedSecond->other == loadedFirst, "pointers between components with interfaces");
+		Check(loadedPointing->component == loadedFirst && loadedPointing->parent == loadedFirst,
+			"pointers to a component with interfaces through its reflected parents");
+
+		Scene::Component* const component = loaded.GetGameObjects()[0]->GetComponents()[0].get();
+		const Testing::Named* const named = dynamic_cast<const Testing::Named*>(component);
+		const Testing::Counted* const counted = dynamic_cast<const Testing::Counted*>(component);
+		Check(named != nullptr && named->Name() == "first" && counted != nullptr && counted->Count() == 7,
+			"dynamic_cast finds the interfaces of a loaded component");
+
+		Check(LevelFile::Save(loaded) == data, "saving the loaded level with interfaces gives the same text");
 	}
 
 	void TestSavePointersToDestroyed()
@@ -1572,6 +1636,22 @@ namespace
 			Check(LevelFile::Save(loaded) == LevelFile::Save(level), "a level saved to a file loads the same");
 
 			CheckThrows<std::runtime_error>([&] { LevelFile::LoadFile(world, folder.path / "missing.json"); }, "loading a missing file throws");
+
+			constexpr std::string_view c_otherFormat = R"({"format": "Other", "version": 1, "gameObjects": []})";
+			std::ofstream(folder.path / "other.json", std::ios::binary).write(c_otherFormat.data(), static_cast<std::streamsize>(c_otherFormat.size()));
+			const std::u8string otherPath = (folder.path / "other.json").u8string();
+			const std::string expected = std::format("Level file {}, the root: the format is not", std::string(otherPath.begin(), otherPath.end()));
+			std::string message;
+			try
+			{
+				LevelFile::LoadFile(world, folder.path / "other.json");
+			}
+			catch (const std::runtime_error& error)
+			{
+				message = error.what();
+			}
+			Check(message.starts_with(expected), std::format("an error in the data of a file names the file: \"{}\"", message));
+			CheckLoadFails(c_otherFormat, "Level data, the root: the format is not", "data that is not from a file");
 			CheckThrows<std::runtime_error>([&] { LevelFile::SaveFile(level, folder.path / "missing folder" / "level.json"); },
 				"saving into a missing folder throws");
 			Check(world.GetLevels().size() == 2, "failed file loads leave the world as it was");
@@ -1741,6 +1821,7 @@ int main(int argumentCount, char* arguments[])
 		TestFindModule();
 		TestModuleLifetime();
 		TestSaveAndLoad();
+		TestSaveAndLoadInterfaces();
 		TestSavePointersToDestroyed();
 		TestPropertyCompatibility();
 		TestHandWritten();

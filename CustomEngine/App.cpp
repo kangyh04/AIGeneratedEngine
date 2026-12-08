@@ -1,6 +1,9 @@
 #include "pch.h"
 #include "App.h"
 
+#include "Animation\AnimationModule.h"
+#include "Common\Win32Helper.h"
+#include "Content\AnimationDemo.h"
 #include "Content\FreeCameraController.h"
 #include "Content\PhysicsDemo.h"
 #include "Content\Rotator.h"
@@ -25,7 +28,8 @@ namespace
 	constexpr Math::Vector3 c_cameraPosition = { 0.0f, 0.7f, 1.5f };
 	constexpr Math::Vector3 c_cameraTarget = { 0.0f, -0.1f, 0.0f };
 
-	// A camera that the input moves, looking down at a rotating cube, and the physics demo around the cube.
+	// A camera that the input moves, looking down at a rotating cube, the physics demo around the cube and the animation demo
+	// above it.
 	void CreateScene(Scene::World& world)
 	{
 		Scene::Level& level = world.AddLevel();
@@ -41,6 +45,7 @@ namespace
 		cube->AddComponent<Rotator>();
 
 		CreatePhysicsDemo(level);
+		CreateAnimationDemo(level);
 	}
 
 	std::wstring Utf8ToWide(const char* text)
@@ -242,6 +247,7 @@ App::App(HINSTANCE instance, int showCommand)
 	m_world.AddModule(CreateWin32InputModule(m_window.get()));
 	m_world.AddModule(createGraphicsModule(m_window.get()));
 	m_world.AddModule(createPhysicsModule(broadPhase));
+	m_world.AddModule(Animation::CreateKeyframeAnimationModule(GetExecutableDirectory() / "Assets"));
 
 	ShowWindow(m_window.get(), showCommand);
 }

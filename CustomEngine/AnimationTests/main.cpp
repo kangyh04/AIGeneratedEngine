@@ -1,0 +1,2591 @@
+// Tests the animation layer: curves, clip data and files, asset paths, targets, playback and crossfades through Animator and the
+// keyframe animation module, events, track kinds that code adds, levels with an Animator, and animator controllers: their data
+// and files, transitions, blend trees, layers, masks and events. Prints every failed check and returns 1 if there is one.
+
+#include "TestComponents.h"
+
+#include "..\Animation\AnimationModule.h"
+#include "..\Animation\Animator.h"
+#include "..\Animation\Clip.h"
+#include "..\Animation\Controller.h"
+#include "..\Animation\Curve.h"
+#include "..\Animation\Pose.h"
+#include "..\Animation\Tracks.h"
+#include "..\Scene\AssetPath.h"
+#include "..\Scene\Level.h"
+#include "..\Scene\LevelFile.h"
+#include "..\Scene\World.h"
+
+#include <process.h>
+
+#include <array>
+#include <cfloat>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <functional>
+#include <initializer_list>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <random>
+#include <source_location>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace
+{
+	using Animation::Animator;
+	using Animation::Clip;
+	using Animation::Controller;
+	using Animation::ControllerLayer;
+	using Animation::Curve;
+	using Animation::EventKey;
+	using Animation::Interpolation;
+	using Animation::LoadedClip;
+	using Animation::TimeRange;
+	using Math::Quaternion;
+	using Math::Vector2;
+	using Math::Vector3;
+	using Math::Vector4;
+	using Scene::GameObject;
+	using Scene::Level;
+	using Scene::LevelFile;
+	using Scene::World;
+	using Testing::g_heard;
+	using Testing::Lamp;
+	using Testing::Listener;
+
+	int g_checks = 0;
+	int g_failures = 0;
+
+	void Check(bool condition, const std::string& expectation, const std::source_location& location = std::source_location::current())
+	{
+		g_checks++;
+		if (!condition)
+		{
+			g_failures++;
+			std::printf("FAILED line %u: %s\n", location.line(), expectation.c_str());
+		}
+	}
+
+	void CheckNear(const std::string& name, double actual, double expected, double tolerance,
+		const std::source_location& location = std::source_location::current())
+	{
+		g_checks++;
+
+		// Written so that NaN fails.
+		if (!(std::abs(actual - expected) <= tolerance))
+		{
+			g_failures++;
+			std::printf("FAILED line %u: %s is %.9g instead of %.9g, off by %.3g with %.3g allowed\n", location.line(), name.c_str(),
+				actual, expected, std::abs(actual - expected), tolerance);
+		}
+	}
+
+	template <typename TException, typename TFunction>
+	void CheckThrows(TFunction function, const std::string& expectation, const std::source_location& location = std::source_location::current())
+	{
+		bool thrown = false;
+		try
+		{
+			function();
+		}
+		catch (const TException&)
+		{
+			thrown = true;
+		}
+		Check(thrown, expectation, location);
+	}
+
+	// The function throws TException with the fragment in its message.
+	template <typename TException, typename TFunction>
+	void CheckThrowsWith(TFunction function, std::string_view fragment, const std::string& expectation,
+		const std::source_location& location = std::source_location::current())
+	{
+		bool thrown = false;
+		std::string message;
+		try
+		{
+			function();
+		}
+		catch (const TException& exception)
+		{
+			thrown = true;
+			message = exception.what();
+		}
+		Check(thrown && message.find(fragment) != std::string::npos, std::format("{}: the message is \"{}\" instead of one with \"{}\"",
+			expectation, thrown ? message : "(nothing thrown)", fragment), location);
+	}
+
+	void CheckVector(const std::string& name, const Vector3& actual, const Vector3& expected, double tolerance,
+		const std::source_location& location = std::source_location::current())
+	{
+		CheckNear(name + ".x", actual.x, expected.x, tolerance, location);
+		CheckNear(name + ".y", actual.y, expected.y, tolerance, location);
+		CheckNear(name + ".z", actual.z, expected.z, tolerance, location);
+	}
+
+	void CheckQuaternion(const std::string& name, const Quaternion& actual, const Quaternion& expected, double tolerance,
+		const std::source_location& location = std::source_location::current())
+	{
+		CheckNear(name + ".x", actual.x, expected.x, tolerance, location);
+		CheckNear(name + ".y", actual.y, expected.y, tolerance, location);
+		CheckNear(name + ".z", actual.z, expected.z, tolerance, location);
+		CheckNear(name + ".w", actual.w, expected.w, tolerance, location);
+	}
+
+	void CheckHeard(const std::vector<std::string>& expected, const std::source_location& location = std::source_location::current())
+	{
+		std::string actualText;
+		for (const std::string& event : g_heard)
+		{
+			actualText += "[" + event + "] ";
+		}
+		std::string expectedText;
+		for (const std::string& event : expected)
+		{
+			expectedText += "[" + event + "] ";
+		}
+		Check(g_heard == expected, std::format("the listeners heard {}instead of {}", actualText, expectedText), location);
+		g_heard.clear();
+	}
+
+	constexpr float c_deltaSeconds = 0.25f;
+	constexpr double c_tolerance = 1e-6;
+
+	// The components of a quarter turn about z, sqrt(1/2) in float.
+	constexpr float c_halfSqrt2 = 0.70710677f;
+	constexpr Quaternion c_identity = { 0.0f, 0.0f, 0.0f, 1.0f };
+	constexpr Quaternion c_quarterTurn = { 0.0f, 0.0f, c_halfSqrt2, c_halfSqrt2 };
+	constexpr Quaternion c_eighthTurn = { 0.0f, 0.0f, 0.38268343f, 0.92387953f };
+	constexpr Quaternion c_sixteenthTurn = { 0.0f, 0.0f, 0.19509032f, 0.98078528f };
+
+	std::span<const std::byte> Bytes(std::string_view text)
+	{
+		return std::as_bytes(std::span(text));
+	}
+
+	std::string Text(std::span<const std::byte> bytes)
+	{
+		return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+	}
+
+	std::string ClipText(float length, bool loop, std::string_view tracks)
+	{
+		return std::format(R"({{"format": "CustomEngine.AnimationClip", "version": 1, "length": {}, "loop": {}, "tracks": [{}]}})",
+			length, loop, tracks);
+	}
+
+	std::string TransformText(std::string_view target, std::string_view channel, std::string_view interpolation, std::string_view times,
+		std::string_view values)
+	{
+		return std::format(R"({{"kind": "transform", "target": "{}", "channel": "{}", "interpolation": "{}", "times": [{}], "values": [{}]}})",
+			target, channel, interpolation, times, values);
+	}
+
+	std::string PropertyText(std::string_view target, std::string_view component, std::string_view declaringClass, std::string_view property,
+		std::string_view interpolation, std::string_view times, std::string_view values)
+	{
+		return std::format(R"({{"kind": "property", "target": "{}", "component": "{}", "class": "{}", "property": "{}", "interpolation": "{}", )"
+			R"("times": [{}], "values": [{}]}})", target, component, declaringClass, property, interpolation, times, values);
+	}
+
+	// A property of the Lamp of the root.
+	std::string LampText(std::string_view property, std::string_view interpolation, std::string_view times, std::string_view values)
+	{
+		return PropertyText("", "Testing::Lamp", "Testing::Lamp", property, interpolation, times, values);
+	}
+
+	std::string EventsText(std::string_view events)
+	{
+		return std::format(R"({{"kind": "event", "events": [{}]}})", events);
+	}
+
+	// Moves the root along x from `from` at 0 s to `to` at the end.
+	std::string MoveText(float length, bool loop, float from, float to)
+	{
+		return ClipText(length, loop, TransformText("", "position", "linear", std::format("0, {}", length), std::format("[{}, 0, 0], [{}, 0, 0]", from, to)));
+	}
+
+	// Holds the root at x, looping over 1 s.
+	std::string HoldText(float x)
+	{
+		return ClipText(1.0f, true, TransformText("", "position", "step", "0", std::format("[{}, 0, 0]", x)));
+	}
+
+	// A clip as people write them, with every kind of track.
+	constexpr std::string_view c_sampleClip = R"({
+  "format": "CustomEngine.AnimationClip",
+  "version": 1,
+  "length": 2,
+  "loop": true,
+  "tracks": [
+    {
+      "kind": "transform",
+      "target": "",
+      "channel": "position",
+      "interpolation": "linear",
+      "times": [0, 1, 2],
+      "values": [[0, 0, 0], [0, 1, 0], [0, 0, 0]]
+    },
+    {
+      "kind": "transform",
+      "target": "Arm/Hand",
+      "channel": "rotation",
+      "interpolation": "cubicspline",
+      "times": [0, 2],
+      "values": [[0, 0, 0, 0], [0, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0.70710677, 0.70710677], [0, 0, 0, 0]]
+    },
+    {
+      "kind": "property",
+      "target": "Arm",
+      "component": "Testing::Lamp",
+      "class": "Testing::Lamp",
+      "property": "color",
+      "interpolation": "step",
+      "times": [0, 0.5],
+      "values": [[1, 0, 0, 1], [0, 1, 0, 1]]
+    },
+    {
+      "kind": "event",
+      "events": [
+        { "time": 0.5, "name": "footstep", "string": "left" },
+        { "time": 1.5, "name": "footstep", "string": "right" },
+        { "time": 2, "name": "loop" }
+      ]
+    }
+  ]
+})";
+
+	// A property track for every type, a parent and a child with properties of the same name, and the scale.
+	std::string AllTypesText()
+	{
+		return ClipText(1.0f, false, LampText("on", "step", "0, 0.5", "true, false") + ", " +
+			LampText("level", "step", "0, 1", "-3, 7") + ", " +
+			LampText("count", "step", "0", "4000000000") + ", " +
+			LampText("brightness", "cubicspline", "0, 1", "0, 0, 1, -1, 4, 0") + ", " +
+			LampText("uv", "linear", "0, 1", "[0, 0], [1, 2]") + ", " +
+			LampText("offset", "step", "0.25", "[1, 2, 3]") + ", " +
+			LampText("color", "linear", "0, 1", "[0, 0, 0, 0], [1, 1, 1, 1]") + ", " +
+			LampText("turn", "linear", "0, 1", "[0, 0, 0, 1], [0, 0, 0.70710677, 0.70710677]") + ", " +
+			PropertyText("", "Testing::Child", "Testing::Parent", "shared", "step", "0", "5") + ", " +
+			PropertyText("", "Testing::Child", "Testing::Child", "shared", "linear", "0, 1", "0, 6") + ", " +
+			TransformText("", "scale", "step", "0", "[2, 2, 2]"));
+	}
+
+	// Deletes the folder and what it holds when the test ends, also by an exception.
+	struct TemporaryFolder
+	{
+		TemporaryFolder() : path(std::filesystem::temp_directory_path() / std::format("AnimationTests-{}-{}", _getpid(), s_count++))
+		{
+			std::filesystem::create_directories(path);
+		}
+
+		~TemporaryFolder()
+		{
+			std::error_code ignored;
+			std::filesystem::remove_all(path, ignored);
+		}
+
+		inline static int s_count = 0;
+		const std::filesystem::path path;
+	};
+
+	void WriteText(const std::filesystem::path& path, std::string_view text)
+	{
+		std::filesystem::create_directories(path.parent_path());
+		std::ofstream file(path, std::ios::binary | std::ios::trunc);
+		file.write(text.data(), static_cast<std::streamsize>(text.size()));
+		if (!file)
+		{
+			throw std::runtime_error("Cannot write a test file.");
+		}
+	}
+
+	// A world with the keyframe animation module, whose asset root is a temporary folder, and a level with the game object "Root".
+	struct Stage
+	{
+		Stage()
+		{
+			std::unique_ptr<Animation::AnimationModule> module = Animation::CreateKeyframeAnimationModule(folder.path);
+			animation = module.get();
+			world.AddModule(std::move(module));
+		}
+
+		void Write(std::string_view path, std::string_view text) const
+		{
+			WriteText(folder.path / path, text);
+		}
+
+		GameObject* Create(std::string name, GameObject* parent)
+		{
+			GameObject* const gameObject = level.CreateGameObject(std::move(name));
+			gameObject->transform.SetParent(&parent->transform);
+			return gameObject;
+		}
+
+		void Frame(float deltaSeconds = c_deltaSeconds)
+		{
+			world.Update(deltaSeconds);
+		}
+
+		TemporaryFolder folder;
+		World world;
+		Animation::AnimationModule* animation = nullptr;
+		Level& level = world.AddLevel();
+		GameObject* const root = level.CreateGameObject("Root");
+	};
+
+	Listener* AddListener(GameObject* gameObject, std::string label)
+	{
+		Listener* const listener = gameObject->AddComponent<Listener>();
+		listener->label = std::move(label);
+		return listener;
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Curves
+
+	void TestStepAndLinear()
+	{
+		const Curve<float> step(Interpolation::Step, { 0.5f, 1.0f, 2.0f }, { 10.0f, 20.0f, 30.0f });
+		CheckNear("step before the first key", step.Sample(0.0f), 10.0, 0.0);
+		CheckNear("step at the first key", step.Sample(0.5f), 10.0, 0.0);
+		CheckNear("step between keys", step.Sample(0.75f), 10.0, 0.0);
+		CheckNear("step at a key", step.Sample(1.0f), 20.0, 0.0);
+		CheckNear("step just before a key", step.Sample(1.999f), 20.0, 0.0);
+		CheckNear("step at the last key", step.Sample(2.0f), 30.0, 0.0);
+		CheckNear("step after the last key", step.Sample(3.0f), 30.0, 0.0);
+
+		const Curve<float> line(Interpolation::Linear, { 0.5f, 2.5f }, { 0.0f, 10.0f });
+		CheckNear("linear before the first key", line.Sample(0.0f), 0.0, 0.0);
+		CheckNear("linear between", line.Sample(1.0f), 2.5, c_tolerance);
+		CheckNear("linear in the middle", line.Sample(1.5f), 5.0, c_tolerance);
+		CheckNear("linear at the last key", line.Sample(2.5f), 10.0, 0.0);
+		CheckNear("linear after the last key", line.Sample(4.0f), 10.0, 0.0);
+
+		const Curve<Vector2> plane(Interpolation::Linear, { 0.0f, 1.0f }, { { 1.0f, 1.0f }, { 3.0f, 5.0f } });
+		const Vector2 uv = plane.Sample(0.25f);
+		Check(uv.x == 1.5f && uv.y == 2.0f, "a Vector2 is linear in each component");
+		const Curve<Vector3> space(Interpolation::Linear, { 0.0f, 2.0f }, { { 0.0f, 0.0f, 0.0f }, { 2.0f, 4.0f, -6.0f } });
+		CheckVector("a linear Vector3", space.Sample(0.5f), { 0.5f, 1.0f, -1.5f }, c_tolerance);
+		const Curve<Vector4> color(Interpolation::Linear, { 0.0f, 1.0f }, { { 0.0f, 0.0f, 0.0f, 0.0f }, { 4.0f, 8.0f, -4.0f, 1.0f } });
+		const Vector4 mixed = color.Sample(0.75f);
+		Check(mixed.x == 3.0f && mixed.y == 6.0f && mixed.z == -3.0f && mixed.w == 0.75f, "a Vector4 is linear in each component");
+
+		const Curve<float> single(Interpolation::Linear, { 1.0f }, { 7.0f });
+		Check(single.Sample(0.0f) == 7.0f && single.Sample(5.0f) == 7.0f, "one key holds at every time");
+
+		const Curve<int32_t> integers(Interpolation::Step, { 0.0f, 1.0f }, { 5, -7 });
+		Check(integers.Sample(0.99f) == 5 && integers.Sample(1.0f) == -7, "integers step");
+		const Curve<bool> flags(Interpolation::Step, { 0.0f, 0.5f }, { true, false });
+		Check(flags.Sample(0.25f) && !flags.Sample(0.5f), "bools step");
+		const Curve<uint32_t> counts(Interpolation::Step, { 0.0f }, { 4000000000u });
+		Check(counts.Sample(3.0f) == 4000000000u, "unsigned integers hold");
+	}
+
+	void TestCubicSpline()
+	{
+		// Hand-computed from glTF 2.0, appendix C, with the key interval 2 multiplying the tangents.
+		const Curve<float> curve(Interpolation::CubicSpline, { 0.0f, 2.0f }, { 0.0f, 0.0f, 1.0f, -1.0f, 4.0f, 0.0f });
+		CheckNear("cubic at a quarter", curve.Sample(0.5f), 1.0, c_tolerance);
+		CheckNear("cubic in the middle", curve.Sample(1.0f), 2.5, c_tolerance);
+		CheckNear("cubic at three quarters", curve.Sample(1.5f), 3.75, c_tolerance);
+		Check(curve.Sample(0.0f) == 0.0f && curve.Sample(2.0f) == 4.0f, "the keys of a cubic spline take their values as they are");
+		Check(curve.Sample(9.0f) == 4.0f, "a cubic spline holds after the last key");
+
+		const Curve<float> overflowing(Interpolation::CubicSpline, { 0.0f, 1.0f }, { 0.0f, 3e38f, 3e38f, -3e38f, 3e38f, 0.0f });
+		CheckThrowsWith<std::runtime_error>([&] { overflowing.Sample(0.5f); }, "not finite at 0.5 s", "a cubic spline that overflows throws");
+	}
+
+	void TestQuaternionCurves()
+	{
+		const Curve<Quaternion> slerp(Interpolation::Linear, { 0.0f, 1.0f }, { c_identity, c_quarterTurn });
+		CheckQuaternion("slerp in the middle", slerp.Sample(0.5f), c_eighthTurn, c_tolerance);
+		CheckQuaternion("slerp at a quarter, which a normalized line would miss", slerp.Sample(0.25f), c_sixteenthTurn, c_tolerance);
+
+		const Quaternion negated = { 0.0f, 0.0f, -c_halfSqrt2, -c_halfSqrt2 };
+		const Curve<Quaternion> shortPath(Interpolation::Linear, { 0.0f, 1.0f }, { c_identity, negated });
+		CheckQuaternion("slerp takes the shorter arc", shortPath.Sample(0.5f), c_eighthTurn, c_tolerance);
+
+		const Quaternion zero = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const Curve<Quaternion> cubic(Interpolation::CubicSpline, { 0.0f, 1.0f }, { zero, c_identity, zero, zero, c_quarterTurn, zero });
+		CheckQuaternion("a cubic quaternion is normalized", cubic.Sample(0.5f), c_eighthTurn, c_tolerance);
+		const Quaternion quarter = cubic.Sample(0.25f);
+		CheckNear("the length of a cubic quaternion", std::sqrt(quarter.x * quarter.x + quarter.y * quarter.y + quarter.z * quarter.z + quarter.w * quarter.w),
+			1.0, c_tolerance);
+
+		const Quaternion flipped = { 0.0f, 0.0f, 0.0f, -1.0f };
+		const Curve<Quaternion> throughZero(Interpolation::CubicSpline, { 0.0f, 1.0f }, { zero, c_identity, zero, zero, flipped, zero });
+		CheckThrowsWith<std::runtime_error>([&] { throughZero.Sample(0.5f); }, "too close to 0", "a cubic quaternion through 0 throws");
+	}
+
+	void TestCurveChecks()
+	{
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		const float infinity = std::numeric_limits<float>::infinity();
+		Check(!Curve<float>::Check(Interpolation::Linear, { 0.0f, 1.0f }, { 1.0f, 2.0f }), "valid keys pass");
+		Check(Curve<float>::Check(Interpolation::Linear, {}, {}).has_value(), "no keys");
+		Check(Curve<float>::Check(Interpolation::CubicSpline, { 0.0f }, { 0.0f, 0.0f, 0.0f }).has_value(), "a cubic spline with one key");
+		Check(Curve<float>::Check(Interpolation::Step, { 0.0f, 0.0f }, { 1.0f, 2.0f }).has_value(), "equal times");
+		Check(Curve<float>::Check(Interpolation::Step, { 1.0f, 0.5f }, { 1.0f, 2.0f }).has_value(), "decreasing times");
+		Check(Curve<float>::Check(Interpolation::Step, { -1.0f }, { 1.0f }).has_value(), "a negative time");
+		Check(Curve<float>::Check(Interpolation::Step, { nan }, { 1.0f }).has_value(), "a time that is NaN");
+		Check(Curve<float>::Check(Interpolation::Step, { infinity }, { 1.0f }).has_value(), "an infinite time");
+		Check(Curve<float>::Check(Interpolation::Linear, { 0.0f, 1.0f }, { 1.0f }).has_value(), "fewer values than keys");
+		Check(Curve<float>::Check(Interpolation::CubicSpline, { 0.0f, 1.0f }, { 1.0f, 2.0f }).has_value(), "a cubic spline without tangents");
+		Check(Curve<float>::Check(Interpolation::Linear, { 0.0f }, { infinity }).has_value(), "an infinite value");
+		Check(Curve<Vector3>::Check(Interpolation::Linear, { 0.0f }, { { 0.0f, nan, 0.0f } }).has_value(), "a vector with NaN");
+		Check(Curve<bool>::Check(Interpolation::Linear, { 0.0f }, { true }).has_value(), "linear bools");
+		Check(Curve<int32_t>::Check(Interpolation::CubicSpline, { 0.0f, 1.0f }, { 0, 0, 0, 0, 0, 0 }).has_value(), "cubic integers");
+		Check(Curve<uint32_t>::Check(Interpolation::Linear, { 0.0f }, { 1u }).has_value(), "linear unsigned integers");
+		Check(Curve<Quaternion>::Check(Interpolation::Step, { 0.0f }, { { 0.0f, 0.0f, 0.0f, 2.0f } }).has_value(), "a quaternion of length 2");
+		const Quaternion tangent = { 5.0f, 5.0f, 5.0f, 5.0f };
+		Check(!Curve<Quaternion>::Check(Interpolation::CubicSpline, { 0.0f, 1.0f }, { tangent, c_identity, tangent, tangent, c_quarterTurn, tangent }),
+			"the tangents of quaternions have any length");
+		CheckThrows<std::runtime_error>([] { Curve<float>(Interpolation::Linear, { 1.0f, 0.0f }, { 0.0f, 0.0f }); },
+			"the constructor throws for keys that Check rejects");
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Clip data
+
+	void TestClipRoundTrip()
+	{
+		const Clip sample = Clip::Load(Bytes(c_sampleClip));
+		Check(sample.GetLength() == 2.0f && sample.IsLooping() && sample.GetTracks().size() == 4, "the sample clip loads");
+		const std::vector<std::byte> saved = sample.Save();
+		Check(Clip::Load(saved).Save() == saved, "a saved clip loads and saves to the same text");
+		Check(sample.Save() == saved, "saving twice gives the same text");
+
+		const std::string allTypes = AllTypesText();
+		const std::vector<std::byte> allSaved = Clip::Load(Bytes(allTypes)).Save();
+		Check(Clip::Load(allSaved).Save() == allSaved, "a clip with every type saves and loads the same");
+
+		Clip made(1.5f, false);
+		made.AddTrack(std::make_unique<Animation::TransformTrack>("Arm", Animation::TransformChannel::Scale,
+			Curve<Vector3>(Interpolation::Linear, { 0.0f, 1.5f }, { { 1.0f, 1.0f, 1.0f }, { 2.0f, 0.5f, 1.0f } })));
+		made.AddTrack(std::make_unique<Animation::PropertyTrack>("", "Testing::Child", "Testing::Parent", "shared",
+			Curve<float>(Interpolation::CubicSpline, { 0.0f, 1.0f }, { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f })));
+		made.AddTrack(std::make_unique<Animation::EventTrack>(std::vector<EventKey>{ { 0.5f, "hit", int32_t{ 3 } }, { 1.0f, "swing", 1.5f },
+			{ 1.0f, "say", std::string("hi") }, { 1.5f, "end", std::monostate() } }));
+		const std::vector<std::byte> madeSaved = made.Save();
+		const Clip reloaded = Clip::Load(madeSaved);
+		Check(reloaded.Save() == madeSaved, "a clip made in code saves and loads the same");
+
+		std::vector<const EventKey*> events;
+		reloaded.GetTracks()[2]->FindEvents({ 0.0f, 1.5f, true }, events);
+		Check(events.size() == 4 && std::get<int32_t>(events[0]->argument) == 3 && std::get<float>(events[1]->argument) == 1.5f &&
+			std::get<std::string>(events[2]->argument) == "hi" && std::holds_alternative<std::monostate>(events[3]->argument),
+			"the arguments of events keep their types");
+
+		CheckThrows<std::runtime_error>([] { Clip(-1.0f, false); }, "a negative length");
+		CheckThrows<std::runtime_error>([] { Clip(std::numeric_limits<float>::infinity(), false); }, "an infinite length");
+		CheckThrows<std::runtime_error>([] { Clip(0.0f, true); }, "a looping clip of length 0");
+		CheckThrows<std::runtime_error>([&] { made.AddTrack(std::make_unique<Animation::EventTrack>(std::vector<EventKey>{ { 2.0f, "late", {} } })); },
+			"a track with a key after the end");
+		CheckThrows<std::runtime_error>([] { Animation::TransformTrack("", Animation::TransformChannel::Rotation, Curve<Vector3>(Interpolation::Step, { 0.0f }, { Vector3{} })); },
+			"a rotation with a curve of Vector3 values");
+		CheckThrows<std::runtime_error>([] { Animation::TransformTrack("Arm//Hand", Animation::TransformChannel::Position, Curve<Vector3>(Interpolation::Step, { 0.0f }, { Vector3{} })); },
+			"a target with an empty name");
+		CheckThrows<std::runtime_error>([] { Animation::PropertyTrack("", "Testing::Parent", "Testing::Child", "shared", Curve<float>(Interpolation::Step, { 0.0f }, { 0.0f })); },
+			"a class that is not a parent of the component");
+		CheckThrows<std::runtime_error>([] { Animation::PropertyTrack("", "Testing::Lamp", "Testing::Lamp", "on", Curve<float>(Interpolation::Step, { 0.0f }, { 0.0f })); },
+			"a curve of another type than the property");
+		CheckThrows<std::runtime_error>([] { Animation::EventTrack({ { 1.0f, "b", {} }, { 0.5f, "a", {} } }); }, "events out of order");
+		CheckThrows<std::runtime_error>([] { Animation::EventTrack({ { 0.0f, "a", std::numeric_limits<float>::infinity() } }); },
+			"an infinite float argument");
+	}
+
+	void TestClipErrors()
+	{
+		struct LoadError
+		{
+			std::string text;
+			std::string fragment;
+		};
+		const auto one = [](std::string_view track) { return ClipText(1.0f, false, track); };
+		const auto position = [&](std::string_view interpolation, std::string_view times, std::string_view values)
+		{
+			return one(TransformText("", "position", interpolation, times, values));
+		};
+		const std::string onTrack = ClipText(1.0f, false, "");
+		const std::vector<LoadError> errors = {
+			{ "not JSON", "JSON line 1" },
+			{ "[]", "Clip data, the root: it is not an object" },
+			{ R"({"format": "Other", "version": 1, "length": 1, "loop": false, "tracks": []})", "the format is not \"CustomEngine.AnimationClip\"" },
+			{ R"({"version": 1, "length": 1, "loop": false, "tracks": []})", "\"format\" is missing" },
+			{ R"({"format": "CustomEngine.AnimationClip", "version": 2, "length": 1, "loop": false, "tracks": []})", "the version is 2 instead of 1" },
+			{ R"({"format": "CustomEngine.AnimationClip", "version": "1", "length": 1, "loop": false, "tracks": []})", "the version is not 1" },
+			{ R"({"format": "CustomEngine.AnimationClip", "version": 1, "loop": false, "tracks": []})", "\"length\" is missing" },
+			{ R"({"format": "CustomEngine.AnimationClip", "version": 1, "length": -1, "loop": false, "tracks": []})", "the length -1 s is not a finite time from 0" },
+			{ R"({"format": "CustomEngine.AnimationClip", "version": 1, "length": 1e39, "loop": false, "tracks": []})", "\"length\" is not a number that a float holds" },
+			{ R"({"format": "CustomEngine.AnimationClip", "version": 1, "length": 1, "loop": "yes", "tracks": []})", "\"loop\" is not a bool" },
+			{ R"({"format": "CustomEngine.AnimationClip", "version": 1, "length": 0, "loop": true, "tracks": []})", "a looping clip has the length 0" },
+			{ R"({"format": "CustomEngine.AnimationClip", "version": 1, "length": 1, "loop": false})", "\"tracks\" is missing" },
+			{ R"({"format": "CustomEngine.AnimationClip", "version": 1, "length": 1, "loop": false, "tracks": {}})", "\"tracks\" is not an array" },
+			{ one("1"), "Clip data, tracks[0]: it is not an object" },
+			{ one(R"({"target": ""})"), "tracks[0]: \"kind\" is missing" },
+			{ one(R"({"kind": "sprite"})"), "there is no track kind \"sprite\"" },
+			{ ClipText(1.0f, false, TransformText("", "position", "step", "0", "[0, 0, 0]") + ", " + R"({"kind": "sprite"})"), "tracks[1]: there is no track kind" },
+			{ position("step", "0, 2", "[0, 0, 0], [0, 0, 0]"), "a key is at 2 s, after the end of the clip at 1 s" },
+			{ position("step", "1, 0.5", "[0, 0, 0], [0, 0, 0]"), "times[1] is 0.5, which is not after times[0]" },
+			{ position("step", "0, 0", "[0, 0, 0], [0, 0, 0]"), "times[1] is 0, which is not after times[0]" },
+			{ position("step", "-1", "[0, 0, 0]"), "times[0] is -1, which is not a finite time from 0" },
+			{ position("step", "1e39", "[0, 0, 0]"), "times[0] is not a number that a float holds" },
+			{ position("step", "\"0\"", "[0, 0, 0]"), "times[0] is not a number that a float holds" },
+			{ position("step", "0", "[0, 1e39, 0]"), "values[0] is not an array of 3 numbers that floats hold" },
+			{ position("step", "0", "[0, 0]"), "values[0] is not an array of 3 numbers that floats hold" },
+			{ position("step", "0, 1", "[0, 0, 0]"), "there are 1 values for 2 keys instead of 2" },
+			{ position("cubicspline", "0, 1", "[0, 0, 0], [0, 0, 0]"), "there are 2 values for 2 keys instead of 6" },
+			{ position("cubicspline", "0", "[0, 0, 0], [0, 0, 0], [0, 0, 0]"), "there are 1 keys instead of at least 2" },
+			{ position("step", "", ""), "there are 0 keys instead of at least 1" },
+			{ position("smooth", "0", "[0, 0, 0]"), "the interpolation \"smooth\" is not step, linear or cubicspline" },
+			{ one(TransformText("", "rotation", "step", "0", "[0, 0, 0]")), "values[0] is not an array of 4 numbers that floats hold" },
+			{ one(TransformText("", "rotation", "step", "0", "[0, 0, 0, 2]")), "values[0] is a quaternion of the squared length 4 instead of 1" },
+			{ one(TransformText("", "size", "step", "0", "[0, 0, 0]")), "the channel \"size\" is not position, rotation or scale" },
+			{ one(TransformText("Arm//Hand", "position", "step", "0", "[0, 0, 0]")), "the target \"Arm//Hand\" has an empty name" },
+			{ one(TransformText("/Arm", "position", "step", "0", "[0, 0, 0]")), "the target \"/Arm\" has an empty name" },
+			{ one(TransformText("Arm/", "position", "step", "0", "[0, 0, 0]")), "the target \"Arm/\" has an empty name" },
+			{ one(LampText("on", "linear", "0", "true")), "bools and integers take step interpolation only" },
+			{ one(LampText("level", "cubicspline", "0, 1", "0, 0, 0, 0, 0, 0")), "bools and integers take step interpolation only" },
+			{ one(LampText("on", "step", "0", "1")), "values[0] is not a bool" },
+			{ one(LampText("level", "step", "0", "1.5")), "values[0] is not an integer from -2147483648 to 2147483647" },
+			{ one(LampText("count", "step", "0", "-1")), "values[0] is not an integer from 0 to 4294967295" },
+			{ one(LampText("brightness", "step", "0", "true")), "values[0] is not a number that a float holds" },
+			{ one(LampText("label", "step", "0", "\"text\"")), "Testing::Lamp::label is a string, which tracks do not animate" },
+			{ one(LampText("target", "step", "0", "null")), "Testing::Lamp::target is a pointer, which tracks do not animate" },
+			{ one(LampText("missing", "step", "0", "0")), "Testing::Lamp declares no property missing" },
+			{ one(PropertyText("", "Testing::Missing", "Testing::Missing", "x", "step", "0", "0")), "there is no component type Testing::Missing" },
+			{ one(PropertyText("", "Scene::GameObject", "Scene::GameObject", "active", "step", "0", "true")), "there is no component type Scene::GameObject" },
+			{ one(PropertyText("", "Testing::Parent", "Testing::Child", "shared", "step", "0", "0")), "Testing::Child is not Testing::Parent or one of its parents" },
+			{ one(R"({"kind": "property", "target": "", "component": "Testing::Lamp", "property": "on"})"), "\"class\" is missing" },
+			{ one(R"({"kind": "event", "events": {}})"), "\"events\" is not an array" },
+			{ one(EventsText("1")), "tracks[0].events[0]: it is not an object" },
+			{ one(EventsText(R"({"time": 0})")), "tracks[0].events[0]: \"name\" is missing" },
+			{ one(EventsText(R"({"name": "a"})")), "tracks[0].events[0]: \"time\" is missing" },
+			{ one(EventsText(R"({"time": 0, "name": "a"}, {"time": 0, "name": "b", "string": "x", "int": 1})")),
+				"tracks[0].events[1]: there is more than one of \"string\", \"float\" and \"int\"" },
+			{ one(EventsText(R"({"time": 0, "name": "a", "int": 3000000000})")), "\"int\" is not an integer from -2147483648 to 2147483647" },
+			{ one(EventsText(R"({"time": 0, "name": "a", "float": 1e39})")), "\"float\" is not a number that a float holds" },
+			{ one(EventsText(R"({"time": 0, "name": "a", "string": 5})")), "\"string\" is not a string" },
+			{ one(EventsText(R"({"time": 0.5, "name": "a"}, {"time": 0.25, "name": "b"})")), "tracks[0]: events[1] is at 0.25 s, before events[0]" },
+			{ one(EventsText(R"({"time": -1, "name": "a"})")), "events[0] is at -1 s, which is not a finite time from 0" },
+			{ one(EventsText(R"({"time": 2, "name": "a"})")), "a key is at 2 s, after the end of the clip at 1 s" },
+		};
+		for (const LoadError& error : errors)
+		{
+			CheckThrowsWith<std::runtime_error>([&] { Clip::Load(Bytes(error.text)); }, error.fragment, "loading " + error.text);
+		}
+		Check(Clip::Load(Bytes(onTrack)).GetTracks().empty(), "a clip without tracks loads");
+		Check(Clip::Load(Bytes(R"({"format": "CustomEngine.AnimationClip", "version": 1, "length": 0, "loop": false, "tracks": [], "note": 1})")).GetLength() == 0.0f,
+			"a clip of length 0 that does not loop loads, and members of other names are ignored");
+	}
+
+	void TestTruncatedClip()
+	{
+		const std::vector<std::byte> data = Clip::Load(Bytes(c_sampleClip)).Save();
+		size_t wrong = 0;
+		for (size_t size = 0; size < data.size(); size++)
+		{
+			bool thrown = false;
+			try
+			{
+				Clip::Load(std::span(data).first(size));
+			}
+			catch (const std::runtime_error&)
+			{
+				thrown = true;
+			}
+			wrong += thrown ? 0 : 1;
+		}
+		Check(wrong == 0, std::format("{} of the {} shortened data load", wrong, data.size()));
+	}
+
+	void TestCorruptedClip()
+	{
+		constexpr int c_corruptions = 5000;
+		constexpr int c_maxChangedBytes = 4;
+		constexpr unsigned c_seed = 12345;
+
+		// The game objects and the component that the sample clip animates.
+		World world;
+		Level& level = world.AddLevel();
+		GameObject* const root = level.CreateGameObject("Root");
+		GameObject* const arm = level.CreateGameObject("Arm");
+		arm->transform.SetParent(&root->transform);
+		arm->AddComponent<Lamp>();
+		level.CreateGameObject("Hand")->transform.SetParent(&arm->transform);
+		Animation::Pose pose;
+		std::vector<const EventKey*> events;
+
+		const std::vector<std::byte> data = Clip::Load(Bytes(c_sampleClip)).Save();
+		std::mt19937 random(c_seed);
+		std::uniform_int_distribution<size_t> position(0, data.size() - 1);
+		std::uniform_int_distribution<int> byteValue(0, std::numeric_limits<uint8_t>::max());
+		std::uniform_int_distribution<int> changedBytes(1, c_maxChangedBytes);
+		int loaded = 0;
+		int rejected = 0;
+		int failedSamples = 0;
+		std::string otherErrors;
+		for (int corruption = 0; corruption < c_corruptions; corruption++)
+		{
+			std::vector<std::byte> corrupted = data;
+			for (int changed = changedBytes(random); changed > 0; changed--)
+			{
+				corrupted[position(random)] = static_cast<std::byte>(byteValue(random));
+			}
+			try
+			{
+				const Clip clip = Clip::Load(corrupted);
+				loaded++;
+				try
+				{
+					// What the module does with a clip: sample every track over the clip, write the pose and find the events.
+					for (const float fraction : { 0.0f, 0.25f, 0.5f, 1.0f })
+					{
+						for (const std::unique_ptr<Animation::Track>& track : clip.GetTracks())
+						{
+							track->Sample(clip.GetLength() * fraction, 1.0f, *root, pose);
+						}
+						pose.Apply();
+					}
+					events.clear();
+					for (const std::unique_ptr<Animation::Track>& track : clip.GetTracks())
+					{
+						track->FindEvents({ 0.0f, clip.GetLength(), true }, events);
+					}
+				}
+				catch (const std::runtime_error&)
+				{
+					failedSamples++;
+					pose.Clear();
+				}
+			}
+			catch (const std::runtime_error&)
+			{
+				rejected++;
+			}
+			catch (const std::exception& exception)
+			{
+				otherErrors += std::string(exception.what()) + "; ";
+			}
+		}
+		Check(otherErrors.empty(), "corrupted data throws only std::runtime_error, not " + otherErrors);
+		Check(loaded > 0 && rejected > 0 && loaded + rejected == c_corruptions,
+			std::format("of {} corrupted data, {} load and {} are rejected", c_corruptions, loaded, rejected));
+		std::printf("corrupted clips: %d loaded, %d rejected, %d of the loaded failed to sample\n", loaded, rejected, failedSamples);
+	}
+
+	void TestClipFile()
+	{
+		const TemporaryFolder folder;
+		WriteText(folder.path / "sample.json", c_sampleClip);
+		Check(Clip::LoadFile(folder.path / "sample.json").Save() == Clip::Load(Bytes(c_sampleClip)).Save(), "a clip file loads like its data");
+		CheckThrowsWith<std::runtime_error>([&] { Clip::LoadFile(folder.path / "missing.json"); }, "missing.json", "a missing file throws with its path");
+		WriteText(folder.path / "broken.json", R"({"format": "CustomEngine.AnimationClip", "version": 1, "length": 1, "loop": false, "tracks": [{"kind": "sprite"}]})");
+		CheckThrowsWith<std::runtime_error>([&] { Clip::LoadFile(folder.path / "broken.json"); }, "broken.json, tracks[0]: there is no track kind",
+			"errors in a file name the file and the place");
+		WriteText(folder.path / "large.json", std::string(Json::c_maxTextBytes + 1, ' '));
+		CheckThrowsWith<std::runtime_error>([&] { Clip::LoadFile(folder.path / "large.json"); }, "more than the", "a file that JSON reading rejects for its size");
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Asset paths
+
+	void TestAssetPath()
+	{
+		const std::filesystem::path root = "Assets root";
+		Check(Scene::AssetFilePath(root, "a.json") == root / "a.json", "a file at the root");
+		Check(Scene::AssetFilePath(root, "Clips/Sub/Run.anim.json") == root / "Clips" / "Sub" / "Run.anim.json", "folders and dots in names");
+		Check(Scene::AssetFilePath(root, "\xED\x95\x9C/a b.json") == root / std::filesystem::path(u8"\uD55C") / "a b.json", "UTF-8 and spaces inside names");
+		for (const std::string_view allowed : { "COM10.json", "CONSOLE.json", "LPT.json", "a..b.json", " leading.json" })
+		{
+			Check(Scene::AssetFilePath(root, allowed) == root / allowed, std::format("\"{}\" is allowed", allowed));
+		}
+
+		const std::vector<std::string_view> rejected = { "", "/Clips/a.json", "\\Clips\\a.json", "Clips\\a.json", "C:/a.json", "C:a.json",
+			"//server/share/a.json", "\\\\server\\share\\a.json", "\\\\?\\C:\\a.json", "\\\\.\\COM1", "../a.json", "Clips/../../a.json",
+			"Clips/..", "./a.json", "Clips/./a.json", ".", "..", "Clips//a.json", "Clips/", "Clips/a.", "Clips/a ", "a.json:stream",
+			"CON", "con.json", "Clips/NUL.txt", "aux", "PRN.anim.json", "COM1", "lpt9.json", "COM\xC2\xB9.json", "LPT\xC2\xB3",
+			"a*.json", "a?.json", "a\".json", "a<b.json", "a>b.json", "a|b.json", "a\tb.json", "a\x1F.json", std::string_view("a\0.json", 7),
+			"bad\xFF.json", "\xC0\xAF.json", "\xED\xA0\x80.json", "cut\xE2\x82" };
+		for (const std::string_view path : rejected)
+		{
+			CheckThrows<std::runtime_error>([&] { Scene::AssetFilePath(root, path); }, std::format("\"{}\" is rejected", path));
+		}
+		CheckThrowsWith<std::runtime_error>([&] { Scene::AssetFilePath(root, "Clips/../a.json"); }, "\"Clips/../a.json\"", "the message has the path");
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Targets
+
+	void TestFindTarget()
+	{
+		World world;
+		Level& level = world.AddLevel();
+		GameObject* const root = level.CreateGameObject("Root");
+		GameObject* const arm = level.CreateGameObject("Arm");
+		arm->transform.SetParent(&root->transform);
+		GameObject* const hand = level.CreateGameObject("Hand");
+		hand->transform.SetParent(&arm->transform);
+		GameObject* const otherArm = level.CreateGameObject("Arm");
+		otherArm->transform.SetParent(&root->transform);
+		level.CreateGameObject("Claw")->transform.SetParent(&otherArm->transform);
+
+		Check(Animation::FindTarget(*root, "") == root, "\"\" is the root");
+		Check(Animation::FindTarget(*root, "Arm") == arm, "a child, the first of two of the same name");
+		Check(Animation::FindTarget(*root, "Arm/Hand") == hand, "a grandchild");
+		Check(Animation::FindTarget(*root, "Arm/Claw") == nullptr, "only the first child of a name is followed");
+		Check(Animation::FindTarget(*root, "Missing") == nullptr && Animation::FindTarget(*root, "Arm/Hand/Finger") == nullptr, "missing game objects");
+		Check(Animation::FindTarget(*arm, "Hand") == hand, "relative to the game object it starts from");
+	}
+
+	void TestTargetsInPlayback()
+	{
+		Stage stage;
+		GameObject* const arm = stage.Create("Arm", stage.root);
+		GameObject* const hand = stage.Create("Hand", arm);
+		Testing::Child* const child = stage.root->AddComponent<Testing::Child>();
+		stage.Write("targets.json", ClipText(1.0f, true, TransformText("", "position", "step", "0", "[1, 0, 0]") + ", " +
+			TransformText("Arm/Hand", "position", "step", "0", "[2, 0, 0]") + ", " +
+			TransformText("Missing", "position", "step", "0", "[3, 0, 0]") + ", " +
+			PropertyText("", "Testing::Child", "Testing::Parent", "shared", "step", "0", "5") + ", " +
+			PropertyText("", "Testing::Child", "Testing::Child", "shared", "step", "0", "6") + ", " +
+			PropertyText("Arm", "Testing::Child", "Testing::Child", "shared", "step", "0", "7")));
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->Play("targets.json");
+		stage.Frame();
+		Check(stage.root->transform.position.x == 1.0f && hand->transform.position.x == 2.0f, "the root and a descendant are animated");
+		Check(arm->transform.position.x == 0.0f, "a game object without a track is not");
+		Check(static_cast<Testing::Parent&>(*child).shared == 5.0f && child->shared == 6.0f, "a property and the one of the same name in the parent");
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Playback
+
+	void TestAllTypesPlayback()
+	{
+		Stage stage;
+		stage.Write("all.json", AllTypesText());
+		Lamp* const lamp = stage.root->AddComponent<Lamp>();
+		Testing::Child* const child = stage.root->AddComponent<Testing::Child>();
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->Play("all.json");
+		stage.Frame(0.5f);
+		Check(!lamp->on && lamp->level == -3 && lamp->count == 4000000000u, "the bool and the integers");
+		CheckNear("the cubic float", lamp->brightness, 2.25, c_tolerance);
+		Check(lamp->uv.x == 0.5f && lamp->uv.y == 1.0f, "the Vector2");
+		Check(lamp->offset.x == 1.0f && lamp->offset.y == 2.0f && lamp->offset.z == 3.0f, "the Vector3");
+		Check(lamp->color.x == 0.5f && lamp->color.w == 0.5f, "the Vector4");
+		CheckQuaternion("the quaternion", lamp->turn, c_eighthTurn, c_tolerance);
+		Check(static_cast<Testing::Parent&>(*child).shared == 5.0f && child->shared == 3.0f, "the properties of the same name");
+		Check(stage.root->transform.scale.x == 2.0f && stage.root->transform.scale.z == 2.0f, "the scale");
+		Check(lamp->label.empty() && lamp->target == nullptr, "what no track animates stays");
+	}
+
+	void TestLoopAndOnce()
+	{
+		Stage stage;
+		stage.Write("loop.json", MoveText(1.0f, true, 0.0f, 1.0f));
+		stage.Write("once.json", MoveText(1.0f, false, 0.0f, 1.0f));
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		Check(animator->GetClipPath().empty(), "no clip before Play");
+		animator->Play("loop.json");
+		Check(animator->GetClipPath() == "loop.json" && animator->GetTime() == 0.0f, "Play starts at 0");
+		for (const float expected : { 0.25f, 0.5f, 0.75f, 0.0f, 0.25f })
+		{
+			stage.Frame();
+			Check(animator->GetTime() == expected && stage.root->transform.position.x == expected,
+				std::format("a looping clip at {} s instead of {} s", animator->GetTime(), expected));
+		}
+
+		animator->Play("once.json");
+		for (const float expected : { 0.25f, 0.5f, 0.75f, 1.0f, 1.0f })
+		{
+			stage.Frame();
+			Check(animator->GetTime() == expected && stage.root->transform.position.x == expected,
+				std::format("a clip that does not loop at {} s instead of {} s", animator->GetTime(), expected));
+		}
+
+		animator->speed = -1.0f;
+		animator->Play("loop.json");
+		for (const float expected : { 0.75f, 0.5f, 0.25f, 0.0f, 0.75f })
+		{
+			stage.Frame();
+			Check(animator->GetTime() == expected && stage.root->transform.position.x == expected,
+				std::format("a looping clip backwards at {} s instead of {} s", animator->GetTime(), expected));
+		}
+		animator->Play("once.json");
+		stage.Frame();
+		Check(animator->GetTime() == 0.0f, "a clip that does not loop stops at 0 backwards");
+		animator->SetTime(1.0f);
+		stage.Frame();
+		Check(animator->GetTime() == 0.75f, "and plays backwards from its end");
+
+		animator->speed = 2.0f;
+		animator->Play("loop.json");
+		stage.Frame();
+		Check(animator->GetTime() == 0.5f, "the speed scales the time");
+		animator->speed = 0.0f;
+		stage.Frame();
+		Check(animator->GetTime() == 0.5f, "the speed 0 holds the time");
+	}
+
+	void TestCrossFade()
+	{
+		Stage stage;
+		for (int x = 0; x <= 4; x++)
+		{
+			stage.Write(std::format("{}.json", x), HoldText(static_cast<float>(x)));
+		}
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		const auto x = [&] { return stage.root->transform.position.x; };
+
+		animator->Play("0.json");
+		stage.Frame();
+		animator->CrossFade("1.json", 1.0f);
+		Check(animator->GetClipPath() == "1.json" && animator->GetTime() == 0.0f, "CrossFade chooses the new clip at 0 s");
+		for (const float expected : { 0.25f, 0.5f, 0.75f, 1.0f, 1.0f })
+		{
+			stage.Frame();
+			CheckNear("the position over a crossfade", x(), expected, c_tolerance);
+		}
+		Check(animator->GetTime() == 0.25f, "the new clip moved from the start of the crossfade");
+
+		animator->speed = 2.0f;
+		animator->CrossFade("0.json", 1.0f);
+		stage.Frame();
+		CheckNear("a crossfade twice as fast", x(), 0.5, c_tolerance);
+		animator->speed = -2.0f;
+		stage.Frame();
+		CheckNear("a crossfade backwards progresses with the absolute speed", x(), 0.0, c_tolerance);
+		animator->speed = 1.0f;
+
+		animator->Play("0.json");
+		stage.Frame();
+		animator->CrossFade("1.json", 1.0f);
+		stage.Frame();
+		stage.Frame();
+		animator->CrossFade("2.json", 1.0f);
+		stage.Frame();
+		CheckNear("a crossfade during a crossfade starts from the weights of then", x(), 0.375 * 1.0 + 0.25 * 2.0, c_tolerance);
+		stage.Frame();
+		stage.Frame();
+		stage.Frame();
+		CheckNear("and ends with the last clip", x(), 2.0, c_tolerance);
+
+		// The fifth clip stops the one with the smallest weight, 1.json; stopping the oldest would give 2.64.
+		animator->Play("0.json");
+		stage.Frame();
+		for (const char* path : { "1.json", "2.json", "3.json", "4.json" })
+		{
+			animator->CrossFade(path, 1.0f);
+			stage.Frame();
+		}
+		CheckNear("at most c_maxCrossFadeClips clips", x(), 109.0 / 55.0, 1e-5);
+
+		animator->CrossFade("3.json", 0.0f);
+		stage.Frame();
+		CheckNear("a crossfade of 0 s is Play", x(), 3.0, 0.0);
+		CheckThrows<std::invalid_argument>([&] { animator->CrossFade("1.json", -1.0f); }, "a negative crossfade");
+		CheckThrows<std::invalid_argument>([&] { animator->CrossFade("1.json", std::numeric_limits<float>::quiet_NaN()); }, "a crossfade of NaN");
+		CheckThrows<std::invalid_argument>([&] { animator->CrossFade("1.json", std::numeric_limits<float>::infinity()); }, "an endless crossfade");
+		Check(animator->GetClipPath() == "3.json", "a crossfade that throws changes nothing");
+	}
+
+	void TestCrossFadeCoverage()
+	{
+		Stage stage;
+		stage.Write("move.json", HoldText(0.0f));
+		stage.Write("grow.json", ClipText(1.0f, true, TransformText("", "position", "step", "0", "[1, 0, 0]") + ", " +
+			TransformText("", "scale", "step", "0", "[2, 2, 2]")));
+		Lamp* const lamp = stage.root->AddComponent<Lamp>();
+		lamp->brightness = 7.0f;
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->Play("move.json");
+		stage.Frame();
+		Check(stage.root->transform.scale.x == 1.0f, "a target that no playing clip covers is not written");
+		animator->CrossFade("grow.json", 1.0f);
+		stage.Frame();
+		CheckNear("a target that both clips cover blends", stage.root->transform.position.x, 0.25, c_tolerance);
+		CheckVector("a target that one clip covers takes its value", stage.root->transform.scale, { 2.0f, 2.0f, 2.0f }, 0.0);
+		Check(lamp->brightness == 7.0f, "a property that no clip covers stays");
+	}
+
+	void TestBlendTypes()
+	{
+		Stage stage;
+		stage.Write("a.json", ClipText(1.0f, true, LampText("on", "step", "0", "true") + ", " + LampText("level", "step", "0", "3") + ", " +
+			LampText("count", "step", "0", "10") + ", " + LampText("brightness", "step", "0", "0") + ", " + LampText("uv", "step", "0", "[0, 0]") + ", " +
+			LampText("color", "step", "0", "[0, 0, 0, 0]") + ", " + LampText("turn", "step", "0", "[0, 0, 0, 1]")));
+		// The turn of b is the quarter turn with the opposite sign, which blends like the quarter turn.
+		stage.Write("b.json", ClipText(1.0f, true, LampText("on", "step", "0", "false") + ", " + LampText("level", "step", "0", "9") + ", " +
+			LampText("count", "step", "0", "20") + ", " + LampText("brightness", "step", "0", "4") + ", " + LampText("uv", "step", "0", "[4, 8]") + ", " +
+			LampText("color", "step", "0", "[4, 4, 4, 4]") + ", " + LampText("turn", "step", "0", "[0, 0, -0.70710677, -0.70710677]")));
+		Lamp* const lamp = stage.root->AddComponent<Lamp>();
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->Play("a.json");
+		stage.Frame();
+		animator->CrossFade("b.json", 1.0f);
+
+		stage.Frame();
+		Check(lamp->on && lamp->level == 3 && lamp->count == 10, "the larger weight chooses bools and integers");
+		CheckNear("a float blends", lamp->brightness, 1.0, c_tolerance);
+		Check(lamp->uv.x == 1.0f && lamp->uv.y == 2.0f && lamp->color.x == 1.0f && lamp->color.w == 1.0f, "vectors blend");
+		const Vector4 expected = Math::Normalize(Vector4{ 0.0f, 0.0f, 0.25f * c_halfSqrt2, 0.75f + 0.25f * c_halfSqrt2 });
+		CheckQuaternion("quaternions blend on the same hemisphere", lamp->turn, { expected.x, expected.y, expected.z, expected.w }, c_tolerance);
+
+		stage.Frame();
+		Check(lamp->on && lamp->level == 3 && lamp->count == 10, "equal weights choose the clip that played first");
+		CheckQuaternion("the halfway turn", lamp->turn, c_eighthTurn, c_tolerance);
+
+		stage.Frame();
+		Check(!lamp->on && lamp->level == 9 && lamp->count == 20, "the new clip wins with the larger weight");
+	}
+
+	void TestInactiveAndDestroyed()
+	{
+		Stage stage;
+		stage.Write("loop.json", MoveText(1.0f, true, 0.0f, 1.0f));
+		GameObject* const arm = stage.Create("Arm", stage.root);
+		Animator* const animator = arm->AddComponent<Animator>();
+		animator->Play("loop.json");
+		stage.Frame();
+		Check(animator->GetTime() == 0.25f, "the animator plays");
+		arm->active = false;
+		stage.Frame();
+		Check(animator->GetTime() == 0.25f, "an inactive game object stops the time");
+		arm->active = true;
+		stage.root->active = false;
+		stage.Frame();
+		Check(animator->GetTime() == 0.25f, "an inactive ancestor stops the time");
+		stage.root->active = true;
+		stage.Frame();
+		Check(animator->GetTime() == 0.5f && arm->transform.position.x == 0.5f, "and it goes on once active again");
+
+		arm->transform.position.x = 9.0f;
+		animator->Destroy();
+		stage.Frame();
+		Check(arm->transform.position.x == 9.0f, "a destroyed animator does not write its pose");
+		stage.Frame();
+		Check(arm->GetComponent<Animator>() == nullptr, "the world deleted it and the module forgot it");
+	}
+
+	void TestBeforeStart()
+	{
+		Stage stage;
+		stage.Write("loop.json", MoveText(1.0f, true, 0.0f, 1.0f));
+		stage.root->transform.position.x = 5.0f;
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->Play("loop.json");
+		Check(animator->GetTime() == 0.0f && stage.root->transform.position.x == 5.0f, "Play before Start writes nothing");
+		stage.Frame();
+		Check(animator->GetTime() == 0.25f && stage.root->transform.position.x == 0.25f, "the frame that starts the animator plays it");
+
+		World bare;
+		GameObject* const alone = bare.AddLevel().CreateGameObject("Alone");
+		Animator* const orphan = alone->AddComponent<Animator>();
+		CheckThrows<std::logic_error>([&] { orphan->Play("loop.json"); }, "Play in a world without an animation module");
+		CheckThrows<std::logic_error>([&] { bare.Update(c_deltaSeconds); }, "Start in a world without an animation module");
+	}
+
+	void TestSetTime()
+	{
+		Stage stage;
+		stage.Write("loop.json", ClipText(1.0f, true, TransformText("", "position", "linear", "0, 1", "[0, 0, 0], [1, 0, 0]") + ", " +
+			EventsText(R"({"time": 0.5, "name": "half"})")));
+		stage.Write("once.json", MoveText(1.0f, false, 0.0f, 1.0f));
+		AddListener(stage.root, "L");
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		CheckThrows<std::logic_error>([&] { animator->GetTime(); }, "GetTime before Play");
+		CheckThrows<std::logic_error>([&] { animator->SetTime(0.0f); }, "SetTime before Play");
+
+		animator->Play("loop.json");
+		animator->SetTime(0.75f);
+		Check(animator->GetTime() == 0.75f, "SetTime moves the clip");
+		stage.Frame();
+		CheckHeard({});
+		animator->SetTime(0.5f);
+		stage.Frame();
+		CheckHeard({ "L half - loop.json 1" });
+		Check(stage.root->transform.position.x == 0.75f, "the frame after SetTime plays from there");
+		animator->SetTime(1.0f);
+		Check(animator->GetTime() == 0.0f, "the end of a looping clip is its start");
+		CheckThrows<std::invalid_argument>([&] { animator->SetTime(1.5f); }, "a time after the end");
+		CheckThrows<std::invalid_argument>([&] { animator->SetTime(-0.25f); }, "a negative time");
+		CheckThrows<std::invalid_argument>([&] { animator->SetTime(std::numeric_limits<float>::quiet_NaN()); }, "a time that is NaN");
+		animator->Play("once.json");
+		animator->SetTime(1.0f);
+		Check(animator->GetTime() == 1.0f, "the end of a clip that does not loop");
+	}
+
+	void TestPlayErrors()
+	{
+		{
+			Stage stage;
+			stage.Write("loop.json", MoveText(1.0f, true, 0.0f, 1.0f));
+			stage.Write("broken.json", "{");
+			Animator* const animator = stage.root->AddComponent<Animator>();
+			animator->Play("loop.json");
+			stage.Frame();
+			CheckThrowsWith<std::runtime_error>([&] { animator->Play("missing.json"); }, "missing.json", "a missing clip");
+			CheckThrowsWith<std::runtime_error>([&] { animator->Play("../loop.json"); }, "../loop.json", "a path out of the asset root");
+			CheckThrowsWith<std::runtime_error>([&] { animator->Play("broken.json"); }, "JSON line", "a clip that is not JSON");
+			CheckThrows<std::runtime_error>([&] { animator->CrossFade("missing.json", 1.0f); }, "a crossfade to a missing clip");
+			Check(animator->GetClipPath() == "loop.json" && animator->GetTime() == 0.25f, "Play and CrossFade that throw change nothing");
+		}
+		{
+			Stage stage;
+			stage.Write("loop.json", MoveText(1.0f, true, 0.0f, 1.0f));
+			Animator* const animator = stage.root->AddComponent<Animator>();
+			animator->Play("loop.json");
+			animator->speed = std::numeric_limits<float>::infinity();
+			CheckThrowsWith<std::invalid_argument>([&] { stage.Frame(); }, "\"Root\"", "a speed that makes the time not finite");
+		}
+	}
+
+	void TestClipCache()
+	{
+		Stage stage;
+		stage.Write("loop.json", MoveText(1.0f, true, 0.0f, 1.0f));
+		const Animation::LoadedClip first = stage.animation->LoadClip("loop.json");
+		stage.Write("loop.json", MoveText(2.0f, true, 0.0f, 1.0f));
+		const Animation::LoadedClip second = stage.animation->LoadClip("loop.json");
+		Check(first.clip == second.clip && first.path.data() == second.path.data() && first.path == "loop.json", "a clip loads once and is shared");
+		Check(second.clip->GetLength() == 1.0f, "the shared clip is the one loaded first");
+		CheckThrows<std::runtime_error>([&] { stage.animation->LoadClip("./loop.json"); }, "another spelling of the path is rejected");
+	}
+
+	void TestZeroLengthAndSpeedZero()
+	{
+		Stage stage;
+		stage.Write("pose.json", ClipText(0.0f, false, TransformText("", "position", "step", "0", "[3, 0, 0]") + ", " +
+			EventsText(R"({"time": 0, "name": "pose"})")));
+		stage.Write("loop.json", ClipText(1.0f, true, EventsText(R"({"time": 0, "name": "start"})")));
+		AddListener(stage.root, "L");
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->Play("pose.json");
+		stage.Frame();
+		CheckHeard({ "L pose - pose.json 1" });
+		Check(stage.root->transform.position.x == 3.0f && animator->GetTime() == 0.0f, "a clip of length 0 is a pose");
+		stage.Frame();
+		CheckHeard({});
+
+		animator->speed = 0.0f;
+		animator->Play("loop.json");
+		stage.Frame();
+		CheckHeard({ "L start - loop.json 1" });
+		stage.Frame();
+		CheckHeard({});
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Events
+
+	// Loops over 1 s, moving the root along x from 0 to 1.
+	std::string EventClipText()
+	{
+		return ClipText(1.0f, true, TransformText("", "position", "linear", "0, 1", "[0, 0, 0], [1, 0, 0]") + ", " +
+			EventsText(R"({"time": 0, "name": "start"}, {"time": 0.25, "name": "quarter", "string": "q"}, )"
+				R"({"time": 0.5, "name": "half", "float": 1.5}, {"time": 1, "name": "end", "int": -3})"));
+	}
+
+	std::string OtherClipText()
+	{
+		return ClipText(1.0f, true, EventsText(R"({"time": 0, "name": "b0"}, {"time": 0.25, "name": "b1"})"));
+	}
+
+	struct EventStage : Stage
+	{
+		EventStage()
+		{
+			Write("events.json", EventClipText());
+			Write("other.json", OtherClipText());
+			g_heard.clear();
+		}
+	};
+
+	void TestEventsForward()
+	{
+		EventStage stage;
+		Listener* const listener = AddListener(stage.root, "L");
+		AddListener(stage.Create("Arm", stage.root), "Child");
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		std::vector<float> positions;
+		listener->onEvent = [&](const Animation::AnimationEvent&) { positions.push_back(stage.root->transform.position.x); };
+		animator->Play("events.json");
+
+		stage.Frame();
+		CheckHeard({ "L start - events.json 1", "L quarter s:q events.json 1" });
+		Check(positions == std::vector<float>{ 0.25f, 0.25f }, "events come after the pose of the frame is written");
+		stage.Frame();
+		CheckHeard({ "L half f:1.5 events.json 1" });
+		stage.Frame();
+		CheckHeard({});
+		stage.Frame();
+		CheckHeard({ "L end i:-3 events.json 1", "L start - events.json 1" });
+		stage.Frame();
+		CheckHeard({ "L quarter s:q events.json 1" });
+	}
+
+	void TestEventsBackward()
+	{
+		EventStage stage;
+		AddListener(stage.root, "L");
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->speed = -1.0f;
+		animator->Play("events.json");
+		stage.Frame();
+		CheckHeard({ "L start - events.json 1", "L end i:-3 events.json 1" });
+		stage.Frame();
+		CheckHeard({ "L half f:1.5 events.json 1" });
+		stage.Frame();
+		CheckHeard({ "L quarter s:q events.json 1" });
+		stage.Frame();
+		CheckHeard({ "L start - events.json 1", "L end i:-3 events.json 1" });
+		stage.Frame();
+		CheckHeard({});
+		stage.Frame();
+		CheckHeard({ "L half f:1.5 events.json 1" });
+	}
+
+	void TestEventOrder()
+	{
+		EventStage stage;
+		stage.Write("line.json", ClipText(1.0f, false,
+			EventsText(R"({"time": 0.25, "name": "a"}, {"time": 0.5, "name": "x1"}, {"time": 0.5, "name": "x2"})") + ", " +
+			EventsText(R"({"time": 0.125, "name": "w"}, {"time": 0.5, "name": "y"}, {"time": 0.75, "name": "c"})")));
+		AddListener(stage.root, "L");
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->Play("line.json");
+		stage.Frame(1.0f);
+		CheckHeard({ "L w - line.json 1", "L a - line.json 1", "L x1 - line.json 1", "L x2 - line.json 1", "L y - line.json 1", "L c - line.json 1" });
+		animator->SetTime(1.0f);
+		animator->speed = -1.0f;
+		stage.Frame(1.0f);
+		CheckHeard({ "L c - line.json 1", "L y - line.json 1", "L x2 - line.json 1", "L x1 - line.json 1", "L a - line.json 1", "L w - line.json 1" });
+	}
+
+	void TestLapsAndEnds()
+	{
+		EventStage stage;
+		stage.Write("fast.json", ClipText(0.125f, true, EventsText(R"({"time": 0.0625, "name": "tick"})")));
+		stage.Write("once.json", ClipText(0.5f, false, EventsText(R"({"time": 0, "name": "a"}, {"time": 0.5, "name": "b"})")));
+		AddListener(stage.root, "L");
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->Play("fast.json");
+		stage.Frame(1.0625f);
+		CheckHeard(std::vector<std::string>(Animation::c_maxLapsPerFrame, "L tick - fast.json 1"));
+		Check(animator->GetTime() == 0.0625f, "the time moves on fully past the laps that send events");
+
+		animator->Play("once.json");
+		stage.Frame();
+		CheckHeard({ "L a - once.json 1" });
+		stage.Frame();
+		CheckHeard({ "L b - once.json 1" });
+		stage.Frame();
+		stage.Frame();
+		CheckHeard({});
+	}
+
+	void TestCrossFadeEvents()
+	{
+		EventStage stage;
+		AddListener(stage.root, "L");
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->Play("events.json");
+		stage.Frame();
+		CheckHeard({ "L start - events.json 1", "L quarter s:q events.json 1" });
+		animator->CrossFade("other.json", 1.0f);
+		stage.Frame();
+		CheckHeard({ "L half f:1.5 events.json 0.75", "L b0 - other.json 0.25", "L b1 - other.json 0.25" });
+		stage.Frame();
+		CheckHeard({});
+		stage.Frame();
+		CheckHeard({ "L end i:-3 events.json 0.25", "L start - events.json 0.25" });
+		stage.Frame();
+		CheckHeard({ "L b0 - other.json 1" });
+	}
+
+	void TestEventChanges()
+	{
+		{
+			EventStage stage;
+			Listener* const first = AddListener(stage.root, "L1");
+			Listener* const second = AddListener(stage.root, "L2");
+			first->onEvent = [&](const Animation::AnimationEvent&) { second->Destroy(); };
+			stage.root->AddComponent<Animator>()->Play("events.json");
+			stage.Frame();
+			CheckHeard({ "L1 start - events.json 1", "L1 quarter s:q events.json 1" });
+		}
+		{
+			EventStage stage;
+			Listener* const first = AddListener(stage.root, "L1");
+			AddListener(stage.root, "L2");
+			int calls = 0;
+			first->onEvent = [&](const Animation::AnimationEvent&)
+			{
+				if (calls++ == 0)
+				{
+					stage.root->active = false;
+				}
+			};
+			stage.root->AddComponent<Animator>()->Play("events.json");
+			stage.Frame();
+			CheckHeard({ "L1 start - events.json 1" });
+			stage.root->active = true;
+			stage.Frame();
+			CheckHeard({ "L1 half f:1.5 events.json 1", "L2 half f:1.5 events.json 1" });
+		}
+		{
+			EventStage stage;
+			Listener* const first = AddListener(stage.root, "L1");
+			AddListener(stage.root, "L2");
+			Animator* const animator = stage.root->AddComponent<Animator>();
+			first->onEvent = [&](const Animation::AnimationEvent&) { animator->Destroy(); };
+			animator->Play("events.json");
+			stage.Frame();
+			CheckHeard({ "L1 start - events.json 1" });
+			stage.Frame();
+			CheckHeard({});
+		}
+		{
+			EventStage stage;
+			Listener* const first = AddListener(stage.root, "L1");
+			Animator* const animator = stage.root->AddComponent<Animator>();
+			int calls = 0;
+			first->onEvent = [&](const Animation::AnimationEvent&)
+			{
+				if (calls++ == 0)
+				{
+					AddListener(stage.root, "L3");
+					animator->Play("other.json");
+				}
+			};
+			animator->Play("events.json");
+			stage.Frame();
+			CheckHeard({ "L1 start - events.json 1", "L1 quarter s:q events.json 1" });
+			stage.Frame();
+			CheckHeard({ "L1 b0 - other.json 1", "L3 b0 - other.json 1", "L1 b1 - other.json 1", "L3 b1 - other.json 1" });
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Determinism
+
+	std::vector<std::string> Run()
+	{
+		EventStage stage;
+		stage.Write("move.json", MoveText(0.75f, true, -1.0f, 3.0f));
+		AddListener(stage.root, "L");
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->speed = 1.3f;
+		animator->Play("events.json");
+		std::vector<std::string> results;
+		const float frames[] = { 0.016f, 0.033f, 0.1f, 0.0071f, 0.25f, 0.4f, 0.016f, 0.9f, 0.05f, 0.016f };
+		for (size_t frame = 0; frame < std::size(frames); frame++)
+		{
+			if (frame == 2)
+			{
+				animator->CrossFade("move.json", 0.3f);
+			}
+			if (frame == 6)
+			{
+				animator->speed = -0.7f;
+				animator->CrossFade("other.json", 0.2f);
+			}
+			stage.Frame(frames[frame]);
+			const Vector3& position = stage.root->transform.position;
+			results.push_back(std::format("{} {} {} {}", position.x, position.y, position.z, animator->GetTime()));
+			results.insert(results.end(), g_heard.begin(), g_heard.end());
+			g_heard.clear();
+		}
+		return results;
+	}
+
+	void TestDeterminism()
+	{
+		const std::vector<std::string> first = Run();
+		Check(first == Run(), "the same world with the same frame times gives the same results");
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Levels
+
+	void TestLevelRoundTrip()
+	{
+		Stage stage;
+		stage.Write("loop.json", MoveText(1.0f, true, 0.0f, 1.0f));
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->speed = -1.5f;
+		animator->Play("loop.json");
+		const std::vector<std::byte> data = LevelFile::Save(stage.level);
+		Check(Text(data).find("\"speed\"") != std::string::npos, "the level has the speed");
+		const Level& loaded = LevelFile::Load(stage.world, data);
+		Animator* const loadedAnimator = loaded.GetGameObjects()[0]->GetComponent<Animator>();
+		Check(loadedAnimator != nullptr && loadedAnimator->speed == -1.5f && loadedAnimator->GetClipPath().empty(),
+			"the speed loads and what played does not");
+		Check(LevelFile::Save(loaded) == data, "a level with an Animator saves and loads the same");
+		stage.Frame();
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Track kinds
+
+	// A track kind that a game adds: holds the brightness of the Lamp of the root.
+	class BrightnessTrack final : public Animation::Track
+	{
+	public:
+		static constexpr std::string_view c_kind = "test.brightness";
+
+		explicit BrightnessTrack(float value) : m_value(value) {}
+
+		static std::unique_ptr<Track> Read(const Animation::JsonNode& node)
+		{
+			return std::make_unique<BrightnessTrack>(node.GetFloat("value"));
+		}
+
+		std::string_view GetKind() const override { return c_kind; }
+		float GetLastKeyTime() const override { return 0.0f; }
+
+		void Sample(float, float weight, GameObject& root, Animation::Pose& pose) const override
+		{
+			if (Lamp* const lamp = root.GetComponent<Lamp>())
+			{
+				pose.Add(lamp->brightness, m_value, weight);
+			}
+		}
+
+		void Write(Json::Object& members) const override
+		{
+			members.push_back({ "value", m_value });
+		}
+
+	private:
+		float m_value;
+	};
+
+	void TestTrackKinds()
+	{
+		Animation::RegisterTrackKind(std::string(BrightnessTrack::c_kind), &BrightnessTrack::Read);
+		CheckThrows<std::logic_error>([] { Animation::RegisterTrackKind(std::string(BrightnessTrack::c_kind), &BrightnessTrack::Read); },
+			"a kind registers once");
+		CheckThrows<std::logic_error>([] { Animation::RegisterTrackKind("transform", &BrightnessTrack::Read); }, "the kinds of the engine are taken");
+
+		Stage stage;
+		const std::string text = ClipText(1.0f, true, R"({"kind": "test.brightness", "value": 6})");
+		const std::vector<std::byte> saved = Clip::Load(Bytes(text)).Save();
+		Check(Clip::Load(saved).Save() == saved, "a clip with an added kind saves and loads the same");
+		stage.Write("bright.json", text);
+		Lamp* const lamp = stage.root->AddComponent<Lamp>();
+		stage.root->AddComponent<Animator>()->Play("bright.json");
+		stage.Frame();
+		Check(lamp->brightness == 6.0f, "an added kind animates");
+		CheckThrowsWith<std::runtime_error>([] { Clip::Load(Bytes(ClipText(1.0f, false, R"({"kind": "test.brightness"})"))); },
+			"tracks[0]: \"value\" is missing", "an added kind reads with the errors of the engine");
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Controllers
+
+	// A controller as people write them, with every kind of parameter, condition, blend tree and layer, in the form Save writes.
+	constexpr std::string_view c_sampleController = R"({
+  "format": "CustomEngine.AnimatorController",
+  "version": 1,
+  "parameters": [
+    {
+      "name": "speed",
+      "type": "float",
+      "value": 0
+    },
+    {
+      "name": "moveX",
+      "type": "float",
+      "value": 0
+    },
+    {
+      "name": "moveY",
+      "type": "float",
+      "value": 1
+    },
+    {
+      "name": "aiming",
+      "type": "bool",
+      "value": false
+    },
+    {
+      "name": "combo",
+      "type": "int",
+      "value": 0
+    },
+    {
+      "name": "jump",
+      "type": "trigger",
+      "value": false
+    }
+  ],
+  "layers": [
+    {
+      "name": "Base",
+      "blending": "override",
+      "weight": 1,
+      "mask": [],
+      "defaultState": "Idle",
+      "states": [
+        {
+          "name": "Idle",
+          "speed": 1,
+          "clip": "Idle.json",
+          "transitions": [
+            {
+              "to": "Move",
+              "duration": 0.25,
+              "conditions": [
+                {
+                  "parameter": "speed",
+                  "mode": "greater",
+                  "threshold": 0.1
+                }
+              ]
+            },
+            {
+              "to": "Strafe",
+              "duration": 0.25,
+              "conditions": [
+                {
+                  "parameter": "aiming",
+                  "mode": "true"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Move",
+          "speed": 1,
+          "blendTree": {
+            "type": "1d",
+            "parameter": "speed",
+            "children": [
+              {
+                "clip": "Walk.json",
+                "threshold": 0
+              },
+              {
+                "clip": "Run.json",
+                "threshold": 1
+              }
+            ]
+          },
+          "transitions": [
+            {
+              "to": "Idle",
+              "duration": 0.25,
+              "conditions": [
+                {
+                  "parameter": "speed",
+                  "mode": "less",
+                  "threshold": 0.1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Strafe",
+          "speed": 1.5,
+          "blendTree": {
+            "type": "2d",
+            "parameters": ["moveX", "moveY"],
+            "children": [
+              {
+                "clip": "StrafeLeft.json",
+                "position": [-1, 0]
+              },
+              {
+                "clip": "StrafeRight.json",
+                "position": [1, 0]
+              },
+              {
+                "clip": "Walk.json",
+                "position": [0, 1]
+              }
+            ]
+          },
+          "transitions": [
+            {
+              "to": "Idle",
+              "duration": 0.25,
+              "conditions": [
+                {
+                  "parameter": "aiming",
+                  "mode": "false"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Jump",
+          "speed": 1,
+          "clip": "Jump.json",
+          "transitions": [
+            {
+              "to": "Idle",
+              "duration": 0.1,
+              "exitTime": 1,
+              "conditions": [
+                {
+                  "parameter": "combo",
+                  "mode": "notEquals",
+                  "threshold": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Attack",
+          "speed": 1,
+          "clip": "Attack.json",
+          "transitions": [
+            {
+              "to": "Attack",
+              "duration": 0,
+              "exitTime": 1,
+              "conditions": [
+                {
+                  "parameter": "combo",
+                  "mode": "greater",
+                  "threshold": 1
+                }
+              ]
+            },
+            {
+              "to": "Idle",
+              "duration": 0.2,
+              "exitTime": 1,
+              "conditions": [
+                {
+                  "parameter": "combo",
+                  "mode": "less",
+                  "threshold": 2
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "anyStateTransitions": [
+        {
+          "to": "Jump",
+          "duration": 0.1,
+          "canTransitionToSelf": false,
+          "conditions": [
+            {
+              "parameter": "jump",
+              "mode": "set"
+            }
+          ]
+        },
+        {
+          "to": "Attack",
+          "duration": 0.1,
+          "canTransitionToSelf": false,
+          "conditions": [
+            {
+              "parameter": "combo",
+              "mode": "equals",
+              "threshold": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Breathing",
+      "blending": "additive",
+      "weight": 0.5,
+      "mask": ["Body"],
+      "defaultState": "Breathe",
+      "states": [
+        {
+          "name": "Breathe",
+          "speed": 1,
+          "clip": "Breathe.json",
+          "transitions": []
+        }
+      ],
+      "anyStateTransitions": []
+    }
+  ]
+})";
+
+	// The clips of the sample controller.
+	void WriteSampleClips(const Stage& stage)
+	{
+		for (const std::string_view path : { "Idle.json", "Walk.json", "Run.json", "StrafeLeft.json", "StrafeRight.json" })
+		{
+			stage.Write(path, MoveText(1.0f, true, 0.0f, 1.0f));
+		}
+		stage.Write("Jump.json", MoveText(0.5f, false, 0.0f, 2.0f));
+		stage.Write("Attack.json", MoveText(1.0f, false, 1.0f, 0.0f));
+		stage.Write("Breathe.json", ClipText(2.0f, true, TransformText("Body", "scale", "linear", "0, 1, 2", "[1, 1, 1], [1.1, 1.1, 1.1], [1, 1, 1]")));
+	}
+
+	std::string ControllerText(std::string_view parameters, std::string_view layers)
+	{
+		return std::format(R"({{"format": "CustomEngine.AnimatorController", "version": 1, "parameters": [{}], "layers": [{}]}})",
+			parameters, layers);
+	}
+
+	std::string ParameterText(std::string_view name, std::string_view type, std::string_view value)
+	{
+		return std::format(R"({{"name": "{}", "type": "{}", "value": {}}})", name, type, value);
+	}
+
+	std::string LayerText(std::string_view name, std::string_view blending, float weight, std::string_view mask, std::string_view defaultState,
+		std::string_view states, std::string_view anyState)
+	{
+		return std::format(R"({{"name": "{}", "blending": "{}", "weight": {}, "mask": [{}], "defaultState": "{}", "states": [{}], )"
+			R"("anyStateTransitions": [{}]}})", name, blending, weight, mask, defaultState, states, anyState);
+	}
+
+	// motion: the "clip" or "blendTree" member.
+	std::string StateText(std::string_view name, std::string_view motion, std::string_view transitions)
+	{
+		return std::format(R"({{"name": "{}", {}, "transitions": [{}]}})", name, motion, transitions);
+	}
+
+	std::string ClipMotion(std::string_view path)
+	{
+		return std::format(R"("clip": "{}")", path);
+	}
+
+	std::string Tree1D(std::string_view parameter, std::string_view children)
+	{
+		return std::format(R"("blendTree": {{"type": "1d", "parameter": "{}", "children": [{}]}})", parameter, children);
+	}
+
+	std::string Tree2D(std::string_view x, std::string_view y, std::string_view children)
+	{
+		return std::format(R"("blendTree": {{"type": "2d", "parameters": ["{}", "{}"], "children": [{}]}})", x, y, children);
+	}
+
+	// more: members after "duration", each with a comma after it.
+	std::string TransitionText(std::string_view to, float duration, std::string_view more, std::string_view conditions)
+	{
+		return std::format(R"({{"to": "{}", "duration": {}, {}"conditions": [{}]}})", to, duration, more, conditions);
+	}
+
+	// threshold: "" for none.
+	std::string ConditionText(std::string_view parameter, std::string_view mode, std::string_view threshold)
+	{
+		return threshold.empty() ? std::format(R"({{"parameter": "{}", "mode": "{}"}})", parameter, mode) :
+			std::format(R"({{"parameter": "{}", "mode": "{}", "threshold": {}}})", parameter, mode, threshold);
+	}
+
+	// One override layer whose default state is "A".
+	std::string OneLayerText(std::string_view parameters, std::string_view states, std::string_view anyState)
+	{
+		return ControllerText(parameters, LayerText("Base", "override", 1.0f, "", "A", states, anyState));
+	}
+
+	// A stage with the clips "x1.json" to "x4.json", which hold the root at that x, looping over 1 s.
+	struct ControllerStage : Stage
+	{
+		ControllerStage()
+		{
+			for (int x = 1; x <= 4; x++)
+			{
+				Write(std::format("x{}.json", x), HoldText(static_cast<float>(x)));
+			}
+		}
+
+		// An Animator on the root that plays the controller, written to "controller.json".
+		Animator* Play(std::string_view controllerText)
+		{
+			Write("controller.json", controllerText);
+			Animator* const animator = root->AddComponent<Animator>();
+			animator->controller = "controller.json";
+			return animator;
+		}
+
+		float X() const
+		{
+			return root->transform.position.x;
+		}
+	};
+
+	// The function throws std::logic_error and not std::invalid_argument, which derives from it.
+	template <typename TFunction>
+	void CheckMisuse(TFunction function, const std::string& expectation, const std::source_location& location = std::source_location::current())
+	{
+		bool thrown = false;
+		try
+		{
+			function();
+		}
+		catch (const std::invalid_argument&)
+		{
+		}
+		catch (const std::logic_error&)
+		{
+			thrown = true;
+		}
+		Check(thrown, expectation + " throws std::logic_error", location);
+	}
+
+	void TestControllerRoundTrip()
+	{
+		Stage stage;
+		WriteSampleClips(stage);
+		const Controller sample = Controller::Load(Bytes(c_sampleController), *stage.animation);
+		Check(sample.GetParameters().size() == 6 && sample.GetLayers().size() == 2 && sample.GetLayers()[0].states.size() == 5,
+			"the sample controller loads");
+		const std::vector<std::byte> saved = sample.Save();
+		Check(Text(saved) == c_sampleController, "the sample controller saves to its own text:\n" + Text(saved));
+		Check(Controller::Load(saved, *stage.animation).Save() == saved, "a saved controller loads and saves to the same text");
+
+		const ControllerLayer& base = sample.GetLayers()[0];
+		Check(base.states[2].speed == 1.5f && std::holds_alternative<Animation::BlendTree>(base.states[2].motion) &&
+			base.anyStateTransitions[0].destination == 3 && !base.anyStateTransitions[0].canTransitionToSelf &&
+			base.states[3].transitions[0].exitTime == 1.0f && sample.GetLayers()[1].blending == Animation::LayerBlending::Additive &&
+			sample.GetLayers()[1].mask == std::vector<std::string>{ "Body" }, "the parts load as written");
+		Check(std::get<LoadedClip>(base.states[0].motion).clip == stage.animation->LoadClip("Idle.json").clip,
+			"a controller takes its clips from the cache of the module");
+
+		const std::string written = OneLayerText("", StateText("A", R"("clip": "Idle.json", "note": 1)",
+			TransitionText("A", 0.5f, R"("exitTime": 2, "canTransitionToSelf": "ignored", )", "")), "");
+		const Controller shortest = Controller::Load(Bytes(written), *stage.animation);
+		Check(shortest.GetLayers()[0].states[0].speed == 1.0f && shortest.GetLayers()[0].states[0].transitions[0].destination == 0,
+			"a missing speed is 1, members of other names are ignored, and a state can lead to itself");
+	}
+
+	void TestControllerErrors()
+	{
+		struct LoadError
+		{
+			std::string text;
+			std::string fragment;
+		};
+		ControllerStage stage;
+		stage.Write("once.json", MoveText(1.0f, false, 0.0f, 1.0f));
+		const std::string parameters = ParameterText("f", "float", "0") + ", " + ParameterText("g", "float", "0") + ", " +
+			ParameterText("b", "bool", "false") + ", " + ParameterText("i", "int", "0") + ", " + ParameterText("t", "trigger", "false");
+		const std::string stateB = StateText("B", ClipMotion("x2.json"), "");
+		const auto layer = [&](std::string_view blending, float weight, std::string_view mask, std::string_view defaultState)
+		{
+			return ControllerText(parameters, LayerText("Base", blending, weight, mask, defaultState, StateText("A", ClipMotion("x1.json"), "") + ", " + stateB, ""));
+		};
+		const auto states = [&](std::string_view text) { return OneLayerText(parameters, text, ""); };
+		const auto stateA = [&](std::string_view motion, std::string_view transitions) { return states(StateText("A", motion, transitions) + ", " + stateB); };
+		const auto transition = [&](std::string_view text) { return stateA(ClipMotion("x1.json"), text); };
+		const auto condition = [&](std::string_view text) { return transition(TransitionText("B", 0.0f, "", text)); };
+		const auto anyState = [&](std::string_view text) { return OneLayerText(parameters, StateText("A", ClipMotion("x1.json"), "") + ", " + stateB, text); };
+		const auto tree = [&](std::string_view text) { return stateA(text, ""); };
+		const auto withParameters = [&](std::string_view text) { return OneLayerText(text, StateText("A", ClipMotion("x1.json"), ""), ""); };
+		const std::string transitions = "layers[0].states[0].transitions[0]";
+		const std::vector<LoadError> errors = {
+			{ "not JSON", "Controller data, JSON line 1" },
+			{ "[]", "Controller data, the root: it is not an object" },
+			{ R"({"format": "Other", "version": 1, "parameters": [], "layers": []})", "the format is not \"CustomEngine.AnimatorController\"" },
+			{ R"({"format": "CustomEngine.AnimatorController", "version": 2, "parameters": [], "layers": []})", "the version is 2 instead of 1" },
+			{ R"({"format": "CustomEngine.AnimatorController", "version": 1, "layers": []})", "the root: \"parameters\" is missing" },
+			{ R"({"format": "CustomEngine.AnimatorController", "version": 1, "parameters": [], "layers": []})", "the root: there are no layers" },
+			{ R"({"format": "CustomEngine.AnimatorController", "version": 1, "parameters": [], "layers": [1]})", "Controller data, layers[0]: it is not an object" },
+			{ withParameters("1"), "Controller data, parameters[0]: it is not an object" },
+			{ withParameters(ParameterText("f", "float", "0") + ", " + ParameterText("f", "bool", "true")), "parameters[1]: the parameter \"f\" is there before" },
+			{ withParameters(ParameterText("f", "double", "0")), "parameters[0]: \"type\" is \"double\" instead of \"bool\", \"int\", \"float\" or \"trigger\"" },
+			{ withParameters(ParameterText("b", "bool", "1")), "parameters[0]: \"value\" is not a bool" },
+			{ withParameters(ParameterText("t", "trigger", "\"on\"")), "parameters[0]: \"value\" is not a bool" },
+			{ withParameters(ParameterText("i", "int", "1.5")), "\"value\" is not an integer from -2147483648 to 2147483647" },
+			{ withParameters(ParameterText("i", "int", "3000000000")), "\"value\" is not an integer from -2147483648 to 2147483647" },
+			{ withParameters(ParameterText("f", "float", "1e39")), "\"value\" is not a number that a float holds" },
+			{ layer("multiply", 1.0f, "", "A"), "layers[0]: \"blending\" is \"multiply\" instead of \"override\" or \"additive\"" },
+			{ layer("override", 1.5f, "", "A"), "layers[0]: \"weight\" is 1.5, which is not from 0 to 1" },
+			{ layer("override", -0.5f, "", "A"), "layers[0]: \"weight\" is -0.5, which is not from 0 to 1" },
+			{ layer("override", 1.0f, "1", "A"), "layers[0]: mask[0] is not a string" },
+			{ layer("override", 1.0f, R"("Arm//Hand")", "A"), "layers[0]: mask[0]: the target \"Arm//Hand\" has an empty name" },
+			{ layer("override", 1.0f, "", "Z"), "layers[0]: \"defaultState\" is \"Z\", which is not a state of the layer" },
+			{ ControllerText(parameters, R"({"name": "Base", "blending": "override", "weight": 1, "mask": [], "defaultState": "A", "anyStateTransitions": []})"),
+				"layers[0]: \"states\" is missing" },
+			{ states(StateText("A", ClipMotion("x1.json"), "") + ", " + StateText("A", ClipMotion("x2.json"), "")), "layers[0].states[1]: the state \"A\" is in the layer before" },
+			{ stateA(ClipMotion("x1.json") + ", " + Tree1D("f", R"({"clip": "x1.json", "threshold": 0})"), ""), "layers[0].states[0]: there has to be one of \"clip\" and \"blendTree\"" },
+			{ stateA(R"("speed": 2)", ""), "layers[0].states[0]: there has to be one of \"clip\" and \"blendTree\"" },
+			{ stateA(R"("speed": "fast", "clip": "x1.json")", ""), "layers[0].states[0]: \"speed\" is not a number that a float holds" },
+			{ stateA(ClipMotion("missing.json"), ""), "Cannot read the clip file" },
+			{ transition(TransitionText("Z", 0.0f, "", ConditionText("b", "true", ""))), transitions + ": \"to\" is \"Z\", which is not a state of the layer" },
+			{ transition(TransitionText("B", -1.0f, "", ConditionText("b", "true", ""))), transitions + ": \"duration\" is -1, which is less than 0" },
+			{ transition(TransitionText("B", 0.0f, R"("exitTime": -0.5, )", "")), transitions + ": \"exitTime\" is -0.5, which is less than 0" },
+			{ transition(TransitionText("B", 0.0f, "", "")), transitions + ": it has neither conditions nor an exit time" },
+			{ transition(R"({"to": "B", "duration": 0})"), transitions + ": \"conditions\" is missing" },
+			{ anyState(TransitionText("Z", 0.0f, "", ConditionText("b", "true", ""))), "layers[0].anyStateTransitions[0]: \"to\" is \"Z\"" },
+			{ anyState(TransitionText("B", 0.0f, R"("canTransitionToSelf": "yes", )", ConditionText("b", "true", ""))),
+				"layers[0].anyStateTransitions[0]: \"canTransitionToSelf\" is not a bool" },
+			{ condition(ConditionText("z", "true", "")), transitions + ".conditions[0]: there is no parameter \"z\"" },
+			{ condition(ConditionText("b", "between", "")),
+				"\"mode\" is \"between\" instead of \"true\", \"false\", \"set\", \"greater\", \"less\", \"equals\" or \"notEquals\"" },
+			{ condition(ConditionText("i", "true", "")), "the mode \"true\" does not test the int parameter \"i\"" },
+			{ condition(ConditionText("b", "set", "")), "the mode \"set\" does not test the bool parameter \"b\"" },
+			{ condition(ConditionText("f", "equals", "1")), "the mode \"equals\" does not test the float parameter \"f\"" },
+			{ condition(ConditionText("t", "greater", "1")), "the mode \"greater\" does not test the trigger parameter \"t\"" },
+			{ condition(ConditionText("i", "greater", "")), transitions + ".conditions[0]: \"threshold\" is missing" },
+			{ condition(ConditionText("i", "less", "1.5")), "\"threshold\" is not an integer from -2147483648 to 2147483647" },
+			{ condition(ConditionText("f", "less", "\"1\"")), "\"threshold\" is not a number that a float holds" },
+			{ condition(ConditionText("b", "true", "") + ", " + ConditionText("z", "true", "")), transitions + ".conditions[1]: there is no parameter \"z\"" },
+			{ tree(R"("blendTree": {"type": "3d", "children": []})"), "layers[0].states[0].blendTree: \"type\" is \"3d\" instead of \"1d\" or \"2d\"" },
+			{ tree(Tree1D("b", R"({"clip": "x1.json", "threshold": 0})")), "blendTree: the parameter \"b\" is a bool, not a float" },
+			{ tree(Tree1D("z", R"({"clip": "x1.json", "threshold": 0})")), "blendTree: there is no parameter \"z\"" },
+			{ tree(Tree1D("f", "")), "blendTree: there are no children" },
+			{ tree(Tree1D("f", R"({"clip": "x1.json", "threshold": 0}, {"clip": "x2.json", "threshold": 0})")),
+				"blendTree.children[1]: the threshold 0 is not more than that of children[0]" },
+			{ tree(Tree1D("f", R"({"clip": "x1.json", "threshold": 1}, {"clip": "x2.json", "threshold": 0.5})")),
+				"blendTree.children[1]: the threshold 0.5 is not more than that of children[0]" },
+			{ tree(Tree1D("f", R"({"clip": "x1.json"})")), "blendTree.children[0]: \"threshold\" is missing" },
+			{ tree(Tree1D("f", R"({"clip": "x1.json", "threshold": 0}, {"clip": "once.json", "threshold": 1})")),
+				"blendTree.children[1]: the clip \"once.json\" does not loop and that of children[0] does" },
+			{ tree(R"("blendTree": {"type": "2d", "parameters": ["f"], "children": []})"), "blendTree: \"parameters\" is not an array of two names" },
+			{ tree(R"("blendTree": {"type": "2d", "parameters": ["f", 1], "children": []})"), "blendTree: \"parameters\" is not an array of two names" },
+			{ tree(Tree2D("f", "b", R"({"clip": "x1.json", "position": [0, 0]})")), "blendTree: the parameter \"b\" is a bool, not a float" },
+			{ tree(Tree2D("f", "g", R"({"clip": "x1.json", "position": [0]})")), "blendTree.children[0]: \"position\" is not an array of two numbers" },
+			{ tree(Tree2D("f", "g", R"({"clip": "x1.json", "position": [0, 1e39]})")), "blendTree.children[0]: \"position\" is not an array of two numbers" },
+			{ tree(Tree2D("f", "g", R"({"clip": "x1.json", "position": [0, 0]}, {"clip": "x2.json", "position": [1, 0]}, {"clip": "x3.json", "position": [0, 0]})")),
+				"blendTree.children[2]: the position [0, 0] is that of children[0]" },
+			{ tree(Tree2D("f", "g", R"({"clip": "x1.json", "position": [0, 0]}, {"clip": "x2.json", "position": [-0, 0]})")),
+				"blendTree.children[1]: the position [-0, 0] is that of children[0]" },
+			{ tree(Tree2D("f", "g", R"({"clip": "once.json", "position": [0, 0]}, {"clip": "x2.json", "position": [1, 0]})")),
+				"blendTree.children[1]: the clip \"x2.json\" loops and that of children[0] does not" },
+		};
+		for (const LoadError& error : errors)
+		{
+			CheckThrowsWith<std::runtime_error>([&] { Controller::Load(Bytes(error.text), *stage.animation); }, error.fragment, "loading " + error.text);
+		}
+		Check(Controller::Load(Bytes(layer("additive", 0.0f, R"("", "Arm/Hand")", "B")), *stage.animation).GetLayers()[0].defaultState == 1,
+			"a layer with the weight 0, a mask with the root and a default state after the first loads");
+
+		constexpr size_t c_rowLength = 8;	// Of the grid of 2D positions.
+		const auto manyChildren = [&](size_t count, bool twoD)
+		{
+			std::string children;
+			for (size_t i = 0; i < count; i++)
+			{
+				children += std::format("{}{{\"clip\": \"x1.json\", {}}}", i == 0 ? "" : ", ",
+					twoD ? std::format("\"position\": [{}, {}]", i % c_rowLength, i / c_rowLength) : std::format("\"threshold\": {}", i));
+			}
+			return tree(twoD ? Tree2D("f", "g", children) : Tree1D("f", children));
+		};
+		for (const bool twoD : { false, true })
+		{
+			const Controller most = Controller::Load(Bytes(manyChildren(Animation::c_maxBlendChildren, twoD)), *stage.animation);
+			Check(std::get<Animation::BlendTree>(most.GetLayers()[0].states[0].motion).children.size() == Animation::c_maxBlendChildren,
+				std::format("a {} blend tree with c_maxBlendChildren children loads", twoD ? "2D" : "1D"));
+			CheckThrowsWith<std::runtime_error>([&] { Controller::Load(Bytes(manyChildren(Animation::c_maxBlendChildren + 1, twoD)), *stage.animation); },
+				std::format("layers[0].states[0].blendTree: there are {} children, more than {}", Animation::c_maxBlendChildren + 1,
+					Animation::c_maxBlendChildren), std::format("loading a {} blend tree with one child more", twoD ? "2D" : "1D"));
+		}
+	}
+
+	void TestTruncatedController()
+	{
+		Stage stage;
+		WriteSampleClips(stage);
+		const std::vector<std::byte> data = Controller::Load(Bytes(c_sampleController), *stage.animation).Save();
+		size_t wrong = 0;
+		for (size_t size = 0; size < data.size(); size++)
+		{
+			bool thrown = false;
+			try
+			{
+				Controller::Load(std::span(data).first(size), *stage.animation);
+			}
+			catch (const std::runtime_error&)
+			{
+				thrown = true;
+			}
+			wrong += thrown ? 0 : 1;
+		}
+		Check(wrong == 0, std::format("{} of the {} shortened data load", wrong, data.size()));
+	}
+
+	void TestCorruptedController()
+	{
+		constexpr int c_corruptions = 5000;
+		constexpr int c_maxChangedBytes = 4;
+		constexpr unsigned c_seed = 54321;
+		constexpr int c_framesPlayed = 4;
+		constexpr float c_frameSeconds = 0.3f;
+
+		Stage stage;
+		WriteSampleClips(stage);
+		const std::vector<std::byte> data = Controller::Load(Bytes(c_sampleController), *stage.animation).Save();
+		std::mt19937 random(c_seed);
+		std::uniform_int_distribution<size_t> position(0, data.size() - 1);
+		std::uniform_int_distribution<int> byteValue(0, std::numeric_limits<uint8_t>::max());
+		std::uniform_int_distribution<int> changedBytes(1, c_maxChangedBytes);
+		int loaded = 0;
+		int rejected = 0;
+		std::string otherErrors;
+		for (int corruption = 0; corruption < c_corruptions; corruption++)
+		{
+			std::vector<std::byte> corrupted = data;
+			for (int changed = changedBytes(random); changed > 0; changed--)
+			{
+				corrupted[position(random)] = static_cast<std::byte>(byteValue(random));
+			}
+			try
+			{
+				Controller::Load(corrupted, *stage.animation);
+				loaded++;
+
+				// What the module does with a controller: play it with parameters that move it through its states.
+				const std::string path = std::format("corrupted{}.json", corruption);
+				stage.Write(path, Text(corrupted));
+				GameObject* const player = stage.Create("Player", stage.root);
+				stage.Create("Body", player);
+				Animator* const animator = player->AddComponent<Animator>();
+				animator->controller = path;
+				for (int frame = 0; frame < c_framesPlayed; frame++)
+				{
+					stage.Frame(c_frameSeconds);
+				}
+				player->Destroy();
+				stage.Frame(c_frameSeconds);
+			}
+			catch (const std::runtime_error&)
+			{
+				rejected++;
+			}
+			catch (const std::exception& exception)
+			{
+				otherErrors += std::string(exception.what()) + "; ";
+			}
+		}
+		Check(otherErrors.empty(), "corrupted data throws only std::runtime_error, not " + otherErrors);
+		Check(loaded > 0 && rejected > 0 && loaded + rejected == c_corruptions,
+			std::format("of {} corrupted data, {} load and {} are rejected", c_corruptions, loaded, rejected));
+		std::printf("corrupted controllers: %d loaded and played, %d rejected\n", loaded, rejected);
+	}
+
+	void TestControllerFile()
+	{
+		ControllerStage stage;
+		stage.Write("controller.json", OneLayerText("", StateText("A", ClipMotion("x1.json"), ""), ""));
+		stage.Write("bad.json", "[1");
+		stage.Write("notController.json", "[]");
+		CheckThrowsWith<std::runtime_error>([&] { stage.animation->LoadController("bad.json"); }, "Controller file ",
+			"the errors of a file name it");
+		CheckThrowsWith<std::runtime_error>([&] { stage.animation->LoadController("bad.json"); }, "bad.json, JSON line 1, column 3: ",
+			"a file that is not JSON");
+		CheckThrowsWith<std::runtime_error>([&] { stage.animation->LoadController("notController.json"); }, "notController.json, the root: it is not an object",
+			"a file that is not a controller");
+		CheckThrowsWith<std::runtime_error>([&] { stage.animation->LoadController("missing.json"); }, "Cannot read the controller file",
+			"a missing file");
+		CheckThrows<std::runtime_error>([&] { stage.animation->LoadController("../controller.json"); }, "a path out of the asset root");
+		const Controller& first = stage.animation->LoadController("controller.json");
+		Check(&first == &stage.animation->LoadController("controller.json"), "the module loads a path once");
+
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->controller = "missing.json";
+		CheckThrows<std::runtime_error>([&] { animator->GetStateName(0); }, "a call that loads a missing controller");
+	}
+
+	void TestConditions()
+	{
+		struct Case
+		{
+			std::string parameter;
+			std::string condition;
+			std::function<void(Animator&)> fail;	// Sets a value with which the condition does not hold.
+			std::function<void(Animator&)> pass;
+		};
+		const std::vector<Case> cases = {
+			{ ParameterText("p", "bool", "false"), ConditionText("p", "true", ""), [](Animator& a) { a.SetBool("p", false); }, [](Animator& a) { a.SetBool("p", true); } },
+			{ ParameterText("p", "bool", "true"), ConditionText("p", "false", ""), [](Animator& a) { a.SetBool("p", true); }, [](Animator& a) { a.SetBool("p", false); } },
+			{ ParameterText("p", "int", "0"), ConditionText("p", "greater", "2"), [](Animator& a) { a.SetInteger("p", 2); }, [](Animator& a) { a.SetInteger("p", 3); } },
+			{ ParameterText("p", "int", "5"), ConditionText("p", "less", "2"), [](Animator& a) { a.SetInteger("p", 2); }, [](Animator& a) { a.SetInteger("p", 1); } },
+			{ ParameterText("p", "int", "0"), ConditionText("p", "equals", "-2"), [](Animator& a) { a.SetInteger("p", 2); }, [](Animator& a) { a.SetInteger("p", -2); } },
+			{ ParameterText("p", "int", "2"), ConditionText("p", "notEquals", "2"), [](Animator& a) { a.SetInteger("p", 2); }, [](Animator& a) { a.SetInteger("p", 3); } },
+			{ ParameterText("p", "float", "0"), ConditionText("p", "greater", "0.5"), [](Animator& a) { a.SetFloat("p", 0.5f); }, [](Animator& a) { a.SetFloat("p", 0.75f); } },
+			{ ParameterText("p", "float", "1"), ConditionText("p", "less", "0.5"), [](Animator& a) { a.SetFloat("p", 0.5f); }, [](Animator& a) { a.SetFloat("p", 0.25f); } },
+			{ ParameterText("p", "trigger", "false"), ConditionText("p", "set", ""), [](Animator& a) { a.ResetTrigger("p"); }, [](Animator& a) { a.SetTrigger("p"); } },
+		};
+		for (const Case& test : cases)
+		{
+			ControllerStage stage;
+			Animator* const animator = stage.Play(OneLayerText(test.parameter,
+				StateText("A", ClipMotion("x1.json"), TransitionText("B", 0.0f, "", test.condition)) + ", " + StateText("B", ClipMotion("x2.json"), ""), ""));
+			test.fail(*animator);
+			stage.Frame();
+			Check(animator->GetStateName(0) == "A" && stage.X() == 1.0f, test.condition + " holds the state back");
+			test.pass(*animator);
+			stage.Frame();
+			Check(animator->GetStateName(0) == "B" && stage.X() == 2.0f, test.condition + " lets the transition be taken");
+		}
+
+		ControllerStage stage;
+		Animator* const animator = stage.Play(OneLayerText(ParameterText("i", "int", "1"),
+			StateText("A", ClipMotion("x1.json"), TransitionText("B", 0.0f, "", ConditionText("i", "greater", "0") + ", " + ConditionText("i", "less", "2"))) + ", " +
+			StateText("B", ClipMotion("x2.json"), ""), ""));
+		animator->SetInteger("i", 2);
+		stage.Frame();
+		Check(animator->GetStateName(0) == "A", "a transition waits for all of its conditions");
+		animator->SetInteger("i", 1);
+		stage.Frame();
+		Check(animator->GetStateName(0) == "B", "and is taken once they all hold");
+	}
+
+	void TestTriggers()
+	{
+		ControllerStage stage;
+		const std::string parameters = ParameterText("t", "trigger", "false") + ", " + ParameterText("b", "bool", "false");
+		Animator* const animator = stage.Play(OneLayerText(parameters,
+			StateText("A", ClipMotion("x1.json"), TransitionText("B", 0.0f, "", ConditionText("b", "true", "")) + ", " +
+				TransitionText("C", 0.0f, "", ConditionText("t", "set", ""))) + ", " +
+			StateText("B", ClipMotion("x2.json"), TransitionText("C", 0.0f, "", ConditionText("t", "set", "") + ", " + ConditionText("b", "false", ""))) + ", " +
+			StateText("C", ClipMotion("x3.json"), ""), ""));
+		animator->SetTrigger("t");
+		animator->SetBool("b", true);
+		stage.Frame();
+		Check(animator->GetStateName(0) == "B" && animator->GetTrigger("t"),
+			"of two transitions that pass, the first in the data is taken, and a trigger that it does not test stays on");
+		stage.Frame();
+		Check(animator->GetStateName(0) == "B" && animator->GetTrigger("t"), "a trigger stays on while another condition of its transition fails");
+		animator->SetBool("b", false);
+		stage.Frame();
+		Check(animator->GetStateName(0) == "C" && !animator->GetTrigger("t") && stage.X() == 3.0f, "the transition that tests a trigger turns it off");
+		animator->SetTrigger("t");
+		animator->ResetTrigger("t");
+		Check(!animator->GetTrigger("t"), "ResetTrigger turns a trigger off");
+
+		// Both layers test the same trigger; the lower layer takes its transition first.
+		ControllerStage layered;
+		const std::string states = StateText("A", ClipMotion("x1.json"), TransitionText("B", 0.0f, "", ConditionText("t", "set", ""))) + ", " +
+			StateText("B", ClipMotion("x2.json"), "");
+		Animator* const twoLayers = layered.Play(ControllerText(ParameterText("t", "trigger", "false"),
+			LayerText("Lower", "override", 1.0f, "", "A", states, "") + ", " + LayerText("Upper", "override", 1.0f, "", "A", states, "")));
+		twoLayers->SetTrigger("t");
+		layered.Frame();
+		Check(twoLayers->GetStateName(0) == "B" && twoLayers->GetStateName(1) == "A" && !twoLayers->GetTrigger("t"),
+			"a trigger that a lower layer turns off does not reach the layers above it in the frame");
+	}
+
+	void TestExitTime()
+	{
+		ControllerStage stage;
+		stage.Write("once.json", MoveText(1.0f, false, 0.0f, 1.0f));
+		Animator* const animator = stage.Play(OneLayerText(ParameterText("b", "bool", "false"),
+			StateText("A", ClipMotion("x1.json"), TransitionText("B", 0.0f, R"("exitTime": 1.5, )", "")) + ", " +
+			StateText("B", ClipMotion("once.json"), TransitionText("C", 0.0f, R"("exitTime": 1, )", ConditionText("b", "true", ""))) + ", " +
+			StateText("C", ClipMotion("x3.json"), ""), ""));
+		for (int frame = 0; frame < 4; frame++)
+		{
+			stage.Frame();
+		}
+		CheckNear("the normalized time of a looping state that starts its second pass", animator->GetNormalizedTime(0), 1.0, c_tolerance);
+		stage.Frame();
+		stage.Frame();
+		CheckNear("the normalized time in the second pass", animator->GetNormalizedTime(0), 1.5, c_tolerance);
+		Check(animator->GetStateName(0) == "A", "the frame that reaches the exit time does not take the transition");
+		stage.Frame();
+		Check(animator->GetStateName(0) == "B" && animator->GetNormalizedTime(0) == 0.25f,
+			"the next frame takes it at its start, and the destination plays the rest of the frame");
+		for (int frame = 0; frame < 4; frame++)
+		{
+			stage.Frame();
+		}
+		Check(animator->GetStateName(0) == "B" && animator->GetNormalizedTime(0) == 1.25f && stage.X() == 1.0f,
+			"a state that does not loop holds its end while its normalized time goes on, and its exit time waits for the conditions");
+		animator->SetBool("b", true);
+		stage.Frame();
+		Check(animator->GetStateName(0) == "C" && stage.X() == 3.0f, "the exit time and the conditions together take the transition");
+
+		ControllerStage late;
+		late.Write("once.json", MoveText(1.0f, false, 0.0f, 1.0f));
+		Animator* const lateAnimator = late.Play(OneLayerText("",
+			StateText("A", ClipMotion("once.json"), TransitionText("B", 0.0f, R"("exitTime": 1.5, )", "")) + ", " +
+			StateText("B", ClipMotion("x2.json"), ""), ""));
+		for (int frame = 0; frame < 6; frame++)
+		{
+			late.Frame();
+		}
+		Check(lateAnimator->GetStateName(0) == "A" && lateAnimator->GetNormalizedTime(0) == 1.5f && late.X() == 1.0f,
+			"a state that does not loop reaches an exit time past its end half a second after it");
+		late.Frame();
+		Check(lateAnimator->GetStateName(0) == "B" && late.X() == 2.0f, "and the next frame takes the transition");
+	}
+
+	void TestAnyState()
+	{
+		for (const bool toSelf : { false, true })
+		{
+			ControllerStage stage;
+			Animator* const animator = stage.Play(OneLayerText(ParameterText("b", "bool", "false"),
+				StateText("A", ClipMotion("x1.json"), TransitionText("C", 0.0f, "", ConditionText("b", "true", ""))) + ", " +
+				StateText("B", ClipMotion("x2.json"), "") + ", " + StateText("C", ClipMotion("x3.json"), ""),
+				TransitionText("B", 0.0f, std::format(R"("canTransitionToSelf": {}, )", toSelf), ConditionText("b", "true", ""))));
+			animator->SetBool("b", true);
+			stage.Frame();
+			Check(animator->GetStateName(0) == "B" && stage.X() == 2.0f, "a transition from Any State goes before those of the state");
+			stage.Frame();
+			stage.Frame();
+			if (toSelf)
+			{
+				Check(animator->GetNormalizedTime(0) == 0.25f, "with canTransitionToSelf, Any State starts its destination again each frame");
+			}
+			else
+			{
+				Check(animator->GetNormalizedTime(0) == 0.75f, "without canTransitionToSelf, Any State leaves its destination playing");
+			}
+		}
+	}
+
+	void TestTransitionCrossFade()
+	{
+		ControllerStage stage;
+		Animator* const animator = stage.Play(OneLayerText(ParameterText("t", "trigger", "false") + ", " + ParameterText("b", "bool", "false"),
+			StateText("A", ClipMotion("x1.json"), TransitionText("B", 1.0f, "", ConditionText("t", "set", ""))) + ", " +
+			StateText("B", ClipMotion("x2.json"), TransitionText("C", 0.0f, "", ConditionText("b", "true", ""))) + ", " +
+			StateText("C", ClipMotion("x3.json"), ""), ""));
+		stage.Frame();
+		animator->SetTrigger("t");
+		animator->SetBool("b", true);
+		for (const float expected : { 1.25f, 1.5f, 1.75f, 2.0f })
+		{
+			stage.Frame();
+			CheckNear("x over the transition", stage.X(), expected, c_tolerance);
+			Check(animator->GetStateName(0) == "B", "during a transition the state is its destination, whose transitions wait");
+		}
+		stage.Frame();
+		Check(animator->GetStateName(0) == "C" && stage.X() == 3.0f, "the frame after the transition ends tests the transitions of the destination");
+
+		animator->SetBool("b", false);
+		animator->CrossFadeState("A", 1.0f, 0);
+		stage.Frame();
+		CheckNear("x over CrossFadeState", stage.X(), 2.5, c_tolerance);
+		animator->PlayState("B", 0);
+		Check(animator->GetStateName(0) == "B" && animator->GetNormalizedTime(0) == 0.0f, "PlayState ends a crossfade and starts at 0");
+		stage.Frame();
+		Check(stage.X() == 2.0f, "and plays the state alone");
+	}
+
+	void TestBlendWeights()
+	{
+		const auto children = [](std::initializer_list<Vector2> positions)
+		{
+			std::vector<Animation::BlendChild> result;
+			for (const Vector2& position : positions)
+			{
+				result.push_back({ {}, position });
+			}
+			return result;
+		};
+		const auto check1D = [](const std::vector<Animation::BlendChild>& line, float value, std::vector<float> expected)
+		{
+			std::vector<float> weights(line.size());
+			Animation::BlendWeights1D(line, value, weights);
+			for (size_t i = 0; i < weights.size(); i++)
+			{
+				CheckNear(std::format("the 1D weight of child {} at {}", i, value), weights[i], expected[i], c_tolerance);
+			}
+		};
+		const auto check2D = [](const std::vector<Animation::BlendChild>& plane, Vector2 point, std::vector<float> expected)
+		{
+			std::vector<float> weights(plane.size());
+			Animation::BlendWeights2D(plane, point, weights);
+			for (size_t i = 0; i < weights.size(); i++)
+			{
+				CheckNear(std::format("the 2D weight of child {} of {} at [{}, {}]", i, plane.size(), point.x, point.y), weights[i], expected[i], c_tolerance);
+			}
+		};
+
+		const std::vector<Animation::BlendChild> line = children({ { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 3.0f, 0.0f } });
+		check1D(line, -1.0f, { 1.0f, 0.0f, 0.0f });
+		check1D(line, 0.0f, { 1.0f, 0.0f, 0.0f });
+		check1D(line, 0.25f, { 0.75f, 0.25f, 0.0f });
+		check1D(line, 1.0f, { 0.0f, 1.0f, 0.0f });
+		check1D(line, 2.5f, { 0.0f, 0.25f, 0.75f });
+		check1D(line, 3.0f, { 0.0f, 0.0f, 1.0f });
+		check1D(line, 10.0f, { 0.0f, 0.0f, 1.0f });
+		check1D(children({ { 2.0f, 0.0f } }), 0.0f, { 1.0f });
+		check1D(children({ { -FLT_MAX, 0.0f }, { FLT_MAX, 0.0f } }), 0.0f, { 0.5f, 0.5f });
+
+		// Worked by hand from the formula of BlendWeights2D.
+		const std::vector<Animation::BlendChild> triangle = children({ { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 0.0f, 1.0f } });
+		check2D(triangle, { 0.25f, 0.25f }, { 0.6f, 0.2f, 0.2f });
+		check2D(triangle, { 1.0f, 0.0f }, { 0.0f, 1.0f, 0.0f });
+		const std::vector<Animation::BlendChild> square = children({ { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 0.0f, 1.0f }, { 1.0f, 1.0f } });
+		check2D(square, { 0.25f, 0.5f }, { 1.0f / 3.0f, 1.0f / 6.0f, 1.0f / 3.0f, 1.0f / 6.0f });
+		check2D(square, { 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 1.0f });
+		check2D(square, { -5.0f, -5.0f }, { 1.0f, 0.0f, 0.0f, 0.0f });
+		check2D(children({ { 3.0f, 4.0f } }), { 0.0f, 0.0f }, { 1.0f });
+		check2D(children({ { -FLT_MAX, 0.0f }, { FLT_MAX, 0.0f } }), { 0.0f, 0.0f }, { 0.5f, 0.5f });
+		check2D(children({ { 0.0f, 0.0f }, { std::numeric_limits<float>::denorm_min(), 0.0f } }), { 0.0f, 0.0f }, { 1.0f, 0.0f });
+		check2D(children({ { 0.0f, 0.0f }, { 1.0f, 0.0f } }), { FLT_MAX, -FLT_MAX }, { 0.0f, 1.0f });
+	}
+
+	void TestBlendTrees()
+	{
+		ControllerStage stage;
+		Animator* const animator = stage.Play(OneLayerText(ParameterText("f", "float", "0.5") + ", " + ParameterText("x", "float", "0.25") + ", " +
+			ParameterText("y", "float", "0.25"),
+			StateText("A", Tree1D("f", R"({"clip": "x1.json", "threshold": 0}, {"clip": "x2.json", "threshold": 1}, {"clip": "x3.json", "threshold": 3})"), "") + ", " +
+			StateText("B", Tree2D("x", "y", R"({"clip": "x1.json", "position": [0, 0]}, {"clip": "x2.json", "position": [1, 0]}, )"
+				R"({"clip": "x3.json", "position": [0, 1]})"), ""), ""));
+		for (const auto& [value, expected] : { std::pair{ 0.5f, 1.5f }, std::pair{ 2.0f, 2.5f }, std::pair{ -5.0f, 1.0f }, std::pair{ 9.0f, 3.0f } })
+		{
+			animator->SetFloat("f", value);
+			stage.Frame();
+			CheckNear(std::format("x of the 1D tree at {}", value), stage.X(), expected, c_tolerance);
+		}
+		animator->PlayState("B", 0);
+		stage.Frame();
+		CheckNear("x of the 2D tree", stage.X(), 0.6 * 1.0 + 0.2 * 2.0 + 0.2 * 3.0, c_tolerance);
+
+		// Children of 1 s and 2 s that share the normalized time: the state is 1.5 s long at the weights 0.5 each.
+		ControllerStage timed;
+		timed.Write("short.json", ClipText(1.0f, true, TransformText("", "position", "linear", "0, 1", "[0, 0, 0], [1, 0, 0]")));
+		timed.Write("long.json", ClipText(2.0f, true, TransformText("", "position", "linear", "0, 2", "[0, 0, 0], [0, 2, 0]")));
+		Animator* const shared = timed.Play(OneLayerText(ParameterText("f", "float", "0.5"),
+			StateText("A", Tree1D("f", R"({"clip": "short.json", "threshold": 0}, {"clip": "long.json", "threshold": 1})"), "") + ", " +
+			R"({"name": "Fast", "speed": 2, "clip": "short.json", "transitions": []})", ""));
+		timed.Frame();
+		CheckNear("the normalized time over the weighted length", shared->GetNormalizedTime(0), 0.25 / 1.5, c_tolerance);
+		CheckVector("the children at the same normalized time", timed.root->transform.position, { 1.0f / 12.0f, 1.0f / 6.0f, 0.0f }, c_tolerance);
+		shared->PlayState("Fast", 0);
+		timed.Frame();
+		Check(shared->GetNormalizedTime(0) == 0.5f, "the speed of a state scales its time");
+	}
+
+	// The root with Body/Head and Arm, each held at x = 10 by the first layer.
+	struct LayerStage : ControllerStage
+	{
+		LayerStage()
+		{
+			body = Create("Body", root);
+			head = Create("Head", body);
+			arm = Create("Arm", root);
+			lamp = root->AddComponent<Lamp>();
+			std::string tracks;
+			for (const std::string_view target : { "", "Body", "Body/Head", "Arm" })
+			{
+				tracks += TransformText(target, "position", "step", "0", "[10, 0, 0]") + ", ";
+			}
+			Write("base.json", ClipText(1.0f, true, tracks + TransformText("", "rotation", "step", "0", "[0, 0, 0.70710677, 0.70710677]") + ", " +
+				LampText("level", "step", "0", "1") + ", " + LampText("on", "step", "0", "true")));
+		}
+
+		// The first layer plays base.json and the second the clip with the blending, the weight and the mask.
+		Animator* PlayLayers(std::string_view clip, std::string_view blending, float weight, std::string_view mask)
+		{
+			return Play(ControllerText("", LayerText("Base", "override", 1.0f, "", "A", StateText("A", ClipMotion("base.json"), ""), "") + ", " +
+				LayerText("Upper", blending, weight, mask, "A", StateText("A", ClipMotion(clip), ""), "")));
+		}
+
+		GameObject* body = nullptr;
+		GameObject* head = nullptr;
+		GameObject* arm = nullptr;
+		Lamp* lamp = nullptr;
+	};
+
+	void TestOverrideLayer()
+	{
+		LayerStage stage;
+		stage.Write("upper.json", ClipText(1.0f, true, TransformText("", "position", "step", "0", "[30, 0, 0]") + ", " + LampText("level", "step", "0", "7") + ", " +
+			TransformText("Arm", "rotation", "step", "0", "[0, 0, 0.70710677, 0.70710677]")));
+		Animator* const animator = stage.PlayLayers("upper.json", "override", 0.5f, "");
+		stage.Frame();
+		CheckNear("the root between the layers", stage.X(), 20.0, c_tolerance);
+		Check(stage.arm->transform.position.x == 10.0f && stage.body->transform.position.x == 10.0f, "targets that the upper layer lacks keep the lower one");
+		Check(stage.lamp->level == 7, "an integer takes the upper layer from the weight 0.5 on");
+		CheckQuaternion("a target that only the upper layer animates takes its value", stage.arm->transform.rotation, c_quarterTurn, c_tolerance);
+		stage.arm->transform.rotation = c_eighthTurn;
+		stage.Frame();
+		CheckQuaternion("whatever value the target had before the frame", stage.arm->transform.rotation, c_quarterTurn, c_tolerance);
+
+		animator->SetLayerWeight(1, 0.25f);
+		stage.Frame();
+		CheckNear("the root at the weight 0.25", stage.X(), 15.0, c_tolerance);
+		CheckQuaternion("and whatever the weight", stage.arm->transform.rotation, c_quarterTurn, c_tolerance);
+		Check(stage.lamp->level == 1 && animator->GetLayerWeight(1) == 0.25f, "an integer keeps the lower layer below the weight 0.5");
+		animator->SetLayerWeight(1, 1.0f);
+		stage.Frame();
+		Check(stage.X() == 30.0f, "the weight 1 gives the upper layer");
+		animator->SetLayerWeight(1, 0.0f);
+		animator->SetLayerWeight(0, 0.0f);
+		stage.Frame();
+		Check(stage.X() == 10.0f && stage.lamp->level == 1, "the weight 0 gives the lower layer, and the first layer counts with the weight 1");
+		Check(animator->GetLayerWeight(0) == 0.0f, "the first layer keeps the weight it is given");
+	}
+
+	void TestAdditiveLayer()
+	{
+		const Quaternion quarterTurnX = { c_halfSqrt2, 0.0f, 0.0f, c_halfSqrt2 };
+		{
+			// The clip moves from its first key by 3 along x, turns a quarter about x from no turn and turns the Lamp off.
+			LayerStage stage;
+			stage.Write("add.json", ClipText(1.0f, true, TransformText("", "position", "step", "0, 0.25", "[2, 0, 0], [5, 0, 0]") + ", " +
+				TransformText("", "rotation", "step", "0, 0.25", "[0, 0, 0, 1], [0.70710677, 0, 0, 0.70710677]") + ", " +
+				LampText("on", "step", "0, 0.25", "true, false") + ", " + LampText("level", "step", "0, 0.25", "0, 5")));
+			Animator* const animator = stage.PlayLayers("add.json", "additive", 1.0f, "");
+			stage.Frame();
+			CheckNear("a vector plus its difference", stage.X(), 13.0, c_tolerance);
+			const Quaternion& rotation = stage.root->transform.rotation;
+			CheckQuaternion("the difference turns before the rotation below", rotation, { 0.5f, 0.5f, 0.5f, 0.5f }, c_tolerance);
+			CheckVector("so about the axes of the target", Math::Rotate(Vector3{ 0.0f, 1.0f, 0.0f }, rotation), { 0.0f, 0.0f, 1.0f }, c_tolerance);
+			CheckVector("and not about those of its parent", Math::Rotate(Math::Rotate(Vector3{ 0.0f, 1.0f, 0.0f }, c_quarterTurn), quarterTurnX),
+				{ -1.0f, 0.0f, 0.0f }, c_tolerance);
+			Check(stage.lamp->on && stage.lamp->level == 1, "an additive layer does not write bools and integers");
+
+			animator->SetLayerWeight(1, 0.5f);
+			stage.Frame();
+			CheckNear("a vector plus half its difference", stage.X(), 11.5, c_tolerance);
+			const Quaternion eighthTurnX = { 0.38268343f, 0.0f, 0.0f, 0.92387953f };
+			CheckQuaternion("half the turn", rotation, Math::Normalize(eighthTurnX * c_quarterTurn), c_tolerance);
+			animator->SetLayerWeight(1, 0.0f);
+			stage.Frame();
+			CheckQuaternion("the weight 0 gives the rotation below", rotation, c_quarterTurn, c_tolerance);
+		}
+		{
+			// The reference of the clip is the rotation below, so the clip gives its own value.
+			LayerStage stage;
+			stage.Write("add.json", ClipText(1.0f, true, TransformText("", "rotation", "step", "0, 0.25",
+				"[0, 0, 0.70710677, 0.70710677], [0.70710677, 0, 0, 0.70710677]")));
+			stage.PlayLayers("add.json", "additive", 1.0f, "");
+			stage.Frame();
+			CheckQuaternion("the rotation below at the reference gives the value of the clip", stage.root->transform.rotation, quarterTurnX, c_tolerance);
+		}
+	}
+
+	void TestMasks()
+	{
+		Check(Animation::MaskCovers({}, std::nullopt) && Animation::MaskCovers({}, "Arm"), "no mask paths cover everything");
+		const std::vector<std::string> mask = { "Body" };
+		Check(Animation::MaskCovers(mask, "Body") && Animation::MaskCovers(mask, "Body/Head"), "a path covers its game object and those below");
+		Check(!Animation::MaskCovers(mask, "") && !Animation::MaskCovers(mask, "Bodyguard") && !Animation::MaskCovers(mask, "Arm") &&
+			!Animation::MaskCovers(mask, std::nullopt), "and nothing else, not a track without a target");
+		const std::vector<std::string> rootMask = { "" };
+		Check(Animation::MaskCovers(rootMask, "") && Animation::MaskCovers(rootMask, "Body/Head") && !Animation::MaskCovers(rootMask, std::nullopt),
+			"the root path covers every game object");
+
+		std::string tracks;
+		for (const std::string_view target : { "", "Body", "Body/Head", "Arm" })
+		{
+			tracks += TransformText(target, "position", "step", "0, 0.25", "[0, 0, 0], [1, 0, 0]") + ", ";
+		}
+		const std::string wobble = ClipText(1.0f, true, tracks + LampText("brightness", "step", "0, 0.25", "0, 1"));
+		struct Case
+		{
+			std::string mask;
+			std::array<float, 4> x;	// Of the root, Body, Head and Arm.
+		};
+		for (const Case& test : { Case{ R"("Body")", { 10.0f, 11.0f, 11.0f, 10.0f } }, Case{ "", { 11.0f, 11.0f, 11.0f, 11.0f } },
+			Case{ R"("Arm", "Body/Head")", { 10.0f, 10.0f, 11.0f, 11.0f } } })
+		{
+			LayerStage stage;
+			stage.Write("wobble.json", wobble);
+			stage.PlayLayers("wobble.json", "additive", 1.0f, test.mask);
+			stage.Frame();
+			const std::array<float, 4> x = { stage.X(), stage.body->transform.position.x, stage.head->transform.position.x, stage.arm->transform.position.x };
+			Check(x == test.x, std::format("the mask [{}] animates x {} {} {} {}", test.mask, x[0], x[1], x[2], x[3]));
+			Check(stage.lamp->brightness == (test.mask.empty() ? 1.0f : 0.0f), "a mask leaves out a property of the root");
+		}
+
+		// The lower layer does not move Head here, so the additive layer starts from the reference of the clip, not from its own value.
+		LayerStage stage;
+		stage.Write("plain.json", HoldText(10.0f));
+		stage.Write("wobble.json", wobble);
+		stage.head->transform.position = { 0.0f, 5.0f, 0.0f };
+		stage.Play(ControllerText("", LayerText("Base", "override", 1.0f, "", "A", StateText("A", ClipMotion("plain.json"), ""), "") + ", " +
+			LayerText("Shake", "additive", 0.5f, R"("Body/Head")", "A", StateText("A", ClipMotion("wobble.json"), ""), "")));
+		stage.Frame();
+		stage.Frame();
+		CheckVector("a target that only a masked additive layer animates", stage.head->transform.position, { 0.5f, 0.0f, 0.0f }, c_tolerance);
+	}
+
+	void TestControllerEvents()
+	{
+		EventStage stage;
+		stage.Write("other2.json", ClipText(1.0f, true, EventsText(R"({"time": 0.25, "name": "c1"})")));
+		Listener* const listener = AddListener(stage.root, "L");
+		std::vector<std::string> sources;
+		listener->onEvent = [&](const Animation::AnimationEvent& event) { sources.push_back(std::format("{}/{}", event.layer, event.state)); };
+		stage.Write("controller.json", ControllerText(ParameterText("f", "float", "0.25"),
+			LayerText("Base", "override", 1.0f, "", "Walk", StateText("Walk", ClipMotion("events.json"), ""), "") + ", " +
+			LayerText("Upper", "override", 0.5f, R"("Arm")", "Blend",
+				StateText("Blend", Tree1D("f", R"({"clip": "other.json", "threshold": 0}, {"clip": "other2.json", "threshold": 1})"), ""), "")));
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->controller = "controller.json";
+		stage.Frame();
+		CheckHeard({ "L start - events.json 1", "L quarter s:q events.json 1", "L b0 - other.json 0.375", "L b1 - other.json 0.375",
+			"L c1 - other2.json 0.125" });
+		Check(sources == std::vector<std::string>{ "Base/Walk", "Base/Walk", "Upper/Blend", "Upper/Blend", "Upper/Blend" },
+			"the events of every layer and child, the lower layers first, name their layer and state, and the mask leaves them all");
+		animator->SetLayerWeight(1, 0.0f);
+		stage.Frame();
+		CheckHeard({ "L half f:1.5 events.json 1" });
+	}
+
+	void TestAnimatorModes()
+	{
+		ControllerStage stage;
+		Animator* const plain = stage.Create("Plain", stage.root)->AddComponent<Animator>();
+		CheckMisuse([&] { plain->SetBool("b", true); }, "a parameter without a controller");
+		CheckMisuse([&] { plain->GetFloat("f"); }, "reading a parameter without a controller");
+		CheckMisuse([&] { plain->SetTrigger("t"); }, "a trigger without a controller");
+		CheckMisuse([&] { plain->PlayState("A", 0); }, "PlayState without a controller");
+		CheckMisuse([&] { plain->CrossFadeState("A", 1.0f, 0); }, "CrossFadeState without a controller");
+		CheckMisuse([&] { plain->SetLayerWeight(0, 1.0f); }, "a layer weight without a controller");
+		CheckMisuse([&] { plain->GetStateName(0); }, "GetStateName without a controller");
+		CheckMisuse([&] { plain->GetNormalizedTime(0); }, "GetNormalizedTime without a controller");
+
+		Animator* const animator = stage.Play(OneLayerText(ParameterText("b", "bool", "false") + ", " + ParameterText("f", "float", "0"),
+			StateText("A", ClipMotion("x1.json"), "") + ", " + StateText("B", ClipMotion("x2.json"), ""), ""));
+		CheckMisuse([&] { animator->Play("x1.json"); }, "Play with a controller");
+		CheckMisuse([&] { animator->CrossFade("x1.json", 1.0f); }, "CrossFade with a controller");
+		CheckMisuse([&] { animator->GetClipPath(); }, "GetClipPath with a controller");
+		CheckMisuse([&] { animator->GetTime(); }, "GetTime with a controller");
+		CheckMisuse([&] { animator->SetTime(0.0f); }, "SetTime with a controller");
+
+		CheckThrows<std::invalid_argument>([&] { animator->SetBool("missing", true); }, "a parameter that the controller lacks");
+		CheckThrows<std::invalid_argument>([&] { animator->SetFloat("b", 1.0f); }, "a parameter of another type");
+		CheckThrows<std::invalid_argument>([&] { animator->GetBool("f"); }, "reading a parameter as another type");
+		CheckThrows<std::invalid_argument>([&] { animator->SetTrigger("b"); }, "a bool as a trigger");
+		CheckThrows<std::invalid_argument>([&] { animator->SetFloat("f", std::numeric_limits<float>::quiet_NaN()); }, "a float that is NaN");
+		CheckThrows<std::invalid_argument>([&] { animator->SetFloat("f", std::numeric_limits<float>::infinity()); }, "an infinite float");
+		CheckThrows<std::invalid_argument>([&] { animator->PlayState("Z", 0); }, "a state that the layer lacks");
+		CheckThrows<std::invalid_argument>([&] { animator->PlayState("A", 1); }, "a layer index past the layers");
+		CheckThrows<std::invalid_argument>([&] { animator->CrossFadeState("B", -1.0f, 0); }, "a negative crossfade");
+		CheckThrows<std::invalid_argument>([&] { animator->CrossFadeState("B", std::numeric_limits<float>::infinity(), 0); }, "an infinite crossfade");
+		CheckThrows<std::invalid_argument>([&] { animator->SetLayerWeight(0, 1.5f); }, "a layer weight above 1");
+		CheckThrows<std::invalid_argument>([&] { animator->SetLayerWeight(0, std::numeric_limits<float>::quiet_NaN()); }, "a layer weight that is NaN");
+		CheckThrows<std::invalid_argument>([&] { animator->GetNormalizedTime(1); }, "a layer index past the layers for the time");
+		Check(animator->GetFloat("f") == 0.0f && animator->GetStateName(0) == "A" && animator->GetLayerWeight(0) == 1.0f,
+			"a call that throws changes nothing");
+
+		animator->SetFloat("f", 2.0f);
+		animator->PlayState("B", 0);
+		stage.Frame();
+		Check(animator->GetFloat("f") == 2.0f && animator->GetStateName(0) == "B" && stage.X() == 2.0f, "calls before Start take effect at Start");
+	}
+
+	void TestControllerLevelRoundTrip()
+	{
+		ControllerStage stage;
+		Animator* const animator = stage.Play(OneLayerText(ParameterText("b", "bool", "false"),
+			StateText("A", ClipMotion("x1.json"), TransitionText("B", 0.0f, "", ConditionText("b", "true", ""))) + ", " + StateText("B", ClipMotion("x2.json"), ""), ""));
+		animator->SetBool("b", true);
+		stage.Frame();
+		const std::vector<std::byte> data = LevelFile::Save(stage.level);
+		Check(Text(data).find(R"("controller": "controller.json")") != std::string::npos, "the level has the controller");
+		const Level& loaded = LevelFile::Load(stage.world, data);
+		Animator* const loadedAnimator = loaded.GetGameObjects()[0]->GetComponent<Animator>();
+		Check(loadedAnimator != nullptr && loadedAnimator->controller == "controller.json" && !loadedAnimator->GetBool("b") &&
+			loadedAnimator->GetStateName(0) == "A", "the controller loads, and the parameters and the states do not");
+		Check(LevelFile::Save(loaded) == data, "a level with a controller saves and loads the same");
+		stage.Frame();
+	}
+
+	std::vector<std::string> RunController()
+	{
+		ControllerStage stage;
+		stage.Write("long.json", MoveText(2.0f, true, 0.0f, 4.0f));
+		stage.Write("wobble.json", ClipText(0.5f, true, TransformText("", "position", "linear", "0, 0.25, 0.5", "[0, 0, 0], [0, 1, 0], [0, 0, 0]")));
+		Animator* const animator = stage.Play(ControllerText(ParameterText("f", "float", "0") + ", " + ParameterText("t", "trigger", "false"),
+			LayerText("Base", "override", 1.0f, "", "A",
+				StateText("A", ClipMotion("x1.json"), TransitionText("B", 0.5f, "", ConditionText("t", "set", ""))) + ", " +
+				StateText("B", Tree1D("f", R"({"clip": "x2.json", "threshold": 0}, {"clip": "long.json", "threshold": 1})"),
+					TransitionText("A", 0.25f, R"("exitTime": 1.5, )", "")), "") + ", " +
+			LayerText("Wobble", "additive", 0.7f, "", "A", StateText("A", ClipMotion("wobble.json"), ""), "")));
+		animator->speed = 1.3f;
+		std::vector<std::string> results;
+		const float frames[] = { 0.016f, 0.033f, 0.1f, 0.0071f, 0.25f, 0.4f, 0.016f, 0.9f, 0.05f, 0.016f, 0.3f, 0.2f };
+		for (size_t frame = 0; frame < std::size(frames); frame++)
+		{
+			animator->SetFloat("f", static_cast<float>(frame) * 0.13f);
+			if (frame == 2 || frame == 9)
+			{
+				animator->SetTrigger("t");
+			}
+			stage.Frame(frames[frame]);
+			const Vector3& position = stage.root->transform.position;
+			results.push_back(std::format("{} {} {} {} {}", position.x, position.y, position.z, animator->GetStateName(0), animator->GetNormalizedTime(0)));
+		}
+		return results;
+	}
+
+	void TestControllerDeterminism()
+	{
+		const std::vector<std::string> first = RunController();
+		Check(first == RunController(), "the same controller with the same frame times gives the same results");
+		Check(first.back() != first.front(), "and moves");
+	}
+}
+
+int main()
+{
+	// A failed assert writes to the console and does not open a window.
+	_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+
+	try
+	{
+		TestStepAndLinear();
+		TestCubicSpline();
+		TestQuaternionCurves();
+		TestCurveChecks();
+		TestClipRoundTrip();
+		TestClipErrors();
+		TestTruncatedClip();
+		TestCorruptedClip();
+		TestClipFile();
+		TestAssetPath();
+		TestFindTarget();
+		TestTargetsInPlayback();
+		TestAllTypesPlayback();
+		TestLoopAndOnce();
+		TestCrossFade();
+		TestCrossFadeCoverage();
+		TestBlendTypes();
+		TestInactiveAndDestroyed();
+		TestBeforeStart();
+		TestSetTime();
+		TestPlayErrors();
+		TestClipCache();
+		TestZeroLengthAndSpeedZero();
+		TestEventsForward();
+		TestEventsBackward();
+		TestEventOrder();
+		TestLapsAndEnds();
+		TestCrossFadeEvents();
+		TestEventChanges();
+		TestDeterminism();
+		TestLevelRoundTrip();
+		TestTrackKinds();
+		TestControllerRoundTrip();
+		TestControllerErrors();
+		TestTruncatedController();
+		TestCorruptedController();
+		TestControllerFile();
+		TestConditions();
+		TestTriggers();
+		TestExitTime();
+		TestAnyState();
+		TestTransitionCrossFade();
+		TestBlendWeights();
+		TestBlendTrees();
+		TestOverrideLayer();
+		TestAdditiveLayer();
+		TestMasks();
+		TestControllerEvents();
+		TestAnimatorModes();
+		TestControllerLevelRoundTrip();
+		TestControllerDeterminism();
+	}
+	catch (const std::exception& exception)
+	{
+		std::printf("FAILED with an exception: %s\n", exception.what());
+		return 1;
+	}
+
+	std::printf("%d checks, %d failed\n", g_checks, g_failures);
+	return g_failures == 0 ? 0 : 1;
+}
