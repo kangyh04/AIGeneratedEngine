@@ -1,7 +1,9 @@
 #include "Clip.h"
 
+#include "SkeletonClipFile.h"
 #include "Tracks.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cfloat>
 #include <cstdint>
@@ -10,6 +12,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 // The data is a JSON object (Json.h):
@@ -19,6 +22,8 @@
 //   "tracks": an array of objects, each with "kind", the name of a registered track kind (RegisterTrackKind), and the members of
 //     that kind (Tracks.h for "transform", "property" and "event")
 // No key of a track is after the length. Members of other names are ignored. Save writes the members in this order.
+// Data that starts like a skeleton clip file (SkeletonClipFile.cpp), which JSON text never does, is read as one instead: a clip of
+// the same length and looping with a skeleton track of the target "" for each curve, in their order. Save writes it as JSON.
 
 namespace Animation
 {
@@ -35,6 +40,7 @@ namespace Animation
 			static std::map<std::string, ReadTrackFunction, std::less<>> kinds = {
 				{ std::string(EventTrack::c_kind), &EventTrack::Read },
 				{ std::string(PropertyTrack::c_kind), &PropertyTrack::Read },
+				{ std::string(SkeletonTrack::c_kind), &SkeletonTrack::Read },
 				{ std::string(TransformTrack::c_kind), &TransformTrack::Read },
 			};
 			return kinds;
@@ -57,6 +63,60 @@ namespace Animation
 		{
 			const std::u8string text = path.u8string();
 			return std::string(text.begin(), text.end());
+		}
+
+		// The values of a curve of skeleton clip data, which LoadSkeletonClip checked to be as many as they have to be.
+		template <typename T>
+		std::vector<T> ToValues(const std::vector<float>& floats)
+		{
+			constexpr size_t c_floats = sizeof(T) / sizeof(float);
+			std::vector<T> values(floats.size() / c_floats);
+			for (size_t i = 0; i < values.size(); i++)
+			{
+				if constexpr (std::is_same_v<T, Math::Quaternion>)
+				{
+					values[i] = { floats[c_floats * i], floats[c_floats * i + 1], floats[c_floats * i + 2], floats[c_floats * i + 3] };
+				}
+				else
+				{
+					values[i] = { floats[c_floats * i], floats[c_floats * i + 1], floats[c_floats * i + 2] };
+				}
+			}
+			return values;
+		}
+
+		Clip ToClip(SkeletonClipData data)
+		{
+			Clip clip(data.length, data.looping);
+			for (SkeletonCurve& curve : data.curves)
+			{
+				AnyCurve values = curve.channel == TransformChannel::Rotation ?
+					AnyCurve(Curve<Math::Quaternion>(curve.interpolation, std::move(curve.times), ToValues<Math::Quaternion>(curve.values))) :
+					AnyCurve(Curve<Math::Vector3>(curve.interpolation, std::move(curve.times), ToValues<Math::Vector3>(curve.values)));
+				clip.AddTrack(std::make_unique<SkeletonTrack>(std::string(), std::move(curve.joint), curve.channel, std::move(values)));
+			}
+			return clip;
+		}
+
+		// The bytes of a file of at most maxBytes; `kind` names the file and `reader` what allows that many in the error.
+		std::vector<std::byte> ReadLimitedFile(const std::filesystem::path& path, std::string_view kind, uint64_t maxBytes, std::string_view reader)
+		{
+			// Each step does nothing on a stream that failed before, so one check at the end covers them all.
+			std::ifstream file(path, std::ios::binary | std::ios::ate);
+			const std::streamoff size = file.tellg();
+			if (size > static_cast<std::streamoff>(maxBytes))
+			{
+				throw std::runtime_error(std::format("Cannot read the {} file {}: it has {} bytes, more than the {} that {} allows.", kind,
+					Utf8(path), size, maxBytes, reader));
+			}
+			std::vector<std::byte> data(size > 0 ? static_cast<size_t>(size) : 0);
+			file.seekg(0);
+			file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
+			if (!file)
+			{
+				throw std::runtime_error(std::format("Cannot read the {} file {}.", kind, Utf8(path)));
+			}
+			return data;
 		}
 	}
 
@@ -195,6 +255,10 @@ namespace Animation
 
 	Clip Clip::Load(std::span<const std::byte> data, std::string_view source)
 	{
+		if (IsSkeletonClip(data))
+		{
+			return ToClip(LoadSkeletonClip(data, source));
+		}
 		const Json::Value root = Json::Parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), source);
 		const JsonNode file(root, source, "the root");
 		if (file.GetString("format") != c_format)
@@ -237,26 +301,13 @@ namespace Animation
 
 	Clip Clip::LoadFile(const std::filesystem::path& path)
 	{
-		return Load(ReadJsonFile(path, "clip"), std::format("Clip file {}", Utf8(path)));
+		// Json::Parse rejects JSON text above its own limit.
+		const uint64_t maxBytes = std::max<uint64_t>(Json::c_maxTextBytes, c_maxSkeletonClipBytes);
+		return Load(ReadLimitedFile(path, "clip", maxBytes, "clip reading"), std::format("Clip file {}", Utf8(path)));
 	}
 
 	std::vector<std::byte> ReadJsonFile(const std::filesystem::path& path, std::string_view kind)
 	{
-		// Each step does nothing on a stream that failed before, so one check at the end covers them all.
-		std::ifstream file(path, std::ios::binary | std::ios::ate);
-		const std::streamoff size = file.tellg();
-		if (size > static_cast<std::streamoff>(Json::c_maxTextBytes))
-		{
-			throw std::runtime_error(std::format("Cannot read the {} file {}: it has {} bytes, more than the {} that JSON reading allows.",
-				kind, Utf8(path), size, Json::c_maxTextBytes));
-		}
-		std::vector<std::byte> data(size > 0 ? static_cast<size_t>(size) : 0);
-		file.seekg(0);
-		file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
-		if (!file)
-		{
-			throw std::runtime_error(std::format("Cannot read the {} file {}.", kind, Utf8(path)));
-		}
-		return data;
+		return ReadLimitedFile(path, kind, Json::c_maxTextBytes, "JSON reading");
 	}
 }

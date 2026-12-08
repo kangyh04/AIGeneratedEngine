@@ -2,7 +2,9 @@
 
 #include "Pose.h"
 
+#include "..\Meshes\Skeleton.h"
 #include "..\Scene\GameObject.h"
+#include "..\Scene\SkinnedMeshRenderer.h"
 
 #include <algorithm>
 #include <array>
@@ -34,6 +36,54 @@ namespace Animation
 		float LastTime(const AnyCurve& curve)
 		{
 			return std::visit([](const auto& typed) { return typed.GetTimes().back(); }, curve);
+		}
+
+		std::optional<std::string> CheckChannelCurve(TransformChannel channel, const AnyCurve& curve)
+		{
+			if (TypeOf(curve) != ChannelType(channel))
+			{
+				return std::format("the {} takes a curve of {}", c_channelNames[static_cast<size_t>(channel)],
+					channel == TransformChannel::Rotation ? "quaternions" : "Vector3 values");
+			}
+			return std::nullopt;
+		}
+
+		std::optional<std::string> CheckJointName(std::string_view joint)
+		{
+			if (joint.empty() || joint.size() > Meshes::c_maxJointNameBytes)
+			{
+				return std::format("the joint name has {} bytes instead of 1 to {}", joint.size(), Meshes::c_maxJointNameBytes);
+			}
+			return std::nullopt;
+		}
+
+		TransformChannel ReadChannel(const JsonNode& node)
+		{
+			const std::string& channelName = node.GetString("channel");
+			const auto found = std::ranges::find(c_channelNames, channelName);
+			if (found == c_channelNames.end())
+			{
+				node.Fail(std::format("the channel \"{}\" is not position, rotation or scale", channelName));
+			}
+			return static_cast<TransformChannel>(found - c_channelNames.begin());
+		}
+
+		// Adds the value of the curve at the time to the pose for the target of the channel.
+		void AddChannel(Math::Vector3& position, Math::Quaternion& rotation, Math::Vector3& scale, TransformChannel channel, const AnyCurve& curve,
+			float seconds, float weight, Pose& pose)
+		{
+			switch (channel)
+			{
+			case TransformChannel::Position:
+				pose.Add(position, std::get<Curve<Math::Vector3>>(curve).Sample(seconds), weight);
+				break;
+			case TransformChannel::Rotation:
+				pose.Add(rotation, std::get<Curve<Math::Quaternion>>(curve).Sample(seconds), weight);
+				break;
+			case TransformChannel::Scale:
+				pose.Add(scale, std::get<Curve<Math::Vector3>>(curve).Sample(seconds), weight);
+				break;
+			}
 		}
 
 		struct ResolvedProperty
@@ -159,10 +209,9 @@ namespace Animation
 		{
 			FailToMake(c_kind, *error);
 		}
-		if (TypeOf(m_curve) != ChannelType(m_channel))
+		if (const std::optional<std::string> error = CheckChannelCurve(m_channel, m_curve))
 		{
-			FailToMake(c_kind, std::format("the {} takes a curve of {}", c_channelNames[static_cast<size_t>(m_channel)],
-				m_channel == TransformChannel::Rotation ? "quaternions" : "Vector3 values"));
+			FailToMake(c_kind, *error);
 		}
 	}
 
@@ -173,13 +222,7 @@ namespace Animation
 		{
 			node.Fail(*error);
 		}
-		const std::string& channelName = node.GetString("channel");
-		const auto found = std::ranges::find(c_channelNames, channelName);
-		if (found == c_channelNames.end())
-		{
-			node.Fail(std::format("the channel \"{}\" is not position, rotation or scale", channelName));
-		}
-		const TransformChannel channel = static_cast<TransformChannel>(found - c_channelNames.begin());
+		const TransformChannel channel = ReadChannel(node);
 		return std::make_unique<TransformTrack>(std::move(target), channel, ReadCurve(node, ChannelType(channel)));
 	}
 
@@ -196,23 +239,76 @@ namespace Animation
 			return;
 		}
 		Scene::Transform& transform = target->transform;
-		switch (m_channel)
-		{
-		case TransformChannel::Position:
-			pose.Add(transform.position, std::get<Curve<Math::Vector3>>(m_curve).Sample(seconds), weight);
-			break;
-		case TransformChannel::Rotation:
-			pose.Add(transform.rotation, std::get<Curve<Math::Quaternion>>(m_curve).Sample(seconds), weight);
-			break;
-		case TransformChannel::Scale:
-			pose.Add(transform.scale, std::get<Curve<Math::Vector3>>(m_curve).Sample(seconds), weight);
-			break;
-		}
+		AddChannel(transform.position, transform.rotation, transform.scale, m_channel, m_curve, seconds, weight, pose);
 	}
 
 	void TransformTrack::Write(Json::Object& members) const
 	{
 		members.push_back({ "target", m_target });
+		members.push_back({ "channel", std::string(c_channelNames[static_cast<size_t>(m_channel)]) });
+		WriteCurve(m_curve, members);
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Skeleton
+
+	SkeletonTrack::SkeletonTrack(std::string target, std::string joint, TransformChannel channel, AnyCurve curve) :
+		m_target(std::move(target)),
+		m_joint(std::move(joint)),
+		m_channel(channel),
+		m_curve(std::move(curve))
+	{
+		for (const std::optional<std::string>& error : { CheckTarget(m_target), CheckJointName(m_joint), CheckChannelCurve(m_channel, m_curve) })
+		{
+			if (error)
+			{
+				FailToMake(c_kind, *error);
+			}
+		}
+	}
+
+	std::unique_ptr<Track> SkeletonTrack::Read(const JsonNode& node)
+	{
+		std::string target = node.GetString("target");
+		std::string joint = node.GetString("joint");
+		for (const std::optional<std::string>& error : { CheckTarget(target), CheckJointName(joint) })
+		{
+			if (error)
+			{
+				node.Fail(*error);
+			}
+		}
+		const TransformChannel channel = ReadChannel(node);
+		return std::make_unique<SkeletonTrack>(std::move(target), std::move(joint), channel, ReadCurve(node, ChannelType(channel)));
+	}
+
+	float SkeletonTrack::GetLastKeyTime() const
+	{
+		return LastTime(m_curve);
+	}
+
+	void SkeletonTrack::Sample(float seconds, float weight, Scene::GameObject& root, Pose& pose) const
+	{
+		Scene::GameObject* const target = FindTarget(root, m_target);
+		Scene::SkinnedMeshRenderer* const renderer = target == nullptr ? nullptr : target->GetComponent<Scene::SkinnedMeshRenderer>();
+		if (renderer == nullptr || renderer->skeleton == nullptr || renderer->poses.size() != renderer->skeleton->joints.size())
+		{
+			return;
+		}
+		// shortcut: finds the joint by its name at every sample, like FindTarget; keep the index with the skeleton once clips have
+		// many tracks.
+		const std::optional<uint32_t> joint = Meshes::FindJoint(*renderer->skeleton, m_joint);
+		if (!joint)
+		{
+			return;
+		}
+		Meshes::JointPose& jointPose = renderer->poses[*joint];
+		AddChannel(jointPose.translation, jointPose.rotation, jointPose.scale, m_channel, m_curve, seconds, weight, pose);
+	}
+
+	void SkeletonTrack::Write(Json::Object& members) const
+	{
+		members.push_back({ "target", m_target });
+		members.push_back({ "joint", m_joint });
 		members.push_back({ "channel", std::string(c_channelNames[static_cast<size_t>(m_channel)]) });
 		WriteCurve(m_curve, members);
 	}

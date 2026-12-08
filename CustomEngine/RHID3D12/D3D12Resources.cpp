@@ -11,6 +11,10 @@ namespace RHI
 		// Of R8G8B8A8Unorm, the only format of sampled textures.
 		constexpr uint64_t c_bytesPerPixel = 4;
 
+		constexpr uint64_t c_bytesPerMegabyte = uint64_t{ 1 } << 20;
+		static_assert(uint64_t{ c_maxPerFrameBufferSize } * c_frameCount <=
+			D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM * c_bytesPerMegabyte, "The copies of a per-frame buffer fit in one resource.");
+
 		void RequireStride(uint32_t stride)
 		{
 			Require(stride > 0 && stride % sizeof(uint32_t) == 0 && stride <= c_maxBufferStride,
@@ -162,18 +166,20 @@ namespace RHI
 		m_device.ReleaseAfterGpu(m_bindlessIndex);
 	}
 
-	D3D12PerFrameBuffer::D3D12PerFrameBuffer(D3D12Device& device, uint32_t size, const char* name) :
-		m_device(device),
-		m_size(size)
+	D3D12PerFrameBuffer::D3D12PerFrameBuffer(D3D12Device& device, uint32_t stride, uint32_t count, const char* name) :
+		m_device(device)
 	{
-		RequireStride(size);
+		RequireStride(stride);
+		Require(count >= 1 && uint64_t{ stride } * count <= c_maxPerFrameBufferSize,
+			"A per-frame buffer must have at least one element and at most c_maxPerFrameBufferSize bytes.");
+		m_size = stride * count;
 
-		m_resource = device.CreateBufferResource(D3D12_HEAP_TYPE_UPLOAD, uint64_t{ size } * c_frameCount, name);
+		m_resource = device.CreateBufferResource(D3D12_HEAP_TYPE_UPLOAD, uint64_t{ m_size } * c_frameCount, name);
 		const D3D12_RANGE noRead = {};
 		ThrowIfFailed(m_resource->Map(0, &noRead, reinterpret_cast<void**>(&m_mapped)));
 		for (uint32_t frame = 0; frame < c_frameCount; frame++)
 		{
-			m_bindlessIndices[frame] = device.CreateStructuredView(*m_resource.Get(), frame, 1, size);
+			m_bindlessIndices[frame] = device.CreateStructuredView(*m_resource.Get(), uint64_t{ frame } * count, count, stride);
 		}
 	}
 
@@ -188,7 +194,7 @@ namespace RHI
 
 	uint32_t D3D12PerFrameBuffer::Write(std::span<const std::byte> data)
 	{
-		Require(data.size() == m_size, "The data must have the size passed when the buffer was created.");
+		Require(data.size() == m_size, "The data must have the stride times the count passed when the buffer was created.");
 		const uint32_t frame = m_device.GetFrameIndex();
 		std::memcpy(m_mapped + size_t{ frame } * m_size, data.data(), data.size());
 		return m_bindlessIndices[frame];

@@ -33,8 +33,9 @@ namespace RHI
 		// The stride is sizeof(T) of the StructuredBuffer<T> in shaders, a multiple of 4 and at most c_maxBufferStride.
 		virtual std::unique_ptr<Buffer> CreateBuffer(std::span<const std::byte> data, uint32_t stride, const char* name) = 0;
 
-		// The size is sizeof(T), with the same limits as a stride.
-		virtual std::unique_ptr<PerFrameBuffer> CreatePerFrameBuffer(uint32_t size, const char* name) = 0;
+		// Shaders read it as StructuredBuffer<T> with `count` elements, at least 1. The stride is sizeof(T) with the limits of
+		// CreateBuffer, and stride * count is at most c_maxPerFrameBufferSize.
+		virtual std::unique_ptr<PerFrameBuffer> CreatePerFrameBuffer(uint32_t stride, uint32_t count, const char* name) = 0;
 
 		// The pixels are R8G8B8A8Unorm, rows from the top without padding, so 4 * width * height bytes; width and height are at
 		// most c_maxTextureSize. They are copied before the call returns, and frames submitted after it read the texture without

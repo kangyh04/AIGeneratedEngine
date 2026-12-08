@@ -104,7 +104,8 @@ namespace CustomEngine
 		m_vertices(device.CreateBuffer(std::as_bytes(std::span(c_vertices)), sizeof(Vertex), "Cube vertices")),
 		m_meshlets(device.CreateBuffer(std::as_bytes(std::span(c_meshlets)), sizeof(Meshlet), "Cube meshlets")),
 		m_triangles(device.CreateBuffer(std::as_bytes(std::span(c_triangles)), sizeof(uint32_t), "Cube triangles")),
-		m_frameConstantsBuffer(device.CreatePerFrameBuffer(sizeof(FrameConstants), "Frame constants")),
+		m_frameConstantsBuffer(device.CreatePerFrameBuffer(sizeof(FrameConstants), 1, "Frame constants")),
+		m_meshes(device, renderTargetFormat, c_depthFormat, assetRoot),
 		m_sprites(device, renderTargetFormat, c_depthFormat, assetRoot)
 	{
 		const std::vector<std::byte> meshShader = ReadData(L"CubeMeshShader.cso");
@@ -172,7 +173,8 @@ namespace CustomEngine
 			{
 				for (const std::unique_ptr<Scene::GameObject>& gameObject : level->GetGameObjects())
 				{
-					if (gameObject->GetComponent<Scene::MeshRenderer>() == nullptr || !gameObject->IsActiveInHierarchy())
+					const Scene::MeshRenderer* const renderer = gameObject->GetComponent<Scene::MeshRenderer>();
+					if (renderer == nullptr || !renderer->mesh.empty() || !gameObject->IsActiveInHierarchy())
 					{
 						continue;
 					}
@@ -181,6 +183,7 @@ namespace CustomEngine
 					commandList.DispatchMesh(static_cast<uint32_t>(std::size(c_meshlets)));
 				}
 			}
+			m_meshes.Draw(commandList, world, drawConstants.frameConstants);
 			m_sprites.DrawWorld(commandList, world, view, view * projection, camera.rotation);
 		}
 		m_sprites.DrawScreen(commandList, world, m_windowWidth, m_windowHeight);

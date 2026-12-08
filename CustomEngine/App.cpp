@@ -5,6 +5,7 @@
 #include "Common\Win32Helper.h"
 #include "Content\AnimationDemo.h"
 #include "Content\FreeCameraController.h"
+#include "Content\MeshDemo.h"
 #include "Content\PhysicsDemo.h"
 #include "Content\Rotator.h"
 #include "Content\SpriteDemo.h"
@@ -49,6 +50,7 @@ namespace
 		CreatePhysicsDemo(level);
 		CreateAnimationDemo(level);
 		CreateSpriteDemo(level);
+		CreateMeshDemo(level);
 	}
 
 	// COM on the thread for the lifetime of the object. WIC, which decodes the images of sprites, needs it.

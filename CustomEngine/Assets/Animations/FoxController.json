@@ -1,0 +1,32 @@
+{
+  "format": "CustomEngine.AnimatorController",
+  "version": 1,
+  "parameters": [
+    { "name": "speed", "type": "float", "value": 0 }
+  ],
+  "layers": [
+    {
+      "name": "Base",
+      "blending": "override",
+      "weight": 1,
+      "mask": [],
+      "defaultState": "Move",
+      "states": [
+        {
+          "name": "Move",
+          "blendTree": {
+            "type": "1d",
+            "parameter": "speed",
+            "children": [
+              { "clip": "Meshes/Fox/Fox.Survey.clip", "threshold": 0 },
+              { "clip": "Meshes/Fox/Fox.Walk.clip", "threshold": 0.5 },
+              { "clip": "Meshes/Fox/Fox.Run.clip", "threshold": 1 }
+            ]
+          },
+          "transitions": []
+        }
+      ],
+      "anyStateTransitions": []
+    }
+  ]
+}

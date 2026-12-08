@@ -76,12 +76,16 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\Json\Json.h" />
+    <ClInclude Include="..\Animation\Keys.h" />
+    <ClInclude Include="..\Animation\SkeletonClipFile.h" />
+    <ClInclude Include="..\Meshes\Skeleton.h" />
     <ClInclude Include="..\Scene\AssetPath.h" />
     <ClInclude Include="..\Scene\Component.h" />
     <ClInclude Include="..\Scene\GameObject.h" />
     <ClInclude Include="..\Scene\Level.h" />
     <ClInclude Include="..\Scene\LevelFile.h" />
     <ClInclude Include="..\Scene\Module.h" />
+    <ClInclude Include="..\Scene\SkinnedMeshRenderer.h" />
     <ClInclude Include="..\Scene\Transform.h" />
     <ClInclude Include="..\Scene\World.h" />
     <ClInclude Include="..\Sprites\Png.h" />
@@ -92,6 +96,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\Json\Json.cpp" />
+    <ClCompile Include="..\Meshes\Skeleton.cpp" />
     <ClCompile Include="..\Scene\AssetPath.cpp" />
     <ClCompile Include="..\Scene\Component.cpp" />
     <ClCompile Include="..\Scene\GameObject.cpp" />
@@ -102,6 +107,7 @@
     <ClCompile Include="..\Animation\Clip.cpp" />
     <ClCompile Include="..\Animation\Curve.cpp" />
     <ClCompile Include="..\Animation\Pose.cpp" />
+    <ClCompile Include="..\Animation\SkeletonClipFile.cpp" />
     <ClCompile Include="..\Animation\Tracks.cpp" />
     <ClCompile Include="..\Sprites\Png.cpp" />
     <ClCompile Include="..\Sprites\SpriteSheet.cpp" />

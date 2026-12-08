@@ -34,6 +34,7 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="ExtensionSettings">
     <Import Project="Reflection\Reflection.props" />
+    <Import Project="Meshes\MeshConversion.props" />
   </ImportGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
@@ -98,7 +99,9 @@
     <ClInclude Include="Animation\Controller.h" />
     <ClInclude Include="Animation\Curve.h" />
     <ClInclude Include="Animation\Fade.h" />
+    <ClInclude Include="Animation\Keys.h" />
     <ClInclude Include="Animation\Pose.h" />
+    <ClInclude Include="Animation\SkeletonClipFile.h" />
     <ClInclude Include="Animation\Tracks.h" />
     <ClInclude Include="App.h" />
     <ClInclude Include="Common\StepTimer.h" />
@@ -108,6 +111,8 @@
     <ClInclude Include="Content\WorldRenderer.h" />
     <ClInclude Include="Content\AnimationDemo.h" />
     <ClInclude Include="Content\FreeCameraController.h" />
+    <ClInclude Include="Content\MeshDemo.h" />
+    <ClInclude Include="Content\MeshPass.h" />
     <ClInclude Include="Content\PhysicsDemo.h" />
     <ClInclude Include="Content\Rotator.h" />
     <ClInclude Include="Input\CameraControls.h" />
@@ -119,6 +124,8 @@
     <ClInclude Include="Math\Matrix4x4.h" />
     <ClInclude Include="Math\Quaternion.h" />
     <ClInclude Include="Math\Vector.h" />
+    <ClInclude Include="Meshes\MeshFile.h" />
+    <ClInclude Include="Meshes\Skeleton.h" />
     <ClInclude Include="Modules\AppModule.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="Physics\BroadPhase.h" />
@@ -138,6 +145,7 @@
     <ClInclude Include="Scene\Light.h" />
     <ClInclude Include="Scene\MeshRenderer.h" />
     <ClInclude Include="Scene\Module.h" />
+    <ClInclude Include="Scene\SkinnedMeshRenderer.h" />
     <ClInclude Include="Scene\Transform.h" />
     <ClInclude Include="Scene\World.h" />
     <ClInclude Include="Sprites\Png.h" />
@@ -154,6 +162,8 @@
     <ClCompile Include="Content\WorldRenderer.cpp" />
     <ClCompile Include="Content\AnimationDemo.cpp" />
     <ClCompile Include="Content\FreeCameraController.cpp" />
+    <ClCompile Include="Content\MeshDemo.cpp" />
+    <ClCompile Include="Content\MeshPass.cpp" />
     <ClCompile Include="Content\PhysicsDemo.cpp" />
     <ClCompile Include="Input\CameraControls.cpp" />
     <ClCompile Include="Input\Gamepad.cpp" />
@@ -166,7 +176,7 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
-    <!-- SceneTests, PhysicsTests, AnimationTests and JsonTests compile the same sources, which include what they use instead of pch.h. -->
+    <!-- The test projects and MeshConverter compile the same sources, which include what they use instead of pch.h. -->
     <ClCompile Include="Animation\Animator.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -185,10 +195,19 @@
     <ClCompile Include="Animation\Pose.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Animation\SkeletonClipFile.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Animation\Tracks.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Json\Json.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Meshes\MeshFile.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Meshes\Skeleton.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Physics\BroadPhase.cpp">
@@ -250,19 +269,33 @@
     <FxCompile Include="Content\CubePixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
+    <FxCompile Include="Content\MeshPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Content\SkinnedMeshShader.hlsl">
+      <ShaderType>Mesh</ShaderType>
+    </FxCompile>
     <FxCompile Include="Content\SpriteMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
     <FxCompile Include="Content\SpritePixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
+    <FxCompile Include="Content\StaticMeshShader.hlsl">
+      <ShaderType>Mesh</ShaderType>
+    </FxCompile>
     <None Include="Content\Cube.hlsli" />
+    <None Include="Content\Mesh.hlsli" />
+    <None Include="Content\MeshShader.hlsli" />
     <None Include="Content\Sprite.hlsli" />
     <None Include="Content\DrawConstants.hlsli" />
   </ItemGroup>
   <!-- Assets\ goes to $(OutDir)Assets\ with its folders, where the app reads it. -->
   <ItemGroup>
     <CopyFileToFolders Include="Assets\Animations\DemoController.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\FoxController.json">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Animations\Hop.json">
@@ -301,6 +334,18 @@
     <CopyFileToFolders Include="Assets\Sprites\WorldSprites.png">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
+  </ItemGroup>
+  <!-- glTF files that the build converts into mesh files in $(OutDir)Assets\ (Meshes\MeshConversion.props); their buffers and images
+       are read from here. -->
+  <ItemGroup>
+    <MeshSource Include="Assets\Meshes\Pedestal.gltf" />
+    <None Include="Assets\Meshes\Pedestal.bin" />
+    <None Include="Assets\Meshes\Pedestal.png" />
+    <MeshSource Include="Assets\Meshes\Fox\Fox.gltf" />
+    <None Include="Assets\Meshes\Fox\Fox.bin" />
+    <None Include="Assets\Meshes\Fox\Texture.png" />
+    <None Include="Assets\Meshes\Fox\LICENSE.md" />
+    <None Include="Assets\Meshes\Fox\README.md" />
   </ItemGroup>
   <ItemGroup>
     <!-- RHI has headers only, so there is no library to link. -->

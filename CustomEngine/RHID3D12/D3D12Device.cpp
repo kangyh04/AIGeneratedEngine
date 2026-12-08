@@ -234,9 +234,9 @@ namespace RHI
 		return std::make_unique<D3D12Buffer>(*this, data, stride, name);
 	}
 
-	std::unique_ptr<PerFrameBuffer> D3D12Device::CreatePerFrameBuffer(uint32_t size, const char* name)
+	std::unique_ptr<PerFrameBuffer> D3D12Device::CreatePerFrameBuffer(uint32_t stride, uint32_t count, const char* name)
 	{
-		return std::make_unique<D3D12PerFrameBuffer>(*this, size, name);
+		return std::make_unique<D3D12PerFrameBuffer>(*this, stride, count, name);
 	}
 
 	std::unique_ptr<SampledTexture> D3D12Device::CreateTexture(uint32_t width, uint32_t height, std::span<const std::byte> pixels,

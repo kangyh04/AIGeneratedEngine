@@ -6,7 +6,9 @@
 #include "Controller.h"
 #include "Pose.h"
 
+#include "..\Meshes\MeshFile.h"
 #include "..\Scene\AssetPath.h"
+#include "..\Scene\SkinnedMeshRenderer.h"
 #include "..\Scene\World.h"
 
 #include <algorithm>
@@ -124,6 +126,17 @@ namespace Animation
 			return found->second;
 		}
 
+		const Meshes::Skeleton& LoadSkeleton(std::string_view path) override
+		{
+			auto found = m_skeletons.find(path);
+			if (found == m_skeletons.end())
+			{
+				Meshes::Skeleton skeleton = Meshes::LoadMeshFile(Scene::AssetFilePath(m_assetRoot, path)).skeleton;
+				found = m_skeletons.emplace(std::string(path), std::move(skeleton)).first;
+			}
+			return found->second;
+		}
+
 		// World adds and removes animators only in Start and OnDestroy, outside Animate, so the list stays as it is meanwhile.
 		void Animate(float deltaSeconds) override
 		{
@@ -170,6 +183,8 @@ namespace Animation
 					"its speed {}, which is not finite.", animator.GetGameObject().name, deltaSeconds, animator.speed));
 			}
 
+			SetSkeletons(animator.GetGameObject());
+
 			// Cleared first, so that nothing is left of a frame that threw.
 			m_pose.Clear();
 			m_events.clear();
@@ -183,6 +198,39 @@ namespace Animation
 				AnimateClips(animator, delta);
 			}
 			SendEvents(animator);
+		}
+
+		// Sets the joints of each SkinnedMeshRenderer to the bind pose, so that a joint that no track animates in the frame has it,
+		// after taking the skeleton of a mesh path that changed.
+		// shortcut: walks the game objects below each Animator every frame to find the renderers; let them register with the module
+		// when animators have large hierarchies.
+		void SetSkeletons(Scene::GameObject& gameObject)
+		{
+			if (Scene::SkinnedMeshRenderer* const renderer = gameObject.GetComponent<Scene::SkinnedMeshRenderer>(); renderer != nullptr)
+			{
+				renderer->poses.clear();
+				if (renderer->poseMesh != renderer->mesh || renderer->skeleton == nullptr)
+				{
+					renderer->skeleton = nullptr;
+					renderer->poseMesh.clear();
+					if (!renderer->mesh.empty())
+					{
+						renderer->skeleton = &LoadSkeleton(renderer->mesh);
+						renderer->poseMesh = renderer->mesh;
+					}
+				}
+				if (renderer->skeleton != nullptr)
+				{
+					for (const Meshes::Joint& joint : renderer->skeleton->joints)
+					{
+						renderer->poses.push_back(joint.bind);
+					}
+				}
+			}
+			for (Scene::Transform* const child : gameObject.transform.GetChildren())
+			{
+				SetSkeletons(child->GetGameObject());
+			}
 		}
 
 		void AnimateClips(Animator& animator, float delta)
@@ -445,6 +493,7 @@ namespace Animation
 		std::filesystem::path m_assetRoot;
 		std::map<std::string, Clip, std::less<>> m_clips;	// By asset path. LoadedClip holds the key and the clip, whose nodes stay put.
 		std::map<std::string, Controller, std::less<>> m_controllers;	// By asset path. They hold clips, so they go first.
+		std::map<std::string, Meshes::Skeleton, std::less<>> m_skeletons;	// By asset path. Components hold pointers to them.
 		std::vector<Animator*> m_animators;	// In the order they started.
 
 		// Lists of one animator in a frame, kept so that their memory is reused.

@@ -84,11 +84,11 @@ namespace
 			"a stride above the limit throws");
 		CheckThrows<std::invalid_argument>([&] { device.CreateBuffer({}, 4, "Test"); }, "an empty buffer throws");
 		CheckThrows<std::invalid_argument>([&] { device.CreateBuffer(bytes.first(20), 8, "Test"); }, "half an element throws");
-		CheckThrows<std::invalid_argument>([&] { device.CreatePerFrameBuffer(RHI::c_maxBufferStride + 4, "Test"); },
+		CheckThrows<std::invalid_argument>([&] { device.CreatePerFrameBuffer(RHI::c_maxBufferStride + 4, 1, "Test"); },
 			"a per-frame buffer above the limit throws");
 		Check(device.CreateBuffer(bytes.first(RHI::c_maxBufferStride), RHI::c_maxBufferStride, "Test") != nullptr, "the largest stride works");
 
-		const std::unique_ptr<RHI::PerFrameBuffer> perFrame = device.CreatePerFrameBuffer(16, "Test per-frame buffer");
+		const std::unique_ptr<RHI::PerFrameBuffer> perFrame = device.CreatePerFrameBuffer(16, 1, "Test per-frame buffer");
 		CheckThrows<std::invalid_argument>([&] { perFrame->Write(bytes.first(16)); }, "writing outside of a frame throws");
 
 		RHI::CommandList& commandList = device.BeginFrame();
@@ -103,7 +103,7 @@ namespace
 
 	void TestPerFrameBuffer(RHI::Device& device)
 	{
-		const std::unique_ptr<RHI::PerFrameBuffer> buffer = device.CreatePerFrameBuffer(16, "Test per-frame buffer");
+		const std::unique_ptr<RHI::PerFrameBuffer> buffer = device.CreatePerFrameBuffer(16, 1, "Test per-frame buffer");
 		const std::array<std::byte, 16> data = {};
 
 		std::array<uint32_t, RHI::c_frameCount * 2> indices;
@@ -116,6 +116,65 @@ namespace
 		Check(std::set<uint32_t>(indices.begin(), indices.begin() + RHI::c_frameCount).size() == RHI::c_frameCount,
 			"frames in progress together use different copies");
 		Check(std::equal(indices.begin(), indices.begin() + RHI::c_frameCount, indices.begin() + RHI::c_frameCount), "the copies are used in turn");
+	}
+
+	// A buffer of several elements: each frame in progress writes all of them into its own copy, which has its own index.
+	void TestPerFrameBufferElements(RHI::Device& device)
+	{
+		constexpr uint32_t c_stride = 16;
+		constexpr uint32_t c_count = 3;
+		constexpr uint32_t c_size = c_stride * c_count;
+		CheckThrows<std::invalid_argument>([&] { device.CreatePerFrameBuffer(c_stride, 0, "Test"); }, "a count of 0 throws");
+		constexpr uint32_t c_largestCount = RHI::c_maxPerFrameBufferSize / RHI::c_maxBufferStride;
+		CheckThrows<std::invalid_argument>([&] { device.CreatePerFrameBuffer(RHI::c_maxBufferStride, c_largestCount + 1, "Test"); },
+			"a per-frame buffer above the size limit throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreatePerFrameBuffer(4, UINT32_MAX, "Test"); }, "a size beyond 32 bits throws");
+		Check(device.CreatePerFrameBuffer(RHI::c_maxBufferStride, c_largestCount, "Test") != nullptr, "the largest per-frame buffer works");
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const std::unique_ptr<RHI::PerFrameBuffer> buffer = device.CreatePerFrameBuffer(c_stride, c_count, "Test per-frame buffer of elements");
+		std::array<std::array<std::byte, c_size>, RHI::c_frameCount> written;
+		std::array<uint32_t, RHI::c_frameCount> frames;
+		std::array<uint32_t, RHI::c_frameCount> indices;
+		for (uint32_t i = 0; i < RHI::c_frameCount; i++)
+		{
+			written[i].fill(static_cast<std::byte>(i + 1));
+			device.BeginFrame();
+			if (i == 0)
+			{
+				CheckThrows<std::invalid_argument>([&] { buffer->Write(std::span(written[i]).first(c_stride)); }, "writing one element of three throws");
+			}
+			frames[i] = native.GetFrameIndex();
+			indices[i] = buffer->Write(written[i]);
+			device.SubmitFrame();
+		}
+		Check(std::set<uint32_t>(indices.begin(), indices.end()).size() == RHI::c_frameCount &&
+			std::set<uint32_t>(frames.begin(), frames.end()).size() == RHI::c_frameCount, "frames in progress together use different copies");
+
+		// The copies as the GPU sees them, through a readback buffer.
+		constexpr uint64_t c_copiesSize = uint64_t{ c_size } * RHI::c_frameCount;
+		const RHI::ComPtr<ID3D12Resource> readback = native.CreateBufferResource(D3D12_HEAP_TYPE_READBACK, c_copiesSize, "Test readback buffer");
+		RHI::ComPtr<ID3D12CommandAllocator> allocator;
+		RHI::ThrowIfFailed(native.GetNative().CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+		RHI::ComPtr<ID3D12GraphicsCommandList> list;
+		RHI::ThrowIfFailed(native.GetNative().CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)));
+		list->CopyBufferRegion(readback.Get(), 0, &static_cast<RHI::D3D12PerFrameBuffer&>(*buffer).GetResource(), 0, c_copiesSize);
+		RHI::ThrowIfFailed(list->Close());
+		ID3D12CommandList* const lists[] = { list.Get() };
+		native.GetQueue().ExecuteCommandLists(1, lists);
+		device.WaitForGpu();
+
+		void* mapped = nullptr;
+		const D3D12_RANGE readRange = { 0, static_cast<SIZE_T>(c_copiesSize) };
+		RHI::ThrowIfFailed(readback->Map(0, &readRange, &mapped));
+		bool own = true;
+		for (uint32_t i = 0; i < RHI::c_frameCount; i++)
+		{
+			own = own && std::memcmp(static_cast<const std::byte*>(mapped) + size_t{ frames[i] } * c_size, written[i].data(), c_size) == 0;
+		}
+		const D3D12_RANGE noWrite = {};
+		readback->Unmap(0, &noWrite);
+		Check(own, "each frame writes all the elements into the copy of its frame");
 	}
 
 	// Indices are kept and released together with the native objects, so they show when that happens.
@@ -324,6 +383,7 @@ int main()
 		const std::unique_ptr<RHI::Device> device = RHI::CreateD3D12Device();
 		TestArguments(*device);
 		TestPerFrameBuffer(*device);
+		TestPerFrameBufferElements(*device);
 		TestDeferredRelease(*device);
 		TestIndicesDoNotGrow(*device);
 		TestTextureArguments(*device);

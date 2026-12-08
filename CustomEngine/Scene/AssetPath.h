@@ -1,6 +1,8 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
+#include <string>
 #include <string_view>
 
 namespace Scene
@@ -12,4 +14,8 @@ namespace Scene
 	// PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9 and COM or LPT with a superscript digit, also with an extension), a character
 	// from 0 to 31, one of \ : * ? " < > | (so no drive, UNC name or alternate data stream), or is not UTF-8.
 	std::filesystem::path AssetFilePath(const std::filesystem::path& root, std::string_view path);
+
+	// Why AssetFilePath rejects the path, as the end of a sentence that starts with the path, like "has an empty name"; nothing if
+	// it accepts the path. For readers of files that hold asset paths, so that their errors name the file.
+	std::optional<std::string> FindAssetPathError(std::string_view path);
 }

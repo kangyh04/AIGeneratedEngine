@@ -22,6 +22,9 @@
     <Filter Include="Math">
       <UniqueIdentifier>7f3c2a9d-5e41-4b86-9c07-1d8a64e2b5f3</UniqueIdentifier>
     </Filter>
+    <Filter Include="Meshes">
+      <UniqueIdentifier>20c94bb5-fca6-4921-a5b1-b1d380db135f</UniqueIdentifier>
+    </Filter>
     <Filter Include="Modules">
       <UniqueIdentifier>5a8e3d17-b2c4-4f90-a6d1-93e7c0f4b2a8</UniqueIdentifier>
     </Filter>
@@ -53,6 +56,12 @@
       <Filter>Animation</Filter>
     </ClInclude>
     <ClInclude Include="Animation\Fade.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="Animation\Keys.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="Animation\SkeletonClipFile.h">
       <Filter>Animation</Filter>
     </ClInclude>
     <ClInclude Include="Animation\Pose.h">
@@ -100,6 +109,12 @@
     <ClInclude Include="Content\FreeCameraController.h">
       <Filter>Content</Filter>
     </ClInclude>
+    <ClInclude Include="Content\MeshDemo.h">
+      <Filter>Content</Filter>
+    </ClInclude>
+    <ClInclude Include="Content\MeshPass.h">
+      <Filter>Content</Filter>
+    </ClInclude>
     <ClInclude Include="Content\PhysicsDemo.h">
       <Filter>Content</Filter>
     </ClInclude>
@@ -132,6 +147,12 @@
     </ClInclude>
     <ClInclude Include="Math\Vector.h">
       <Filter>Math</Filter>
+    </ClInclude>
+    <ClInclude Include="Meshes\MeshFile.h">
+      <Filter>Meshes</Filter>
+    </ClInclude>
+    <ClInclude Include="Meshes\Skeleton.h">
+      <Filter>Meshes</Filter>
     </ClInclude>
     <ClInclude Include="Modules\AppModule.h">
       <Filter>Modules</Filter>
@@ -182,6 +203,9 @@
       <Filter>Scene</Filter>
     </ClInclude>
     <ClInclude Include="Scene\MeshRenderer.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="Scene\SkinnedMeshRenderer.h">
       <Filter>Scene</Filter>
     </ClInclude>
     <ClInclude Include="Scene\Module.h">
@@ -238,6 +262,12 @@
     <ClCompile Include="Content\FreeCameraController.cpp">
       <Filter>Content</Filter>
     </ClCompile>
+    <ClCompile Include="Content\MeshDemo.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Content\MeshPass.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
     <ClCompile Include="Content\PhysicsDemo.cpp">
       <Filter>Content</Filter>
     </ClCompile>
@@ -255,6 +285,12 @@
     </ClCompile>
     <ClCompile Include="Json\Json.cpp">
       <Filter>Json</Filter>
+    </ClCompile>
+    <ClCompile Include="Meshes\MeshFile.cpp">
+      <Filter>Meshes</Filter>
+    </ClCompile>
+    <ClCompile Include="Meshes\Skeleton.cpp">
+      <Filter>Meshes</Filter>
     </ClCompile>
     <ClCompile Include="Modules\NullGraphics.cpp">
       <Filter>Modules</Filter>
@@ -310,6 +346,15 @@
     <FxCompile Include="Content\CubePixelShader.hlsl">
       <Filter>Content</Filter>
     </FxCompile>
+    <FxCompile Include="Content\MeshPixelShader.hlsl">
+      <Filter>Content</Filter>
+    </FxCompile>
+    <FxCompile Include="Content\StaticMeshShader.hlsl">
+      <Filter>Content</Filter>
+    </FxCompile>
+    <FxCompile Include="Content\SkinnedMeshShader.hlsl">
+      <Filter>Content</Filter>
+    </FxCompile>
     <FxCompile Include="Content\SpriteMeshShader.hlsl">
       <Filter>Content</Filter>
     </FxCompile>
@@ -317,6 +362,12 @@
       <Filter>Content</Filter>
     </FxCompile>
     <None Include="Content\Cube.hlsli">
+      <Filter>Content</Filter>
+    </None>
+    <None Include="Content\Mesh.hlsli">
+      <Filter>Content</Filter>
+    </None>
+    <None Include="Content\MeshShader.hlsli">
       <Filter>Content</Filter>
     </None>
     <None Include="Content\Sprite.hlsli">
@@ -328,6 +379,9 @@
   </ItemGroup>
   <ItemGroup>
     <CopyFileToFolders Include="Assets\Animations\DemoController.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\FoxController.json">
       <Filter>Assets</Filter>
     </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Animations\Hop.json">
@@ -366,5 +420,29 @@
     <CopyFileToFolders Include="Assets\Sprites\WorldSprites.png">
       <Filter>Assets</Filter>
     </CopyFileToFolders>
+    <MeshSource Include="Assets\Meshes\Pedestal.gltf">
+      <Filter>Assets</Filter>
+    </MeshSource>
+    <None Include="Assets\Meshes\Pedestal.bin">
+      <Filter>Assets</Filter>
+    </None>
+    <None Include="Assets\Meshes\Pedestal.png">
+      <Filter>Assets</Filter>
+    </None>
+    <MeshSource Include="Assets\Meshes\Fox\Fox.gltf">
+      <Filter>Assets</Filter>
+    </MeshSource>
+    <None Include="Assets\Meshes\Fox\Fox.bin">
+      <Filter>Assets</Filter>
+    </None>
+    <None Include="Assets\Meshes\Fox\Texture.png">
+      <Filter>Assets</Filter>
+    </None>
+    <None Include="Assets\Meshes\Fox\LICENSE.md">
+      <Filter>Assets</Filter>
+    </None>
+    <None Include="Assets\Meshes\Fox\README.md">
+      <Filter>Assets</Filter>
+    </None>
   </ItemGroup>
 </Project>

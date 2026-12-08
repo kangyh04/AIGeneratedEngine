@@ -1,5 +1,6 @@
 #pragma once
 
+#include "..\Meshes\Skeleton.h"
 #include "..\Scene\Module.h"
 
 #include <cstddef>
@@ -30,8 +31,10 @@ namespace Animation
 
 	// The animation of a world, as its components see it: World::GetModule<Animation::AnimationModule>(). In Animate, after the
 	// updates of the DuringPhysics group, it plays each Animator that World would update (Scene::World::CanTick), in the order
-	// they started: it takes the transitions of its controller, moves the time of its clips, writes the pose they give and then
-	// sends their events (AnimationEventListener.h). The same world with the same frame times gives the same results.
+	// they started: it sets the skeletons of the Scene::SkinnedMeshRenderer components of its game object and the ones below it
+	// and their poses to the bind pose (SkinnedMeshRenderer.h), takes the transitions of its controller, moves the time of its clips,
+	// writes the pose they give and then sends their events (AnimationEventListener.h). The same world with the same frame times
+	// gives the same results.
 	class AnimationModule : public Scene::Module
 	{
 	public:
@@ -43,6 +46,10 @@ namespace Animation
 		// The animator controller at the asset path, loaded once with its clips and then shared; it lives as long as the module.
 		// Throws std::runtime_error like LoadClip, with Controller::Load for the data.
 		virtual const Controller& LoadController(std::string_view path) = 0;
+
+		// The skeleton of the mesh file at the asset path, loaded once and then shared; it lives as long as the module and has no
+		// joints for a static mesh. Throws std::runtime_error like LoadClip, with Meshes::LoadMeshFile for the file.
+		virtual const Meshes::Skeleton& LoadSkeleton(std::string_view path) = 0;
 
 	private:
 		friend class Animator;

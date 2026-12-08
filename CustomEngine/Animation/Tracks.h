@@ -1,4 +1,4 @@
-// The kinds of tracks that clip data has from the start: "transform", "property" and "event".
+// The kinds of tracks that clip data has from the start: "transform", "property", "event" and "skeleton".
 #pragma once
 
 #include "Curve.h"
@@ -17,13 +17,6 @@ namespace Animation
 
 	// Why the path is not one that FindTarget takes, a name of which is empty, or nothing if it is.
 	std::optional<std::string> CheckTarget(std::string_view path);
-
-	enum class TransformChannel
-	{
-		Position,
-		Rotation,
-		Scale,
-	};
 
 	// The local position, rotation or scale of the transform of its target. Data: "target", a path for FindTarget, "channel",
 	// "position", "rotation" or "scale", and the members of a curve (ReadCurve) of Vector3 values, Quaternion for the rotation.
@@ -45,6 +38,34 @@ namespace Animation
 
 	private:
 		std::string m_target;
+		TransformChannel m_channel;
+		AnyCurve m_curve;
+	};
+
+	// The local position, rotation or scale of a joint of the Scene::SkinnedMeshRenderer of its target, which it finds by the name
+	// of the joint in the skeleton that the animation module set (SkinnedMeshRenderer::skeleton); a target without that component,
+	// skeleton or joint is missing. Data: "target", "joint", the name of the joint, "channel", and the members of a curve as for
+	// "transform". The clips of skeleton clip files (SkeletonClipFile.h) have these tracks with the target "".
+	class SkeletonTrack final : public Track
+	{
+	public:
+		static constexpr std::string_view c_kind = "skeleton";
+
+		// Throws std::runtime_error for a target path with an empty name, a joint name that is empty or longer than
+		// Meshes::c_maxJointNameBytes, or a curve of another type than the channel.
+		SkeletonTrack(std::string target, std::string joint, TransformChannel channel, AnyCurve curve);
+
+		static std::unique_ptr<Track> Read(const JsonNode& node);
+
+		std::string_view GetKind() const override { return c_kind; }
+		float GetLastKeyTime() const override;
+		std::optional<std::string_view> GetTarget() const override { return m_target; }
+		void Sample(float seconds, float weight, Scene::GameObject& root, Pose& pose) const override;
+		void Write(Json::Object& members) const override;
+
+	private:
+		std::string m_target;
+		std::string m_joint;
 		TransformChannel m_channel;
 		AnyCurve m_curve;
 	};

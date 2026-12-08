@@ -15,8 +15,11 @@
 | `InputTests` | 콘솔 실행 파일 | 입력 상태, 게임패드 데드존, 카메라 조작 시험 | 없음 |
 | `ReflectionGenerator` | 콘솔 실행 파일 | 리플렉션 코드 생성기([engine-architecture.md](engine-architecture.md) §4) | 없음 |
 | `ReflectionTests` | 콘솔 실행 파일 | 생성기 파서와 생성된 리플렉션 코드 시험 | 없음 |
-| `AnimationTests` | 콘솔 실행 파일 | 애니메이션 곡선·클립·Animator·이벤트 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
+| `AnimationTests` | 콘솔 실행 파일 | 애니메이션 곡선·클립·Animator·이벤트·뼈대 클립 파일·뼈대 트랙 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `JsonTests` | 콘솔 실행 파일 | JSON 읽기·쓰기 시험 | 없음 |
+| `MeshConverter` | 콘솔 실행 파일 | 빌드 때 glTF 2.0을 엔진 메시 파일로 바꾸는 변환 도구([engine-architecture.md](engine-architecture.md) §3) | 없음 |
+| `MeshTests` | 콘솔 실행 파일 | 메시 파일(스키닝 포함) 읽기·쓰기, 관절 행렬, glTF 변환(스킨·애니메이션, Fox) 시험 | 없음 |
+| `meshoptimizer` | 정적 라이브러리 | `ThirdParty\meshoptimizer`의 외부 소스(MIT). 변환 도구와 `MeshTests`만 링크한다 | 없음 |
 | `SpriteTests` | 콘솔 실행 파일 | PNG 디코드·스프라이트 시트·화면 변환·그리기 순서·스프라이트 Level 저장 시험(GPU 없이, [engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `SceneTests` | 콘솔 실행 파일 | 게임오브젝트·컴포넌트·World·Level 저장·불러오기 시험([engine-architecture.md](engine-architecture.md)) | 없음 |
 | `PhysicsTests` | 콘솔 실행 파일 | 물리 모듈·컴포넌트·이벤트·레이캐스트·넓은 단계·충돌 레이어·CCD 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
@@ -64,7 +67,7 @@
 
 **범위.** 인터페이스에는 렌더러가 실제로 부르는 기능만 둔다. 기능을 넣을 때는 [rhi-mapping.md](rhi-mapping.md)에 양쪽 대응과 근거를 먼저 적고, 한쪽에만 있는 개념이면 넣지 않는다.
 
-**바인드리스.** 셰이더가 읽는 자원은 만들어질 때 전역 목록의 번호를 받는다. 프레임마다 바뀌는 버퍼는 진행 중인 프레임 수만큼 사본과 번호를 가지고, 값을 쓸 때 이번 프레임의 번호를 돌려준다. 렌더러는 번호를 드로우별 상수로 넘기고, 셰이더는 `ResourceDescriptorHeap[번호]`로 꺼낸다. 드로우별 상수는 Vulkan 1.3이 보장하는 128바이트까지만 쓴다. 바인딩 레이아웃이나 세트를 만드는 인터페이스는 없다. 버퍼는 상수까지 모두 `StructuredBuffer`로 읽고, 상수 버퍼 뷰는 두지 않는다. `ConstantBuffer`를 전역 목록에서 꺼내 배열 멤버를 반복문으로 읽으면 DXC가 잘못된 SPIR-V를 만들기 때문이다.
+**바인드리스.** 셰이더가 읽는 자원은 만들어질 때 전역 목록의 번호를 받는다. 프레임마다 바뀌는 버퍼는 진행 중인 프레임 수만큼 사본과 번호를 가지고, 값을 쓸 때 이번 프레임의 번호를 돌려준다. 이 버퍼(`PerFrameBuffer`)는 셰이더에서 `StructuredBuffer<T>`이고 원소 수(1 이상)는 만들 때 정한다. 원소 크기 규칙은 `CreateBuffer`와 같고, 원소 크기 × 개수는 `c_maxPerFrameBufferSize`까지다. 이 상한은 사본 `c_frameCount`개가 Direct3D 12가 보장하는 리소스 크기 128MB 안에, 사본 하나가 Vulkan이 보장하는 storage buffer 범위 2^27바이트 안에 들게 정했다(rhi-mapping.md 한도 표). `Write`는 원소 전부를 한 번에 쓰고 프레임마다 한 번만 부른다. 렌더러는 번호를 드로우별 상수로 넘기고, 셰이더는 `ResourceDescriptorHeap[번호]`로 꺼낸다. 드로우별 상수는 Vulkan 1.3이 보장하는 128바이트까지만 쓴다. 바인딩 레이아웃이나 세트를 만드는 인터페이스는 없다. 버퍼는 상수까지 모두 `StructuredBuffer`로 읽고, 상수 버퍼 뷰는 두지 않는다. `ConstantBuffer`를 전역 목록에서 꺼내 배열 멤버를 반복문으로 읽으면 DXC가 잘못된 SPIR-V를 만들기 때문이다.
 
 **지오메트리.** 정점 셰이더를 쓰지 않는다. 태스크(DirectX 이름은 증폭) 셰이더가 그릴 메시렛을 고르고, 메시 셰이더가 정점과 삼각형을 만들고, 픽셀 셰이더가 색을 쓴다.
 - 입력 조립 단계가 없으므로 정점·인덱스 버퍼 바인딩, 입력 레이아웃, 인덱스 드로우도 없다. 정점과 메시렛 데이터는 셰이더가 전역 목록에서 읽는다.
@@ -131,4 +134,3 @@ HLSL 원본 하나를 DXC로 두 번 컴파일한다.
 ## 8. 정하지 않은 것
 
 - 3단계 화면 비교의 허용치.
-- 모델을 메시렛으로 나누는 방법: 직접 만들지, meshoptimizer 같은 라이브러리를 쓸지(모델을 불러오기 전).

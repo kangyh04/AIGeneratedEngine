@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Mesh conversion for the app project: builds MeshConverter first and converts each MeshSource item, a .gltf file below Assets\,
+  into a .mesh file at the same path below $(OutDir)Assets\, where the app reads it, next to copies of the images that it uses and
+  a .clip file for each of its animations.
+  Import it in the ExtensionSettings group of the project.
+  Each conversion writes two lists below $(MeshListDir): the files that it read besides the glTF file (.dependencies) and the files
+  that it writes (.outputs). They are the inputs and outputs of the next incremental build, and go into the read and write .tlog
+  files, which the up-to-date check of Visual Studio reads (https://learn.microsoft.com/en-us/visualstudio/extensibility/visual-cpp-project-extensibility,
+  "Incremental builds and up-to-date checks").
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <MeshConverterProject>$(MSBuildThisFileDirectory)..\MeshConverter\MeshConverter.vcxproj</MeshConverterProject>
+    <MeshListDir>$(IntDir)MeshConversion\</MeshListDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AvailableItemName Include="MeshSource" />
+    <ProjectReference Include="$(MeshConverterProject)">
+      <Project>{40ee3a46-f3d6-45d4-ae5e-99b4f16bfe6d}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+
+  <Target Name="MeshConverterPath">
+    <MSBuild Projects="$(MeshConverterProject)" Targets="GetTargetPath" Properties="Configuration=$(Configuration);Platform=$(Platform)">
+      <Output TaskParameter="TargetOutputs" PropertyName="MeshConverter" />
+    </MSBuild>
+  </Target>
+
+  <!-- Reads the lists of the last conversion of each glTF file into its Dependencies and Outputs; a file not converted yet has
+       none and converts because its mesh file is missing. -->
+  <Target Name="MeshReadLists" Outputs="%(MeshSource.Identity)" Condition="'@(MeshSource)' != ''">
+    <ReadLinesFromFile File="$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).dependencies"
+                       Condition="Exists('$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).dependencies')">
+      <Output TaskParameter="Lines" ItemName="_MeshDependency" />
+    </ReadLinesFromFile>
+    <ReadLinesFromFile File="$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).outputs"
+                       Condition="Exists('$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).outputs')">
+      <Output TaskParameter="Lines" ItemName="_MeshOutput" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <MeshSource>
+        <Dependencies>@(_MeshDependency)</Dependencies>
+        <Outputs>@(_MeshOutput)</Outputs>
+      </MeshSource>
+      <_MeshDependency Remove="@(_MeshDependency)" />
+      <_MeshOutput Remove="@(_MeshOutput)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Converts each glTF file that is newer than its outputs, or whose buffers or images are, or every one when the converter or
+       the project file is newer. -->
+  <Target Name="MeshConvert" AfterTargets="Build" DependsOnTargets="MeshConverterPath;MeshReadLists" Condition="'@(MeshSource)' != ''"
+          Inputs="%(MeshSource.Identity);%(MeshSource.Dependencies);$(MeshConverter);$(MSBuildProjectFullPath)"
+          Outputs="$(OutDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).mesh;%(MeshSource.Outputs)">
+    <Exec Command="&quot;$(MeshConverter)&quot; &quot;$(MSBuildProjectDirectory)\Assets&quot; &quot;%(MeshSource.FullPath)&quot; &quot;$(OutDir)Assets&quot; &quot;$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).dependencies&quot; &quot;$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).outputs&quot;" />
+  </Target>
+
+  <!-- The read and write .tlog lines of each glTF file from the lists as the conversions above left them. -->
+  <Target Name="MeshTlogLines" Outputs="%(MeshSource.Identity)" Condition="'@(MeshSource)' != ''">
+    <ReadLinesFromFile File="$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).dependencies"
+                       Condition="Exists('$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).dependencies')">
+      <Output TaskParameter="Lines" ItemName="_MeshDependency" />
+    </ReadLinesFromFile>
+    <ReadLinesFromFile File="$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).outputs"
+                       Condition="Exists('$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).outputs')">
+      <Output TaskParameter="Lines" ItemName="_MeshOutput" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_MeshReadTlog Include="^%(MeshSource.FullPath);$(MeshConverter);@(_MeshDependency)" />
+      <_MeshWriteTlog Include="^%(MeshSource.FullPath);@(_MeshOutput)" />
+      <_MeshDependency Remove="@(_MeshDependency)" />
+      <_MeshOutput Remove="@(_MeshOutput)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- In the format of masm.targets (_WriteMasmTlogs): full paths in capitals, each source after '^' followed by its files. -->
+  <Target Name="MeshTlogs" AfterTargets="MeshConvert" DependsOnTargets="MeshTlogLines" Condition="'@(MeshSource)' != ''">
+    <WriteLinesToFile File="$(TLogLocation)MeshConvert.read.1u.tlog" Lines="@(_MeshReadTlog->MetaData('Identity')->ToUpperInvariant())"
+                      Overwrite="true" Encoding="Unicode" />
+    <WriteLinesToFile File="$(TLogLocation)MeshConvert.write.1u.tlog" Lines="@(_MeshWriteTlog->MetaData('Identity')->ToUpperInvariant())"
+                      Overwrite="true" Encoding="Unicode" />
+  </Target>
+
+  <!-- Deletes the mesh files, the images copied next to them and the lists, also when a failed build left no .tlog files; the C++
+       clean deletes the .tlog files and the files that the write .tlog files name.
+       shortcut: an image or an animation that a glTF file stops naming leaves its copy or clip file in the output folder, which no
+       list names any more; delete the output folder when such files matter. -->
+  <Target Name="MeshClean" AfterTargets="Clean" Condition="'@(MeshSource)' != ''">
+    <ReadLinesFromFile File="$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).outputs"
+                       Condition="Exists('$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).outputs')">
+      <Output TaskParameter="Lines" ItemName="_MeshCleanFile" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_MeshCleanFile Include="@(MeshSource->'$(OutDir)%(RelativeDir)%(Filename).mesh')" />
+      <_MeshCleanFile Include="@(MeshSource->'$(MeshListDir)%(RelativeDir)%(Filename).dependencies')" />
+      <_MeshCleanFile Include="@(MeshSource->'$(MeshListDir)%(RelativeDir)%(Filename).outputs')" />
+    </ItemGroup>
+    <Delete Files="@(_MeshCleanFile)" />
+  </Target>
+</Project>

@@ -26,16 +26,17 @@ namespace RHI
 	class D3D12PerFrameBuffer final : public PerFrameBuffer
 	{
 	public:
-		D3D12PerFrameBuffer(D3D12Device& device, uint32_t size, const char* name);
+		D3D12PerFrameBuffer(D3D12Device& device, uint32_t stride, uint32_t count, const char* name);
 		~D3D12PerFrameBuffer() override;
 
 		uint32_t Write(std::span<const std::byte> data) override;
+		ID3D12Resource& GetResource() const { return *m_resource.Get(); }
 
 	private:
 		D3D12Device& m_device;
-		uint32_t m_size;
+		uint32_t m_size;	// Of the elements of one frame.
 
-		// One copy of the data after the other in memory that stays mapped, each with its own view.
+		// One copy of the elements after the other in memory that stays mapped, each with its own view.
 		ComPtr<ID3D12Resource> m_resource;
 		std::byte* m_mapped = nullptr;
 		std::array<uint32_t, c_frameCount> m_bindlessIndices;

@@ -12,6 +12,11 @@ namespace RHI
 	constexpr uint32_t c_maxDrawConstantsSize = 128;
 	constexpr uint32_t c_maxBufferStride = 2048;
 
+	// Largest size of the elements of a PerFrameBuffer, in bytes: the largest power of two whose c_frameCount copies fit in one
+	// resource of the 128 MiB that Direct3D 12 guarantees (D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM), below the
+	// 2^27 bytes of one storage buffer view that Vulkan 1.3 guarantees (maxStorageBufferRange).
+	constexpr uint32_t c_maxPerFrameBufferSize = 1u << 25;
+
 	// Largest group count per dimension that both APIs accept.
 	constexpr uint32_t c_maxMeshGroupCount = 65535;
 

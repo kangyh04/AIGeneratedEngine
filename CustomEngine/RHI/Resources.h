@@ -25,13 +25,14 @@ namespace RHI
 		virtual uint32_t GetBindlessIndex() const = 0;
 	};
 
-	// One T that shaders read as element 0 of StructuredBuffer<T> and the CPU sets every frame.
+	// The elements of a StructuredBuffer<T> that the CPU sets every frame, as many as Device::CreatePerFrameBuffer was given.
 	// Holds a copy for each frame in progress, so writing never touches data the GPU still reads.
 	class PerFrameBuffer : public Resource
 	{
 	public:
 		// Sets the contents for the frame being recorded and returns their index for ResourceDescriptorHeap, valid in that frame.
-		// The data has the size passed at creation. Call at most once per frame: a second call would also change earlier draws.
+		// The data is all the elements, stride * count bytes as passed at creation. Call at most once per frame: a second call would
+		// also change earlier draws.
 		virtual uint32_t Write(std::span<const std::byte> data) = 0;
 	};
 

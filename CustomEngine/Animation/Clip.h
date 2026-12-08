@@ -119,7 +119,7 @@ namespace Animation
 	std::vector<std::byte> ReadJsonFile(const std::filesystem::path& path, std::string_view kind);
 
 	// Tracks over a length of time, which an Animator plays. Its data is UTF-8 JSON text (format in Clip.cpp), which people and
-	// tools write. Load treats it as untrusted.
+	// tools write, or a skeleton clip file (SkeletonClipFile.h), which MeshConverter writes. Load treats both as untrusted.
 	class Clip
 	{
 	public:
@@ -140,10 +140,11 @@ namespace Animation
 
 		// Throws std::runtime_error, naming where in the data, for data that is not JSON (Json::Parse), is not a clip of this format
 		// and version, lacks a member or has one of another kind, names a track kind that is not registered, or has a track that
-		// its kind rejects or with a key after the length.
+		// its kind rejects or with a key after the length; for a skeleton clip file, for data that LoadSkeletonClip rejects.
 		static Clip Load(std::span<const std::byte> data);
 
-		// Load from a file, whose path the errors of the data name. Also throws std::runtime_error if the file cannot be read.
+		// Load from a file, whose path the errors of the data name. Also throws std::runtime_error if the file cannot be read or has
+		// more bytes than both kinds of data can have.
 		static Clip LoadFile(const std::filesystem::path& path);
 
 	private:

@@ -103,8 +103,8 @@ private:
 
 **애니메이션.** 키프레임 애니메이션은 공통 층(클립·트랙·곡선·섞기·이벤트) 위에 트랙 종류를 붙이는 구조다(`Animation\`). 컴포넌트는 `Animation::Animator`와 `Animation::AnimationModule`(클립 불러오기)로만 애니메이션을 쓴다.
 
-- 클립은 엔진 자체 JSON 파일이다(형식·버전, 길이, 반복 여부, 트랙). 사람과 도구가 쓰고 엔진은 신뢰하지 않는 입력으로 읽는다. 오류는 출처 이름(파일이면 `Clip file <경로>`, 바이트면 `Clip data`)과 데이터 안의 위치를 담은 `std::runtime_error`이고, 같은 클립은 같은 글자로 저장된다. 파일 모양은 `Animation\Clip.cpp` 머리 주석이 정본이다.
-- 트랙은 종류 이름으로 등록하는 인터페이스(`Animation::Track`)다. 기본 종류는 `transform`(로컬 위치·회전·크기), `property`(리플렉션 속성, 컴포넌트 타입과 선언 클래스로 부모·자식의 같은 이름 속성을 구분), `event`다. 엔진과 게임 코드는 `RegisterTrackKind`로 종류를 더한다. 등록은 프로그램 전역이다(클립 파일은 어느 World에서나 같은 뜻이고, 모듈 없이도 읽힌다).
+- 클립은 엔진 자체 JSON 파일이다(형식·버전, 길이, 반복 여부, 트랙). 사람과 도구가 쓰고 엔진은 신뢰하지 않는 입력으로 읽는다. 오류는 출처 이름(파일이면 `Clip file <경로>`, 바이트면 `Clip data`)과 데이터 안의 위치를 담은 `std::runtime_error`이고, 같은 클립은 같은 글자로 저장된다. 파일 모양은 `Animation\Clip.cpp` 머리 주석이 정본이다. 변환 도구가 만드는 뼈대 클립은 같은 메모리 모델의 이진 파일이다. `Clip::Load`는 앞 4바이트가 `CECL`이면 이진(형식은 `Animation\SkeletonClipFile.cpp` 머리 주석, 한도는 `Animation\SkeletonClipFile.h`가 정본), 아니면 JSON으로 읽고, 오류 출처 이름은 같다. 컨트롤러는 어느 쪽이든 경로로 가리킨다.
+- 트랙은 종류 이름으로 등록하는 인터페이스(`Animation::Track`)다. 기본 종류는 `transform`(로컬 위치·회전·크기), `property`(리플렉션 속성, 컴포넌트 타입과 선언 클래스로 부모·자식의 같은 이름 속성을 구분), `event`, `skeleton`(아래 메시 절)이다. 엔진과 게임 코드는 `RegisterTrackKind`로 종류를 더한다. 등록은 프로그램 전역이다(클립 파일은 어느 World에서나 같은 뜻이고, 모듈 없이도 읽힌다).
 - 트랙 대상은 Animator 게임오브젝트 기준의 자식 이름 경로다(`""`는 자기, `"Arm/Hand"`는 자손, 이름이 겹치면 첫 자식). 대상이 없으면 그 트랙만 건너뛴다.
 - 곡선은 glTF 2.0(§3.11, 부록 C)의 step·linear·cubicspline이다. 키 시각은 0 이상이고 순증가하며, 끝 밖에서는 끝 값을 유지한다. bool·정수 속성은 step만 쓰고, 문자열·포인터 속성은 트랙이 없다.
 - 에셋은 에셋 루트 아래 `/`로 구분한 상대 경로로 가리킨다. `Scene::AssetFilePath`가 루트를 벗어나거나 Windows가 다르게 읽는 경로를 거부한다(규칙은 `Scene\AssetPath.h`가 정본). 모듈은 경로마다 클립을 한 번 읽어 공유한다.
@@ -126,6 +126,18 @@ private:
 - 렌더러(`Content\SpritePass`)가 시트와 텍스처를 경로마다 한 번 읽어 가지고, 디바이스를 다시 만들면 다시 읽는다. Null 그래픽스 모듈은 아무것도 읽지 않는다. 텍스처와 백 버퍼는 UNORM이라 섞기와 필터가 sRGB 공간에서 일어난다(`Modules\RhiGraphics.cpp`의 `shortcut:`).
 - 애니메이션: 트랙 종류 `sprite`(`Sprites::SpriteTrack`)가 대상 경로의 `Sprite` 컴포넌트의 프레임 이름을 step 키로 바꾼다. 앱이 `RegisterTrackKind`로 등록한다. 애니메이션 층은 그래픽스와 시트를 모른다.
 - 앱의 스프라이트 데모는 `Content\SpriteDemo.cpp`가 만들고 `CreateScene`이 부른다. 에셋은 `CustomEngine\Assets\Sprites\`에 있다.
+
+**메시.** 모델은 glTF 2.0에서 빌드 때 만든 엔진 메시 파일(`.mesh`)이고, 엔진은 glTF를 읽지 않는다.
+
+- `Scene::MeshRenderer`의 `mesh`는 메시 파일의 에셋 경로다. 비어 있으면 1 단위 내장 큐브를 그린다. 그리기는 게임오브젝트의 월드 행렬을 쓰고, 조명 없이 기본색(텍스처 × 계수)이며 불투명하고 뒷면을 버린다. 읽을 수 없는 메시 파일이면 그래픽스 모듈이 `std::runtime_error`를 던진다.
+- 변환: `CustomEngine.vcxproj`의 `MeshSource` 항목(`Assets\` 아래 `.gltf`)마다 `Meshes\MeshConversion.props`가 `MeshConverter`를 실행한다. 출력은 `$(OutDir)Assets\`의 같은 상대 경로에 `.mesh`와, 그 메시가 쓰는 이미지 사본이다. 변환 결과는 git에 올리지 않고 원본 glTF만 올린다. 변환할 때마다 읽은 버퍼·이미지 목록과 쓴 파일 목록을 `$(IntDir)MeshConversion\`에 남기고, 빌드는 그 목록으로 다음 증분의 입력·출력과 Visual Studio 최신 여부 검사가 읽는 read/write `.tlog`를 만든다. 그래서 glTF·버퍼·이미지 중 하나만 바뀌어도 그 glTF가 다시 변환된다. 변환이 실패하면 glTF 파일을 가리키는 오류로 빌드가 실패한다.
+- 변환이 받는 것과 거부하는 것의 정본은 `MeshConverter\GltfConverter.cpp` 머리 주석이다. glTF 파일은 신뢰하지 않는 입력으로 읽는다. 스킨이 없으면 기본 장면의 메시 노드를 노드 변환을 구워 모델 공간 하나로 합치고, 삼각형만, 속성은 위치와 `TEXCOORD_0`만, 재질은 기본색 계수와 기본색 텍스처만 쓴다. 텍스처는 밉 없이 선형 클램프로 샘플링하므로 UV가 0~1 밖이면 거부한다. 메시렛은 meshoptimizer(`ThirdParty\meshoptimizer`, 변환 도구와 `MeshTests`만 링크)로 만든다.
+- 메시 파일 형식의 정본은 `Meshes\MeshFile.cpp` 머리 주석이고, 한도는 `Meshes\MeshFile.h`의 `c_max*` 상수다. 메시렛 크기는 `Content\MeshShader.hlsli`의 상수와 같아야 한다. 런타임 읽기도 신뢰하지 않는 입력으로 다루고, 오류는 `std::runtime_error`(출처 "Mesh file <경로>")다.
+- 스킨 변환: 스킨이 있는 메시 노드는 기본 장면의 유일한 메시 노드여야 하고, 노드 변환을 굽지 않고 자기 공간에 남는다. 관절은 부모가 먼저 오게 정렬하고, 관절이 아닌 조상의 전역 변환은 뼈대의 root parent 행렬이 된다. 정점마다 관절 4개와 합이 1인 가중치를 둔다. 관절 수 상한은 `Meshes::c_maxJoints`(정점의 관절 번호가 8비트)다. 애니메이션마다 같은 폴더에 `<glTF 이름>.<애니메이션 이름>.clip`(이진 뼈대 클립)을 쓰고 출력 목록에 넣는다. 그래서 애니메이션 이름에는 `.`과 `/`를 쓸 수 없다. 키와 보간은 그대로 옮기고, 길이는 마지막 키 시각이며, 길이가 0보다 크면 반복한다.
+- 스키닝 메시: `Scene::SkinnedMeshRenderer`의 `mesh`(리플렉션 속성)는 뼈대가 있는 메시 파일의 에셋 경로다. 뼈는 게임오브젝트가 아니고 메시의 뼈대(`Meshes::Skeleton`)에 이름으로 있다. 런타임 값(`poseMesh`·`skeleton`·`poses`)은 Level에 저장하지 않는다. 애니메이션 모듈은 매 프레임 클립을 재생하기 전에, Animator와 그 아래 게임오브젝트의 렌더러마다 뼈대를 정하고(경로가 바뀌면 다시 읽음) 자세를 바인드 자세로 되돌린다. 그래서 그 프레임에 트랙이 다루지 않는 뼈는 바인드 자세다. 그래픽스는 자세가 `mesh`의 것이 아니면 바인드 자세를 그린다.
+- 트랙 종류 `skeleton`은 `target`·`joint`·`channel`(translation·rotation·scale)·곡선으로 이뤄진다. 대상 경로의 렌더러에서 뼈를 이름으로 찾고, 렌더러·뼈대·뼈가 없으면 건너뛴다. 섞기·레이어는 위 공통 규칙을 따르고, 마스크는 렌더러가 붙은 게임오브젝트 경로로 거른다(뼈 단위 마스크는 없다). 뼈대 클립의 트랙은 대상이 `""`이므로 렌더러가 Animator와 같은 게임오브젝트에 있어야 한다.
+- 렌더러(`Content\MeshPass`)가 경로마다 메시와 텍스처를 한 번 읽어 가지고, 디바이스를 다시 만들면 다시 읽는다. 불투명 패스에서 큐브 다음에 메시렛마다 메시 셰이더 그룹 하나로 그린다. 스키닝 메시는 같은 패스·같은 픽셀 셰이더로 그린다. `MeshPass`가 렌더러마다 매 프레임 관절 행렬(inverseBind × 전역, 전치)을 계산해 렌더러 순번별 프레임별 버퍼(`StructuredBuffer<float4x4>`, 원소 `c_maxJoints`개)에 쓰고, `SkinnedMeshShader.hlsl`이 관절 4개를 선형으로 섞는다. 메시렛 컬링은 없다.
+- 앱의 메시 데모는 `Content\MeshDemo.cpp`가 만들고 `CreateScene`이 부른다. 원본 glTF는 `CustomEngine\Assets\Meshes\`에 있다. Fox(Khronos glTF Sample Assets)는 원본·라이선스·출처 README가 `Assets\Meshes\Fox\`에 있고, 컨트롤러 `Assets\Animations\FoxController.json`이 1D 블렌드 트리로 Survey·Walk·Run을 섞는다.
 
 ## 4. 리플렉션
 
@@ -153,12 +165,12 @@ Unreal의 UHT처럼 코드 생성기가 헤더를 읽어 등록 코드를 만든
 
 ## 5. 지금 코드와의 관계
 
-GameObject·Component·Transform·Level·World·LevelFile은 `Scene\`에 있고 `SceneTests`가 시험한다. 물리 모듈과 물리 컴포넌트는 `Physics\`에 있고 `PhysicsTests`가 시험한다. 애니메이션 모듈과 `Animator`는 `Animation\`에 있고 `AnimationTests`가 시험한다. 스프라이트 컴포넌트·시트·PNG 읽기·스프라이트 트랙은 `Sprites\`에 있고 `SpriteTests`가 시험한다(스프라이트 트랙은 `AnimationTests`도). 에셋 경로 검사는 `Scene\AssetPath`에 있다. 앱의 장면은 `App.cpp`의 `CreateScene`이 만든다.
+GameObject·Component·Transform·Level·World·LevelFile은 `Scene\`에 있고 `SceneTests`가 시험한다. 물리 모듈과 물리 컴포넌트는 `Physics\`에 있고 `PhysicsTests`가 시험한다. 애니메이션 모듈과 `Animator`는 `Animation\`에 있고 `AnimationTests`가 시험한다. 스프라이트 컴포넌트·시트·PNG 읽기·스프라이트 트랙은 `Sprites\`에 있고 `SpriteTests`가 시험한다(스프라이트 트랙은 `AnimationTests`도). 메시 파일 읽기·쓰기와 뼈대는 `Meshes\`, glTF 변환 도구는 `MeshConverter\`에 있고 둘 다 `MeshTests`가 시험한다. 에셋 경로 검사는 `Scene\AssetPath`에 있다. 앱의 장면은 `App.cpp`의 `CreateScene`이 만든다.
 
 | 지금 코드 | 이 구조에서 |
 |---|---|
 | `Scene::Camera`, `Scene::CameraController` | `CameraComponent`(시야각·가까운·먼 거리)와 그것을 입력으로 움직이는 `FreeCameraController`가 데이터·계산으로 쓴다 |
 | `Scene::DirectionalLight` 등 조명 구조체 | 조명 컴포넌트를 만들 때 그 데이터로 쓴다. 셰이더가 읽는 배치는 그대로다 |
-| `WorldRenderer` | `MeshRenderer`가 있는 활성 게임오브젝트마다 그 월드 행렬로 큐브를 그리고, 이어서 스프라이트를 그린다(`SpritePass`). 카메라는 활성인 첫 `CameraComponent`다. 큐브 회전은 `Rotator` 컴포넌트가 한다 |
+| `WorldRenderer` | `MeshRenderer`가 있는 활성 게임오브젝트마다 그 월드 행렬로 큐브(`mesh`가 빈 것)나 메시(`MeshPass`)를, `SkinnedMeshRenderer`가 있으면 스키닝 메시(`MeshPass`)를 그리고, 이어서 스프라이트를 그린다(`SpritePass`). 카메라는 활성인 첫 `CameraComponent`다. 큐브 회전은 `Rotator` 컴포넌트가 한다 |
 | `Input`, `RHI` | 입력 모듈(`Modules\Win32Input.cpp`)과 RHI 그래픽스 모듈(`Modules\RhiGraphics.cpp`)이 쓴다. 컴포넌트는 입력을 `Input::InputModule`로 본다 |
 | `Math` | 바뀌지 않는다 |

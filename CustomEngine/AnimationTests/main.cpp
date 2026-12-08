@@ -1,7 +1,7 @@
 // Tests the animation layer: curves, clip data and files, asset paths, targets, playback and crossfades through Animator and the
 // keyframe animation module, events, track kinds that code adds, levels with an Animator, animator controllers: their data and
-// files, transitions, blend trees, layers, masks and events, and the sprite track. Prints every failed check and returns 1 if there
-// is one.
+// files, transitions, blend trees, layers, masks and events, the sprite track, and skeleton clip files and skeleton tracks on
+// skinned mesh renderers. Prints every failed check and returns 1 if there is one.
 
 #include "TestComponents.h"
 
@@ -11,10 +11,13 @@
 #include "..\Animation\Controller.h"
 #include "..\Animation\Curve.h"
 #include "..\Animation\Pose.h"
+#include "..\Animation\SkeletonClipFile.h"
 #include "..\Animation\Tracks.h"
+#include "..\Meshes\MeshFile.h"
 #include "..\Scene\AssetPath.h"
 #include "..\Scene\Level.h"
 #include "..\Scene\LevelFile.h"
+#include "..\Scene\SkinnedMeshRenderer.h"
 #include "..\Scene\World.h"
 #include "..\Sprites\Sprite.h"
 #include "..\Sprites\SpriteTrack.h"
@@ -26,6 +29,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -2695,6 +2699,460 @@ namespace
 				"a mask keeps the frames of the layer to its paths");
 		}
 	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Skeletons
+
+	using Animation::SkeletonClipData;
+	using Animation::TransformChannel;
+
+	// A clip of the joints Root and Tip with a curve of each interpolation.
+	SkeletonClipData SampleSkeletonClip()
+	{
+		return { 1.0f, true, {
+			{ "Root", TransformChannel::Position, Interpolation::Linear, { 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f } },
+			{ "Tip", TransformChannel::Rotation, Interpolation::Step, { 0.0f, 0.5f }, { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, c_halfSqrt2, c_halfSqrt2 } },
+			{ "Tip", TransformChannel::Scale, Interpolation::CubicSpline, { 0.0f, 1.0f },
+				{ 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3.0f, 3.0f, 3.0f, 0.0f, 0.0f, 0.0f } },
+		} };
+	}
+
+	// SaveSkeletonClip rejects the sample clip that the change breaks.
+	template <typename TChange>
+	void CheckSkeletonClipRejected(TChange change, std::string_view fragment, const std::string& expectation,
+		const std::source_location& location = std::source_location::current())
+	{
+		SkeletonClipData clip = SampleSkeletonClip();
+		change(clip);
+		CheckThrowsWith<std::runtime_error>([&] { Animation::SaveSkeletonClip(clip); }, std::format("Skeleton clip to save{}", fragment), expectation,
+			location);
+	}
+
+	void TestSkeletonClipFile()
+	{
+		const SkeletonClipData clip = SampleSkeletonClip();
+		const std::vector<std::byte> data = Animation::SaveSkeletonClip(clip);
+		const SkeletonClipData loaded = Animation::LoadSkeletonClip(data, "Sample");
+		Check(Animation::SaveSkeletonClip(loaded) == data, "a skeleton clip saves and loads the same");
+		Check(loaded.length == 1.0f && loaded.looping && loaded.curves.size() == 3 && loaded.curves[1].joint == "Tip" &&
+			loaded.curves[1].channel == TransformChannel::Rotation && loaded.curves[1].interpolation == Interpolation::Step &&
+			loaded.curves[2].times == clip.curves[2].times && loaded.curves[2].values == clip.curves[2].values, "every part of a skeleton clip loads");
+		SkeletonClipData once = clip;
+		once.looping = false;
+		Check(!Animation::LoadSkeletonClip(Animation::SaveSkeletonClip(once), "Once").looping, "a clip that does not loop");
+		Check(Animation::IsSkeletonClip(data) && !Animation::IsSkeletonClip(Bytes(c_sampleClip)) && !Animation::IsSkeletonClip(std::span(data).first(3)),
+			"a skeleton clip is told apart from JSON text by its start");
+
+		size_t wrong = 0;
+		for (size_t size = 0; size < data.size(); size++)
+		{
+			try
+			{
+				Animation::LoadSkeletonClip(std::span(data).first(size), "Sample");
+				wrong++;
+			}
+			catch (const std::runtime_error&)
+			{
+			}
+		}
+		Check(wrong == 0, std::format("{} of the {} shortened skeleton clips load", wrong, data.size()));
+		std::vector<std::byte> longer = data;
+		longer.push_back(std::byte{ 0 });
+		CheckThrowsWith<std::runtime_error>([&] { Animation::LoadSkeletonClip(longer, "Sample"); }, "Sample: 1 bytes follow the last curve",
+			"a longer skeleton clip");
+
+		// The fields of the header and of the first curve, whose joint name "Root" has 4 bytes.
+		constexpr size_t c_versionOffset = 4;
+		constexpr size_t c_lengthOffset = 8;
+		constexpr size_t c_loopOffset = 12;
+		constexpr size_t c_curveCountOffset = 16;
+		constexpr size_t c_nameBytesOffset = 20;
+		constexpr size_t c_channelOffset = 28;
+		constexpr size_t c_keyCountOffset = 36;
+		const auto changed = [&](size_t offset, auto value)
+		{
+			std::vector<std::byte> bytes = data;
+			std::memcpy(bytes.data() + offset, &value, sizeof(value));
+			return bytes;
+		};
+		struct LoadError
+		{
+			std::vector<std::byte> data;
+			std::string fragment;
+		};
+		std::vector<std::byte> otherMagic = data;
+		otherMagic[0] = std::byte{ 'X' };
+		const std::vector<LoadError> errors = {
+			{ otherMagic, "Sample: it does not start with \"CECL\", so it is not a skeleton clip file" },
+			{ changed(c_versionOffset, uint32_t{ 2 }), "Sample: the version is 2 instead of 1" },
+			{ changed(c_lengthOffset, std::numeric_limits<float>::quiet_NaN()), "Sample: the length nan s is not a finite time from 0" },
+			{ changed(c_loopOffset, uint32_t{ 2 }), "Sample: the loop flag is 2 instead of 0 or 1" },
+			{ changed(c_curveCountOffset, Animation::c_maxSkeletonCurves + 1),
+				std::format("Sample: it has {} curves, more than the limit of {}", Animation::c_maxSkeletonCurves + 1, Animation::c_maxSkeletonCurves) },
+			{ changed(c_nameBytesOffset, uint32_t{ 257 }), "Sample, curves[0]: the joint name has 257 bytes, more than the limit of 256" },
+			{ changed(c_channelOffset, uint32_t{ 3 }), "Sample, curves[0]: the channel 3 or the interpolation 1 does not exist" },
+			{ changed(c_keyCountOffset, Animation::c_maxSkeletonKeys + 1), "Sample, curves[0]: the curves have more keys than the limit of 1048576" },
+		};
+		for (const LoadError& error : errors)
+		{
+			CheckThrowsWith<std::runtime_error>([&] { Animation::LoadSkeletonClip(error.data, "Sample"); }, error.fragment, "the data " + error.fragment);
+		}
+
+		constexpr int c_corruptions = 5000;
+		constexpr int c_maxChangedBytes = 4;
+		constexpr unsigned c_seed = 12345;
+		std::mt19937 random(c_seed);
+		std::uniform_int_distribution<size_t> position(0, data.size() - 1);
+		std::uniform_int_distribution<int> byteValue(0, std::numeric_limits<uint8_t>::max());
+		std::uniform_int_distribution<int> changedBytes(1, c_maxChangedBytes);
+		int loadedCount = 0;
+		int rejected = 0;
+		int invalid = 0;
+		std::string otherErrors;
+		for (int corruption = 0; corruption < c_corruptions; corruption++)
+		{
+			std::vector<std::byte> corrupted = data;
+			for (int count = changedBytes(random); count > 0; count--)
+			{
+				corrupted[position(random)] = static_cast<std::byte>(byteValue(random));
+			}
+			try
+			{
+				const SkeletonClipData corruptedClip = Animation::LoadSkeletonClip(corrupted, "Corrupted");
+				loadedCount++;
+				try
+				{
+					Animation::SaveSkeletonClip(corruptedClip);
+				}
+				catch (const std::runtime_error&)
+				{
+					invalid++;
+				}
+			}
+			catch (const std::runtime_error&)
+			{
+				rejected++;
+			}
+			catch (const std::exception& exception)
+			{
+				otherErrors += std::string(exception.what()) + "; ";
+			}
+		}
+		Check(otherErrors.empty(), "corrupted skeleton clips throw only std::runtime_error, not " + otherErrors);
+		Check(loadedCount > 0 && rejected > 0 && loadedCount + rejected == c_corruptions,
+			std::format("of {} corrupted skeleton clips, {} load and {} are rejected", c_corruptions, loadedCount, rejected));
+		Check(invalid == 0, std::format("{} corrupted skeleton clips load that break a rule", invalid));
+	}
+
+	void TestSkeletonClipRules()
+	{
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.length = -1.0f; }, ": the length -1 s is not a finite time from 0", "a negative length");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.length = std::numeric_limits<float>::infinity(); }, ": the length inf s",
+			"an endless length");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.length = 0.0f; }, ": a looping clip has the length 0", "a looping clip of no length");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves.resize(Animation::c_maxSkeletonCurves + 1, clip.curves[0]); },
+			std::format(": it has {} curves, more than the limit of {}", Animation::c_maxSkeletonCurves + 1, Animation::c_maxSkeletonCurves),
+			"more curves than the limit");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[1].joint.clear(); }, ", curves[1]: the joint name has 0 bytes instead of 1 to 256",
+			"a curve without a joint name");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[1].joint = std::string(Meshes::c_maxJointNameBytes + 1, 'a'); },
+			", curves[1]: the joint name has 257 bytes instead of 1 to 256", "a long joint name");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[0].channel = static_cast<TransformChannel>(3); },
+			", curves[0]: the channel 3 or the interpolation 1 does not exist", "a channel that does not exist");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[0].interpolation = static_cast<Interpolation>(3); },
+			", curves[0]: the channel 0 or the interpolation 3 does not exist", "an interpolation that does not exist");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[2].channel = TransformChannel::Rotation; },
+			", curves[2]: curves[1] has the same channel of the joint \"Tip\"", "two curves of one channel of a joint");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[0].times.resize(Animation::c_maxSkeletonKeys + 1); },
+			", curves[0]: the curves have more keys than the limit of 1048576", "more keys than the limit");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[0].times.clear(); }, ", curves[0]: there are 0 keys instead of at least 1",
+			"a curve without keys");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[2].times = { 0.0f }; }, ", curves[2]: there are 1 keys instead of at least 2",
+			"a cubic spline of one key");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[0].times = { 0.5f, 0.25f }; },
+			", curves[0]: times[1] is 0.25, which is not after times[0]", "times that go back");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[0].times = { 0.0f, 2.0f }; },
+			", curves[0]: times[1] is 2, which is not a time from 0 to the length 1 s", "a time after the length");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[0].times = { -1.0f, 1.0f }; }, ", curves[0]: times[0] is -1, which is not a time from 0",
+			"a time below 0");
+		CheckSkeletonClipRejected([=](SkeletonClipData& clip) { clip.curves[0].times = { 0.0f, nan }; }, ", curves[0]: times[1] is nan", "a time that is not a number");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[0].values.pop_back(); },
+			", curves[0]: there are 5 floats of values for 2 keys instead of 6", "a value that is cut short");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[1].values.resize(12, 0.0f); },
+			", curves[1]: there are 12 floats of values for 2 keys instead of 8", "too many values");
+		CheckSkeletonClipRejected([=](SkeletonClipData& clip) { clip.curves[0].values[4] = nan; }, ", curves[0]: value 1 is not finite",
+			"a value that is not a number");
+		CheckSkeletonClipRejected([](SkeletonClipData& clip) { clip.curves[1].values[3] = 2.0f; },
+			", curves[1]: value 0 has the squared length 4, which is not 1", "a rotation value that is not a rotation");
+
+		SkeletonClipData tangents = SampleSkeletonClip();
+		tangents.curves[1] = { "Tip", TransformChannel::Rotation, Interpolation::CubicSpline, { 0.0f, 1.0f },
+			{ 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, c_halfSqrt2, c_halfSqrt2,
+				0.0f, 0.0f, 0.0f, 0.0f } };
+		Check(Animation::LoadSkeletonClip(Animation::SaveSkeletonClip(tangents), "Tangents").curves[1].values == tangents.curves[1].values,
+			"the tangents of a rotation need not have the length 1");
+	}
+
+	std::string SkeletonText(std::string_view target, std::string_view joint, std::string_view channel, std::string_view interpolation,
+		std::string_view times, std::string_view values)
+	{
+		return std::format(R"({{"kind": "skeleton", "target": "{}", "joint": "{}", "channel": "{}", "interpolation": "{}", "times": [{}], )"
+			R"("values": [{}]}})", target, joint, channel, interpolation, times, values);
+	}
+
+	void TestSkeletonClips()
+	{
+		const std::vector<std::byte> data = Animation::SaveSkeletonClip(SampleSkeletonClip());
+		const Clip clip = Clip::Load(data);
+		Check(clip.GetLength() == 1.0f && clip.IsLooping() && clip.GetTracks().size() == 3, "a skeleton clip loads as a clip");
+		bool skeletonTracks = clip.GetTracks().size() == 3;
+		for (const std::unique_ptr<Animation::Track>& track : clip.GetTracks())
+		{
+			skeletonTracks = skeletonTracks && track->GetKind() == "skeleton" && track->GetTarget() == "" && track->GetLastKeyTime() > 0.0f;
+		}
+		Check(skeletonTracks, "of a skeleton track for each curve, whose target is the game object of the Animator");
+		const std::vector<std::byte> text = clip.Save();
+		Check(!Animation::IsSkeletonClip(text) && Clip::Load(text).Save() == text, "a clip of skeleton tracks saves as JSON and loads the same");
+		Clip made(1.0f, false);
+		made.AddTrack(std::make_unique<Animation::SkeletonTrack>("Body", "Tip", TransformChannel::Position,
+			Curve<Vector3>(Interpolation::Linear, { 0.0f, 1.0f }, { { 0.0f, 1.0f, 0.0f }, { 0.0f, 3.0f, 0.0f } })));
+		Check(Clip::Load(made.Save()).Save() == made.Save() && made.GetTracks()[0]->GetTarget() == "Body", "a skeleton track made in code saves and loads");
+		CheckThrowsWith<std::runtime_error>([&] { Clip::Load(std::span(data).first(data.size() - 1)); }, "Clip data: it is cut short in the curves",
+			"binary clip data names the data in errors");
+
+		const TemporaryFolder folder;
+		const std::vector<std::byte> cut(data.begin(), data.end() - 1);
+		WriteText(folder.path / "cut.clip", Text(cut));
+		const std::u8string path = (folder.path / "cut.clip").u8string();
+		CheckThrowsWith<std::runtime_error>([&] { Clip::LoadFile(folder.path / "cut.clip"); },
+			std::format("Clip file {}: it is cut short in the curves", std::string(path.begin(), path.end())), "a skeleton clip file names the file in errors");
+		WriteText(folder.path / "sample.clip", Text(data));
+		Check(Clip::LoadFile(folder.path / "sample.clip").Save() == text, "a skeleton clip file loads like its data");
+
+		struct LoadError
+		{
+			std::string text;
+			std::string fragment;
+		};
+		const auto one = [](std::string_view track) { return ClipText(1.0f, false, track); };
+		const std::vector<LoadError> errors = {
+			{ one(R"({"kind": "skeleton", "target": "", "channel": "position", "interpolation": "step", "times": [0], "values": [[0, 0, 0]]})"),
+				"tracks[0]: \"joint\" is missing" },
+			{ one(SkeletonText("", "", "position", "step", "0", "[0, 0, 0]")), "tracks[0]: the joint name has 0 bytes instead of 1 to 256" },
+			{ one(SkeletonText("", std::string(Meshes::c_maxJointNameBytes + 1, 'a'), "position", "step", "0", "[0, 0, 0]")),
+				"tracks[0]: the joint name has 257 bytes instead of 1 to 256" },
+			{ one(SkeletonText("Body//Mesh", "Tip", "position", "step", "0", "[0, 0, 0]")), "tracks[0]: the target \"Body//Mesh\" has an empty name" },
+			{ one(SkeletonText("", "Tip", "size", "step", "0", "[0, 0, 0]")), "tracks[0]: the channel \"size\" is not position, rotation or scale" },
+			{ one(SkeletonText("", "Tip", "rotation", "step", "0", "[0, 0, 0]")), "tracks[0]: values[0] is not an array of 4 numbers that floats hold" },
+			{ one(SkeletonText("", "Tip", "rotation", "step", "0", "[0, 0, 0, 2]")), "tracks[0]: values[0] is a quaternion of the squared length 4 instead of 1" },
+			{ ClipText(0.5f, false, SkeletonText("", "Tip", "position", "step", "1", "[0, 0, 0]")), "tracks[0]: a key is at 1 s, after the end of the clip at 0.5 s" },
+		};
+		for (const LoadError& error : errors)
+		{
+			CheckThrowsWith<std::runtime_error>([&] { Clip::Load(Bytes(error.text)); }, "Clip data, " + error.fragment, "the skeleton track " + error.text);
+		}
+
+		const Curve<Vector3> line(Interpolation::Linear, { 0.0f }, { { 0.0f, 0.0f, 0.0f } });
+		CheckThrowsWith<std::runtime_error>([&] { Animation::SkeletonTrack("", "", TransformChannel::Position, line); },
+			"Cannot make the skeleton track: the joint name has 0 bytes", "a track without a joint name");
+		CheckThrowsWith<std::runtime_error>([&] { Animation::SkeletonTrack("", "Tip", TransformChannel::Rotation, line); },
+			"Cannot make the skeleton track: the rotation takes a curve of quaternions", "a rotation of Vector3 values");
+		CheckThrows<std::runtime_error>([&] { Animation::SkeletonTrack("Arm/", "Tip", TransformChannel::Position, line); }, "a target with an empty name");
+	}
+
+	// A quad whose skeleton has the joint Root and below each joint the next one of Tip and End, at (0, 1, 0) from its parent, or
+	// a static quad for no joints.
+	Meshes::MeshData SkinnedQuad(uint32_t jointCount)
+	{
+		Meshes::MeshData mesh;
+		mesh.vertices = { { { 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f } }, { { 1.0f, 0.0f, 0.0f }, { 1.0f, 1.0f } },
+			{ { 1.0f, 1.0f, 0.0f }, { 1.0f, 0.0f } }, { { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f } } };
+		mesh.meshletVertices = { 0, 1, 2, 3 };
+		mesh.triangles = { Meshes::PackTriangle(0, 2, 1), Meshes::PackTriangle(0, 3, 2) };
+		mesh.meshlets = { { 0, 4, 0, 2 } };
+		mesh.submeshes = { { 0, 1, { 1.0f, 1.0f, 1.0f, 1.0f }, "" } };
+		const std::array<std::string_view, 3> names = { "Root", "Tip", "End" };
+		for (uint32_t i = 0; i < jointCount; i++)
+		{
+			const Vector3 offset = { 0.0f, i == 0 ? 0.0f : 1.0f, 0.0f };
+			mesh.skeleton.joints.push_back({ std::string(names[i]), i == 0 ? Meshes::c_noParent : i - 1, { offset, c_identity, { 1.0f, 1.0f, 1.0f } },
+				Math::Translation({ 0.0f, -static_cast<float>(i), 0.0f }) });
+		}
+		if (jointCount > 0)
+		{
+			mesh.skin.assign(mesh.vertices.size(), { Meshes::PackJoints(0, 0, 0, 0), { 1.0f, 0.0f, 0.0f, 0.0f } });
+		}
+		return mesh;
+	}
+
+	// A stage whose game object Body below the root has a SkinnedMeshRenderer of "Body.mesh", a quad with the joints Root and Tip,
+	// with "Long.mesh", which also has End, and the static "Static.mesh".
+	struct SkinnedStage : ControllerStage
+	{
+		SkinnedStage()
+		{
+			body = Create("Body", root);
+			renderer = body->AddComponent<Scene::SkinnedMeshRenderer>();
+			renderer->mesh = "Body.mesh";
+			Write("Body.mesh", Text(Meshes::SaveMesh(SkinnedQuad(2))));
+			Write("Long.mesh", Text(Meshes::SaveMesh(SkinnedQuad(3))));
+			Write("Static.mesh", Text(Meshes::SaveMesh(SkinnedQuad(0))));
+		}
+
+		const Meshes::JointPose& Joint(size_t index) const
+		{
+			return renderer->poses.at(index);
+		}
+
+		GameObject* body = nullptr;
+		Scene::SkinnedMeshRenderer* renderer = nullptr;
+	};
+
+	// Holds Tip of the skinned mesh of Body at y.
+	std::string HoldTipText(float y)
+	{
+		return ClipText(1.0f, true, SkeletonText("Body", "Tip", "position", "step", "0", std::format("[0, {}, 0]", y)));
+	}
+
+	bool IsBindPose(const Meshes::JointPose& pose, const Meshes::Joint& joint)
+	{
+		return pose.translation.x == joint.bind.translation.x && pose.translation.y == joint.bind.translation.y &&
+			pose.translation.z == joint.bind.translation.z && pose.rotation.w == joint.bind.rotation.w && pose.scale.x == joint.bind.scale.x;
+	}
+
+	void TestSkeletonTrack()
+	{
+		SkinnedStage stage;
+		GameObject* const plain = stage.Create("Plain", stage.root);
+		stage.Write("bend.json", ClipText(1.0f, true, SkeletonText("Body", "Tip", "position", "linear", "0, 1", "[0, 1, 0], [0, 3, 0]") + ", " +
+			SkeletonText("Body", "Tip", "rotation", "step", "0", "[0, 0, 0.70710677, 0.70710677]") + ", " +
+			SkeletonText("Body", "Missing", "position", "step", "0", "[9, 9, 9]") + ", " + SkeletonText("Plain", "Tip", "position", "step", "0", "[9, 9, 9]") +
+			", " + SkeletonText("Gone", "Tip", "position", "step", "0", "[9, 9, 9]")));
+		Check(stage.renderer->skeleton == nullptr && stage.renderer->poses.empty(), "no skeleton before the animation module sets it");
+		stage.root->AddComponent<Animator>()->Play("bend.json");
+		stage.Frame();
+		Scene::SkinnedMeshRenderer& renderer = *stage.renderer;
+		Check(renderer.skeleton != nullptr && renderer.skeleton->joints.size() == 2 && renderer.poseMesh == "Body.mesh" && renderer.poses.size() == 2,
+			"the animation module sets the skeleton of the mesh and a pose for each joint");
+		if (renderer.poses.size() != 2)
+		{
+			return;
+		}
+		CheckVector("a joint takes the value of its track", stage.Joint(1).translation, { 0.0f, 1.5f, 0.0f }, c_tolerance);
+		CheckQuaternion("of each channel", stage.Joint(1).rotation, c_quarterTurn, c_tolerance);
+		Check(IsBindPose(stage.Joint(0), renderer.skeleton->joints[0]) && stage.Joint(1).scale.y == 1.0f, "a joint without a track has its bind pose");
+		Check(stage.body->transform.position.y == 0.0f && plain->transform.position.x == 0.0f, "game objects do not move: the joints are not game objects");
+
+		stage.renderer->mesh = "Long.mesh";
+		stage.Frame();
+		Check(renderer.poseMesh == "Long.mesh" && renderer.skeleton->joints.size() == 3 && renderer.poses.size() == 3,
+			"a new mesh path takes the skeleton of its mesh");
+		if (renderer.poses.size() == 3)
+		{
+			CheckVector("whose joint of the name takes the track", stage.Joint(1).translation, { 0.0f, 2.0f, 0.0f }, c_tolerance);
+			Check(IsBindPose(stage.Joint(2), renderer.skeleton->joints[2]), "and the joint that the clip lacks has its bind pose");
+		}
+		stage.renderer->mesh = "Static.mesh";
+		stage.Frame();
+		Check(renderer.skeleton != nullptr && renderer.skeleton->joints.empty() && renderer.poses.empty(), "a static mesh has no joints to animate");
+		stage.renderer->mesh.clear();
+		stage.Frame();
+		Check(renderer.skeleton == nullptr && renderer.poses.empty() && renderer.poseMesh.empty(), "nor has an empty mesh path");
+		stage.renderer->mesh = "Missing.mesh";
+		CheckThrowsWith<std::runtime_error>([&] { stage.Frame(); }, "Missing.mesh", "a mesh file that cannot be read throws with its path");
+	}
+
+	void TestUntrackedJoints()
+	{
+		SkinnedStage stage;
+		stage.Write("tip.json", HoldTipText(5.0f));
+		stage.Write("root.json", ClipText(1.0f, true, SkeletonText("Body", "Root", "position", "step", "0", "[7, 0, 0]")));
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->Play("tip.json");
+		stage.Frame();
+		Check(stage.Joint(1).translation.y == 5.0f && stage.Joint(0).translation.x == 0.0f, "the clip animates Tip only");
+		animator->Play("root.json");
+		stage.Frame();
+		Check(stage.Joint(0).translation.x == 7.0f && stage.Joint(1).translation.y == 1.0f,
+			"a joint that the clip of the frame does not animate has its bind pose, not the value of an earlier clip");
+		stage.renderer->poses[1].translation.y = 100.0f;
+		stage.Frame();
+		Check(stage.Joint(1).translation.y == 1.0f, "nor a value set between frames");
+	}
+
+	void TestSkeletonBlending()
+	{
+		SkinnedStage stage;
+		stage.Write("low.json", ClipText(1.0f, true, SkeletonText("Body", "Tip", "position", "step", "0", "[0, 1, 0]") + ", " +
+			SkeletonText("Body", "Tip", "rotation", "step", "0", "[0, 0, 0, 1]")));
+		stage.Write("high.json", ClipText(1.0f, true, SkeletonText("Body", "Tip", "position", "step", "0", "[0, 3, 0]") + ", " +
+			SkeletonText("Body", "Tip", "rotation", "step", "0", "[0, 0, 0.70710677, 0.70710677]")));
+		Animator* const animator = stage.Play(OneLayerText(ParameterText("speed", "float", "0.5"),
+			StateText("A", Tree1D("speed", R"({"clip": "low.json", "threshold": 0}, {"clip": "high.json", "threshold": 1})"), ""), ""));
+		stage.Frame();
+		CheckVector("a 1D blend tree halfway gives the position halfway", stage.Joint(1).translation, { 0.0f, 2.0f, 0.0f }, c_tolerance);
+		CheckQuaternion("and the rotation halfway", stage.Joint(1).rotation, c_eighthTurn, c_tolerance);
+		animator->SetFloat("speed", 1.0f);
+		stage.Frame();
+		CheckVector("and at the end, the last clip", stage.Joint(1).translation, { 0.0f, 3.0f, 0.0f }, c_tolerance);
+
+		// A crossfade halfway between two clips.
+		SkinnedStage fading;
+		fading.Write("low.json", HoldTipText(1.0f));
+		fading.Write("high.json", HoldTipText(3.0f));
+		Animator* const crossFading = fading.root->AddComponent<Animator>();
+		crossFading->Play("low.json");
+		fading.Frame();
+		crossFading->CrossFade("high.json", 2.0f * c_deltaSeconds);
+		fading.Frame();
+		CheckVector("a crossfade halfway", fading.Joint(1).translation, { 0.0f, 2.0f, 0.0f }, c_tolerance);
+	}
+
+	void TestSkeletonLayers()
+	{
+		struct Case
+		{
+			std::string blending;
+			float weight;
+			std::string mask;
+			float tipY;
+		};
+		// The lower layer holds Tip at y = 1 and the upper one at y = 3, or moves it from its first key by 2 for the additive layer.
+		for (const Case& test : { Case{ "override", 1.0f, "", 3.0f }, Case{ "override", 0.5f, "", 2.0f }, Case{ "override", 1.0f, R"("Body")", 3.0f },
+			Case{ "override", 1.0f, R"("")", 3.0f }, Case{ "override", 1.0f, R"("Arm")", 1.0f }, Case{ "additive", 1.0f, "", 3.0f },
+			Case{ "additive", 0.5f, R"("Body")", 2.0f }, Case{ "additive", 1.0f, R"("Arm")", 1.0f } })
+		{
+			SkinnedStage stage;
+			stage.Write("base.json", HoldTipText(1.0f));
+			stage.Write("upper.json", test.blending == "override" ? HoldTipText(3.0f) :
+				ClipText(1.0f, true, SkeletonText("Body", "Tip", "position", "step", "0, 0.25", "[0, 5, 0], [0, 7, 0]")));
+			stage.Play(ControllerText("", LayerText("Base", "override", 1.0f, "", "A", StateText("A", ClipMotion("base.json"), ""), "") + ", " +
+				LayerText("Upper", test.blending, test.weight, test.mask, "A", StateText("A", ClipMotion("upper.json"), ""), "")));
+			stage.Frame();
+			stage.Frame();
+			CheckNear(std::format("Tip with the {} layer of the weight {} and the mask [{}]", test.blending, test.weight, test.mask),
+				stage.Joint(1).translation.y, test.tipY, c_tolerance);
+		}
+	}
+
+	// A skeleton clip file, as MeshConverter makes them, on the game object of the Animator.
+	void TestSkeletonClipPlayback()
+	{
+		Stage stage;
+		Scene::SkinnedMeshRenderer* const renderer = stage.root->AddComponent<Scene::SkinnedMeshRenderer>();
+		renderer->mesh = "Body.mesh";
+		stage.Write("Body.mesh", Text(Meshes::SaveMesh(SkinnedQuad(2))));
+		stage.Write("Body.Move.clip", Text(Animation::SaveSkeletonClip(SampleSkeletonClip())));
+		stage.root->AddComponent<Animator>()->Play("Body.Move.clip");
+		stage.Frame(0.5f);
+		Check(renderer->poses.size() == 2, "the renderer of the game object of the Animator has its poses");
+		if (renderer->poses.size() == 2)
+		{
+			CheckVector("a linear curve halfway", renderer->poses[0].translation, { 1.0f, 0.0f, 0.0f }, c_tolerance);
+			CheckQuaternion("a stepped curve at its second key", renderer->poses[1].rotation, c_quarterTurn, c_tolerance);
+			CheckVector("a cubic spline without tangents halfway", renderer->poses[1].scale, { 2.0f, 2.0f, 2.0f }, c_tolerance);
+		}
+	}
 }
 
 int main()
@@ -2759,6 +3217,14 @@ int main()
 		TestSpriteClipData();
 		TestSpriteCrossFade();
 		TestSpriteLayers();
+		TestSkeletonClipFile();
+		TestSkeletonClipRules();
+		TestSkeletonClips();
+		TestSkeletonTrack();
+		TestUntrackedJoints();
+		TestSkeletonBlending();
+		TestSkeletonLayers();
+		TestSkeletonClipPlayback();
 	}
 	catch (const std::exception& exception)
 	{

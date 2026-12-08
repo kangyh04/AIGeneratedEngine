@@ -26,7 +26,7 @@
 | `CreateBuffer` | 기본 힙의 버퍼, 업로드 힙에서 복사, 구조체 SRV | 디바이스 로컬 `VkBuffer`, 스테이징 버퍼에서 복사, storage buffer 디스크립터 | L/api/d3d12/ns-d3d12-d3d12_buffer_srv, R/VkDescriptorBufferInfo.html |
 | ↳ 뒤의 프레임이 배리어 없이 읽는 것 | `ExecuteCommandLists`가 끝나면 전체 동기화와 캐시 비우기가 일어나고, 다음 호출에서 버퍼는 배리어 없이 쓸 수 있다 | 업로드 커맨드 끝에 복사에서 태스크·메시·프래그먼트 셰이더 읽기로 가는 배리어를 넣는다 **[추론]** | EB(Barrier-Free Access) |
 | ↳ `stride` | 필요하다. `StructureByteStride`가 셰이더 구조체의 크기와 같아야 한다 | 쓰지 않는다. 원소 간격은 SPIR-V의 `ArrayStride`에 들어 있다 | 위와 같음 |
-| `CreatePerFrameBuffer` | 업로드 힙 하나에 진행 중인 프레임 수만큼 사본을 두고 계속 매핑해 둔다. 사본마다 SRV가 있다 | host visible·coherent 메모리에 같은 구조로 둔다. 사본의 시작은 `minStorageBufferOffsetAlignment`(최대 256)에 맞춘다 | V/limits.html |
+| `CreatePerFrameBuffer` | 업로드 힙 하나에 진행 중인 프레임 수만큼 사본(원소 `count`개씩)을 이어 두고 계속 매핑해 둔다. 사본마다 `FirstElement` = 프레임 × `count`, `NumElements` = `count`인 SRV가 있다 | host visible·coherent 메모리에 같은 구조로 둔다. 사본의 시작은 `minStorageBufferOffsetAlignment`(최대 256)에 맞추고, 사본마다 범위가 원소 크기 × `count`인 storage buffer 디스크립터를 둔다 | V/limits.html |
 | `CreateGraphicsPipeline` | `ID3D12Device2::CreatePipelineState`. 스트림에 증폭·메시·픽셀 셰이더를 넣는다. 입력 조립과 스트림 출력은 쓸 수 없고 정점·지오메트리·헐·도메인 셰이더를 함께 넣을 수 없다 | `vkCreateGraphicsPipelines`(태스크·메시·프래그먼트 단계). 메시 단계가 있으면 `pVertexInputState`와 `pInputAssemblyState`는 무시된다 | MS(CreatePipelineState), L/api/d3d12/ns-d3d12-d3d12_pipeline_state_stream_desc, R/VkGraphicsPipelineCreateInfo.html |
 | ↳ 고정 상태 | 채우기 `SOLID`, `FrontCounterClockwise = FALSE`, 깊이 비교 `LESS` | `VK_POLYGON_MODE_FILL`, `VK_FRONT_FACE_CLOCKWISE`, `VK_COMPARE_OP_LESS`. 음수 높이 뷰포트를 쓰면 앞면 방향이 DirectX 12와 같다 **[추론]** | V/vertexpostproc.html |
 | ↳ `Blend` | `None`: `BlendEnable = FALSE`. `PremultipliedAlpha`: 색·알파 모두 `ONE`, `INV_SRC_ALPHA`, `ADD` | `blendEnable = VK_FALSE` / `VK_BLEND_FACTOR_ONE`, `VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA`, `VK_BLEND_OP_ADD` | L/api/d3d12/ns-d3d12-d3d12_render_target_blend_desc, R/VkPipelineColorBlendAttachmentState.html |
@@ -124,6 +124,7 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 | 드로우별 상수 | 루트 시그니처 전체 64 DWORD(256바이트) | 1.3은 128바이트, 1.4는 256바이트 | `c_maxDrawConstantsSize` |
 | 버퍼 원소 크기 | 2048바이트(`D3D12_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES`) | 따로 없음 | `c_maxBufferStride`, 4의 배수 |
 | 버퍼 전체 크기(뷰) | 원소 수로 정해짐 | `maxStorageBufferRange` 2^27바이트 | — |
+| 프레임별 버퍼 크기(사본 하나) | 리소스 하나 128MB 보장(`D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM`)에 사본 `c_frameCount`개 | `maxStorageBufferRange` 2^27바이트 | `c_maxPerFrameBufferSize` |
 | 텍스처 너비·높이 | 16384(`D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION`) | `maxImageDimension2D` 4096 | `c_maxTextureSize` |
 | 차원당 메시 그룹 수 | 64K 미만 | 65535 | `c_maxMeshGroupCount` |
 | 전체 메시 그룹 수 | 2^22 | 2^22 | 한 차원만 쓰므로 걸리지 않음 |
