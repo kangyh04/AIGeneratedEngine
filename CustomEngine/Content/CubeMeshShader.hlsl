@@ -1,25 +1,11 @@
 #include "Cube.hlsli"
-#include "DrawConstants.hlsli"
+#include "Frame.hlsli"
 
 // The structures match the ones in WorldRenderer.cpp.
-struct DrawConstants
-{
-	float4x4 model;
-	uint frameConstants;
-	uint vertices;
-	uint meshlets;
-	uint triangles;
-};
-
-struct FrameConstants
-{
-	float4x4 view;
-	float4x4 projection;
-};
-
 struct Vertex
 {
-	float3 pos;
+	float3 position;
+	float3 normal;
 	float3 color;
 };
 
@@ -30,8 +16,6 @@ struct Meshlet
 	uint firstTriangle;
 	uint triangleCount;
 };
-
-DRAW_CONSTANTS(DrawConstants, g_draw);
 
 static const uint c_maxVertices = 64;
 static const uint c_maxTriangles = 126;
@@ -55,12 +39,10 @@ void main(uint meshletIndex : SV_GroupID, uint thread : SV_GroupThreadID,
 		const Vertex vertex = vertexBuffer[meshlet.firstVertex + thread];
 		const FrameConstants constants = frameConstants[0];
 
-		float4 pos = float4(vertex.pos, 1.0f);
-		pos = mul(pos, g_draw.model);
-		pos = mul(pos, constants.view);
-		pos = mul(pos, constants.projection);
-
-		outVertices[thread].pos = pos;
+		const float4 worldPosition = mul(float4(vertex.position, 1.0f), g_draw.model);
+		outVertices[thread].pos = mul(mul(worldPosition, constants.view), constants.projection);
+		outVertices[thread].worldPosition = worldPosition.xyz;
+		outVertices[thread].normal = mul(vertex.normal, NormalMatrix(g_draw.model));
 		outVertices[thread].color = vertex.color;
 	}
 

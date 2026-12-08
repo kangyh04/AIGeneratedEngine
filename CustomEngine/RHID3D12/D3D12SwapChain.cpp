@@ -4,14 +4,29 @@
 
 namespace RHI
 {
+	namespace
+	{
+		// Flip model swap chains take only UNORM formats; an sRGB view of their images encodes what shaders write.
+		DXGI_FORMAT ToBufferFormat(DXGI_FORMAT viewFormat)
+		{
+			switch (viewFormat)
+			{
+			case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:	return DXGI_FORMAT_B8G8R8A8_UNORM;
+			case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:	return DXGI_FORMAT_R8G8B8A8_UNORM;
+			default:								return viewFormat;
+			}
+		}
+	}
+
 	D3D12SwapChain::D3D12SwapChain(D3D12Device& device, HWND window, uint32_t width, uint32_t height, Format format) :
 		m_device(device),
-		m_viewHeap(CreateViewHeap(device.GetNative(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, c_frameCount))
+		m_viewHeap(CreateViewHeap(device.GetNative(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, c_frameCount)),
+		m_viewFormat(ToNative(format))
 	{
 		DXGI_SWAP_CHAIN_DESC1 desc = {};
 		desc.Width = width;
 		desc.Height = height;
-		desc.Format = ToNative(format);
+		desc.Format = ToBufferFormat(m_viewFormat);
 		desc.SampleDesc.Count = 1;
 		desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
 		desc.BufferCount = c_frameCount;
@@ -63,6 +78,9 @@ namespace RHI
 	void D3D12SwapChain::CreateImages()
 	{
 		ID3D12Device10& device = m_device.GetNative();
+		D3D12_RENDER_TARGET_VIEW_DESC viewDesc = {};
+		viewDesc.Format = m_viewFormat;
+		viewDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
 		D3D12_CPU_DESCRIPTOR_HANDLE view = m_viewHeap->GetCPUDescriptorHandleForHeapStart();
 		for (uint32_t index = 0; index < c_frameCount; index++)
 		{
@@ -72,7 +90,7 @@ namespace RHI
 				return;
 			}
 			SetName(*resource.Get(), std::format("Swap chain image {}", index).c_str());
-			device.CreateRenderTargetView(resource.Get(), nullptr, view);
+			device.CreateRenderTargetView(resource.Get(), &viewDesc, view);
 			m_images[index].emplace(std::move(resource), view);
 			view.ptr += device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 		}

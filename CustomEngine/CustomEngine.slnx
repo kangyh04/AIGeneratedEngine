@@ -4,6 +4,8 @@
   </Configurations>
   <Project Path="CustomEngine.vcxproj" />
   <Project Path="AnimationTests/AnimationTests.vcxproj" />
+  <Project Path="EnvironmentConverter/EnvironmentConverter.vcxproj" />
+  <Project Path="EnvironmentTests/EnvironmentTests.vcxproj" />
   <Project Path="InputTests/InputTests.vcxproj" />
   <Project Path="JsonTests/JsonTests.vcxproj" />
   <Project Path="MathTests/MathTests.vcxproj" />
@@ -18,4 +20,5 @@
   <Project Path="SceneTests/SceneTests.vcxproj" />
   <Project Path="SpriteTests/SpriteTests.vcxproj" />
   <Project Path="../ThirdParty/meshoptimizer/meshoptimizer.vcxproj" />
+  <Project Path="../ThirdParty/mikktspace/mikktspace.vcxproj" />
 </Solution>

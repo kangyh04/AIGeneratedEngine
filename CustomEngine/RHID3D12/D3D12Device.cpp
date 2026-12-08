@@ -3,6 +3,7 @@
 #include "CreateD3D12Device.h"
 #include "D3D12SwapChain.h"
 
+#include <bit>
 #include <cassert>
 #include <cstring>
 
@@ -239,10 +240,20 @@ namespace RHI
 		return std::make_unique<D3D12PerFrameBuffer>(*this, stride, count, name);
 	}
 
-	std::unique_ptr<SampledTexture> D3D12Device::CreateTexture(uint32_t width, uint32_t height, std::span<const std::byte> pixels,
-		const char* name)
+	std::unique_ptr<SampledTexture> D3D12Device::CreateTexture(uint32_t width, uint32_t height, Format format,
+		std::span<const std::byte> pixels, const char* name)
 	{
-		return std::make_unique<D3D12SampledTexture>(*this, width, height, pixels, name);
+		Require(width >= 1 && width <= c_maxTextureSize && height >= 1 && height <= c_maxTextureSize,
+			"The width and the height of a texture must be from 1 to c_maxTextureSize.");
+		return std::make_unique<D3D12SampledTexture>(*this, width, height, 1, 1, format, pixels, name);
+	}
+
+	std::unique_ptr<SampledTexture> D3D12Device::CreateCubeTexture(uint32_t size, uint32_t mipCount, Format format,
+		std::span<const std::byte> texels, const char* name)
+	{
+		Require(size >= 1 && size <= c_maxTextureSize, "The size of a cube texture must be from 1 to c_maxTextureSize.");
+		Require(mipCount >= 1 && mipCount <= static_cast<uint32_t>(std::bit_width(size)), "A cube texture must have from 1 mip to the full chain.");
+		return std::make_unique<D3D12SampledTexture>(*this, size, size, c_cubeFaces, mipCount, format, texels, name);
 	}
 
 	CommandList& D3D12Device::BeginFrame()
@@ -420,34 +431,45 @@ namespace RHI
 			[&](ID3D12GraphicsCommandList& list, ID3D12Resource& source) { list.CopyResource(&destination, &source); });
 	}
 
-	void D3D12Device::UploadTexture(ID3D12Resource& destination, const D3D12_RESOURCE_DESC1& desc, std::span<const std::byte> pixels)
+	void D3D12Device::UploadTexture(ID3D12Resource& destination, const D3D12_RESOURCE_DESC1& desc, std::span<const std::byte> texels)
 	{
-		D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
-		UINT rowCount = 0;
-		UINT64 rowSize = 0;
+		// Subresource index = mip + array slice * mip count, so the texels go slice after slice, mip after mip within a slice.
+		const UINT subresourceCount = UINT{ desc.MipLevels } * desc.DepthOrArraySize;
+		std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(subresourceCount);
+		std::vector<UINT> rowCounts(subresourceCount);
+		std::vector<UINT64> rowSizes(subresourceCount);
 		UINT64 totalSize = 0;
-		m_device->GetCopyableFootprints1(&desc, 0, 1, 0, &footprint, &rowCount, &rowSize, &totalSize);
-		assert(rowSize * rowCount == pixels.size());
+		m_device->GetCopyableFootprints1(&desc, 0, subresourceCount, 0, footprints.data(), rowCounts.data(), rowSizes.data(), &totalSize);
 
 		// No barriers: a texture in the layout COMMON can be a copy destination, and a shader resource in a later
 		// ExecuteCommandLists call, without one.
 		CopyFromUploadBuffer(totalSize, [&](std::byte* mapped)
 		{
-			for (UINT row = 0; row < rowCount; row++)
+			const std::byte* source = texels.data();
+			for (UINT subresource = 0; subresource < subresourceCount; subresource++)
 			{
-				std::memcpy(mapped + footprint.Offset + uint64_t{ row } * footprint.Footprint.RowPitch, pixels.data() + row * rowSize, rowSize);
+				const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint = footprints[subresource];
+				for (UINT row = 0; row < rowCounts[subresource]; row++)
+				{
+					std::memcpy(mapped + footprint.Offset + uint64_t{ row } * footprint.Footprint.RowPitch, source, rowSizes[subresource]);
+					source += rowSizes[subresource];
+				}
 			}
+			assert(source == texels.data() + texels.size());
 		}, [&](ID3D12GraphicsCommandList& list, ID3D12Resource& source)
 		{
-			D3D12_TEXTURE_COPY_LOCATION to = {};
-			to.pResource = &destination;
-			to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-			to.SubresourceIndex = 0;
-			D3D12_TEXTURE_COPY_LOCATION from = {};
-			from.pResource = &source;
-			from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-			from.PlacedFootprint = footprint;
-			list.CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+			for (UINT subresource = 0; subresource < subresourceCount; subresource++)
+			{
+				D3D12_TEXTURE_COPY_LOCATION to = {};
+				to.pResource = &destination;
+				to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+				to.SubresourceIndex = subresource;
+				D3D12_TEXTURE_COPY_LOCATION from = {};
+				from.pResource = &source;
+				from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+				from.PlacedFootprint = footprints[subresource];
+				list.CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+			}
 		});
 	}
 
@@ -462,14 +484,22 @@ namespace RHI
 		return CreateView(resource, desc);
 	}
 
-	uint32_t D3D12Device::CreateTextureView(ID3D12Resource& resource, DXGI_FORMAT format)
+	uint32_t D3D12Device::CreateTextureView(ID3D12Resource& resource, const D3D12_RESOURCE_DESC1& desc)
 	{
-		D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
-		desc.Format = format;
-		desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-		desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-		desc.Texture2D.MipLevels = 1;
-		return CreateView(resource, desc);
+		D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
+		view.Format = desc.Format;
+		view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		if (desc.DepthOrArraySize == c_cubeFaces)
+		{
+			view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+			view.TextureCube.MipLevels = desc.MipLevels;
+		}
+		else
+		{
+			view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+			view.Texture2D.MipLevels = desc.MipLevels;
+		}
+		return CreateView(resource, view);
 	}
 
 	uint32_t D3D12Device::CreateView(ID3D12Resource& resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& desc)

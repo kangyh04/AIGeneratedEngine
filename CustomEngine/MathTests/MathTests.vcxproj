@@ -78,7 +78,6 @@
     <ClInclude Include="..\Math\Quaternion.h" />
     <ClInclude Include="..\Math\Vector.h" />
     <ClInclude Include="..\Scene\Camera.h" />
-    <ClInclude Include="..\Scene\Light.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />

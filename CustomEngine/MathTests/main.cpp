@@ -4,7 +4,6 @@
 
 #include "..\Math\Quaternion.h"
 #include "..\Scene\Camera.h"
-#include "..\Scene\Light.h"	// Nothing else compiles its static_asserts yet.
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX

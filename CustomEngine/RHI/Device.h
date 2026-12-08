@@ -25,6 +25,8 @@ namespace RHI
 		virtual ~Device() = default;
 
 		// Sizes are in pixels and at least 1. Names are UTF-8 and appear in validation messages and GPU captures.
+		// The format of a swap chain is that of its images as render targets. The display takes their values as sRGB, so with
+		// B8G8R8A8Srgb shaders write linear color.
 		virtual std::unique_ptr<SwapChain> CreateSwapChain(HWND__* window, uint32_t width, uint32_t height, Format format) = 0;
 		virtual std::unique_ptr<Texture> CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name) = 0;
 		virtual std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc, const char* name) = 0;
@@ -37,11 +39,20 @@ namespace RHI
 		// CreateBuffer, and stride * count is at most c_maxPerFrameBufferSize.
 		virtual std::unique_ptr<PerFrameBuffer> CreatePerFrameBuffer(uint32_t stride, uint32_t count, const char* name) = 0;
 
-		// The pixels are R8G8B8A8Unorm, rows from the top without padding, so 4 * width * height bytes; width and height are at
-		// most c_maxTextureSize. They are copied before the call returns, and frames submitted after it read the texture without
-		// a barrier.
-		virtual std::unique_ptr<SampledTexture> CreateTexture(uint32_t width, uint32_t height, std::span<const std::byte> pixels,
-			const char* name) = 0;
+		// The format is R8G8B8A8Srgb for colors or R8G8B8A8Unorm for other data, 4 bytes per texel, or R16G16B16A16Float (8 bytes)
+		// or R16G16Float (4 bytes) for values beyond 0 to 1. The pixels are in that format, rows from the top without padding, so
+		// bytes per texel * width * height bytes; width and height are at most c_maxTextureSize. They are copied before the call
+		// returns, and frames submitted after it read the texture without a barrier.
+		virtual std::unique_ptr<SampledTexture> CreateTexture(uint32_t width, uint32_t height, Format format,
+			std::span<const std::byte> pixels, const char* name) = 0;
+
+		// A texture that shaders read as TextureCube, with square faces of `size` texels in mip 0, at most c_maxTextureSize, and
+		// mipCount mips from 1 to the full chain, floor(log2(size)) + 1, each half the size of the one before. A direction picks its
+		// face and texel as Vulkan's cube map face selection does (rhi-mapping.md). The formats are those of CreateTexture. The
+		// texels go face after face in the order of c_cubeFaces, in each face mip after mip from mip 0, each mip rows from the top
+		// without padding. They are copied like those of CreateTexture.
+		virtual std::unique_ptr<SampledTexture> CreateCubeTexture(uint32_t size, uint32_t mipCount, Format format,
+			std::span<const std::byte> texels, const char* name) = 0;
 
 		// Waits until fewer than c_frameCount frames are in progress and starts recording the next one.
 		virtual CommandList& BeginFrame() = 0;

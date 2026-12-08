@@ -121,23 +121,42 @@ private:
 - 컴포넌트는 월드의 `Sprites::SpriteRenderer`와 화면의 `Sprites::ScreenSprite`다. 둘 다 `Sprites::Sprite`(시트 경로, 프레임 이름, 색)를 상속하고, `Sprite`는 직접 만들 수 없다. 게임오브젝트가 비활성이거나 시트가 비면 그리지 않는다. 시트에 없는 프레임이면 그래픽스 모듈이 시트 경로와 프레임 이름을 담은 `std::runtime_error`를 던진다.
 - 월드 스프라이트는 프레임의 피벗을 게임오브젝트 원점에 두고, 한 픽셀을 `1 / pixelsPerUnit` 단위로 그린다. 빌보드는 카메라 회전을 따르고 게임오브젝트의 월드 위치와 크기를 쓴다. 빌보드가 아니면 월드 행렬 전체를 쓰고 양면이 보인다. 불투명 스프라이트는 `alphaCutoff` 아래 픽셀을 버리고, 반투명 스프라이트는 미리 곱한 알파로 섞는다.
 - 화면 스프라이트는 창 클라이언트 영역의 픽셀 좌표(왼쪽 위 원점)에 피벗을 두고, 프레임 한 픽셀을 창 `scale`픽셀로 그린다. 렌더 타깃이 창보다 작으면(고해상도 화면의 절반 해상도 정책) 그만큼 흐려진다. 변환 정본은 `Sprites\ScreenTransform.h`다. `order`가 큰 것이 위에 온다. Transform은 쓰지 않는다.
-- 그리기 순서: 불투명(큐브, 컷아웃 스프라이트, 깊이 테스트+쓰기) → 반투명 월드 스프라이트(뷰 깊이가 먼 것부터, 깊이 테스트만) → 화면 스프라이트(`order` 오름차순, 깊이 끔). 같으면 World 안의 순서다. 정렬 정본은 `Sprites\SpriteOrder.h`다.
-- 시트는 엔진 자체 JSON(`CustomEngine.SpriteSheet`)이고 그림은 PNG다. 둘 다 신뢰하지 않는 입력으로 읽고, 오류는 출처와 위치를 담은 `std::runtime_error`다. 시트 형식 정본은 `Sprites\SpriteSheet.cpp` 머리 주석이다. PNG는 WIC로 미리 곱한 알파 RGBA8로 디코드하며, 그 전에 시그니처·모든 청크의 CRC·IEND 뒤에 데이터가 없는지를 검사한다. 남은 한계는 `Sprites\Png.h`의 `shortcut:`이다. 앱은 창 스레드에서 COM을 초기화한다(`RunApp`).
-- 렌더러(`Content\SpritePass`)가 시트와 텍스처를 경로마다 한 번 읽어 가지고, 디바이스를 다시 만들면 다시 읽는다. Null 그래픽스 모듈은 아무것도 읽지 않는다. 텍스처와 백 버퍼는 UNORM이라 섞기와 필터가 sRGB 공간에서 일어난다(`Modules\RhiGraphics.cpp`의 `shortcut:`).
+- 그리기 순서: 배경(환경이 있을 때, 깊이 끔) → 불투명(큐브, 컷아웃 스프라이트, 깊이 테스트+쓰기) → 반투명 월드 스프라이트(뷰 깊이가 먼 것부터, 깊이 테스트만) → 화면 스프라이트(`order` 오름차순, 깊이 끔). 같으면 World 안의 순서다. 정렬 정본은 `Sprites\SpriteOrder.h`다.
+- 시트는 엔진 자체 JSON(`CustomEngine.SpriteSheet`)이고 그림은 PNG다. 둘 다 신뢰하지 않는 입력으로 읽고, 오류는 출처와 위치를 담은 `std::runtime_error`다. 시트 형식 정본은 `Sprites\SpriteSheet.cpp` 머리 주석이다. PNG는 WIC로 디코드하고, 그 전에 시그니처·모든 청크의 CRC·IEND 뒤에 데이터가 없는지를 검사한다. 스프라이트는 색을 선형에서 알파와 곱해 sRGB로 다시 인코딩한 RGBA8(`PngAlpha::Premultiplied`, 알파는 그대로)로, 메시 텍스처는 파일의 바이트 그대로(`PngAlpha::Straight`) 쓴다. 남은 한계는 `Sprites\Png.h`의 `shortcut:`이다. 앱은 창 스레드에서 COM을 초기화한다(`RunApp`).
+- 렌더러(`Content\SpritePass`)가 시트와 텍스처를 경로마다 한 번 읽어 가지고, 디바이스를 다시 만들면 다시 읽는다. Null 그래픽스 모듈은 아무것도 읽지 않는다. 텍스처는 `R8G8B8A8Srgb`, 백 버퍼는 `B8G8R8A8Srgb`라 필터와 섞기가 선형 공간에서 일어난다. `Sprite::color`는 선형 색이다.
 - 애니메이션: 트랙 종류 `sprite`(`Sprites::SpriteTrack`)가 대상 경로의 `Sprite` 컴포넌트의 프레임 이름을 step 키로 바꾼다. 앱이 `RegisterTrackKind`로 등록한다. 애니메이션 층은 그래픽스와 시트를 모른다.
 - 앱의 스프라이트 데모는 `Content\SpriteDemo.cpp`가 만들고 `CreateScene`이 부른다. 에셋은 `CustomEngine\Assets\Sprites\`에 있다.
 
 **메시.** 모델은 glTF 2.0에서 빌드 때 만든 엔진 메시 파일(`.mesh`)이고, 엔진은 glTF를 읽지 않는다.
 
-- `Scene::MeshRenderer`의 `mesh`는 메시 파일의 에셋 경로다. 비어 있으면 1 단위 내장 큐브를 그린다. 그리기는 게임오브젝트의 월드 행렬을 쓰고, 조명 없이 기본색(텍스처 × 계수)이며 불투명하고 뒷면을 버린다. 읽을 수 없는 메시 파일이면 그래픽스 모듈이 `std::runtime_error`를 던진다.
+- `Scene::MeshRenderer`의 `mesh`는 메시 파일의 에셋 경로다. 비어 있으면 1 단위 내장 큐브(면마다 법선, 정점색이 기본색, 메탈릭 0·거칠기 0.5)를 그린다. 그리기는 게임오브젝트의 월드 행렬을 쓰고, 아래 **조명**으로 음영을 넣으며 불투명하고 뒷면을 버린다. 재질 계수는 glTF처럼 선형이다. 읽을 수 없는 메시 파일이면 그래픽스 모듈이 `std::runtime_error`를 던진다.
 - 변환: `CustomEngine.vcxproj`의 `MeshSource` 항목(`Assets\` 아래 `.gltf`)마다 `Meshes\MeshConversion.props`가 `MeshConverter`를 실행한다. 출력은 `$(OutDir)Assets\`의 같은 상대 경로에 `.mesh`와, 그 메시가 쓰는 이미지 사본이다. 변환 결과는 git에 올리지 않고 원본 glTF만 올린다. 변환할 때마다 읽은 버퍼·이미지 목록과 쓴 파일 목록을 `$(IntDir)MeshConversion\`에 남기고, 빌드는 그 목록으로 다음 증분의 입력·출력과 Visual Studio 최신 여부 검사가 읽는 read/write `.tlog`를 만든다. 그래서 glTF·버퍼·이미지 중 하나만 바뀌어도 그 glTF가 다시 변환된다. 변환이 실패하면 glTF 파일을 가리키는 오류로 빌드가 실패한다.
-- 변환이 받는 것과 거부하는 것의 정본은 `MeshConverter\GltfConverter.cpp` 머리 주석이다. glTF 파일은 신뢰하지 않는 입력으로 읽는다. 스킨이 없으면 기본 장면의 메시 노드를 노드 변환을 구워 모델 공간 하나로 합치고, 삼각형만, 속성은 위치와 `TEXCOORD_0`만, 재질은 기본색 계수와 기본색 텍스처만 쓴다. 텍스처는 밉 없이 선형 클램프로 샘플링하므로 UV가 0~1 밖이면 거부한다. 메시렛은 meshoptimizer(`ThirdParty\meshoptimizer`, 변환 도구와 `MeshTests`만 링크)로 만든다.
+- 변환이 받는 것과 거부하는 것의 정본은 `MeshConverter\GltfConverter.cpp` 머리 주석이다. glTF 파일은 신뢰하지 않는 입력으로 읽는다. 스킨이 없으면 기본 장면의 메시 노드를 노드 변환을 구워 모델 공간 하나로 합치고, 삼각형만, 속성은 위치·`NORMAL`·`TANGENT`·`TEXCOORD_0`만, 재질은 metallic-roughness 입력(계수와 텍스처)·노멀(scale)·오클루전(strength)·방출(계수와 텍스처)을 쓰고 텍스처 좌표는 `TEXCOORD_0`만 받는다. `NORMAL`이 없으면 평면 법선을 만들고 `TANGENT`는 무시한다(glTF 2.0 §3.7.2.1). 노멀 텍스처가 있는데 `TANGENT`가 없으면 MikkTSpace(`ThirdParty\mikktspace`, 변환 도구와 `MeshTests`만 링크)로 만든다. 텍스처는 밉 없이 선형 클램프로 샘플링하므로 UV가 0~1 밖이면 거부한다. 메시렛은 meshoptimizer(`ThirdParty\meshoptimizer`, 변환 도구와 `MeshTests`만 링크)로 만든다.
 - 메시 파일 형식의 정본은 `Meshes\MeshFile.cpp` 머리 주석이고, 한도는 `Meshes\MeshFile.h`의 `c_max*` 상수다. 메시렛 크기는 `Content\MeshShader.hlsli`의 상수와 같아야 한다. 런타임 읽기도 신뢰하지 않는 입력으로 다루고, 오류는 `std::runtime_error`(출처 "Mesh file <경로>")다.
 - 스킨 변환: 스킨이 있는 메시 노드는 기본 장면의 유일한 메시 노드여야 하고, 노드 변환을 굽지 않고 자기 공간에 남는다. 관절은 부모가 먼저 오게 정렬하고, 관절이 아닌 조상의 전역 변환은 뼈대의 root parent 행렬이 된다. 정점마다 관절 4개와 합이 1인 가중치를 둔다. 관절 수 상한은 `Meshes::c_maxJoints`(정점의 관절 번호가 8비트)다. 애니메이션마다 같은 폴더에 `<glTF 이름>.<애니메이션 이름>.clip`(이진 뼈대 클립)을 쓰고 출력 목록에 넣는다. 그래서 애니메이션 이름에는 `.`과 `/`를 쓸 수 없다. 키와 보간은 그대로 옮기고, 길이는 마지막 키 시각이며, 길이가 0보다 크면 반복한다.
 - 스키닝 메시: `Scene::SkinnedMeshRenderer`의 `mesh`(리플렉션 속성)는 뼈대가 있는 메시 파일의 에셋 경로다. 뼈는 게임오브젝트가 아니고 메시의 뼈대(`Meshes::Skeleton`)에 이름으로 있다. 런타임 값(`poseMesh`·`skeleton`·`poses`)은 Level에 저장하지 않는다. 애니메이션 모듈은 매 프레임 클립을 재생하기 전에, Animator와 그 아래 게임오브젝트의 렌더러마다 뼈대를 정하고(경로가 바뀌면 다시 읽음) 자세를 바인드 자세로 되돌린다. 그래서 그 프레임에 트랙이 다루지 않는 뼈는 바인드 자세다. 그래픽스는 자세가 `mesh`의 것이 아니면 바인드 자세를 그린다.
 - 트랙 종류 `skeleton`은 `target`·`joint`·`channel`(translation·rotation·scale)·곡선으로 이뤄진다. 대상 경로의 렌더러에서 뼈를 이름으로 찾고, 렌더러·뼈대·뼈가 없으면 건너뛴다. 섞기·레이어는 위 공통 규칙을 따르고, 마스크는 렌더러가 붙은 게임오브젝트 경로로 거른다(뼈 단위 마스크는 없다). 뼈대 클립의 트랙은 대상이 `""`이므로 렌더러가 Animator와 같은 게임오브젝트에 있어야 한다.
-- 렌더러(`Content\MeshPass`)가 경로마다 메시와 텍스처를 한 번 읽어 가지고, 디바이스를 다시 만들면 다시 읽는다. 불투명 패스에서 큐브 다음에 메시렛마다 메시 셰이더 그룹 하나로 그린다. 스키닝 메시는 같은 패스·같은 픽셀 셰이더로 그린다. `MeshPass`가 렌더러마다 매 프레임 관절 행렬(inverseBind × 전역, 전치)을 계산해 렌더러 순번별 프레임별 버퍼(`StructuredBuffer<float4x4>`, 원소 `c_maxJoints`개)에 쓰고, `SkinnedMeshShader.hlsl`이 관절 4개를 선형으로 섞는다. 메시렛 컬링은 없다.
+- 렌더러(`Content\MeshPass`)가 경로마다 메시와 텍스처를 한 번 읽어 가지고, 디바이스를 다시 만들면 다시 읽는다. 불투명 패스에서 큐브 다음에 메시렛마다 메시 셰이더 그룹 하나로 그린다. 스키닝 메시는 같은 패스·같은 픽셀 셰이더로 그린다. `MeshPass`가 렌더러마다 매 프레임 관절 행렬(inverseBind × 전역, 전치)을 계산해 렌더러 순번별 프레임별 버퍼(`StructuredBuffer<float4x4>`, 원소 `c_maxJoints`개)에 쓰고, `SkinnedMeshShader.hlsl`이 관절 4개를 선형으로 섞는다. 메시렛 컬링은 없다. 텍스처는 (경로, 형식)마다 한 번 읽는다. 기본색·방출은 `R8G8B8A8Srgb`, 메탈릭-거칠기·노멀은 `R8G8B8A8Unorm`이다. 서브메시 재질은 메시마다 `StructuredBuffer` 하나(`Content\Mesh.hlsli`의 `Material`)다. 오클루전 텍스처는 `R8G8B8A8Unorm`으로 읽고, 빨강을 strength로 섞어 간접광(IBL)에만 곱한다(glTF 2.0 §3.9.3).
 - 앱의 메시 데모는 `Content\MeshDemo.cpp`가 만들고 `CreateScene`이 부른다. 원본 glTF는 `CustomEngine\Assets\Meshes\`에 있다. Fox(Khronos glTF Sample Assets)는 원본·라이선스·출처 README가 `Assets\Meshes\Fox\`에 있고, 컨트롤러 `Assets\Animations\FoxController.json`이 1D 블렌드 트리로 Survey·Walk·Run을 섞는다.
+
+**조명.** 조명 컴포넌트는 KHR_lights_punctual의 세 종류 `Scene::DirectionalLightComponent`·`PointLightComponent`·`SpotLightComponent`(`Scene\LightComponents.h`)다.
+
+- 위치는 게임오브젝트의 월드 위치, 방향은 로컬 −z이고, 크기는 세기·범위를 바꾸지 않는다. 속성은 `color`(선형 0~1), `intensity`(단위 없는 배율), `range`(점·스포트, 유한한 양수), `innerConeAngle`·`outerConeAngle`(0 ≤ inner < outer ≤ π/2)이다.
+- 렌더러가 매 프레임 `Scene::CollectLights`로 활성 게임오브젝트의 조명을 Level·게임오브젝트 순서로 `Scene\Light.h` 구조체에 모아 종류별 프레임별 버퍼에 쓴다. 종류별 상한(`Scene\LightComponents.h`의 `c_max*Lights`)을 넘거나 값이 범위 밖이면 게임오브젝트 이름을 담은 `std::runtime_error`다.
+- 프레임 상수(`Content\Frame.hlsli`)는 뷰·투영·카메라 위치·조명 버퍼 번호와 개수, 환경(정반사·irradiance 큐브와 BRDF 표 번호, 샘플러, 세기, 정반사 밉 수)이다.
+- 음영(`Content\Lighting.hlsli`, 메시·큐브 공용)은 glTF 2.0 부록 B 표본 BRDF(GGX, Smith, Schlick, Lambert, α = 거칠기²)에 KHR 감쇠를 곱한 직접광, IBL(irradiance 확산 + split-sum 정반사, × 오클루전), 방출의 합이다. 광원과 표면 사이 거리는 최소 `c_minLightDistance`로 본다. 환경이 없으면 조명을 등진 면은 검다.
+- 노출 상수 뒤 Khronos PBR Neutral(`ThirdParty\PBR_Neutral`, Apache-2.0)로 톤 매핑하고, sRGB 렌더 타깃이 인코딩한다. 노출 값과 근거는 `Content\Lighting.hlsli`의 `c_exposure`에 있다.
+- 법선은 (스키닝 ×) 모델 행렬의 역전치로 바꾸고, 탄젠트 w에는 행렬식 부호를 곱한다.
+- 스프라이트는 조명을 받지 않는다.
+- 데모(`Content\MeshDemo.cpp`)는 조명 셋과 `MaterialSpheres`·`NormalTile`(`TANGENT` 없음)·`Lamp`(방출)를 둔다. 태양은 환경 HDRI의 해 방향(가장 밝은 픽셀들의 휘도 가중 평균 방향)에서 비춘다. 환경이 해를 이미 담고 있으므로, 태양은 그 위에 더하는 또렷한 직접광이고 세기는 HDRI의 해보다 작다.
+
+**환경(IBL).** 주변광과 배경은 빌드 때 HDRI에서 만든 엔진 환경 파일(`.environment`)이다. 설계와 근거는 [ibl-design.md](ibl-design.md)다.
+
+- `Scene::EnvironmentComponent`(`Scene\EnvironmentComponent.h`)의 `environment`는 환경 파일의 에셋 경로, `intensity`는 단위 없는 배율(유한한 0 이상)이다. 범위 밖이면 게임오브젝트 이름을 담은 `std::runtime_error`다. 렌더러는 `Scene::FindEnvironment`가 주는 활성인 첫 환경을 쓰고, 없으면 환경광과 배경 없이 그린다.
+- 변환: `CustomEngine.vcxproj`의 `EnvironmentSource` 항목(`Assets\` 아래 `.hdr`)마다 `Environments\EnvironmentConversion.props`가 `EnvironmentConverter`를 실행해 `$(OutDir)Assets\`의 같은 상대 경로에 `.environment`를 쓴다. 증분 입력·출력과 read/write tlog는 메시 변환과 같은 방식이고, 결과는 git에 올리지 않는다. 실패하면 `.hdr`를 가리키는 오류로 빌드가 실패한다.
+- 정본: `.hdr`가 받는 것·거부하는 것은 `Environments\Hdr.cpp` 머리 주석, 환경 파일 형식은 `Environments\EnvironmentFile.cpp` 머리 주석, 한도는 `Environments\EnvironmentFile.h`의 `c_max*` 상수다. 런타임 읽기도 신뢰하지 않는 입력으로 다루고, 오류의 출처는 "Environment file <경로>"다.
+- 렌더러(`Content\EnvironmentPass`)가 경로마다 한 번 읽어 큐브 둘(`R16G16B16A16Float`)로 가지고, BRDF 표(`R16G16Float`)는 만들 때 CPU로 계산한다. 디바이스를 다시 만들면 다시 읽는다. 배경은 불투명 패스 전에 화면 전체 삼각형으로 깊이 없이 그리고, 메시와 같은 노출·톤 매핑을 거친다.
+- 데모 환경은 `Assets\Environments\aarfontein_dirt_road_1k.hdr`(Poly Haven, CC0)이고, 받은 곳은 옆의 README에 있다.
 
 ## 4. 리플렉션
 
@@ -165,12 +184,12 @@ Unreal의 UHT처럼 코드 생성기가 헤더를 읽어 등록 코드를 만든
 
 ## 5. 지금 코드와의 관계
 
-GameObject·Component·Transform·Level·World·LevelFile은 `Scene\`에 있고 `SceneTests`가 시험한다. 물리 모듈과 물리 컴포넌트는 `Physics\`에 있고 `PhysicsTests`가 시험한다. 애니메이션 모듈과 `Animator`는 `Animation\`에 있고 `AnimationTests`가 시험한다. 스프라이트 컴포넌트·시트·PNG 읽기·스프라이트 트랙은 `Sprites\`에 있고 `SpriteTests`가 시험한다(스프라이트 트랙은 `AnimationTests`도). 메시 파일 읽기·쓰기와 뼈대는 `Meshes\`, glTF 변환 도구는 `MeshConverter\`에 있고 둘 다 `MeshTests`가 시험한다. 에셋 경로 검사는 `Scene\AssetPath`에 있다. 앱의 장면은 `App.cpp`의 `CreateScene`이 만든다.
+GameObject·Component·Transform·Level·World·LevelFile은 `Scene\`에 있고 `SceneTests`가 시험한다. 물리 모듈과 물리 컴포넌트는 `Physics\`에 있고 `PhysicsTests`가 시험한다. 애니메이션 모듈과 `Animator`는 `Animation\`에 있고 `AnimationTests`가 시험한다. 스프라이트 컴포넌트·시트·PNG 읽기·스프라이트 트랙은 `Sprites\`에 있고 `SpriteTests`가 시험한다(스프라이트 트랙은 `AnimationTests`도). 메시 파일 읽기·쓰기와 뼈대는 `Meshes\`, glTF 변환 도구는 `MeshConverter\`에 있고 둘 다 `MeshTests`가 시험한다. 조명 컴포넌트와 `CollectLights`는 `Scene\LightComponents`에 있고 `SceneTests`가 시험한다. 환경 컴포넌트와 `FindEnvironment`는 `Scene\EnvironmentComponent`에 있고 `SceneTests`가 시험한다. `.hdr` 읽기·큐브 필터링·BRDF 표·환경 파일은 `Environments\`, 변환 도구는 `EnvironmentConverter\`에 있고 `EnvironmentTests`가 시험한다. 에셋 경로 검사는 `Scene\AssetPath`에 있다. 앱의 장면은 `App.cpp`의 `CreateScene`이 만든다.
 
 | 지금 코드 | 이 구조에서 |
 |---|---|
 | `Scene::Camera`, `Scene::CameraController` | `CameraComponent`(시야각·가까운·먼 거리)와 그것을 입력으로 움직이는 `FreeCameraController`가 데이터·계산으로 쓴다 |
-| `Scene::DirectionalLight` 등 조명 구조체 | 조명 컴포넌트를 만들 때 그 데이터로 쓴다. 셰이더가 읽는 배치는 그대로다 |
-| `WorldRenderer` | `MeshRenderer`가 있는 활성 게임오브젝트마다 그 월드 행렬로 큐브(`mesh`가 빈 것)나 메시(`MeshPass`)를, `SkinnedMeshRenderer`가 있으면 스키닝 메시(`MeshPass`)를 그리고, 이어서 스프라이트를 그린다(`SpritePass`). 카메라는 활성인 첫 `CameraComponent`다. 큐브 회전은 `Rotator` 컴포넌트가 한다 |
+| `Scene::DirectionalLight` 등 조명 구조체 | `CollectLights`가 조명 컴포넌트를 이 배치로 모아 셰이더에 넘긴다(`Content\Lighting.hlsli`가 같은 배치) |
+| `WorldRenderer` | `MeshRenderer`가 있는 활성 게임오브젝트마다 그 월드 행렬로 큐브(`mesh`가 빈 것)나 메시(`MeshPass`)를, `SkinnedMeshRenderer`가 있으면 스키닝 메시(`MeshPass`)를 그리고, 이어서 스프라이트를 그린다(`SpritePass`). 매 프레임 조명을 모아 프레임 상수와 조명 버퍼에 쓴다. 활성인 첫 환경이 있으면 배경을 먼저 그린다(`EnvironmentPass`). 카메라는 활성인 첫 `CameraComponent`다. 큐브 회전은 `Rotator` 컴포넌트가 한다 |
 | `Input`, `RHI` | 입력 모듈(`Modules\Win32Input.cpp`)과 RHI 그래픽스 모듈(`Modules\RhiGraphics.cpp`)이 쓴다. 컴포넌트는 입력을 `Input::InputModule`로 본다 |
 | `Math` | 바뀌지 않는다 |

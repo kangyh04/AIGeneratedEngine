@@ -12,8 +12,8 @@ static const uint c_jointIndexBits = 8;
 static const uint c_maxJoints = 256;
 static const uint c_jointIndexMask = c_maxJoints - 1;	// An 8-bit index reaches each of the c_maxJoints matrices.
 
-// Linear blend skinning: the vertex moves with the joint matrices of its four joints, weighted.
-float3 ModelPosition(uint vertex, float3 position)
+// Linear blend skinning: the vertex moves with the joint matrices of its four joints, weighted, and so do its normal and tangent.
+float4x4 VertexMatrix(uint vertex)
 {
 	StructuredBuffer<SkinVertex> skin = ResourceDescriptorHeap[g_draw.skin];
 	// c_maxJoints matrices that MeshPass writes, one for each joint: its inverse bind matrix, then its global transform, transposed.
@@ -26,7 +26,7 @@ float3 ModelPosition(uint vertex, float3 position)
 		const uint joint = (skinVertex.joints >> (k * c_jointIndexBits)) & c_jointIndexMask;
 		skinning += skinVertex.weights[k] * jointMatrices[joint];
 	}
-	return mul(float4(position, 1.0f), skinning).xyz;
+	return skinning;
 }
 
 #include "MeshShader.hlsli"

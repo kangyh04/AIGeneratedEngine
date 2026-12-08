@@ -9,6 +9,12 @@ namespace CustomEngine
 	// turned on top of it in a child node. On the right, a fox that looks around, walks and runs as the parameter "speed" of its
 	// controller rises and falls (a blend tree of three clips). The build converts them from Assets\Meshes\Pedestal.gltf and
 	// Assets\Meshes\Fox\Fox.gltf; the controller of the fox is Assets\Animations\FoxController.json.
+	// The materials and the lights: in the sky at the top right, gold spheres, metal in the upper row and dielectric in the lower,
+	// rougher from left to right (Assets\Meshes\MaterialSpheres.gltf); at the top left, beveled tiles whose tangents the build
+	// computes from their normal texture (Assets\Meshes\NormalTile.gltf); and a glowing lamp (Assets\Meshes\Lamp.gltf) right of the
+	// pedestal with a point light in it. A directional light shines low from the back right, from the sun of the environment, and a
+	// spot light on the fox, and the environment of a dirt road under a clear sky lights everything from all around and shows behind
+	// it (Assets\Environments\aarfontein_dirt_road_1k.hdr).
 	void CreateMeshDemo(Scene::Level& level);
 
 	// Moves the parameter "speed" of the Animator of its game object from 0 to 1 and back with the time.

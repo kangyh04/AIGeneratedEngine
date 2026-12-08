@@ -1,6 +1,7 @@
 #include "GltfConverter.h"
 
 #include "..\..\ThirdParty\meshoptimizer\src\meshoptimizer.h"
+#include "..\..\ThirdParty\mikktspace\mikktspace.h"
 #include "..\Animation\Keys.h"
 #include "..\Json\Json.h"
 #include "..\Math\Quaternion.h"
@@ -29,9 +30,16 @@
 // - Files: a .gltf file whose buffers and images are files that relative URIs name [2.8], below the folder of the glTF file. GLB
 //   files, data URIs, images in buffer views and sparse accessors are rejected, and so is a file with extensionsRequired.
 // - Geometry: the meshes of the nodes of the default scene ("scene"), each in the space of the scene through the transforms of its
-//   node and the ancestors of the node [3.5]; only triangles. Primitives without indices get them. Of the attributes only POSITION
-//   and TEXCOORD_0 are read, and JOINTS_0 and WEIGHTS_0 of a skinned mesh; NORMAL, TANGENT, the other texture coordinates,
-//   COLOR_n and morph targets are ignored, so the base shape is drawn unlit.
+//   node and the ancestors of the node [3.5]; only triangles. Primitives without indices get them. Of the attributes only POSITION,
+//   NORMAL, TANGENT and TEXCOORD_0 are read, and JOINTS_0 and WEIGHTS_0 of a skinned mesh; the other texture coordinates, COLOR_n
+//   and morph targets are ignored, so the base shape is drawn.
+// - Normals and tangents [3.7.2.1]: NORMAL and TANGENT have the length 1 and a tangent w of 1 or -1. A primitive without NORMAL
+//   gets flat normals, the normal of each triangle at its corners, and its TANGENT is ignored. A primitive whose material has a
+//   normal texture but which has no TANGENT gets the tangents of MikkTSpace, from the positions, normals and TEXCOORD_0. Vertices
+//   whose corners get different normals or tangents are split; a vertex that no triangle uses gets c_undrawnNormal. Normals go
+//   to the space of the scene by the inverse transpose of the global transform, tangents by the global transform, and w changes
+//   sign where it mirrors. Without a normal texture the tangent that the primitive does not have is c_unusedTangent, which the
+//   shaders do not read.
 // - Skins [3.7.3]: a scene whose mesh node has a skin has no other mesh node. Its mesh stays in its own space, as the transform of
 //   the node is ignored, and becomes a skinned mesh: its skeleton has the joints of the skin, parents first, each with its name,
 //   which has to be there and be unique, its translation, rotation and scale, which animations change, so a joint has no matrix,
@@ -46,11 +54,13 @@
 //   rotation or scale of joints of the skin; channels of other nodes and of morph target weights are rejected, channels without a
 //   node are ignored. The keys are floats and stay as they are, with their interpolation. The clip is as long as its last key and
 //   loops unless that is 0, as glTF does not say how animations play.
-// - Materials: per primitive only pbrMetallicRoughness.baseColorFactor and baseColorTexture with TEXCOORD_0 [3.9]. The rest of the
-//   material (metallic and roughness, the normal, occlusion and emissive textures, alphaMode, alphaCutoff, doubleSided and
-//   extensions) and the samplers of textures are ignored: the mesh is drawn opaque with back faces culled, and its texture is
-//   sampled linearly with clamping and without mipmaps, so texture coordinates have to be from 0 to 1. Images are PNG files of
-//   at most RHI::c_maxTextureSize pixels a side.
+// - Materials [3.9]: per primitive the metallic-roughness material: of pbrMetallicRoughness baseColorFactor, baseColorTexture,
+//   metallicFactor, roughnessFactor and metallicRoughnessTexture, and normalTexture with its scale, occlusionTexture with its
+//   strength, emissiveFactor and emissiveTexture, each texture with TEXCOORD_0; without a material, the default material
+//   [3.9.6]. Factors are from 0 to 1, apart from the scale, which is any number. The rest of the material (alphaMode,
+//   alphaCutoff, doubleSided and extensions) and the samplers of textures are ignored: the mesh is drawn opaque with back faces
+//   culled, and its textures are sampled linearly with clamping and without mipmaps, so texture coordinates have to be from 0
+//   to 1. Images are PNG files of at most RHI::c_maxTextureSize pixels a side.
 // - Coordinates [3.4]: glTF and the engine are both right-handed with +y up and in meters, so positions stay as they are. A glTF
 //   matrix is column-major for column vectors, which is the memory layout of the engine's row-major matrix for row vectors. Front
 //   faces turn counterclockwise in glTF where the determinant of the global transform is positive and clockwise where it is not
@@ -85,6 +95,11 @@ namespace MeshConverter
 
 		constexpr size_t c_matrixElements = 16;
 		constexpr Math::Vector4 c_white = { 1.0f, 1.0f, 1.0f, 1.0f };	// The base color of the default material [3.9.6].
+		constexpr Math::Vector4 c_unusedTangent = { 1.0f, 0.0f, 0.0f, 1.0f };
+		// The normal of what covers no pixels: a triangle without area and a vertex that no triangle uses.
+		constexpr Math::Vector3 c_undrawnNormal = { 0.0f, 0.0f, 1.0f };
+		// MikkTSpace takes the corners of a triangle counterclockwise around its normal, the opposite of the engine.
+		constexpr std::array<uint32_t, Meshes::c_cornersPerTriangle> c_counterclockwiseCorners = { 0, 2, 1 };
 		constexpr int64_t c_defaultMaterial = -1;
 		constexpr Math::Matrix4x4 c_identity = { {
 			{ 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
@@ -163,11 +178,42 @@ namespace MeshConverter
 			return value >= 0.0f && value <= 1.0f;	// False for NaN.
 		}
 
+		Math::Vector3 Row(const Math::Matrix4x4& matrix, int index)
+		{
+			return { matrix.m[index][0], matrix.m[index][1], matrix.m[index][2] };
+		}
+
 		// Of the upper 3 x 3 part, whose sign tells whether the matrix mirrors.
 		float Determinant(const Math::Matrix4x4& matrix)
 		{
-			const auto row = [&](int index) { return Math::Vector3{ matrix.m[index][0], matrix.m[index][1], matrix.m[index][2] }; };
-			return Math::Dot(row(0), Math::Cross(row(1), row(2)));
+			return Math::Dot(Row(matrix, 0), Math::Cross(Row(matrix, 1), Row(matrix, 2)));
+		}
+
+		// The normal through the inverse transpose of the upper 3 x 3 part, up to a positive factor: its cofactors divided by the
+		// sign of the determinant, which keep the normal perpendicular to the surface and toward its front. Not normalized.
+		Math::Vector3 TransformNormal(const Math::Vector3& normal, const Math::Matrix4x4& matrix)
+		{
+			const Math::Vector3 r0 = Row(matrix, 0);
+			const Math::Vector3 r1 = Row(matrix, 1);
+			const Math::Vector3 r2 = Row(matrix, 2);
+			const Math::Vector3 cofactors = Math::Cross(r1, r2) * normal.x + Math::Cross(r2, r0) * normal.y + Math::Cross(r0, r1) * normal.z;
+			return Determinant(matrix) < 0.0f ? cofactors * -1.0f : cofactors;
+		}
+
+		bool HasUnitLength(const Math::Vector3& vector)
+		{
+			return std::abs(Math::Length(vector) - 1.0f) <= Meshes::c_unitLengthTolerance;	// False for NaN.
+		}
+
+		// Normalized, or nothing for a vector without length or one whose length does not fit a float.
+		std::optional<Math::Vector3> Normalized(const Math::Vector3& vector)
+		{
+			const double length = std::sqrt(double{ vector.x } * vector.x + double{ vector.y } * vector.y + double{ vector.z } * vector.z);
+			if (!(length > 0.0) || !std::isfinite(length))
+			{
+				return std::nullopt;
+			}
+			return Math::Vector3{ static_cast<float>(vector.x / length), static_cast<float>(vector.y / length), static_cast<float>(vector.z / length) };
 		}
 
 		// The elements of an accessor in its buffer, after the checks of [3.6.2].
@@ -182,16 +228,10 @@ namespace MeshConverter
 			bool normalized;
 		};
 
-		struct Material
-		{
-			Math::Vector4 baseColor;
-			std::string texture;	// Asset path, empty if there is none.
-		};
-
 		// The triangles of the primitives with one material, which become one submesh.
 		struct Group
 		{
-			Material material;
+			Meshes::Submesh material;	// Without its meshlets.
 			std::vector<uint32_t> indices;	// Into MeshData::vertices.
 		};
 
@@ -267,8 +307,9 @@ namespace MeshConverter
 				{
 					const uint32_t firstMeshlet = static_cast<uint32_t>(m_result.mesh.meshlets.size());
 					AppendMeshlets(group.indices);
-					m_result.mesh.submeshes.push_back({ firstMeshlet, static_cast<uint32_t>(m_result.mesh.meshlets.size()) - firstMeshlet,
-						group.material.baseColor, group.material.texture });
+					Meshes::Submesh& submesh = m_result.mesh.submeshes.emplace_back(group.material);
+					submesh.firstMeshlet = firstMeshlet;
+					submesh.meshletCount = static_cast<uint32_t>(m_result.mesh.meshlets.size()) - firstMeshlet;
 				}
 				AddAnimations();
 				return std::move(m_result);
@@ -585,7 +626,7 @@ namespace MeshConverter
 					const std::filesystem::path file = Scene::AssetFilePath(m_sourceRoot, path);
 					try
 					{
-						Sprites::LoadPngFile(file, RHI::c_maxTextureSize);
+						Sprites::LoadPngFile(file, RHI::c_maxTextureSize, Sprites::PngAlpha::Straight);
 					}
 					catch (const std::runtime_error& error)
 					{
@@ -1037,39 +1078,92 @@ namespace MeshConverter
 				}
 			}
 
-			Material GetMaterial(std::optional<uint32_t> index)
+			// A number of the object, or `initial` without one; `unit` also rejects one outside 0 to 1.
+			float FindFactor(const Json::Value& object, std::string_view name, std::string_view where, float initial, bool unit) const
 			{
-				Material material = { c_white, {} };
+				const Json::Value* const member = object.Find(name);
+				if (member == nullptr)
+				{
+					return initial;
+				}
+				// Nothing for a number outside the range of a float, so the value is finite.
+				const std::optional<float> value = member->AsNumber<float>();
+				if (!value || (unit && !IsUnit(*value)))
+				{
+					Fail(std::format("{}.{}", where, name), unit ? "it is not a number from 0 to 1" : "it is not a number that a float holds");
+				}
+				return *value;
+			}
+
+			// The texture info `name` of the object [3.9.2], or nullptr without one, and in `path` the asset path of its image.
+			const Json::Value* FindTexture(const Json::Value& object, std::string_view name, std::string_view where, std::string& path)
+			{
+				const Json::Value* const info = object.Find(name);
+				if (info == nullptr)
+				{
+					return nullptr;
+				}
+				const std::string infoWhere = std::format("{}.{}", where, name);
+				CheckObject(*info, infoWhere);
+				const uint32_t texture = GetIndex(*info, "index", infoWhere, "textures");
+				if (FindInteger(*info, "texCoord", infoWhere, 0, c_maxInteger).value_or(0) != 0)
+				{
+					Fail(infoWhere + ".texCoord", "only TEXCOORD_0 is supported");
+				}
+				path = GetImage(texture);
+				return info;
+			}
+
+			// The material at the index, or the default material without one [3.9.6], whose properties take their defaults.
+			Meshes::Submesh GetMaterial(std::optional<uint32_t> index)
+			{
+				Meshes::Submesh material = {};
+				material.baseColor = c_white;
+				material.metallic = 1.0f;
+				material.roughness = 1.0f;
+				material.normalScale = 1.0f;
+				material.occlusionStrength = 1.0f;
+				material.emissive = { 0.0f, 0.0f, 0.0f };
 				if (!index)
 				{
 					return material;
 				}
-				const std::string where = std::format("materials[{}].pbrMetallicRoughness", *index);
-				const Json::Value* const pbr = GetElement("materials", *index).Find("pbrMetallicRoughness");
-				if (pbr == nullptr)
+				const std::string materialWhere = std::format("materials[{}]", *index);
+				const Json::Value& object = GetElement("materials", *index);
+				if (const Json::Value* const pbr = object.Find("pbrMetallicRoughness"))
 				{
-					return material;
+					const std::string where = materialWhere + ".pbrMetallicRoughness";
+					CheckObject(*pbr, where);
+					if (const std::optional<std::array<float, 4>> factor = FindFloats<4>(*pbr, "baseColorFactor", where))
+					{
+						material.baseColor = { (*factor)[0], (*factor)[1], (*factor)[2], (*factor)[3] };
+						if (!std::ranges::all_of(*factor, IsUnit))
+						{
+							Fail(where + ".baseColorFactor", "it is not four numbers from 0 to 1");
+						}
+					}
+					FindTexture(*pbr, "baseColorTexture", where, material.texture);
+					material.metallic = FindFactor(*pbr, "metallicFactor", where, material.metallic, true);
+					material.roughness = FindFactor(*pbr, "roughnessFactor", where, material.roughness, true);
+					FindTexture(*pbr, "metallicRoughnessTexture", where, material.metallicRoughnessTexture);
 				}
-				CheckObject(*pbr, where);
-				if (const std::optional<std::array<float, 4>> factor = FindFloats<4>(*pbr, "baseColorFactor", where))
+				if (const Json::Value* const info = FindTexture(object, "normalTexture", materialWhere, material.normalTexture))
 				{
-					material.baseColor = { (*factor)[0], (*factor)[1], (*factor)[2], (*factor)[3] };
+					material.normalScale = FindFactor(*info, "scale", materialWhere + ".normalTexture", material.normalScale, false);
+				}
+				if (const Json::Value* const info = FindTexture(object, "occlusionTexture", materialWhere, material.occlusionTexture))
+				{
+					material.occlusionStrength = FindFactor(*info, "strength", materialWhere + ".occlusionTexture", material.occlusionStrength, true);
+				}
+				if (const std::optional<std::array<float, 3>> factor = FindFloats<3>(object, "emissiveFactor", materialWhere))
+				{
+					material.emissive = { (*factor)[0], (*factor)[1], (*factor)[2] };
 					if (!std::ranges::all_of(*factor, IsUnit))
 					{
-						Fail(where + ".baseColorFactor", "it is not four numbers from 0 to 1");
+						Fail(materialWhere + ".emissiveFactor", "it is not three numbers from 0 to 1");
 					}
 				}
-				if (const Json::Value* const info = pbr->Find("baseColorTexture"))
-				{
-					const std::string infoWhere = where + ".baseColorTexture";
-					CheckObject(*info, infoWhere);
-					const uint32_t texture = GetIndex(*info, "index", infoWhere, "textures");
-					if (FindInteger(*info, "texCoord", infoWhere, 0, c_maxInteger).value_or(0) != 0)
-					{
-						Fail(infoWhere + ".texCoord", "only TEXCOORD_0 is supported");
-					}
-					material.texture = GetImage(texture);
-				}
+				FindTexture(object, "emissiveTexture", materialWhere, material.emissiveTexture);
 				return material;
 			}
 
@@ -1112,21 +1206,22 @@ namespace MeshConverter
 					Fail(positions.where, std::format("the mesh would have more than the limit of {} vertices", Meshes::c_maxVertices));
 				}
 				const std::optional<uint32_t> uvIndex = FindIndex(attributes, "TEXCOORD_0", attributesWhere, "accessors");
-				if (!group.material.texture.empty() && !uvIndex)
+				const Meshes::Submesh& material = group.material;
+				for (const auto& [path, name] : { std::pair{ &material.texture, "base color" }, { &material.metallicRoughnessTexture, "metallic-roughness" },
+					{ &material.normalTexture, "normal" }, { &material.occlusionTexture, "occlusion" }, { &material.emissiveTexture, "emissive" } })
 				{
-					Fail(where, "its material has a base color texture, but it has no TEXCOORD_0");
-				}
-				std::optional<Accessor> uvs;
-				if (uvIndex)
-				{
-					uvs = GetAccessor(*uvIndex, attributesWhere + ".TEXCOORD_0", "VEC2", 2, { c_float, c_unsignedByte, c_unsignedShort },
-						AccessorUse::VertexAttribute, Meshes::c_maxVertices);
-					if (uvs->count != positions.count)
+					if (!path->empty() && !uvIndex)
 					{
-						Fail(attributesWhere, std::format("TEXCOORD_0 has {} elements and POSITION {}, which have to be as many", uvs->count,
-							positions.count));
+						Fail(where, std::format("its material has a {} texture, but it has no TEXCOORD_0", name));
 					}
 				}
+				const std::optional<Accessor> uvs = FindAttribute(attributes, "TEXCOORD_0", attributesWhere, "VEC2", 2,
+					{ c_float, c_unsignedByte, c_unsignedShort }, positions.count);
+				const std::optional<Accessor> normals = FindAttribute(attributes, "NORMAL", attributesWhere, "VEC3", 3, { c_float }, positions.count);
+				// Tangents without normals are ignored [3.7.2.1].
+				const std::optional<Accessor> tangents = normals ? FindAttribute(attributes, "TANGENT", attributesWhere, "VEC4", 4, { c_float },
+					positions.count) : std::nullopt;
+				const bool mirrors = Determinant(global) < 0.0f;
 
 				std::vector<Meshes::MeshVertex> vertices(positions.count);
 				for (uint32_t i = 0; i < positions.count; i++)
@@ -1153,6 +1248,39 @@ namespace MeshConverter
 					{
 						vertices[i].uv = { 0.0f, 0.0f };
 					}
+					if (normals)
+					{
+						const Math::Vector3 normal = { ReadFloat(*normals, i, 0), ReadFloat(*normals, i, 1), ReadFloat(*normals, i, 2) };
+						if (!HasUnitLength(normal))
+						{
+							Fail(normals->where, std::format("element {} does not have the length 1", i));
+						}
+						const std::optional<Math::Vector3> transformed = Normalized(TransformNormal(normal, global));
+						if (!transformed)
+						{
+							Fail(normals->where, std::format("element {} has no direction in the space of the scene", i));
+						}
+						vertices[i].normal = *transformed;
+					}
+					if (tangents)
+					{
+						const Math::Vector3 tangent = { ReadFloat(*tangents, i, 0), ReadFloat(*tangents, i, 1), ReadFloat(*tangents, i, 2) };
+						const float sign = ReadFloat(*tangents, i, 3);
+						if (!HasUnitLength(tangent) || (sign != 1.0f && sign != -1.0f))
+						{
+							Fail(tangents->where, std::format("element {} does not have x, y, z of the length 1 and w 1 or -1", i));
+						}
+						const std::optional<Math::Vector3> transformed = Normalized(Math::TransformDirection(tangent, global));
+						if (!transformed)
+						{
+							Fail(tangents->where, std::format("element {} has no direction in the space of the scene", i));
+						}
+						vertices[i].tangent = { transformed->x, transformed->y, transformed->z, mirrors ? -sign : sign };
+					}
+					else if (normals && material.normalTexture.empty())
+					{
+						vertices[i].tangent = c_unusedTangent;
+					}
 				}
 
 				std::vector<Meshes::SkinVertex> skin;
@@ -1174,6 +1302,19 @@ namespace MeshConverter
 						std::swap(indices[i + 1], indices[i + 2]);
 					}
 				}
+				const bool mikkTSpace = !material.normalTexture.empty() && !tangents;
+				if (!normals || mikkTSpace)
+				{
+					std::vector<Math::Vector3> cornerNormals = normals ? CornerNormals(vertices, indices) : FlatNormals(vertices, indices);
+					std::vector<Math::Vector4> cornerTangents = mikkTSpace ? MikkTSpaceTangents(vertices, indices, cornerNormals, where) :
+						std::vector<Math::Vector4>(indices.size(), c_unusedTangent);
+					SplitVertices(cornerNormals, cornerTangents, vertices, skin, indices);
+					if (vertices.size() > Meshes::c_maxVertices - m_result.mesh.vertices.size())
+					{
+						Fail(where, std::format("the mesh would have more than the limit of {} vertices with the vertices split for their normals "
+							"and tangents", Meshes::c_maxVertices));
+					}
+				}
 				const uint32_t firstVertex = static_cast<uint32_t>(m_result.mesh.vertices.size());
 				m_result.mesh.vertices.insert(m_result.mesh.vertices.end(), vertices.begin(), vertices.end());
 				m_result.mesh.skin.insert(m_result.mesh.skin.end(), skin.begin(), skin.end());
@@ -1181,6 +1322,178 @@ namespace MeshConverter
 				{
 					group.indices.push_back(firstVertex + index);
 				}
+			}
+
+			// The vertex attribute `name` of a primitive, with as many elements as it has positions, or nothing without one.
+			std::optional<Accessor> FindAttribute(const Json::Value& attributes, std::string_view name, const std::string& where,
+				std::string_view type, uint32_t components, std::initializer_list<uint32_t> componentTypes, uint32_t positionCount)
+			{
+				const std::optional<uint32_t> index = FindIndex(attributes, name, where, "accessors");
+				if (!index)
+				{
+					return std::nullopt;
+				}
+				const Accessor accessor = GetAccessor(*index, std::format("{}.{}", where, name), type, components, componentTypes,
+					AccessorUse::VertexAttribute, Meshes::c_maxVertices);
+				if (accessor.count != positionCount)
+				{
+					Fail(where, std::format("{} has {} elements and POSITION {}, which have to be as many", name, accessor.count, positionCount));
+				}
+				return accessor;
+			}
+
+			// The normal of the vertex at each corner of the triangles.
+			static std::vector<Math::Vector3> CornerNormals(const std::vector<Meshes::MeshVertex>& vertices, const std::vector<uint32_t>& indices)
+			{
+				std::vector<Math::Vector3> normals(indices.size());
+				for (size_t i = 0; i < indices.size(); i++)
+				{
+					normals[i] = vertices[indices[i]].normal;
+				}
+				return normals;
+			}
+
+			// The normal of each triangle at each of its corners [3.7.2.1], toward the side from which its corners turn clockwise.
+			static std::vector<Math::Vector3> FlatNormals(const std::vector<Meshes::MeshVertex>& vertices, const std::vector<uint32_t>& indices)
+			{
+				std::vector<Math::Vector3> normals(indices.size());
+				for (size_t i = 0; i < indices.size(); i += Meshes::c_cornersPerTriangle)
+				{
+					const Math::Vector3& a = vertices[indices[i]].position;
+					const Math::Vector3 ab = vertices[indices[i + 1]].position - a;
+					const Math::Vector3 ac = vertices[indices[i + 2]].position - a;
+					// In double, so that the cross product of the edges of a large triangle does not overflow.
+					const double x = double{ ac.y } * ab.z - double{ ac.z } * ab.y;
+					const double y = double{ ac.z } * ab.x - double{ ac.x } * ab.z;
+					const double z = double{ ac.x } * ab.y - double{ ac.y } * ab.x;
+					const double length = std::sqrt(x * x + y * y + z * z);
+					const Math::Vector3 normal = length > 0.0 && std::isfinite(length) ? Math::Vector3{ static_cast<float>(x / length),
+						static_cast<float>(y / length), static_cast<float>(z / length) } : c_undrawnNormal;
+					std::fill_n(normals.begin() + static_cast<ptrdiff_t>(i), Meshes::c_cornersPerTriangle, normal);
+				}
+				return normals;
+			}
+
+			// What MikkTSpace reads and writes through its callbacks.
+			struct MikkTSpaceData
+			{
+				const std::vector<Meshes::MeshVertex>& vertices;
+				const std::vector<uint32_t>& indices;
+				const std::vector<Math::Vector3>& normals;	// Of each corner.
+				std::vector<Math::Vector4>& tangents;		// Of each corner.
+
+				static MikkTSpaceData& Of(const SMikkTSpaceContext* context) { return *static_cast<MikkTSpaceData*>(context->m_pUserData); }
+
+				static size_t Corner(int face, int vertex)
+				{
+					return size_t{ Meshes::c_cornersPerTriangle } * static_cast<size_t>(face) + c_counterclockwiseCorners[static_cast<size_t>(vertex)];
+				}
+			};
+
+			// The tangent at each corner of the triangles from MikkTSpace, which glTF asks for [3.7.2.1].
+			static std::vector<Math::Vector4> MikkTSpaceTangents(const std::vector<Meshes::MeshVertex>& vertices, const std::vector<uint32_t>& indices,
+				const std::vector<Math::Vector3>& normals, const std::string& where)
+			{
+				std::vector<Math::Vector4> tangents(indices.size());
+				MikkTSpaceData data = { vertices, indices, normals, tangents };
+				SMikkTSpaceInterface callbacks = {};
+				callbacks.m_getNumFaces = [](const SMikkTSpaceContext* context)
+				{
+					return static_cast<int>(MikkTSpaceData::Of(context).indices.size() / Meshes::c_cornersPerTriangle);
+				};
+				callbacks.m_getNumVerticesOfFace = [](const SMikkTSpaceContext*, int) { return static_cast<int>(Meshes::c_cornersPerTriangle); };
+				callbacks.m_getPosition = [](const SMikkTSpaceContext* context, float position[], int face, int vertex)
+				{
+					const MikkTSpaceData& data = MikkTSpaceData::Of(context);
+					const Math::Vector3& p = data.vertices[data.indices[MikkTSpaceData::Corner(face, vertex)]].position;
+					position[0] = p.x;
+					position[1] = p.y;
+					position[2] = p.z;
+				};
+				callbacks.m_getNormal = [](const SMikkTSpaceContext* context, float normal[], int face, int vertex)
+				{
+					const Math::Vector3& n = MikkTSpaceData::Of(context).normals[MikkTSpaceData::Corner(face, vertex)];
+					normal[0] = n.x;
+					normal[1] = n.y;
+					normal[2] = n.z;
+				};
+				// MikkTSpace takes t up the image, where glTF has v down it, so the bitangent comes out along -v [3.7.2.1].
+				callbacks.m_getTexCoord = [](const SMikkTSpaceContext* context, float uv[], int face, int vertex)
+				{
+					const MikkTSpaceData& data = MikkTSpaceData::Of(context);
+					const Math::Vector2& texture = data.vertices[data.indices[MikkTSpaceData::Corner(face, vertex)]].uv;
+					uv[0] = texture.x;
+					uv[1] = 1.0f - texture.y;
+				};
+				callbacks.m_setTSpaceBasic = [](const SMikkTSpaceContext* context, const float tangent[], float sign, int face, int vertex)
+				{
+					MikkTSpaceData::Of(context).tangents[MikkTSpaceData::Corner(face, vertex)] = { tangent[0], tangent[1], tangent[2], sign };
+				};
+				SMikkTSpaceContext context = { &callbacks, &data };
+				if (!genTangSpaceDefault(&context))
+				{
+					throw std::runtime_error(std::format("{}: MikkTSpace cannot compute the tangents.", where));
+				}
+				for (Math::Vector4& tangent : tangents)
+				{
+					// MikkTSpace gives a tangent without length where the texture coordinates have no direction.
+					const std::optional<Math::Vector3> direction = Normalized({ tangent.x, tangent.y, tangent.z });
+					tangent = direction ? Math::Vector4{ direction->x, direction->y, direction->z, tangent.w < 0.0f ? -1.0f : 1.0f } : c_unusedTangent;
+				}
+				return tangents;
+			}
+
+			// Gives each corner of the triangles its normal and tangent: the corners of a vertex that agree share one copy of it, and
+			// each other normal and tangent gets another copy, also of its skin vertex. The copies keep the order of the vertices; a
+			// vertex that no triangle uses stays, with c_undrawnNormal and c_unusedTangent.
+			static void SplitVertices(const std::vector<Math::Vector3>& normals, const std::vector<Math::Vector4>& tangents,
+				std::vector<Meshes::MeshVertex>& vertices, std::vector<Meshes::SkinVertex>& skin, std::vector<uint32_t>& indices)
+			{
+				std::vector<size_t> corners(indices.size());
+				std::iota(corners.begin(), corners.end(), size_t{ 0 });
+				std::ranges::stable_sort(corners, {}, [&](size_t corner) { return indices[corner]; });
+				std::vector<Meshes::MeshVertex> split;
+				std::vector<Meshes::SkinVertex> splitSkin;
+				std::vector<uint32_t> splitIndices(indices.size());
+				const auto addCopy = [&](uint32_t vertex, const Math::Vector3& normal, const Math::Vector4& tangent)
+				{
+					split.push_back(vertices[vertex]);
+					split.back().normal = normal;
+					split.back().tangent = tangent;
+					if (!skin.empty())
+					{
+						splitSkin.push_back(skin[vertex]);
+					}
+				};
+				size_t k = 0;
+				for (uint32_t vertex = 0; vertex < vertices.size(); vertex++)
+				{
+					const size_t firstCopy = split.size();
+					if (k == corners.size() || indices[corners[k]] != vertex)
+					{
+						addCopy(vertex, c_undrawnNormal, c_unusedTangent);
+					}
+					for (; k < corners.size() && indices[corners[k]] == vertex; k++)
+					{
+						const size_t corner = corners[k];
+						const Math::Vector3& n = normals[corner];
+						const Math::Vector4& t = tangents[corner];
+						size_t copy = firstCopy;
+						while (copy < split.size() && !(split[copy].normal.x == n.x && split[copy].normal.y == n.y && split[copy].normal.z == n.z &&
+							split[copy].tangent.x == t.x && split[copy].tangent.y == t.y && split[copy].tangent.z == t.z && split[copy].tangent.w == t.w))
+						{
+							copy++;
+						}
+						if (copy == split.size())
+						{
+							addCopy(vertex, n, t);
+						}
+						splitIndices[corner] = static_cast<uint32_t>(copy);
+					}
+				}
+				vertices = std::move(split);
+				skin = std::move(splitSkin);
+				indices = std::move(splitIndices);
 			}
 
 			// The joints and weights of each vertex of a primitive of a skinned mesh, with the joints in the order of the skeleton and

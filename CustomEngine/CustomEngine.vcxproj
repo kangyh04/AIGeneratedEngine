@@ -35,6 +35,7 @@
   <ImportGroup Label="ExtensionSettings">
     <Import Project="Reflection\Reflection.props" />
     <Import Project="Meshes\MeshConversion.props" />
+    <Import Project="Environments\EnvironmentConversion.props" />
   </ImportGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
@@ -112,6 +113,7 @@
     <ClInclude Include="Content\AnimationDemo.h" />
     <ClInclude Include="Content\FreeCameraController.h" />
     <ClInclude Include="Content\MeshDemo.h" />
+    <ClInclude Include="Content\EnvironmentPass.h" />
     <ClInclude Include="Content\MeshPass.h" />
     <ClInclude Include="Content\PhysicsDemo.h" />
     <ClInclude Include="Content\Rotator.h" />
@@ -124,6 +126,10 @@
     <ClInclude Include="Math\Matrix4x4.h" />
     <ClInclude Include="Math\Quaternion.h" />
     <ClInclude Include="Math\Vector.h" />
+    <ClInclude Include="Environments\EnvironmentBrdf.h" />
+    <ClInclude Include="Environments\EnvironmentFile.h" />
+    <ClInclude Include="Environments\Ggx.h" />
+    <ClInclude Include="Environments\Half.h" />
     <ClInclude Include="Meshes\MeshFile.h" />
     <ClInclude Include="Meshes\Skeleton.h" />
     <ClInclude Include="Modules\AppModule.h" />
@@ -143,6 +149,8 @@
     <ClInclude Include="Scene\Level.h" />
     <ClInclude Include="Scene\LevelFile.h" />
     <ClInclude Include="Scene\Light.h" />
+    <ClInclude Include="Scene\EnvironmentComponent.h" />
+    <ClInclude Include="Scene\LightComponents.h" />
     <ClInclude Include="Scene\MeshRenderer.h" />
     <ClInclude Include="Scene\Module.h" />
     <ClInclude Include="Scene\SkinnedMeshRenderer.h" />
@@ -163,6 +171,7 @@
     <ClCompile Include="Content\AnimationDemo.cpp" />
     <ClCompile Include="Content\FreeCameraController.cpp" />
     <ClCompile Include="Content\MeshDemo.cpp" />
+    <ClCompile Include="Content\EnvironmentPass.cpp" />
     <ClCompile Include="Content\MeshPass.cpp" />
     <ClCompile Include="Content\PhysicsDemo.cpp" />
     <ClCompile Include="Input\CameraControls.cpp" />
@@ -204,6 +213,12 @@
     <ClCompile Include="Json\Json.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Environments\EnvironmentBrdf.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Environments\EnvironmentFile.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Meshes\MeshFile.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -243,6 +258,12 @@
     <ClCompile Include="Scene\LevelFile.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Scene\EnvironmentComponent.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Scene\LightComponents.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Scene\Transform.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -263,6 +284,12 @@
     <Manifest Include="CustomEngine.manifest" />
   </ItemGroup>
   <ItemGroup>
+    <FxCompile Include="Content\BackgroundMeshShader.hlsl">
+      <ShaderType>Mesh</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Content\BackgroundPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
     <FxCompile Include="Content\CubeMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
@@ -284,11 +311,15 @@
     <FxCompile Include="Content\StaticMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
+    <None Include="Content\Background.hlsli" />
     <None Include="Content\Cube.hlsli" />
     <None Include="Content\Mesh.hlsli" />
     <None Include="Content\MeshShader.hlsli" />
     <None Include="Content\Sprite.hlsli" />
     <None Include="Content\DrawConstants.hlsli" />
+    <None Include="Content\Frame.hlsli" />
+    <None Include="Content\Lighting.hlsli" />
+    <None Include="..\ThirdParty\PBR_Neutral\PbrNeutral.hlsli" />
   </ItemGroup>
   <!-- Assets\ goes to $(OutDir)Assets\ with its folders, where the app reads it. -->
   <ItemGroup>
@@ -341,11 +372,26 @@
     <MeshSource Include="Assets\Meshes\Pedestal.gltf" />
     <None Include="Assets\Meshes\Pedestal.bin" />
     <None Include="Assets\Meshes\Pedestal.png" />
+    <MeshSource Include="Assets\Meshes\MaterialSpheres.gltf" />
+    <None Include="Assets\Meshes\MaterialSpheres.bin" />
+    <MeshSource Include="Assets\Meshes\NormalTile.gltf" />
+    <None Include="Assets\Meshes\NormalTile.bin" />
+    <None Include="Assets\Meshes\NormalTile.png" />
+    <None Include="Assets\Meshes\NormalTileMetallicRoughness.png" />
+    <None Include="Assets\Meshes\NormalTileNormal.png" />
+    <MeshSource Include="Assets\Meshes\Lamp.gltf" />
+    <None Include="Assets\Meshes\Lamp.bin" />
+    <None Include="Assets\Meshes\LampEmissive.png" />
     <MeshSource Include="Assets\Meshes\Fox\Fox.gltf" />
     <None Include="Assets\Meshes\Fox\Fox.bin" />
     <None Include="Assets\Meshes\Fox\Texture.png" />
     <None Include="Assets\Meshes\Fox\LICENSE.md" />
     <None Include="Assets\Meshes\Fox\README.md" />
+  </ItemGroup>
+  <!-- Radiance panoramas that the build converts into environment files in $(OutDir)Assets\ (Environments\EnvironmentConversion.props). -->
+  <ItemGroup>
+    <EnvironmentSource Include="Assets\Environments\aarfontein_dirt_road_1k.hdr" />
+    <None Include="Assets\Environments\README.md" />
   </ItemGroup>
   <ItemGroup>
     <!-- RHI has headers only, so there is no library to link. -->

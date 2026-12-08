@@ -19,14 +19,14 @@ namespace CustomEngine
 		struct MeshDrawConstants
 		{
 			Math::Matrix4x4 model;	// Transposed, because shaders read matrices column by column.
-			Math::Vector4 baseColor;
 			uint32_t frameConstants;
 			uint32_t vertices;
 			uint32_t meshletVertices;
 			uint32_t meshlets;
 			uint32_t triangles;
 			uint32_t firstMeshlet;
-			uint32_t texture;
+			uint32_t materials;
+			uint32_t material;
 			uint32_t textureSampler;
 			uint32_t skin;
 			uint32_t jointMatrices;
@@ -35,28 +35,26 @@ namespace CustomEngine
 
 		constexpr uint32_t c_noTexture = UINT32_MAX;	// Matches c_noTexture in Mesh.hlsli.
 
+		// Matches Material in Mesh.hlsli.
+		struct MeshMaterial
+		{
+			Math::Vector4 baseColor;
+			Math::Vector3 emissive;
+			float metallic;
+			float roughness;
+			float normalScale;
+			uint32_t baseColorTexture;
+			uint32_t metallicRoughnessTexture;
+			uint32_t normalTexture;
+			uint32_t emissiveTexture;
+			uint32_t occlusionTexture;
+			float occlusionStrength;
+		};
+		static_assert(sizeof(MeshMaterial) == 64);
+
 		// The joint matrices of a skinned mesh, which SkinnedMeshShader.hlsl reads by joint index.
 		using JointMatrices = std::array<Math::Matrix4x4, Meshes::c_maxJoints>;
 		static_assert(sizeof(JointMatrices) <= RHI::c_maxPerFrameBufferSize);
-
-		// The sRGB transfer function (IEC 61966-2-1).
-		constexpr float c_srgbLinearLimit = 0.0031308f;
-		constexpr float c_srgbLinearSlope = 12.92f;
-		constexpr float c_srgbScale = 1.055f;
-		constexpr float c_srgbOffset = 0.055f;
-		constexpr float c_srgbExponent = 2.4f;
-
-		// The render target takes sRGB values as they are (B8G8R8A8Unorm), and so do textures, which glTF gives in sRGB, but the base
-		// color is linear, so it is encoded. Multiplying encoded values equals multiplying linear ones for a pure power curve and is
-		// close to it for sRGB.
-		Math::Vector4 EncodeSrgb(const Math::Vector4& color)
-		{
-			const auto encode = [](float value)
-			{
-				return value <= c_srgbLinearLimit ? value * c_srgbLinearSlope : c_srgbScale * std::pow(value, 1.0f / c_srgbExponent) - c_srgbOffset;
-			};
-			return { encode(color.x), encode(color.y), encode(color.z), color.w };
-		}
 
 		template <typename T>
 		std::unique_ptr<RHI::Buffer> CreateBuffer(RHI::Device& device, const std::vector<T>& data, const std::string& mesh, std::string_view what)
@@ -97,10 +95,11 @@ namespace CustomEngine
 		// The constants have all but those of the submeshes.
 		const auto drawSubmeshes = [&](const LoadedMesh& mesh, MeshDrawConstants& constants)
 		{
-			for (const LoadedSubmesh& submesh : mesh.submeshes)
+			constants.materials = mesh.materials->GetBindlessIndex();
+			for (uint32_t index = 0; index < mesh.submeshes.size(); index++)
 			{
-				constants.baseColor = submesh.baseColor;
-				constants.texture = submesh.texture != nullptr ? submesh.texture->GetBindlessIndex() : c_noTexture;
+				const LoadedSubmesh& submesh = mesh.submeshes[index];
+				constants.material = index;
 				// A dispatch has at most c_maxMeshGroupCount groups, so a submesh with more meshlets takes several.
 				for (uint32_t drawn = 0; drawn < submesh.meshletCount; drawn += RHI::c_maxMeshGroupCount)
 				{
@@ -212,21 +211,44 @@ namespace CustomEngine
 			.skin = data.skin.empty() ? nullptr : CreateBuffer(m_device, data.skin, path, "skin vertices"),
 			.skeleton = std::move(data.skeleton),
 		};
+		std::vector<MeshMaterial> materials;
 		for (const Meshes::Submesh& submesh : data.submeshes)
 		{
-			mesh.submeshes.push_back({ submesh.firstMeshlet, submesh.meshletCount, EncodeSrgb(submesh.baseColor),
-				submesh.texture.empty() ? nullptr : &GetTexture(submesh.texture) });
+			mesh.submeshes.push_back({ submesh.firstMeshlet, submesh.meshletCount });
+			// glTF 2.0 §3.9: the colors are sRGB, the other textures linear.
+			materials.push_back({
+				.baseColor = submesh.baseColor,
+				.emissive = submesh.emissive,
+				.metallic = submesh.metallic,
+				.roughness = submesh.roughness,
+				.normalScale = submesh.normalScale,
+				.baseColorTexture = GetTexture(submesh.texture, RHI::Format::R8G8B8A8Srgb),
+				.metallicRoughnessTexture = GetTexture(submesh.metallicRoughnessTexture, RHI::Format::R8G8B8A8Unorm),
+				.normalTexture = GetTexture(submesh.normalTexture, RHI::Format::R8G8B8A8Unorm),
+				.emissiveTexture = GetTexture(submesh.emissiveTexture, RHI::Format::R8G8B8A8Srgb),
+				.occlusionTexture = GetTexture(submesh.occlusionTexture, RHI::Format::R8G8B8A8Unorm),
+				.occlusionStrength = submesh.occlusionStrength,
+			});
 		}
+		mesh.materials = CreateBuffer(m_device, materials, path, "materials");
 		return m_meshes.emplace(path, std::move(mesh)).first->second;
 	}
 
-	const RHI::SampledTexture& MeshPass::GetTexture(const std::string& path)
+	uint32_t MeshPass::GetTexture(const std::string& path, RHI::Format format)
 	{
-		if (const auto found = m_textures.find(path); found != m_textures.end())
+		if (path.empty())
 		{
-			return *found->second;
+			return c_noTexture;
 		}
-		const Sprites::Image image = Sprites::LoadPngFile(Scene::AssetFilePath(m_assetRoot, path), RHI::c_maxTextureSize);
-		return *m_textures.emplace(path, m_device.CreateTexture(image.width, image.height, image.pixels, path.c_str())).first->second;
+		std::pair<std::string, RHI::Format> key = { path, format };
+		if (const auto found = m_textures.find(key); found != m_textures.end())
+		{
+			return found->second->GetBindlessIndex();
+		}
+		// Opaque surfaces and data keep the color of every pixel as the file has it.
+		const Sprites::Image image = Sprites::LoadPngFile(Scene::AssetFilePath(m_assetRoot, path), RHI::c_maxTextureSize, Sprites::PngAlpha::Straight);
+		const std::unique_ptr<RHI::SampledTexture>& texture = m_textures.emplace(std::move(key), m_device.CreateTexture(image.width, image.height,
+			format, image.pixels, path.c_str())).first->second;
+		return texture->GetBindlessIndex();
 	}
 }

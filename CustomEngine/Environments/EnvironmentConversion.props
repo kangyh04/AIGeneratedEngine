@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Environment conversion for the app project: builds EnvironmentConverter first and converts each EnvironmentSource item, a .hdr
+  file below Assets\, into a .environment file at the same path below $(OutDir)Assets\, where the app reads it.
+  Import it in the ExtensionSettings group of the project.
+  A conversion reads only its .hdr file and writes only its .environment file, so they are the inputs and outputs of the
+  incremental build and go into the read and write .tlog files, which the up-to-date check of Visual Studio reads
+  (https://learn.microsoft.com/en-us/visualstudio/extensibility/visual-cpp-project-extensibility, "Incremental builds and
+  up-to-date checks").
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <EnvironmentConverterProject>$(MSBuildThisFileDirectory)..\EnvironmentConverter\EnvironmentConverter.vcxproj</EnvironmentConverterProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AvailableItemName Include="EnvironmentSource" />
+    <ProjectReference Include="$(EnvironmentConverterProject)">
+      <Project>{007e8e92-3fd4-4e2d-86a3-dfb0d3b64309}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+
+  <Target Name="EnvironmentConverterPath">
+    <MSBuild Projects="$(EnvironmentConverterProject)" Targets="GetTargetPath" Properties="Configuration=$(Configuration);Platform=$(Platform)">
+      <Output TaskParameter="TargetOutputs" PropertyName="EnvironmentConverter" />
+    </MSBuild>
+  </Target>
+
+  <!-- Converts each .hdr file that is newer than its environment file, or every one when the converter or the project file is
+       newer. -->
+  <Target Name="EnvironmentConvert" AfterTargets="Build" DependsOnTargets="EnvironmentConverterPath" Condition="'@(EnvironmentSource)' != ''"
+          Inputs="%(EnvironmentSource.Identity);$(EnvironmentConverter);$(MSBuildProjectFullPath)"
+          Outputs="$(OutDir)%(EnvironmentSource.RelativeDir)%(EnvironmentSource.Filename).environment">
+    <Exec Command="&quot;$(EnvironmentConverter)&quot; &quot;%(EnvironmentSource.FullPath)&quot; &quot;$(OutDir)%(EnvironmentSource.RelativeDir)%(EnvironmentSource.Filename).environment&quot;" />
+  </Target>
+
+  <!-- The read and write .tlog lines of each .hdr file. -->
+  <Target Name="EnvironmentTlogLines" Outputs="%(EnvironmentSource.Identity)" Condition="'@(EnvironmentSource)' != ''">
+    <PropertyGroup>
+      <_EnvironmentFile>$([System.IO.Path]::GetFullPath('$(OutDir)%(EnvironmentSource.RelativeDir)%(EnvironmentSource.Filename).environment'))</_EnvironmentFile>
+    </PropertyGroup>
+    <ItemGroup>
+      <_EnvironmentReadTlog Include="^%(EnvironmentSource.FullPath);$(EnvironmentConverter)" />
+      <_EnvironmentWriteTlog Include="^%(EnvironmentSource.FullPath);$(_EnvironmentFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- In the format of masm.targets (_WriteMasmTlogs): full paths in capitals, each source after '^' followed by its files. -->
+  <Target Name="EnvironmentTlogs" AfterTargets="EnvironmentConvert" DependsOnTargets="EnvironmentTlogLines" Condition="'@(EnvironmentSource)' != ''">
+    <WriteLinesToFile File="$(TLogLocation)EnvironmentConvert.read.1u.tlog" Lines="@(_EnvironmentReadTlog->MetaData('Identity')->ToUpperInvariant())"
+                      Overwrite="true" Encoding="Unicode" />
+    <WriteLinesToFile File="$(TLogLocation)EnvironmentConvert.write.1u.tlog" Lines="@(_EnvironmentWriteTlog->MetaData('Identity')->ToUpperInvariant())"
+                      Overwrite="true" Encoding="Unicode" />
+  </Target>
+
+  <!-- Deletes the environment files, also when a failed build left no .tlog files. -->
+  <Target Name="EnvironmentClean" AfterTargets="Clean" Condition="'@(EnvironmentSource)' != ''">
+    <Delete Files="@(EnvironmentSource->'$(OutDir)%(RelativeDir)%(Filename).environment')" />
+  </Target>
+</Project>

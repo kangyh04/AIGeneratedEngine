@@ -13,6 +13,9 @@
     <Filter Include="Content">
       <UniqueIdentifier>daa99012-3a43-46de-8402-367a970421f7</UniqueIdentifier>
     </Filter>
+    <Filter Include="Environments">
+      <UniqueIdentifier>67a149c5-1974-4b99-ae2c-fda3afcfc0eb</UniqueIdentifier>
+    </Filter>
     <Filter Include="Input">
       <UniqueIdentifier>e2b6f1c4-8d37-4a95-b0e2-5c19d7a4f863</UniqueIdentifier>
     </Filter>
@@ -112,6 +115,21 @@
     <ClInclude Include="Content\MeshDemo.h">
       <Filter>Content</Filter>
     </ClInclude>
+    <ClInclude Include="Content\EnvironmentPass.h">
+      <Filter>Content</Filter>
+    </ClInclude>
+    <ClInclude Include="Environments\EnvironmentBrdf.h">
+      <Filter>Environments</Filter>
+    </ClInclude>
+    <ClInclude Include="Environments\EnvironmentFile.h">
+      <Filter>Environments</Filter>
+    </ClInclude>
+    <ClInclude Include="Environments\Ggx.h">
+      <Filter>Environments</Filter>
+    </ClInclude>
+    <ClInclude Include="Environments\Half.h">
+      <Filter>Environments</Filter>
+    </ClInclude>
     <ClInclude Include="Content\MeshPass.h">
       <Filter>Content</Filter>
     </ClInclude>
@@ -202,6 +220,12 @@
     <ClInclude Include="Scene\Light.h">
       <Filter>Scene</Filter>
     </ClInclude>
+    <ClInclude Include="Scene\EnvironmentComponent.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="Scene\LightComponents.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
     <ClInclude Include="Scene\MeshRenderer.h">
       <Filter>Scene</Filter>
     </ClInclude>
@@ -264,6 +288,15 @@
     </ClCompile>
     <ClCompile Include="Content\MeshDemo.cpp">
       <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Content\EnvironmentPass.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Environments\EnvironmentBrdf.cpp">
+      <Filter>Environments</Filter>
+    </ClCompile>
+    <ClCompile Include="Environments\EnvironmentFile.cpp">
+      <Filter>Environments</Filter>
     </ClCompile>
     <ClCompile Include="Content\MeshPass.cpp">
       <Filter>Content</Filter>
@@ -334,6 +367,12 @@
     <ClCompile Include="Scene\LevelFile.cpp">
       <Filter>Scene</Filter>
     </ClCompile>
+    <ClCompile Include="Scene\EnvironmentComponent.cpp">
+      <Filter>Scene</Filter>
+    </ClCompile>
+    <ClCompile Include="Scene\LightComponents.cpp">
+      <Filter>Scene</Filter>
+    </ClCompile>
     <ClCompile Include="Scene\Transform.cpp">
       <Filter>Scene</Filter>
     </ClCompile>
@@ -347,6 +386,12 @@
       <Filter>Content</Filter>
     </FxCompile>
     <FxCompile Include="Content\MeshPixelShader.hlsl">
+      <Filter>Content</Filter>
+    </FxCompile>
+    <FxCompile Include="Content\BackgroundMeshShader.hlsl">
+      <Filter>Content</Filter>
+    </FxCompile>
+    <FxCompile Include="Content\BackgroundPixelShader.hlsl">
       <Filter>Content</Filter>
     </FxCompile>
     <FxCompile Include="Content\StaticMeshShader.hlsl">
@@ -374,6 +419,18 @@
       <Filter>Content</Filter>
     </None>
     <None Include="Content\DrawConstants.hlsli">
+      <Filter>Content</Filter>
+    </None>
+    <None Include="Content\Frame.hlsli">
+      <Filter>Content</Filter>
+    </None>
+    <None Include="Content\Background.hlsli">
+      <Filter>Content</Filter>
+    </None>
+    <None Include="Content\Lighting.hlsli">
+      <Filter>Content</Filter>
+    </None>
+    <None Include="..\ThirdParty\PBR_Neutral\PbrNeutral.hlsli">
       <Filter>Content</Filter>
     </None>
   </ItemGroup>
@@ -429,6 +486,36 @@
     <None Include="Assets\Meshes\Pedestal.png">
       <Filter>Assets</Filter>
     </None>
+    <MeshSource Include="Assets\Meshes\MaterialSpheres.gltf">
+      <Filter>Assets</Filter>
+    </MeshSource>
+    <None Include="Assets\Meshes\MaterialSpheres.bin">
+      <Filter>Assets</Filter>
+    </None>
+    <MeshSource Include="Assets\Meshes\NormalTile.gltf">
+      <Filter>Assets</Filter>
+    </MeshSource>
+    <None Include="Assets\Meshes\NormalTile.bin">
+      <Filter>Assets</Filter>
+    </None>
+    <None Include="Assets\Meshes\NormalTile.png">
+      <Filter>Assets</Filter>
+    </None>
+    <None Include="Assets\Meshes\NormalTileMetallicRoughness.png">
+      <Filter>Assets</Filter>
+    </None>
+    <None Include="Assets\Meshes\NormalTileNormal.png">
+      <Filter>Assets</Filter>
+    </None>
+    <MeshSource Include="Assets\Meshes\Lamp.gltf">
+      <Filter>Assets</Filter>
+    </MeshSource>
+    <None Include="Assets\Meshes\Lamp.bin">
+      <Filter>Assets</Filter>
+    </None>
+    <None Include="Assets\Meshes\LampEmissive.png">
+      <Filter>Assets</Filter>
+    </None>
     <MeshSource Include="Assets\Meshes\Fox\Fox.gltf">
       <Filter>Assets</Filter>
     </MeshSource>
@@ -439,6 +526,12 @@
       <Filter>Assets</Filter>
     </None>
     <None Include="Assets\Meshes\Fox\LICENSE.md">
+      <Filter>Assets</Filter>
+    </None>
+    <EnvironmentSource Include="Assets\Environments\aarfontein_dirt_road_1k.hdr">
+      <Filter>Assets</Filter>
+    </EnvironmentSource>
+    <None Include="Assets\Environments\README.md">
       <Filter>Assets</Filter>
     </None>
     <None Include="Assets\Meshes\Fox\README.md">

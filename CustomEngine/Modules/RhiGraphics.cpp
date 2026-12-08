@@ -11,9 +11,7 @@ namespace CustomEngine
 {
 	namespace
 	{
-		// shortcut: the back buffer and sprite textures are UNORM, so sRGB images show their colors unchanged but blend and filter
-		// in sRGB space; use the _SRGB formats of both when lighting needs linear color.
-		constexpr RHI::Format c_backBufferFormat = RHI::Format::B8G8R8A8Unorm;
+		constexpr RHI::Format c_backBufferFormat = RHI::Format::B8G8R8A8Srgb;
 
 		namespace DisplayMetrics
 		{

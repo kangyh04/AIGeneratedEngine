@@ -1,9 +1,11 @@
 // Tests game objects, components, transforms, levels, the modules and the frame of a World, the reflection of the scene classes,
-// and saving and loading levels. Prints every failed check and returns 1 if there is one.
+// saving and loading levels, and collecting the lights of a world. Prints every failed check and returns 1 if there is one.
 
 #include "TestComponents.h"
 
+#include "..\Scene\EnvironmentComponent.h"
 #include "..\Scene\LevelFile.h"
+#include "..\Scene\LightComponents.h"
 
 #include <process.h>
 
@@ -1695,6 +1697,227 @@ namespace
 
 	// ---------------------------------------------------------------------------------------------------------------- Invalid input
 
+	void CheckVector(const std::string& name, const Math::Vector3& actual, const Math::Vector3& expected,
+		const std::source_location& location = std::source_location::current())
+	{
+		constexpr double c_tolerance = 1e-6;
+		CheckNear(name + " x", actual.x, expected.x, c_tolerance, location);
+		CheckNear(name + " y", actual.y, expected.y, c_tolerance, location);
+		CheckNear(name + " z", actual.z, expected.z, c_tolerance, location);
+	}
+
+	void CheckCollectFails(const World& world, std::string_view reason, const std::string& expectation,
+		const std::source_location& location = std::source_location::current())
+	{
+		Scene::Lights lights;
+		std::string message;
+		try
+		{
+			Scene::CollectLights(world, lights);
+		}
+		catch (const std::runtime_error& error)
+		{
+			message = error.what();
+		}
+		Check(message.find(reason) != std::string::npos,
+			std::format("collecting {} throws an error about \"{}\", not \"{}\"", expectation, reason, message), location);
+	}
+
+	void TestCollectLights()
+	{
+		constexpr float c_quarterTurn = std::numbers::pi_v<float> / 2.0f;
+		World world;
+		Level& level = world.AddLevel();
+
+		GameObject* const sun = level.CreateGameObject("Sun");
+		sun->transform.rotation = Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 0.0f }, -c_quarterTurn);
+		Scene::DirectionalLightComponent* const directional = sun->AddComponent<Scene::DirectionalLightComponent>();
+		directional->color = { 1.0f, 0.5f, 0.25f };
+		directional->intensity = 3.0f;
+
+		GameObject* const holder = level.CreateGameObject("Holder");
+		holder->transform.position = { 1.0f, 2.0f, 3.0f };
+		holder->transform.rotation = Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, c_quarterTurn);
+		holder->transform.scale = { 2.0f, 2.0f, 2.0f };
+		GameObject* const bulb = level.CreateGameObject("Bulb");
+		bulb->transform.SetParent(&holder->transform);
+		bulb->transform.position = { 0.0f, 0.0f, -1.0f };
+		Scene::PointLightComponent* const point = bulb->AddComponent<Scene::PointLightComponent>();
+		point->range = 4.0f;
+		Scene::SpotLightComponent* const spot = bulb->AddComponent<Scene::SpotLightComponent>();
+		spot->innerConeAngle = 0.25f;
+		spot->outerConeAngle = 0.5f;
+
+		GameObject* const off = level.CreateGameObject("Off");
+		off->active = false;
+		off->AddComponent<Scene::PointLightComponent>();
+		GameObject* const underOff = level.CreateGameObject("Under off");
+		underOff->transform.SetParent(&off->transform);
+		underOff->AddComponent<Scene::SpotLightComponent>();
+
+		Scene::Lights lights;
+		Scene::CollectLights(world, lights);
+		Scene::CollectLights(world, lights);
+		Check(lights.directionalCount == 1 && lights.pointCount == 1 && lights.spotCount == 1,
+			"one light of each kind from the active game objects, also when collected again");
+		CheckVector("the directional light turned a quarter around -x", lights.directional[0].direction, { 0.0f, -1.0f, 0.0f });
+		Check(lights.directional[0].color.y == 0.5f && lights.directional[0].intensity == 3.0f, "the directional light keeps its color and intensity");
+		// The holder turns -z of the bulb to -x and scales it to 2 units before moving it.
+		CheckVector("the point light moved with its parent", lights.point[0].position, { -1.0f, 2.0f, 3.0f });
+		Check(lights.point[0].range == 4.0f, "the point light keeps its range, not scaled with its parent");
+		CheckVector("the spot light moved with its parent", lights.spot[0].position, { -1.0f, 2.0f, 3.0f });
+		CheckVector("the spot light turned with its parent, at unit length", lights.spot[0].direction, { -1.0f, 0.0f, 0.0f });
+		Check(lights.spot[0].innerConeAngle == 0.25f && lights.spot[0].outerConeAngle == 0.5f && lights.spot[0].range == 10.0f,
+			"the spot light keeps its angles and range");
+
+		World empty;
+		empty.AddLevel();
+		Scene::CollectLights(empty, lights);
+		Check(lights.directionalCount == 0 && lights.pointCount == 0 && lights.spotCount == 0, "a world without lights has none");
+	}
+
+	template <typename TLight>
+	void CheckLightLimit(uint32_t limit, std::string_view name)
+	{
+		World world;
+		Level& level = world.AddLevel();
+		for (uint32_t i = 0; i < limit; i++)
+		{
+			level.CreateGameObject(std::format("Light {}", i))->AddComponent<TLight>();
+		}
+		Scene::Lights lights;
+		Scene::CollectLights(world, lights);
+		Check(lights.directionalCount + lights.pointCount + lights.spotCount == limit, std::format("{} lights at their limit", name));
+		level.CreateGameObject("Extra")->AddComponent<TLight>();
+		CheckCollectFails(world, std::format("\"Extra\": the world has more than the limit of {}", limit), std::format("{} lights over their limit", name));
+	}
+
+	// A world with one game object, "Lamp", whose light of the type gets the change.
+	template <typename TLight, typename TChange>
+	void CheckLightFails(TChange change, std::string_view reason, const std::string& expectation,
+		const std::source_location& location = std::source_location::current())
+	{
+		World world;
+		GameObject* const lamp = world.AddLevel().CreateGameObject("Lamp");
+		change(*lamp, *lamp->AddComponent<TLight>());
+		CheckCollectFails(world, reason, expectation, location);
+	}
+
+	void TestLightErrors()
+	{
+		using Scene::DirectionalLightComponent;
+		using Scene::PointLightComponent;
+		using Scene::SpotLightComponent;
+		constexpr float c_infinity = std::numeric_limits<float>::infinity();
+		constexpr float c_nan = std::numeric_limits<float>::quiet_NaN();
+
+		CheckLightLimit<DirectionalLightComponent>(Scene::c_maxDirectionalLights, "directional");
+		CheckLightLimit<PointLightComponent>(Scene::c_maxPointLights, "point");
+		CheckLightLimit<SpotLightComponent>(Scene::c_maxSpotLights, "spot");
+
+		CheckLightFails<DirectionalLightComponent>([](GameObject&, DirectionalLightComponent& light) { light.color.x = 1.5f; },
+			"The DirectionalLightComponent of the game object \"Lamp\": the color (1.5, 1, 1) is not from 0 to 1", "a color above 1");
+		CheckLightFails<PointLightComponent>([&](GameObject&, PointLightComponent& light) { light.color.z = c_nan; }, "the color (1, 1, nan)",
+			"a color that is not a number");
+		CheckLightFails<SpotLightComponent>([](GameObject&, SpotLightComponent& light) { light.color.y = -0.5f; }, "the color (1, -0.5, 1)",
+			"a color below 0");
+		CheckLightFails<DirectionalLightComponent>([](GameObject&, DirectionalLightComponent& light) { light.intensity = -1.0f; },
+			"the intensity -1 is not a finite number from 0", "a negative intensity");
+		CheckLightFails<PointLightComponent>([&](GameObject&, PointLightComponent& light) { light.intensity = c_infinity; },
+			"the intensity inf is not a finite number from 0", "an infinite intensity");
+		CheckLightFails<PointLightComponent>([](GameObject&, PointLightComponent& light) { light.range = 0.0f; },
+			"the range 0 is not a finite number above 0", "a point light without range");
+		CheckLightFails<SpotLightComponent>([&](GameObject&, SpotLightComponent& light) { light.range = c_infinity; },
+			"the range inf is not a finite number above 0", "a spot light with an infinite range");
+		CheckLightFails<SpotLightComponent>([](GameObject&, SpotLightComponent& light) { light.innerConeAngle = light.outerConeAngle; },
+			"are not 0 <= inner < outer <= pi / 2", "equal cone angles");
+		CheckLightFails<SpotLightComponent>([](GameObject&, SpotLightComponent& light) { light.innerConeAngle = -0.1f; },
+			"the cone angles -0.1 and", "a negative inner cone angle");
+		CheckLightFails<SpotLightComponent>([](GameObject&, SpotLightComponent& light) { light.outerConeAngle = 1.6f; },
+			"and 1.6 are not", "an outer cone angle beyond a quarter turn");
+		CheckLightFails<SpotLightComponent>([&](GameObject&, SpotLightComponent& light) { light.outerConeAngle = c_nan; },
+			"and nan are not", "an outer cone angle that is not a number");
+		CheckLightFails<DirectionalLightComponent>([](GameObject& lamp, DirectionalLightComponent&) { lamp.transform.scale = { 1.0f, 1.0f, 0.0f }; },
+			"the world matrix takes its -z axis to no direction", "a directional light scaled flat along z");
+		CheckLightFails<SpotLightComponent>([](GameObject& lamp, SpotLightComponent&) { lamp.transform.scale = { 1.0f, 1.0f, 0.0f }; },
+			"The SpotLightComponent of the game object \"Lamp\": the world matrix takes", "a spot light scaled flat along z");
+	}
+
+	void TestLoadLights()
+	{
+		constexpr std::string_view c_level = R"({"format": "CustomEngine.Level", "version": 1, "gameObjects": [
+			{"id": 1, "parent": null, "properties": {"Scene::GameObject": {"name": "Lamp"}}, "transform": {"id": 2, "properties": {}},
+			 "components": [
+				{"id": 3, "type": "Scene::SpotLightComponent", "properties": {"Scene::SpotLightComponent":
+					{"color": [1, 0.5, 0.25], "intensity": 3, "range": 4, "innerConeAngle": 0.25, "outerConeAngle": 0.5}}},
+				{"id": 4, "type": "Scene::PointLightComponent", "properties": {"Scene::PointLightComponent": {"range": 2}}},
+				{"id": 5, "type": "Scene::DirectionalLightComponent", "properties": {"Scene::DirectionalLightComponent": {"intensity": 0.5}}}]}]})";
+		World world;
+		Level& level = LevelFile::Load(world, Bytes(c_level));
+		GameObject& lamp = *level.GetGameObjects()[0];
+		const Scene::SpotLightComponent* const spot = lamp.GetComponent<Scene::SpotLightComponent>();
+		const Scene::PointLightComponent* const point = lamp.GetComponent<Scene::PointLightComponent>();
+		const Scene::DirectionalLightComponent* const directional = lamp.GetComponent<Scene::DirectionalLightComponent>();
+		Check(spot != nullptr && spot->color.y == 0.5f && spot->intensity == 3.0f && spot->range == 4.0f && spot->innerConeAngle == 0.25f &&
+			spot->outerConeAngle == 0.5f, "a level creates a spot light with its properties");
+		Check(point != nullptr && point->range == 2.0f && point->intensity == 1.0f, "a level creates a point light");
+		Check(directional != nullptr && directional->intensity == 0.5f, "a level creates a directional light");
+	}
+
+	void TestFindEnvironment()
+	{
+		World world;
+		Level& level = world.AddLevel();
+		Check(Scene::FindEnvironment(world) == nullptr, "a world without an environment has none");
+
+		GameObject* const off = level.CreateGameObject("Off");
+		off->active = false;
+		off->AddComponent<Scene::EnvironmentComponent>();
+		GameObject* const underOff = level.CreateGameObject("Under off");
+		underOff->transform.SetParent(&off->transform);
+		underOff->AddComponent<Scene::EnvironmentComponent>();
+		Check(Scene::FindEnvironment(world) == nullptr, "an environment of an inactive game object or below one does not count");
+
+		GameObject* const sky = level.CreateGameObject("Sky");
+		Scene::EnvironmentComponent* const first = sky->AddComponent<Scene::EnvironmentComponent>();
+		first->environment = "Environments/Sky.environment";
+		Level& second = world.AddLevel();
+		second.CreateGameObject("Second sky")->AddComponent<Scene::EnvironmentComponent>();
+		Check(Scene::FindEnvironment(world) == first, "the first active environment of the levels in order");
+
+		const auto checkFails = [&](float intensity, std::string_view reason, const std::string& expectation)
+		{
+			first->intensity = intensity;
+			std::string message;
+			try
+			{
+				Scene::FindEnvironment(world);
+			}
+			catch (const std::runtime_error& error)
+			{
+				message = error.what();
+			}
+			Check(message.find(reason) != std::string::npos, std::format("{} throws an error about \"{}\", not \"{}\"", expectation, reason, message));
+		};
+		checkFails(-1.0f, "The EnvironmentComponent of the game object \"Sky\": the intensity -1 is not a finite number from 0", "a negative intensity");
+		checkFails(std::numeric_limits<float>::infinity(), "the intensity inf is not", "an infinite intensity");
+		checkFails(std::numeric_limits<float>::quiet_NaN(), "the intensity nan is not", "an intensity that is not a number");
+	}
+
+	void TestLoadEnvironment()
+	{
+		constexpr std::string_view c_level = R"({"format": "CustomEngine.Level", "version": 1, "gameObjects": [
+			{"id": 1, "parent": null, "properties": {"Scene::GameObject": {"name": "Sky"}}, "transform": {"id": 2, "properties": {}},
+			 "components": [
+				{"id": 3, "type": "Scene::EnvironmentComponent", "properties": {"Scene::EnvironmentComponent":
+					{"environment": "Environments/Sky.environment", "intensity": 0.5}}}]}]})";
+		World world;
+		LevelFile::Load(world, Bytes(c_level));
+		const Scene::EnvironmentComponent* const environment = Scene::FindEnvironment(world);
+		Check(environment != nullptr && environment->environment == "Environments/Sky.environment" && environment->intensity == 0.5f,
+			"a level creates an environment with its properties");
+	}
+
 #if !defined(NDEBUG)
 	struct InvalidInput
 	{
@@ -1831,6 +2054,11 @@ int main(int argumentCount, char* arguments[])
 		TestCorruptedData();
 		TestFile();
 		TestLoadedStartNextFrame();
+		TestCollectLights();
+		TestLightErrors();
+		TestLoadLights();
+		TestFindEnvironment();
+		TestLoadEnvironment();
 	}
 	catch (const std::exception& exception)
 	{

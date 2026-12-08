@@ -20,6 +20,7 @@
 #include <objbase.h>
 #include <process.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -42,6 +43,7 @@ namespace
 	using Sprites::DecodePng;
 	using Sprites::Image;
 	using Sprites::SpriteSheet;
+	using enum Sprites::PngAlpha;
 
 	int g_checks = 0;
 	int g_failures = 0;
@@ -180,21 +182,28 @@ namespace
 		{ { 255, 255, 255, 64 }, { 10, 20, 30, 255 }, { 200, 100, 50, 200 } },
 	};
 
+	// c_rgbaPixels with the linear color multiplied by alpha and encoded to sRGB again (IEC 61966-2-1), worked out by hand: green 255
+	// at alpha 128 is 1 * 128 / 255 = 0.5020 linear, 0.7366 in sRGB, 187.8 as a byte; white at alpha 64 is 0.2510 linear, 137.2;
+	// (200, 100, 50) at alpha 200 is (0.5776, 0.1274, 0.0319) linear times 0.7843, (179.4, 89.0, 43.8).
+	constexpr uint8_t c_premultipliedPixels[2][3][4] = {
+		{ { 255, 0, 0, 255 }, { 0, 188, 0, 128 }, { 0, 0, 0, 0 } },
+		{ { 137, 137, 137, 64 }, { 10, 20, 30, 255 }, { 179, 89, 44, 200 } },
+	};
+
 	void TestPngValues()
 	{
-		const Image rgba = DecodePng(Bytes(c_rgbaPng), c_maxSize);
+		const Image rgba = DecodePng(Bytes(c_rgbaPng), c_maxSize, Premultiplied);
 		Check(rgba.width == 3 && rgba.height == 2 && rgba.pixels.size() == 3 * 2 * 4, "the RGBA image has its size and 4 bytes a pixel");
 		int wrong = 0;
 		for (size_t y = 0; y < 2; y++)
 		{
 			for (size_t x = 0; x < 3; x++)
 			{
-				const uint8_t* const straight = c_rgbaPixels[y][x];
+				const uint8_t* const premultiplied = c_premultipliedPixels[y][x];
 				const std::byte* const decoded = &rgba.pixels[(y * 3 + x) * 4];
 				for (size_t channel = 0; channel < 4; channel++)
 				{
-					// The color multiplied by alpha, rounded either way.
-					const double expected = channel == 3 ? straight[3] : straight[channel] * straight[3] / 255.0;
+					const double expected = premultiplied[channel];
 					wrong += std::abs(static_cast<double>(decoded[channel]) - expected) < 1.0 ? 0 : 1;
 				}
 			}
@@ -203,45 +212,51 @@ namespace
 		Check(rgba.pixels[0] == std::byte{ 255 } && rgba.pixels[3] == std::byte{ 255 } && rgba.pixels[8] == std::byte{ 0 } &&
 			rgba.pixels[10] == std::byte{ 0 } && rgba.pixels[11] == std::byte{ 0 }, "opaque pixels keep their color and clear ones are 0");
 
-		const Image rgb = DecodePng(Bytes(c_rgbPng), c_maxSize);
+		const Image rgb = DecodePng(Bytes(c_rgbPng), c_maxSize, Premultiplied);
 		constexpr uint8_t c_rgbPixels[] = { 1, 2, 3, 255, 250, 251, 252, 255 };
 		const std::vector<std::byte> expected = Bytes(c_rgbPixels);
 		Check(rgb.width == 2 && rgb.height == 1 && rgb.pixels == expected, "an image without alpha is opaque");
 
-		Check(DecodePng(Bytes(c_rgbaPng), 3).width == 3, "an image of the largest size loads");
-		CheckThrowsWith([] { DecodePng(Bytes(c_rgbaPng), 2); }, "PNG data: the image is 3 x 2 pixels, not from 1 x 1 to 2 x 2",
+		const Image straight = DecodePng(Bytes(c_rgbaPng), c_maxSize, Straight);
+		const std::span<const std::byte> file = std::as_bytes(std::span(&c_rgbaPixels[0][0][0], sizeof(c_rgbaPixels)));
+		Check(straight.width == 3 && straight.height == 2 && std::ranges::equal(straight.pixels, file),
+			"straight alpha keeps every byte of the file, also the color of a clear pixel");
+		Check(DecodePng(Bytes(c_rgbPng), c_maxSize, Straight).pixels == expected, "an image without alpha is opaque also with straight alpha");
+
+		Check(DecodePng(Bytes(c_rgbaPng), 3, Premultiplied).width == 3, "an image of the largest size loads");
+		CheckThrowsWith([] { DecodePng(Bytes(c_rgbaPng), 2, Premultiplied); }, "PNG data: the image is 3 x 2 pixels, not from 1 x 1 to 2 x 2",
 			"an image larger than the largest size");
-		CheckThrowsWith([] { DecodePng(Bytes(c_zeroWidthPng), c_maxSize); }, "PNG data: ", "an image of the width 0");
-		CheckThrowsWith([] { DecodePng(Bytes(c_badDepthPng), c_maxSize); }, "PNG data: cannot decode it.\nHRESULT 0x", "a bit depth that PNG lacks");
-		CheckThrowsWith([] { DecodePng(Bytes(c_emptyDataPng), c_maxSize); }, "PNG data: cannot decode it.\nHRESULT 0x", "no image data");
+		CheckThrowsWith([] { DecodePng(Bytes(c_zeroWidthPng), c_maxSize, Premultiplied); }, "PNG data: ", "an image of the width 0");
+		CheckThrowsWith([] { DecodePng(Bytes(c_badDepthPng), c_maxSize, Premultiplied); }, "PNG data: cannot decode it.\nHRESULT 0x", "a bit depth that PNG lacks");
+		CheckThrowsWith([] { DecodePng(Bytes(c_emptyDataPng), c_maxSize, Premultiplied); }, "PNG data: cannot decode it.\nHRESULT 0x", "no image data");
 	}
 
 	void TestPngRejects()
 	{
-		CheckThrowsWith([] { DecodePng({}, c_maxSize); }, "PNG data: it does not start with the PNG signature.", "no data");
-		CheckThrowsWith([] { DecodePng(Bytes("GIF89a\x01\x00\x01\x00"), c_maxSize); }, "it does not start with the PNG signature", "a GIF");
-		CheckThrowsWith([] { DecodePng(Bytes(std::string_view("\xFF\xD8\xFF\xE0\x00\x10JFIF", 10)), c_maxSize); }, "it does not start with the PNG signature",
+		CheckThrowsWith([] { DecodePng({}, c_maxSize, Premultiplied); }, "PNG data: it does not start with the PNG signature.", "no data");
+		CheckThrowsWith([] { DecodePng(Bytes("GIF89a\x01\x00\x01\x00"), c_maxSize, Premultiplied); }, "it does not start with the PNG signature", "a GIF");
+		CheckThrowsWith([] { DecodePng(Bytes(std::string_view("\xFF\xD8\xFF\xE0\x00\x10JFIF", 10)), c_maxSize, Premultiplied); }, "it does not start with the PNG signature",
 			"a JPEG");
-		CheckThrowsWith([] { DecodePng(Bytes("not an image at all"), c_maxSize); }, "it does not start with the PNG signature", "text");
+		CheckThrowsWith([] { DecodePng(Bytes("not an image at all"), c_maxSize, Premultiplied); }, "it does not start with the PNG signature", "text");
 
 		const std::vector<std::byte> data = Bytes(c_rgbaPng);
 		std::vector<std::byte> longer = data;
 		longer.push_back(std::byte{ 0 });
-		CheckThrowsWith([&] { DecodePng(longer, c_maxSize); }, "PNG data: 1 bytes follow the IEND chunk.", "a byte after the end");
+		CheckThrowsWith([&] { DecodePng(longer, c_maxSize, Premultiplied); }, "PNG data: 1 bytes follow the IEND chunk.", "a byte after the end");
 		std::vector<std::byte> badCrc = data;
 		badCrc[data.size() - 1] ^= std::byte{ 1 };
-		CheckThrowsWith([&] { DecodePng(badCrc, c_maxSize); }, std::format("PNG data: the chunk at byte {} fails its CRC check.", data.size() - 12),
+		CheckThrowsWith([&] { DecodePng(badCrc, c_maxSize, Premultiplied); }, std::format("PNG data: the chunk at byte {} fails its CRC check.", data.size() - 12),
 			"a wrong CRC");
 		std::vector<std::byte> hugeChunk = data;
 		hugeChunk[8] = std::byte{ 0x80 };
-		CheckThrowsWith([&] { DecodePng(hugeChunk, c_maxSize); }, "PNG data: the chunk at byte 8 is cut short.", "a chunk longer than the data");
+		CheckThrowsWith([&] { DecodePng(hugeChunk, c_maxSize, Premultiplied); }, "PNG data: the chunk at byte 8 is cut short.", "a chunk longer than the data");
 
 		size_t truncationsLoaded = 0;
 		for (size_t size = 0; size < data.size(); size++)
 		{
 			try
 			{
-				DecodePng(std::span(data).first(size), c_maxSize);
+				DecodePng(std::span(data).first(size), c_maxSize, Premultiplied);
 				truncationsLoaded++;
 			}
 			catch (const std::runtime_error&)
@@ -262,7 +277,7 @@ namespace
 				changes++;
 				try
 				{
-					DecodePng(changed, c_maxSize);
+					DecodePng(changed, c_maxSize, Premultiplied);
 					changesLoaded++;
 				}
 				catch (const std::runtime_error&)
@@ -286,7 +301,7 @@ namespace
 			corrupted++;
 			try
 			{
-				DecodePng(changed, c_maxSize);
+				DecodePng(changed, c_maxSize, Premultiplied);
 				loaded++;
 			}
 			catch (const std::runtime_error&)
@@ -301,17 +316,17 @@ namespace
 		TemporaryFolder folder;
 		const std::filesystem::path path = folder.path / "image.png";
 		WriteFile(path, Bytes(c_rgbaPng));
-		const Image image = Sprites::LoadPngFile(path, c_maxSize);
-		Check(image.width == 3 && image.height == 2 && image.pixels == DecodePng(Bytes(c_rgbaPng), c_maxSize).pixels, "a PNG file loads as its data");
+		const Image image = Sprites::LoadPngFile(path, c_maxSize, Premultiplied);
+		Check(image.width == 3 && image.height == 2 && image.pixels == DecodePng(Bytes(c_rgbaPng), c_maxSize, Premultiplied).pixels, "a PNG file loads as its data");
 
 		const std::string source = std::format("PNG file {}", (folder.path / "missing.png").string());
-		CheckThrowsWith([&] { Sprites::LoadPngFile(folder.path / "missing.png", c_maxSize); }, source + ": cannot read it.", "a missing file");
+		CheckThrowsWith([&] { Sprites::LoadPngFile(folder.path / "missing.png", c_maxSize, Premultiplied); }, source + ": cannot read it.", "a missing file");
 		const std::vector<std::byte> data = Bytes(c_rgbaPng);
 		WriteFile(path, std::span(data).first(data.size() - 1));
-		CheckThrowsWith([&] { Sprites::LoadPngFile(path, c_maxSize); }, std::format("PNG file {}: the chunk at byte", path.string()),
+		CheckThrowsWith([&] { Sprites::LoadPngFile(path, c_maxSize, Premultiplied); }, std::format("PNG file {}: the chunk at byte", path.string()),
 			"the errors of a file name it");
 		WriteFile(path, {});
-		CheckThrowsWith([&] { Sprites::LoadPngFile(path, c_maxSize); }, std::format("PNG file {}: it does not start", path.string()), "an empty file");
+		CheckThrowsWith([&] { Sprites::LoadPngFile(path, c_maxSize, Premultiplied); }, std::format("PNG file {}: it does not start", path.string()), "an empty file");
 	}
 
 	// ---------------------------------------------------------------------------------------------------------------- Sprite sheets

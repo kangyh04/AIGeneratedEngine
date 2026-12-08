@@ -18,10 +18,13 @@
 | `AnimationTests` | 콘솔 실행 파일 | 애니메이션 곡선·클립·Animator·이벤트·뼈대 클립 파일·뼈대 트랙 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `JsonTests` | 콘솔 실행 파일 | JSON 읽기·쓰기 시험 | 없음 |
 | `MeshConverter` | 콘솔 실행 파일 | 빌드 때 glTF 2.0을 엔진 메시 파일로 바꾸는 변환 도구([engine-architecture.md](engine-architecture.md) §3) | 없음 |
-| `MeshTests` | 콘솔 실행 파일 | 메시 파일(스키닝 포함) 읽기·쓰기, 관절 행렬, glTF 변환(스킨·애니메이션, Fox) 시험 | 없음 |
+| `MeshTests` | 콘솔 실행 파일 | 메시 파일(스키닝·법선·탄젠트·재질) 읽기·쓰기, 관절 행렬, glTF 변환(법선·MikkTSpace·재질·스킨·애니메이션, Fox) 시험 | 없음 |
 | `meshoptimizer` | 정적 라이브러리 | `ThirdParty\meshoptimizer`의 외부 소스(MIT). 변환 도구와 `MeshTests`만 링크한다 | 없음 |
+| `EnvironmentConverter` | 콘솔 실행 파일 | 빌드 때 Radiance `.hdr`를 엔진 환경 파일로 바꾸는 변환 도구([ibl-design.md](ibl-design.md)) | 없음 |
+| `EnvironmentTests` | 콘솔 실행 파일 | `.hdr` 읽기·큐브 변환·밉·GGX 필터링·irradiance·BRDF 표·환경 파일 시험(GPU 없이) | 없음 |
+| `mikktspace` | 정적 라이브러리 | `ThirdParty\mikktspace`의 외부 C 소스(zlib 형식 고지). 변환 도구와 `MeshTests`만 링크한다 | 없음 |
 | `SpriteTests` | 콘솔 실행 파일 | PNG 디코드·스프라이트 시트·화면 변환·그리기 순서·스프라이트 Level 저장 시험(GPU 없이, [engine-architecture.md](engine-architecture.md) §3) | 없음 |
-| `SceneTests` | 콘솔 실행 파일 | 게임오브젝트·컴포넌트·World·Level 저장·불러오기 시험([engine-architecture.md](engine-architecture.md)) | 없음 |
+| `SceneTests` | 콘솔 실행 파일 | 게임오브젝트·컴포넌트·World·Level 저장·불러오기·조명 모으기 시험([engine-architecture.md](engine-architecture.md)) | 없음 |
 | `PhysicsTests` | 콘솔 실행 파일 | 물리 모듈·컴포넌트·이벤트·레이캐스트·넓은 단계·충돌 레이어·CCD 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 
 의존 방향: `CustomEngine` → `RHI` ← `RHID3D12`, `RHIVulkan`.
@@ -80,7 +83,9 @@
 - 디바이스는 자기가 만든 모든 객체보다 오래 살아야 한다.
 - 스왑체인은 예외로, 소멸할 때 GPU를 기다리고 바로 해제한다. 창 하나에는 스왑체인이 하나만 있을 수 있기 때문이다.
 
-**텍스처와 샘플러.** 셰이더가 읽는 텍스처는 `R8G8B8A8Unorm` 2D이고 밉이 없으며, 크기는 `c_maxTextureSize`까지다. 만들 때 픽셀을 복사하고, 그 뒤에 제출한 프레임은 배리어 없이 읽는다. 렌더 타깃·배리어에 쓰는 `Texture`와는 다른 클래스다. 샘플러는 디바이스가 만드는 고정 세트이고, 번호는 `RHI\Types.h`의 상수가 정본이다. 샘플러를 만드는 인터페이스는 없다.
+**텍스처와 샘플러.** 셰이더가 읽는 텍스처는 밉이 없는 2D(`CreateTexture`)와 밉이 있는 큐브(`CreateCubeTexture`, 면 순서는 `c_cubeFaces`)이고, 크기는 `c_maxTextureSize`까지다. 형식은 색이면 `R8G8B8A8Srgb`, 그 밖의 0~1 데이터면 `R8G8B8A8Unorm`, 0~1 밖의 값이면 `R16G16B16A16Float`·`R16G16Float`이다. 큐브에서 방향이 면·텍셀을 고르는 방식은 Vulkan의 큐브 면 선택을 따른다([rhi-mapping.md](rhi-mapping.md)). `Srgb` 텍스처는 샘플링할 때 빨강·초록·파랑을 필터 전에 선형으로 풀고 알파는 그대로 둔다. 만들 때 픽셀을 복사하고, 그 뒤에 제출한 프레임은 배리어 없이 읽는다. 렌더 타깃·배리어에 쓰는 `Texture`와는 다른 클래스다. 샘플러는 디바이스가 만드는 고정 세트이고, 번호는 `RHI\Types.h`의 상수가 정본이다. 샘플러를 만드는 인터페이스는 없다.
+
+**색 공간.** 셰이더는 선형 값으로 계산한다. 스왑체인 형식은 이미지를 렌더 타깃으로 쓸 때의 형식이고, 파이프라인 `RenderTargetFormat`에도 같은 값을 넣는다. 백 버퍼 `B8G8R8A8Srgb`는 셰이더 출력과 지우기 색을 sRGB로 인코딩해 저장하고, 섞기는 선형에서 한다. 엔진의 색 값(컴포넌트 속성, 코드 상수, 메시 파일 기본색)은 선형이고, sRGB로 저장되는 것은 이미지와 백 버퍼뿐이다.
 
 **파이프라인 상태.** 섞기(`None`·`PremultipliedAlpha`), 깊이(`TestAndWrite`·`TestOnly`·`Off`, 비교는 less), 컬링(`Back`·`None`)은 desc에 기본값 없이 적는다. 채우기, 앞면 방향, 깊이 비교는 고정이다.
 

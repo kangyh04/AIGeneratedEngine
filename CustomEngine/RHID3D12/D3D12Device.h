@@ -20,7 +20,9 @@ namespace RHI
 		std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc, const char* name) override;
 		std::unique_ptr<Buffer> CreateBuffer(std::span<const std::byte> data, uint32_t stride, const char* name) override;
 		std::unique_ptr<PerFrameBuffer> CreatePerFrameBuffer(uint32_t stride, uint32_t count, const char* name) override;
-		std::unique_ptr<SampledTexture> CreateTexture(uint32_t width, uint32_t height, std::span<const std::byte> pixels,
+		std::unique_ptr<SampledTexture> CreateTexture(uint32_t width, uint32_t height, Format format, std::span<const std::byte> pixels,
+			const char* name) override;
+		std::unique_ptr<SampledTexture> CreateCubeTexture(uint32_t size, uint32_t mipCount, Format format, std::span<const std::byte> texels,
 			const char* name) override;
 
 		CommandList& BeginFrame() override;
@@ -49,12 +51,13 @@ namespace RHI
 
 		// Copies the data on the GPU. The copy is finished before any frame submitted later starts.
 		void Upload(ID3D12Resource& destination, std::span<const std::byte> data);
-		// To the only subresource of a 2D texture in the layout COMMON, from rows without padding.
-		void UploadTexture(ID3D12Resource& destination, const D3D12_RESOURCE_DESC1& desc, std::span<const std::byte> pixels);
+		// To every subresource of a texture in the layout COMMON, in the order of their indices, from rows without padding.
+		void UploadTexture(ID3D12Resource& destination, const D3D12_RESOURCE_DESC1& desc, std::span<const std::byte> texels);
 
-		// Creates a view for StructuredBuffer<T> or Texture2D<T> in shaders and returns its bindless index.
+		// Creates a view for StructuredBuffer<T>, or for Texture2D<T> or TextureCube<T> with all the mips of the texture, in shaders
+		// and returns its bindless index. A texture of c_cubeFaces array slices is a cube.
 		uint32_t CreateStructuredView(ID3D12Resource& resource, uint64_t firstElement, uint32_t elementCount, uint32_t stride);
-		uint32_t CreateTextureView(ID3D12Resource& resource, DXGI_FORMAT format);
+		uint32_t CreateTextureView(ID3D12Resource& resource, const D3D12_RESOURCE_DESC1& desc);
 
 		// Keeps the object or the index until the GPU finished every frame that can use it.
 		void ReleaseAfterGpu(ComPtr<ID3D12Object> object);

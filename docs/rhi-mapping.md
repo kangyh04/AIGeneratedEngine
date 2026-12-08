@@ -21,7 +21,7 @@
 |---|---|---|---|
 | `WaitForGpu` | `ID3D12CommandQueue::Signal` 뒤 `ID3D12Fence::SetEventOnCompletion`(이벤트 없이 부르면 도달할 때까지 기다린다) | `vkWaitSemaphores`(timeline semaphore). 디바이스를 잃어도 유한한 시간 안에 돌아온다 | L/api/d3d12/nf-d3d12-id3d12fence-seteventoncompletion, R/vkWaitSemaphores.html, V/devsandqueues.html(Lost Device) |
 | `~Device` | 위와 같되 예외를 던지지 않는다. `GetCompletedValue`는 디바이스가 제거되면 `UINT64_MAX`를 돌려준다 | 위와 같다. 자식 객체를 모두 없앤 뒤에만 `VkDevice`를 없앨 수 있다 | L/api/d3d12/nf-d3d12-id3d12fence-getcompletedvalue, V/devsandqueues.html |
-| `CreateSwapChain` | `CreateSwapChainForHwnd`, `FLIP_DISCARD`, `SCALING_STRETCH` | `vkCreateWin32SurfaceKHR`, `vkCreateSwapchainKHR`(FIFO) | L/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforhwnd, V/VK_KHR_surface/wsi.html |
+| `CreateSwapChain` | `CreateSwapChainForHwnd`, `FLIP_DISCARD`, `SCALING_STRETCH`. 형식이 `B8G8R8A8Srgb`면 버퍼는 `B8G8R8A8_UNORM`, RTV는 `B8G8R8A8_UNORM_SRGB`(플립 모델은 UNORM만 받고, UNORM 백 버퍼의 SRGB RTV는 허용된 예외다) | `vkCreateWin32SurfaceKHR`, `vkCreateSwapchainKHR`(FIFO). `imageFormat` `VK_FORMAT_B8G8R8A8_SRGB`, `colorSpace` `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR`. 그 쌍이 `vkGetPhysicalDeviceSurfaceFormatsKHR`에 있는지 확인한다 | L/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforhwnd, L/direct3ddxgi/converting-data-color-space, L/direct3ddxgi/dxgi-flip-model, V/VK_KHR_surface/wsi.html, R/VkColorSpaceKHR.html |
 | `CreateDepthBuffer` | `CreateCommittedResource3`, 첫 레이아웃 `UNDEFINED`, 최적 지우기 값은 `c_clearDepth` | `vkCreateImage`. `initialLayout`은 `UNDEFINED`나 `PREINITIALIZED`만 된다 | L/api/d3d12/nf-d3d12-id3d12device10-createcommittedresource3, R/VkImageCreateInfo.html |
 | `CreateBuffer` | 기본 힙의 버퍼, 업로드 힙에서 복사, 구조체 SRV | 디바이스 로컬 `VkBuffer`, 스테이징 버퍼에서 복사, storage buffer 디스크립터 | L/api/d3d12/ns-d3d12-d3d12_buffer_srv, R/VkDescriptorBufferInfo.html |
 | ↳ 뒤의 프레임이 배리어 없이 읽는 것 | `ExecuteCommandLists`가 끝나면 전체 동기화와 캐시 비우기가 일어나고, 다음 호출에서 버퍼는 배리어 없이 쓸 수 있다 | 업로드 커맨드 끝에 복사에서 태스크·메시·프래그먼트 셰이더 읽기로 가는 배리어를 넣는다 **[추론]** | EB(Barrier-Free Access) |
@@ -29,12 +29,15 @@
 | `CreatePerFrameBuffer` | 업로드 힙 하나에 진행 중인 프레임 수만큼 사본(원소 `count`개씩)을 이어 두고 계속 매핑해 둔다. 사본마다 `FirstElement` = 프레임 × `count`, `NumElements` = `count`인 SRV가 있다 | host visible·coherent 메모리에 같은 구조로 둔다. 사본의 시작은 `minStorageBufferOffsetAlignment`(최대 256)에 맞추고, 사본마다 범위가 원소 크기 × `count`인 storage buffer 디스크립터를 둔다 | V/limits.html |
 | `CreateGraphicsPipeline` | `ID3D12Device2::CreatePipelineState`. 스트림에 증폭·메시·픽셀 셰이더를 넣는다. 입력 조립과 스트림 출력은 쓸 수 없고 정점·지오메트리·헐·도메인 셰이더를 함께 넣을 수 없다 | `vkCreateGraphicsPipelines`(태스크·메시·프래그먼트 단계). 메시 단계가 있으면 `pVertexInputState`와 `pInputAssemblyState`는 무시된다 | MS(CreatePipelineState), L/api/d3d12/ns-d3d12-d3d12_pipeline_state_stream_desc, R/VkGraphicsPipelineCreateInfo.html |
 | ↳ 고정 상태 | 채우기 `SOLID`, `FrontCounterClockwise = FALSE`, 깊이 비교 `LESS` | `VK_POLYGON_MODE_FILL`, `VK_FRONT_FACE_CLOCKWISE`, `VK_COMPARE_OP_LESS`. 음수 높이 뷰포트를 쓰면 앞면 방향이 DirectX 12와 같다 **[추론]** | V/vertexpostproc.html |
-| ↳ `Blend` | `None`: `BlendEnable = FALSE`. `PremultipliedAlpha`: 색·알파 모두 `ONE`, `INV_SRC_ALPHA`, `ADD` | `blendEnable = VK_FALSE` / `VK_BLEND_FACTOR_ONE`, `VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA`, `VK_BLEND_OP_ADD` | L/api/d3d12/ns-d3d12-d3d12_render_target_blend_desc, R/VkPipelineColorBlendAttachmentState.html |
+| ↳ `Blend` | `None`: `BlendEnable = FALSE`. `PremultipliedAlpha`: 색·알파 모두 `ONE`, `INV_SRC_ALPHA`, `ADD`. sRGB 렌더 타깃은 대상 값을 선형으로 풀어 섞고 다시 인코딩한다 | `blendEnable = VK_FALSE` / `VK_BLEND_FACTOR_ONE`, `VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA`, `VK_BLEND_OP_ADD`. sRGB 첨부도 같다 | L/api/d3d12/ns-d3d12-d3d12_render_target_blend_desc, R/VkPipelineColorBlendAttachmentState.html, V/framebuffer.html(Blending), D3D11.3 기능 명세 §17.4·§5.6.6 |
 | ↳ `Depth` | `TestAndWrite`: `DepthEnable = TRUE`, `DEPTH_WRITE_MASK_ALL`. `TestOnly`: 쓰기 마스크 `ZERO`. `Off`: `DepthEnable = FALSE`, 쓰기 마스크 `ZERO` | `depthTestEnable`·`depthWriteEnable` 둘 다 / 테스트만 / 둘 다 끔 | L/api/d3d12/ns-d3d12-d3d12_depth_stencil_desc, R/VkPipelineDepthStencilStateCreateInfo.html |
 | ↳ `Cull` | `D3D12_CULL_MODE_BACK`, `D3D12_CULL_MODE_NONE` | `VK_CULL_MODE_BACK_BIT`, `VK_CULL_MODE_NONE` | L/api/d3d12/ne-d3d12-d3d12_cull_mode, R/VkCullModeFlagBits.html |
-| `CreateTexture` | 기본 힙 `TEXTURE2D`(`R8G8B8A8_UNORM`, 밉 1), `CreateCommittedResource3` 첫 레이아웃 `COMMON`, `TEXTURE2D` SRV | `vkCreateImage`(`VK_FORMAT_R8G8B8A8_UNORM`, `SAMPLED`·`TRANSFER_DST`, 밉 1), `VkImageView`, sampled image 디스크립터 | L/api/d3d12/nf-d3d12-id3d12device10-createcommittedresource3, R/VkImageCreateInfo.html |
+| `CreateTexture` | 기본 힙 `TEXTURE2D`(형식은 §5의 `R8G8B8A8Unorm`·`R8G8B8A8Srgb`·`R16G16B16A16Float`·`R16G16Float`, 밉 1), `CreateCommittedResource3` 첫 레이아웃 `COMMON`, `TEXTURE2D` SRV | `vkCreateImage`(형식은 §5의 같은 넷, `SAMPLED`·`TRANSFER_DST`, 밉 1), `VkImageView`, sampled image 디스크립터 | L/api/d3d12/nf-d3d12-id3d12device10-createcommittedresource3, R/VkImageCreateInfo.html |
 | ↳ 업로드 | 업로드 버퍼의 행 간격은 `GetCopyableFootprints1`의 `RowPitch`(256의 배수), `CopyTextureRegion`(배치된 footprint → 서브리소스 번호). 자기 커맨드 리스트로 실행한다 | 스테이징 버퍼에서 `vkCmdCopyBufferToImage`. `bufferRowLength` 0은 빈틈없는 행이다. 복사 전 `UNDEFINED`→`TRANSFER_DST_OPTIMAL`, 뒤 `SHADER_READ_ONLY_OPTIMAL` 배리어 **[추론]** | L/api/d3d12/nf-d3d12-id3d12device8-getcopyablefootprints1, R/VkBufferImageCopy.html |
 | ↳ 뒤의 프레임이 배리어 없이 읽는 것 | `COMMON` 레이아웃 텍스처는 `ExecuteCommandLists`마다 배리어 없이 복사 대상·셰이더 리소스가 되고, 호출이 끝나면 캐시가 비워진다 | 업로드 끝의 레이아웃 전환 배리어가 프래그먼트 셰이더 읽기를 막는다 **[추론]** | EB(COMMON Layout, Barrier-Free Access, Synchronization) |
+| `CreateCubeTexture` | 기본 힙 `TEXTURE2D`, `DepthOrArraySize` 6, `MipLevels` = `mipCount`, SRV `D3D12_SRV_DIMENSION_TEXTURECUBE`(`TextureCube.MipLevels` = `mipCount`, `MostDetailedMip` 0). 배열 조각 0~5가 +x, −x, +y, −y, +z, −z다 | `vkCreateImage`(`VK_IMAGE_TYPE_2D`, `VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT`, 너비 = 높이, `arrayLayers` 6, `mipLevels` = `mipCount`), `VkImageView`(`VK_IMAGE_VIEW_TYPE_CUBE`, `layerCount` 6) | L/api/d3d12/ns-d3d12-d3d12_texcube_srv, R/VkImageCreateInfo.html(VUID-VkImageCreateInfo-flags-00949·08865·08866), R/VkImageViewCreateInfo.html(VUID-VkImageViewCreateInfo-image-01003·viewType-02960) |
+| ↳ 업로드 | 서브리소스 번호 = 밉 + 면 × 밉 수. `GetCopyableFootprints1`로 모든 서브리소스의 footprint를 받아 서브리소스마다 `CopyTextureRegion` | (면, 밉)마다 `VkBufferImageCopy` 하나(`baseArrayLayer` = 면, `mipLevel` = 밉). 레이아웃 전환은 `CreateTexture`와 같다 **[추론]** | L/direct3d12/subresources, R/VkBufferImageCopy.html |
+| ↳ 면 선택 | Vulkan 표와 같은 면·좌표를 고른다. `RHID3D12Tests`의 GPU 시험으로 확인했다 **[추론]** | Cube Map Face Selection 표(textures 장) | V/textures.html, L/direct3d9/cubic-environment-mapping |
 | 고정 샘플러 | 셰이더에서 보이는 샘플러 힙(`MIN_MAG_MIP_POINT`, `MIN_MAG_MIP_LINEAR`, 둘 다 `CLAMP`), 루트 플래그 `SAMPLER_HEAP_DIRECTLY_INDEXED` | 바인딩 1의 `VkSampler`(`VK_FILTER_NEAREST`+`MIPMAP_MODE_NEAREST`, `LINEAR`+`LINEAR`, `CLAMP_TO_EDGE`) **[추론]** | SM66, R/VkSamplerCreateInfo.html |
 | `name` 인자 | `ID3D12Object::SetName`(UTF-16) | `vkSetDebugUtilsObjectNameEXT`(UTF-8) | L/api/d3d12/nf-d3d12-id3d12object-setname, R/vkSetDebugUtilsObjectNameEXT.html |
 | `BeginFrame` | 펜스 대기, 할당자와 리스트 `Reset`, `SetDescriptorHeaps`(리소스 힙과 샘플러 힙), `SetGraphicsRootSignature`. 힙을 루트 시그니처보다 먼저 설정해야 한다 | timeline semaphore 대기, 커맨드 풀 리셋, `vkBeginCommandBuffer`, 디스크립터 셋 바인드 | SM66(SetDescriptorHeaps and Set*RootSignature), R/vkWaitSemaphores.html |
@@ -71,7 +74,7 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 | RHI | DirectX 12 | Vulkan | 근거 |
 |---|---|---|---|
 | `TextureBarrier` | `ID3D12GraphicsCommandList7::Barrier` | `vkCmdPipelineBarrier2`. 렌더링 구간 안에서는 부를 수 없으므로 공통 규칙으로 한다 | EB, R/vkCmdPipelineBarrier2.html |
-| `BeginRendering` | `ClearRenderTargetView`, `ClearDepthStencilView`, `OMSetRenderTargets` | `vkCmdBeginRendering`(`VK_ATTACHMENT_LOAD_OP_CLEAR`) | R/vkCmdBeginRendering.html |
+| `BeginRendering` | `ClearRenderTargetView`, `ClearDepthStencilView`, `OMSetRenderTargets`. 지우기 색은 선형 값이고 sRGB 뷰면 인코딩한다 | `vkCmdBeginRendering`(`VK_ATTACHMENT_LOAD_OP_CLEAR`). `VkClearColorValue.float32`는 sRGB 이미지면 선형으로 본다 | R/vkCmdBeginRendering.html, V/clears.html(Clear Values), D3D11.3 기능 명세 §5.2.3.1 |
 | `EndRendering` | 할 일이 없다 | `vkCmdEndRendering` | R/vkCmdBeginRendering.html |
 | `SetViewport` | `RSSetViewports` | `vkCmdSetViewport`. `y`에 아래쪽 끝, `height`에 음수를 넣어 Y를 뒤집는다 | R/VkViewport.html, V/vertexpostproc.html |
 | `SetScissorRect` | `RSSetScissorRects` | `vkCmdSetScissor` | — |
@@ -102,6 +105,10 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 |---|---|---|
 | `B8G8R8A8Unorm` | `DXGI_FORMAT_B8G8R8A8_UNORM` | `VK_FORMAT_B8G8R8A8_UNORM`. 표면이 지원하는지 `vkGetPhysicalDeviceSurfaceFormatsKHR`로 확인한다 |
 | `R8G8B8A8Unorm` | `DXGI_FORMAT_R8G8B8A8_UNORM` | `VK_FORMAT_R8G8B8A8_UNORM`. 샘플링과 선형 필터를 지원하는지 조회한다 |
+| `B8G8R8A8Srgb` | `DXGI_FORMAT_B8G8R8A8_UNORM_SRGB`(스왑체인 버퍼는 `B8G8R8A8_UNORM`) | `VK_FORMAT_B8G8R8A8_SRGB`. 샘플링·선형 필터·색 첨부·섞기가 필수 지원이다(formats 표). 스왑체인 이미지로 쓸 때는 표면에 조회한다 |
+| `R16G16B16A16Float` | `DXGI_FORMAT_R16G16B16A16_FLOAT`. Texture2D·TextureCube 샘플링과 선형 필터가 필수 지원이다 | `VK_FORMAT_R16G16B16A16_SFLOAT`. 샘플링·선형 필터가 필수 지원이다(formats 표) |
+| `R16G16Float` | `DXGI_FORMAT_R16G16_FLOAT`. 위와 같다. 없는 파랑·알파는 0과 1로 읽는다 | `VK_FORMAT_R16G16_SFLOAT`. 위와 같다. 없는 성분은 파랑 0, 알파 1(component substitution) |
+| `R8G8B8A8Srgb` | `DXGI_FORMAT_R8G8B8A8_UNORM_SRGB`. `_SRGB` SRV는 필터 전에 빨강·초록·파랑을 선형으로 풀고 알파는 그대로 둔다(D3D11.3 기능 명세 §19.1.3.2) | `VK_FORMAT_R8G8B8A8_SRGB`. 샘플링·선형 필터가 필수 지원이다. texel decode에서 빨강·초록·파랑에 sRGB EOTF를 적용하고 알파는 그대로 둔다(vkspec images-texel-decode) |
 | `D32Float` | `DXGI_FORMAT_D32_FLOAT` | `VK_FORMAT_D32_SFLOAT`. 깊이 첨부로 쓸 수 있는지 조회한다 |
 
 ## 6. 바인드리스 번호
@@ -126,6 +133,7 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 | 버퍼 전체 크기(뷰) | 원소 수로 정해짐 | `maxStorageBufferRange` 2^27바이트 | — |
 | 프레임별 버퍼 크기(사본 하나) | 리소스 하나 128MB 보장(`D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM`)에 사본 `c_frameCount`개 | `maxStorageBufferRange` 2^27바이트 | `c_maxPerFrameBufferSize` |
 | 텍스처 너비·높이 | 16384(`D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION`) | `maxImageDimension2D` 4096 | `c_maxTextureSize` |
+| 큐브 텍스처 면 크기 | 16384(`D3D12_REQ_TEXTURECUBE_DIMENSION`) | `maxImageDimensionCube` 4096 | `c_maxTextureSize` |
 | 차원당 메시 그룹 수 | 64K 미만 | 65535 | `c_maxMeshGroupCount` |
 | 전체 메시 그룹 수 | 2^22 | 2^22 | 한 차원만 쓰므로 걸리지 않음 |
 | 메시 그룹당 출력 정점, 도형 | 256, 256 | 256, 256 | 셰이더가 지킨다 |

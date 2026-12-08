@@ -7,7 +7,7 @@ struct SpriteDrawConstants
 {
 	float4x4 transform;	// From a corner of the quad, x to the right and y down from 0 to 1, to clip space.
 	float4 uvRect;		// The top left corner of the frame and its size, in texture coordinates.
-	float4 color;		// Multiplies the image, alpha not premultiplied.
+	float4 color;		// Linear, multiplies the image, alpha not premultiplied.
 	uint texture;
 	uint textureSampler;
 	float alphaCutoff;

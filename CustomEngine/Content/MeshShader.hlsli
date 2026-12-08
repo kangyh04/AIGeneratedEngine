@@ -1,17 +1,15 @@
 // The mesh shader of the meshes of MeshPass, which a mesh shader file includes after Mesh.hlsli and a definition of
-// float3 ModelPosition(uint vertex, float3 position): where the vertex at that index of the vertex buffer is in the space of the model.
+// float4x4 VertexMatrix(uint vertex): the matrix that takes the vertex at that index of the vertex buffer to the space of the model.
 
-struct FrameConstants
-{
-	float4x4 view;
-	float4x4 projection;
-};
+#include "Frame.hlsli"
 
 // The structures and limits match the ones in Meshes\MeshFile.h.
 struct MeshVertex
 {
 	float3 position;
 	float2 uv;
+	float3 normal;
+	float4 tangent;
 };
 
 struct Meshlet
@@ -46,12 +44,12 @@ void main(uint group : SV_GroupID, uint thread : SV_GroupThreadID,
 		const MeshVertex vertex = vertexBuffer[index];
 		const FrameConstants constants = frameConstants[0];
 
-		float4 pos = float4(ModelPosition(index, vertex.position), 1.0f);
-		pos = mul(pos, g_draw.model);
-		pos = mul(pos, constants.view);
-		pos = mul(pos, constants.projection);
-
-		outVertices[thread].pos = pos;
+		const float4x4 world = mul(VertexMatrix(index), g_draw.model);
+		const float4 worldPosition = mul(float4(vertex.position, 1.0f), world);
+		outVertices[thread].pos = mul(mul(worldPosition, constants.view), constants.projection);
+		outVertices[thread].worldPosition = worldPosition.xyz;
+		outVertices[thread].normal = mul(vertex.normal, NormalMatrix(world));
+		outVertices[thread].tangent = float4(mul(vertex.tangent.xyz, (float3x3)world), vertex.tangent.w * MirrorSign(world));
 		outVertices[thread].uv = vertex.uv;
 	}
 

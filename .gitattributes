@@ -9,3 +9,4 @@
 *.jpg binary
 *.dds binary
 *.bin binary
+*.hdr binary

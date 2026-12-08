@@ -31,11 +31,12 @@ namespace CustomEngine
 			Math::Vector4 color;
 		};
 
-		// In front of the right side of the cube, each overlapping the next.
+		// In front of the right side of the cube, each overlapping the next. The colors are sRGB (0.4, 0.9, 1), (1, 0.5, 0.9) and
+		// (1, 0.85, 0.3) decoded to linear.
 		constexpr Bubble c_bubbles[] = {
-			{ "Bubble 1", "bubble", { 0.35f, 0.05f, 0.75f }, { 0.4f, 0.9f, 1.0f, 1.0f } },
-			{ "Bubble 2", "bubble", { 0.55f, 0.2f, 0.6f }, { 1.0f, 0.5f, 0.9f, 1.0f } },
-			{ "Pane", "pane", { 0.45f, 0.35f, 0.65f }, { 1.0f, 0.85f, 0.3f, 0.8f } },
+			{ "Bubble 1", "bubble", { 0.35f, 0.05f, 0.75f }, { 0.132868320f, 0.787412286f, 1.0f, 1.0f } },
+			{ "Bubble 2", "bubble", { 0.55f, 0.2f, 0.6f }, { 1.0f, 0.214041144f, 0.787412286f, 1.0f } },
+			{ "Pane", "pane", { 0.45f, 0.35f, 0.65f }, { 1.0f, 0.692071080f, 0.0732389539f, 0.8f } },
 		};
 
 		// In pixels of the window: the panel at the top left, the heart over its middle.

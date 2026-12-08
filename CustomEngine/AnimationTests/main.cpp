@@ -2965,8 +2965,10 @@ namespace
 	Meshes::MeshData SkinnedQuad(uint32_t jointCount)
 	{
 		Meshes::MeshData mesh;
-		mesh.vertices = { { { 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f } }, { { 1.0f, 0.0f, 0.0f }, { 1.0f, 1.0f } },
-			{ { 1.0f, 1.0f, 0.0f }, { 1.0f, 0.0f } }, { { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f } } };
+		const Math::Vector3 normal = { 0.0f, 0.0f, 1.0f };
+		const Math::Vector4 tangent = { 1.0f, 0.0f, 0.0f, 1.0f };
+		mesh.vertices = { { { 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f }, normal, tangent }, { { 1.0f, 0.0f, 0.0f }, { 1.0f, 1.0f }, normal, tangent },
+			{ { 1.0f, 1.0f, 0.0f }, { 1.0f, 0.0f }, normal, tangent }, { { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f }, normal, tangent } };
 		mesh.meshletVertices = { 0, 1, 2, 3 };
 		mesh.triangles = { Meshes::PackTriangle(0, 2, 1), Meshes::PackTriangle(0, 3, 2) };
 		mesh.meshlets = { { 0, 4, 0, 2 } };

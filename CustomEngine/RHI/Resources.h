@@ -41,7 +41,9 @@ namespace RHI
 	{
 	};
 
-	// A 2D image in R8G8B8A8Unorm without mipmaps that shaders read as Texture2D<float4>, set once at creation.
+	// A 2D image without mipmaps that shaders read as Texture2D<float4>, or a cube with mipmaps that they read as TextureCube<float4>,
+	// set once at creation (Device::CreateTexture, Device::CreateCubeTexture). Sampling an R8G8B8A8Srgb texture decodes red, green
+	// and blue to linear before filtering.
 	class SampledTexture : public Resource
 	{
 	public:

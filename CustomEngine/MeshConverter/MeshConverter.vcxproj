@@ -97,6 +97,9 @@
     <ProjectReference Include="..\..\ThirdParty\meshoptimizer\meshoptimizer.vcxproj">
       <Project>{65b09f7f-41aa-40fe-b3e6-2a6c8b56edb0}</Project>
     </ProjectReference>
+    <ProjectReference Include="..\..\ThirdParty\mikktspace\mikktspace.vcxproj">
+      <Project>{6c7e6bc3-270b-4def-92fc-84b38dc84feb}</Project>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

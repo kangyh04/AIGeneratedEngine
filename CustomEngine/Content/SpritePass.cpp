@@ -187,9 +187,10 @@ namespace CustomEngine
 		auto image = m_images.find(sheet.GetImage());
 		if (image == m_images.end())
 		{
-			const Sprites::Image loaded = Sprites::LoadPngFile(Scene::AssetFilePath(m_assetRoot, sheet.GetImage()), RHI::c_maxTextureSize);
-			std::unique_ptr<RHI::SampledTexture> texture = m_device.CreateTexture(loaded.width, loaded.height, loaded.pixels,
-				sheet.GetImage().c_str());
+			const Sprites::Image loaded = Sprites::LoadPngFile(Scene::AssetFilePath(m_assetRoot, sheet.GetImage()), RHI::c_maxTextureSize,
+				Sprites::PngAlpha::Premultiplied);
+			std::unique_ptr<RHI::SampledTexture> texture = m_device.CreateTexture(loaded.width, loaded.height, RHI::Format::R8G8B8A8Srgb,
+				loaded.pixels, sheet.GetImage().c_str());
 			image = m_images.emplace(sheet.GetImage(), LoadedImage{ std::move(texture), loaded.width, loaded.height }).first;
 		}
 		sheet.CheckImageSize(image->second.width, image->second.height);

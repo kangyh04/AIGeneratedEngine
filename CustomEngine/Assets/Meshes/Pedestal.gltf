@@ -92,7 +92,8 @@
       "pbrMetallicRoughness": {
         "baseColorTexture": {
           "index": 0
-        }
+        },
+        "metallicFactor": 0.0
       }
     },
     {
@@ -103,7 +104,8 @@
           0.08,
           0.03,
           1.0
-        ]
+        ],
+        "metallicFactor": 0.0
       }
     },
     {
@@ -117,7 +119,8 @@
         ],
         "baseColorTexture": {
           "index": 0
-        }
+        },
+        "metallicFactor": 0.0
       }
     }
   ],

@@ -12,6 +12,7 @@
 
 #include <array>
 #include <climits>
+#include <cmath>
 #include <format>
 #include <fstream>
 #include <source_location>
@@ -36,6 +37,9 @@ namespace Sprites
 		constexpr std::string_view c_endChunk = "IEND";
 
 		constexpr uint32_t c_bytesPerPixel = 4;
+		constexpr size_t c_alphaByte = 3;
+		constexpr int c_byteValues = 256;
+		constexpr double c_maxByte = 255.0;
 
 		// Room for a PNG of the largest texture (RHI::c_maxTextureSize) whose data does not compress, with its chunks.
 		constexpr uint64_t c_maxFileBytes = uint64_t{ 128 } << 20;
@@ -125,7 +129,45 @@ namespace Sprites
 			}
 		}
 
-		Image Decode(std::span<const std::byte> data, uint32_t maxSize, std::string_view source)
+		// The sRGB transfer function (IEC 61966-2-1).
+		constexpr double c_srgbEncodedLimit = 0.04045;
+		constexpr double c_srgbLinearLimit = 0.0031308;
+		constexpr double c_srgbLinearSlope = 12.92;
+		constexpr double c_srgbScale = 1.055;
+		constexpr double c_srgbOffset = 0.055;
+		constexpr double c_srgbExponent = 2.4;
+
+		double DecodeSrgb(double value)
+		{
+			return value <= c_srgbEncodedLimit ? value / c_srgbLinearSlope : std::pow((value + c_srgbOffset) / c_srgbScale, c_srgbExponent);
+		}
+
+		double EncodeSrgb(double value)
+		{
+			return value <= c_srgbLinearLimit ? value * c_srgbLinearSlope : c_srgbScale * std::pow(value, 1.0 / c_srgbExponent) - c_srgbOffset;
+		}
+
+		// [alpha][color]: the sRGB byte of the linear color times alpha, so that sampling an sRGB texture gives linear premultiplied color.
+		using PremultiplyTable = std::array<std::array<uint8_t, c_byteValues>, c_byteValues>;
+		const PremultiplyTable& GetPremultiplyTable()
+		{
+			static const PremultiplyTable table = []
+			{
+				PremultiplyTable values = {};
+				for (int alpha = 0; alpha < c_byteValues; alpha++)
+				{
+					for (int color = 0; color < c_byteValues; color++)
+					{
+						const double linear = DecodeSrgb(color / c_maxByte) * (alpha / c_maxByte);
+						values[alpha][color] = static_cast<uint8_t>(std::lround(EncodeSrgb(linear) * c_maxByte));
+					}
+				}
+				return values;
+			}();
+			return table;
+		}
+
+		Image Decode(std::span<const std::byte> data, uint32_t maxSize, PngAlpha alpha, std::string_view source)
 		{
 			CheckChunks(data, source);
 
@@ -163,11 +205,26 @@ namespace Sprites
 
 			ComPtr<IWICFormatConverter> converter;
 			Check(factory->CreateFormatConverter(&converter), source);
-			Check(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPRGBA, WICBitmapDitherTypeNone, nullptr, 0.0,
+			// WIC would multiply the sRGB values by alpha, so the color comes straight and is multiplied below if it has to be.
+			Check(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0.0,
 				WICBitmapPaletteTypeCustom), source);
 			Image image = { width, height, std::vector<std::byte>(static_cast<size_t>(size)) };
 			Check(converter->CopyPixels(nullptr, static_cast<UINT>(stride), static_cast<UINT>(size), reinterpret_cast<BYTE*>(image.pixels.data())),
 				source);
+			if (alpha == PngAlpha::Straight)
+			{
+				return image;
+			}
+			const PremultiplyTable& table = GetPremultiplyTable();
+			for (size_t pixel = 0; pixel < image.pixels.size(); pixel += c_bytesPerPixel)
+			{
+				const std::array<uint8_t, c_byteValues>& times = table[static_cast<uint8_t>(image.pixels[pixel + c_alphaByte])];
+				for (size_t channel = 0; channel < c_alphaByte; channel++)
+				{
+					std::byte& color = image.pixels[pixel + channel];
+					color = static_cast<std::byte>(times[static_cast<uint8_t>(color)]);
+				}
+			}
 			return image;
 		}
 
@@ -178,12 +235,12 @@ namespace Sprites
 		}
 	}
 
-	Image DecodePng(std::span<const std::byte> data, uint32_t maxSize)
+	Image DecodePng(std::span<const std::byte> data, uint32_t maxSize, PngAlpha alpha)
 	{
-		return Decode(data, maxSize, "PNG data");
+		return Decode(data, maxSize, alpha, "PNG data");
 	}
 
-	Image LoadPngFile(const std::filesystem::path& path, uint32_t maxSize)
+	Image LoadPngFile(const std::filesystem::path& path, uint32_t maxSize, PngAlpha alpha)
 	{
 		const std::string source = std::format("PNG file {}", Utf8(path));
 
@@ -201,6 +258,6 @@ namespace Sprites
 		{
 			Fail(source, "cannot read it");
 		}
-		return Decode(data, maxSize, source);
+		return Decode(data, maxSize, alpha, source);
 	}
 }

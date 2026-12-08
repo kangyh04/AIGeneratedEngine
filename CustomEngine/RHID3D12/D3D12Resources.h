@@ -45,7 +45,9 @@ namespace RHI
 	class D3D12SampledTexture final : public SampledTexture
 	{
 	public:
-		D3D12SampledTexture(D3D12Device& device, uint32_t width, uint32_t height, std::span<const std::byte> pixels, const char* name);
+		// Checks the format and the size of the texels; the device checks the rest of the arguments.
+		D3D12SampledTexture(D3D12Device& device, uint32_t width, uint32_t height, uint32_t arraySize, uint32_t mipCount, Format format,
+			std::span<const std::byte> texels, const char* name);
 		~D3D12SampledTexture() override;
 
 		uint32_t GetBindlessIndex() const override { return m_bindlessIndex; }

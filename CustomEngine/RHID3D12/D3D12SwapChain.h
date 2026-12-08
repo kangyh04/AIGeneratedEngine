@@ -23,6 +23,7 @@ namespace RHI
 		D3D12Device& m_device;
 		ComPtr<IDXGISwapChain3> m_swapChain;
 		ComPtr<ID3D12DescriptorHeap> m_viewHeap;
+		DXGI_FORMAT m_viewFormat;	// Of the render target views, which can be the sRGB form of the format of the images.
 
 		// Empty if the device was lost while they were created.
 		std::array<std::optional<D3D12Texture>, c_frameCount> m_images;

@@ -233,12 +233,17 @@ namespace
 	MeshData SmallMesh()
 	{
 		MeshData mesh;
-		mesh.vertices = { { { 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f } }, { { 1.0f, 0.0f, 0.0f }, { 1.0f, 1.0f } },
-			{ { 1.0f, 1.0f, 0.0f }, { 1.0f, 0.0f } }, { { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f } } };
+		const Math::Vector3 normal = { 0.0f, 0.0f, 1.0f };
+		const Math::Vector4 tangent = { 1.0f, 0.0f, 0.0f, 1.0f };
+		mesh.vertices = { { { 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f }, normal, tangent }, { { 1.0f, 0.0f, 0.0f }, { 1.0f, 1.0f }, normal, tangent },
+			{ { 1.0f, 1.0f, 0.0f }, { 1.0f, 0.0f }, normal, tangent }, { { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f }, normal, tangent } };
 		mesh.meshletVertices = { 0, 1, 2, 3 };
 		mesh.triangles = { Meshes::PackTriangle(0, 2, 1), Meshes::PackTriangle(0, 3, 2) };
 		mesh.meshlets = { { 0, 4, 0, 2 } };
-		mesh.submeshes = { { 0, 1, { 1.0f, 0.5f, 0.25f, 1.0f }, "Meshes/Small.png" } };
+		mesh.submeshes = { { .firstMeshlet = 0, .meshletCount = 1, .baseColor = { 1.0f, 0.5f, 0.25f, 1.0f }, .texture = "Meshes/Small.png",
+			.metallic = 0.25f, .roughness = 0.75f, .metallicRoughnessTexture = "Meshes/SmallMetallicRoughness.png",
+			.normalTexture = "Meshes/SmallNormal.png", .normalScale = -2.0f, .occlusionTexture = "Meshes/SmallOcclusion.png",
+			.occlusionStrength = 0.5f, .emissive = { 0.125f, 0.25f, 1.0f }, .emissiveTexture = "Meshes/SmallEmissive.png" } };
 		return mesh;
 	}
 
@@ -254,9 +259,26 @@ namespace
 			Equal(loaded.submeshes[0].baseColor, mesh.submeshes[0].baseColor) && loaded.submeshes[0].texture == "Meshes/Small.png",
 			"every part of a mesh loads");
 
+		const Meshes::Submesh& material = loaded.submeshes[0];
+		Check(Near(loaded.vertices[3].normal, { 0.0f, 0.0f, 1.0f }) && Equal(loaded.vertices[3].tangent, { 1.0f, 0.0f, 0.0f, 1.0f }) &&
+			material.metallic == 0.25f && material.roughness == 0.75f && material.metallicRoughnessTexture == "Meshes/SmallMetallicRoughness.png" &&
+			material.normalTexture == "Meshes/SmallNormal.png" && material.normalScale == -2.0f && material.occlusionTexture == "Meshes/SmallOcclusion.png" &&
+			material.occlusionStrength == 0.5f && Near(material.emissive, { 0.125f, 0.25f, 1.0f }) && material.emissiveTexture == "Meshes/SmallEmissive.png",
+			"the normals, the tangents and every part of a material load");
+
 		MeshData untextured = mesh;
 		untextured.submeshes[0].texture.clear();
 		Check(Meshes::LoadMesh(Meshes::SaveMesh(untextured)).submeshes[0].texture.empty(), "a submesh without a texture loads without one");
+		for (Meshes::Submesh& submesh : untextured.submeshes)
+		{
+			submesh.metallicRoughnessTexture.clear();
+			submesh.normalTexture.clear();
+			submesh.occlusionTexture.clear();
+			submesh.emissiveTexture.clear();
+		}
+		const Meshes::Submesh plain = Meshes::LoadMesh(Meshes::SaveMesh(untextured)).submeshes[0];
+		Check(plain.metallicRoughnessTexture.empty() && plain.normalTexture.empty() && plain.occlusionTexture.empty() && plain.emissiveTexture.empty(),
+			"a submesh without any texture loads without them");
 	}
 
 	void TestMeshDamage()
@@ -325,7 +347,7 @@ namespace
 		std::vector<std::byte> data = Meshes::SaveMesh(SmallMesh());
 		data[0] = std::byte{ 'X' };
 		CheckThrowsWith([&] { Meshes::LoadMesh(data); }, "Mesh data: it does not start with \"CEMS\"", "another magic");
-		CheckThrowsWith([] { Meshes::LoadMesh(WithValue(c_versionOffset, 2)); }, "the version is 2 instead of 1", "another version");
+		CheckThrowsWith([] { Meshes::LoadMesh(WithValue(c_versionOffset, 1)); }, "the version is 1 instead of 2", "another version");
 		CheckThrowsWith([] { Meshes::LoadMesh(WithValue(c_vertexCountOffset, 0)); }, "it has no vertices", "no vertices");
 		CheckThrowsWith([] { Meshes::LoadMesh(WithValue(c_vertexCountOffset, UINT32_MAX)); }, "more than the limit of 4194304",
 			"a vertex count above the limit is rejected before anything is allocated");
@@ -377,6 +399,39 @@ namespace
 		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].texture = "/Small.png"; }, "starts with '/'", "a texture path from the drive root");
 		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].texture = std::string(Meshes::c_maxTexturePathBytes + 1, 'a'); },
 			"the texture path has 1025 bytes, more than the limit of 1024", "a long texture path");
+
+		// Normals, tangents and materials.
+		CheckRejected([](MeshData& mesh) { mesh.vertices[1].normal.x = std::numeric_limits<float>::quiet_NaN(); }, "vertices[1]: the normal",
+			"a normal that is not a number");
+		CheckRejected([](MeshData& mesh) { mesh.vertices[2].normal.z = 0.99f; }, "vertices[2]: the normal (0, 0, 0.99) does not have the length 1",
+			"a normal shorter than 1");
+		CheckRejected([](MeshData& mesh) { mesh.vertices[0].tangent.w = 0.5f; },
+			"vertices[0]: the tangent (1, 0, 0, 0.5) does not have x, y, z of the length 1 and w 1 or -1", "a tangent w that is not a sign");
+		CheckRejected([](MeshData& mesh) { mesh.vertices[3].tangent.x = 2.0f; }, "vertices[3]: the tangent (2, 0, 0, 1)", "a tangent longer than 1");
+		CheckRejected([](MeshData& mesh) { mesh.vertices[3].tangent.y = std::numeric_limits<float>::infinity(); }, "vertices[3]: the tangent",
+			"an infinite tangent");
+		MeshData withinTolerance = SmallMesh();
+		withinTolerance.vertices[0].normal.z = 1.0f + Meshes::c_unitLengthTolerance / 2.0f;
+		withinTolerance.vertices[1].tangent = { 0.0f, -1.0f, 0.0f, -1.0f };
+		Check(Meshes::LoadMesh(Meshes::SaveMesh(withinTolerance)).vertices[1].tangent.w == -1.0f,
+			"a normal within the tolerance of the length 1 and a tangent w of -1 save and load");
+		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].metallic = 1.5f; },
+			"submeshes[0]: the metallic 1.5, roughness 0.75 or occlusion strength 0.5 is not from 0 to 1", "a metallic factor above 1");
+		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].roughness = -0.25f; }, "roughness -0.25", "a roughness factor below 0");
+		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].occlusionStrength = std::numeric_limits<float>::quiet_NaN(); }, "occlusion strength nan",
+			"an occlusion strength that is not a number");
+		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].normalScale = std::numeric_limits<float>::infinity(); },
+			"submeshes[0]: the normal scale inf is not finite", "an infinite normal scale");
+		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].emissive.z = 1.5f; }, "submeshes[0]: the emissive color (0.125, 0.25, 1.5) is not from 0 to 1",
+			"an emissive color above 1");
+		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].metallicRoughnessTexture = std::string(Meshes::c_maxTexturePathBytes + 1, 'a'); },
+			"the metallic-roughness texture path has 1025 bytes", "a long metallic-roughness texture path");
+		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].normalTexture = "../Normal.png"; }, "the normal texture path \"../Normal.png\" has the name",
+			"a normal texture path that leaves the asset root");
+		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].occlusionTexture = "C:/Occlusion.png"; }, "the occlusion texture path \"C:/Occlusion.png\" has ':'",
+			"an absolute occlusion texture path");
+		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].emissiveTexture = "/Emissive.png"; }, "the emissive texture path \"/Emissive.png\" starts with '/'",
+			"an emissive texture path from the drive root");
 	}
 
 	void TestMeshFiles()
@@ -714,11 +769,11 @@ namespace
 			R"("meshes": [
 		{ "primitives": [
 			{ "attributes": { "POSITION": 0, "TEXCOORD_0": 1 }, "indices": 2, "material": 0 },
-			{ "attributes": { "POSITION": 0, "TEXCOORD_0": 1, "NORMAL": 0 }, "indices": 2, "material": 1 },
+			{ "attributes": { "POSITION": 0, "TEXCOORD_0": 1, "COLOR_0": 0 }, "indices": 2, "material": 1 },
 			{ "attributes": { "POSITION": 0 }, "indices": 2 } ] },
 		{ "primitives": [
 			{ "attributes": { "POSITION": 0, "TEXCOORD_0": 1 }, "indices": 2, "material": 0 },
-			{ "attributes": { "POSITION": 0 }, "indices": 2, "material": 2 } ] }
+			{ "attributes": { "POSITION": 0, "TEXCOORD_0": 1 }, "indices": 2, "material": 2 } ] }
 	])");
 		text = Replace(text, R"("materials": [ { "pbrMetallicRoughness": { "baseColorFactor": [ 1, 0.5, 0.25, 1 ], "baseColorTexture": { "index": 0 } } } ])",
 			R"("materials": [
@@ -752,6 +807,177 @@ namespace
 		Check(plain.size() == 2 && TriangleCount(mesh, *plain[0]) == 2 && TriangleCount(mesh, *plain[1]) == 2,
 			"the default material and a material without a base color are white without a texture");
 		Check(converted.images.size() == 1, "an image that two textures show is copied once");
+	}
+
+	// The quad with NORMAL (accessors[3]) and, if asked for, TANGENT (accessors[4]), the same for every vertex, after the data of
+	// QuadBuffer.
+	std::string WithNormals(std::string text, bool tangents)
+	{
+		text = Replace(text, R"("attributes": { "POSITION": 0, "TEXCOORD_0": 1 })",
+			tangents ? R"("attributes": { "POSITION": 0, "TEXCOORD_0": 1, "NORMAL": 3, "TANGENT": 4 })" : R"("attributes": { "POSITION": 0, "TEXCOORD_0": 1, "NORMAL": 3 })");
+		text = Replace(text, R"({ "bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR" })",
+			R"({ "bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR" },
+		{ "bufferView": 3, "componentType": 5126, "count": 4, "type": "VEC3" },
+		{ "bufferView": 4, "componentType": 5126, "count": 4, "type": "VEC4" })");
+		text = Replace(text, R"({ "buffer": 0, "byteOffset": 80, "byteLength": 12 })", R"({ "buffer": 0, "byteOffset": 80, "byteLength": 12 },
+		{ "buffer": 0, "byteOffset": 92, "byteLength": 48 },
+		{ "buffer": 0, "byteOffset": 140, "byteLength": 64 })");
+		return Replace(text, R"("byteLength": 92 })", R"("byteLength": 204 })");
+	}
+
+	std::vector<std::byte> WithNormals(const Math::Vector3& normal, const Math::Vector4& tangent)
+	{
+		std::vector<std::byte> data = QuadBuffer().Bytes();
+		constexpr size_t c_quadVertices = 4;
+		for (size_t i = 0; i < c_quadVertices; i++)
+		{
+			Append(data, std::span<const float>(&normal.x, 3));
+		}
+		for (size_t i = 0; i < c_quadVertices; i++)
+		{
+			Append(data, std::span<const float>(&tangent.x, 4));
+		}
+		return data;
+	}
+
+	bool Near(const Math::Vector4& a, const Math::Vector4& b)
+	{
+		return Near(Math::Vector3{ a.x, a.y, a.z }, { b.x, b.y, b.z }) && a.w == b.w;
+	}
+
+	bool AllVertices(const MeshData& mesh, const Math::Vector3& normal, const Math::Vector4& tangent)
+	{
+		return std::ranges::all_of(mesh.vertices, [&](const Meshes::MeshVertex& vertex) { return Near(vertex.normal, normal) && Near(vertex.tangent, tangent); });
+	}
+
+	void TestNormals()
+	{
+		const TemporaryFolder folder;
+		const Math::Vector4 unusedTangent = { 1.0f, 0.0f, 0.0f, 1.0f };
+		const MeshData flat = ConvertQuad(folder, c_quadGltf).mesh;
+		Check(flat.vertices.size() == 4 && AllVertices(flat, { 0.0f, 0.0f, 1.0f }, unusedTangent),
+			"without NORMAL a flat quad gets the normal of its triangles, toward +z where they turn counterclockwise, and no tangent");
+
+		// The third corner 1 along +z bends the quad along its diagonal from corner 0 to corner 2.
+		QuadBuffer bent;
+		bent.positions[8] = 1.0f;
+		const MeshData folded = ConvertQuad(folder, c_quadGltf, bent.Bytes()).mesh;
+		const float half = std::sqrt(0.5f);
+		const Math::Vector3 first = { 0.0f, -half, half };	// Of the triangle 0, 1, 2.
+		const Math::Vector3 second = { -half, 0.0f, half };	// Of the triangle 0, 2, 3.
+		const std::array<Math::Vector3, 6> positions = { { { 0, 0, 0 }, { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 1 }, { 1, 1, 1 }, { 0, 1, 0 } } };
+		bool inOrder = folded.vertices.size() == positions.size();
+		for (size_t i = 0; inOrder && i < positions.size(); i++)
+		{
+			inOrder = Near(folded.vertices[i].position, positions[i]);
+		}
+		Check(inOrder, "the corners that the two triangles share split into a copy for each normal, in the order of the vertices");
+		const std::vector<Triangle> triangles = TrianglesOf(folded);
+		Check(triangles.size() == 2 && std::ranges::all_of(triangles, [&](const Triangle& triangle)
+		{
+			const Math::Vector3& normal = folded.vertices[triangle[0]].normal;
+			return (Near(normal, first) || Near(normal, second)) && Near(folded.vertices[triangle[1]].normal, normal) &&
+				Near(folded.vertices[triangle[2]].normal, normal);
+		}) && !Near(folded.vertices[triangles[0][0]].normal, folded.vertices[triangles[1][0]].normal), "each triangle has its own normal at its corners");
+
+		// NORMAL and TANGENT, tilted toward +x, through a scale along x and through a mirror.
+		const Math::Vector3 tilted = { half, 0.0f, half };
+		const std::vector<std::byte> buffer = WithNormals(tilted, { 1.0f, 0.0f, 0.0f, 1.0f });
+		const std::string text = WithNormals(std::string(c_quadGltf), true);
+		const std::string_view node = R"("nodes": [ { "mesh": 0 } ])";
+		const MeshData read = ConvertQuad(folder, text, buffer).mesh;
+		Check(read.vertices.size() == 4 && AllVertices(read, tilted, { 1.0f, 0.0f, 0.0f, 1.0f }), "NORMAL and TANGENT are read");
+		const float fifth = std::sqrt(0.2f);
+		const MeshData scaled = ConvertQuad(folder, Replace(text, node, R"("nodes": [ { "mesh": 0, "scale": [ 2, 1, 1 ] } ])"), buffer).mesh;
+		Check(AllVertices(scaled, { fifth, 0.0f, 2.0f * fifth }, { 1.0f, 0.0f, 0.0f, 1.0f }),
+			"normals go through the inverse transpose of a scale, tangents through the scale");
+		const MeshData mirrored = ConvertQuad(folder, Replace(text, node, R"("nodes": [ { "mesh": 0, "scale": [ -1, 1, 1 ] } ])"), buffer).mesh;
+		Check(AllVertices(mirrored, { -half, 0.0f, half }, { -1.0f, 0.0f, 0.0f, -1.0f }), "a mirror turns the tangent w around");
+
+		// Tangents without normals are ignored, so they are not read.
+		Check(ConvertQuad(folder, Replace(std::string(c_quadGltf), R"("POSITION": 0, "TEXCOORD_0": 1)", R"("POSITION": 0, "TEXCOORD_0": 1, "TANGENT": 0)")).mesh.vertices.size() == 4,
+			"TANGENT without NORMAL is ignored");
+		CheckThrowsWith([&] { ConvertQuad(folder, text, WithNormals({ 0.0f, 0.0f, 0.5f }, { 1.0f, 0.0f, 0.0f, 1.0f })); },
+			"attributes.NORMAL (accessors[3]): element 0 does not have the length 1", "a normal shorter than 1");
+		CheckThrowsWith([&] { ConvertQuad(folder, text, WithNormals({ 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f, 0.0f, 0.0f })); },
+			"attributes.TANGENT (accessors[4]): element 0 does not have x, y, z of the length 1 and w 1 or -1", "a tangent w of 0");
+		Check(AllVertices(ConvertQuad(folder, WithNormals(std::string(c_quadGltf), false), WithNormals(tilted, { 0.0f, 1.0f, 0.0f, 1.0f })).mesh, tilted,
+			unusedTangent), "NORMAL without TANGENT and without a normal texture leaves the tangent unused");
+	}
+
+	void TestMikkTSpace()
+	{
+		const TemporaryFolder folder;
+		const std::string_view material = R"("baseColorTexture": { "index": 0 } } } ])";
+		const std::string normalMapped = Replace(std::string(c_quadGltf), material, R"("baseColorTexture": { "index": 0 } }, "normalTexture": { "index": 0 } } ])");
+		// The image is upright on the quad: u along +x and v down it, along -y. The bitangent points up the image, which is +y here,
+		// and cross(normal, tangent) = cross(+z, +x) = +y, so w is 1.
+		const MeshData flat = ConvertQuad(folder, normalMapped).mesh;
+		Check(flat.vertices.size() == 4 && AllVertices(flat, { 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f, 0.0f, 1.0f }),
+			"a normal texture without TANGENT gets the tangents of MikkTSpace along +u, also with flat normals");
+		const std::vector<std::byte> normals = WithNormals({ 0.0f, 0.0f, 1.0f }, { 0.0f, 1.0f, 0.0f, 1.0f });
+		const MeshData withNormals = ConvertQuad(folder, WithNormals(normalMapped, false), normals).mesh;
+		Check(withNormals.vertices.size() == 4 && AllVertices(withNormals, { 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f, 0.0f, 1.0f }),
+			"with NORMAL and without TANGENT MikkTSpace gives the same tangents");
+
+		// The image mirrored along u: the tangent points along -x, and cross(+z, -x) = -y is the opposite of the bitangent.
+		QuadBuffer mirroredUv;
+		mirroredUv.uvs = { 1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+		Check(AllVertices(ConvertQuad(folder, normalMapped, mirroredUv.Bytes()).mesh, { 0.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 0.0f, -1.0f }),
+			"texture coordinates that mirror the image turn the tangent w around");
+
+		// Through a mirroring node MikkTSpace gives the tangents that TANGENT gives through it.
+		const std::string_view node = R"("nodes": [ { "mesh": 0 } ])";
+		const std::string_view mirror = R"("nodes": [ { "mesh": 0, "scale": [ -1, 1, 1 ] } ])";
+		const MeshData computed = ConvertQuad(folder, Replace(normalMapped, node, mirror)).mesh;
+		const MeshData given = ConvertQuad(folder, Replace(WithNormals(normalMapped, true), node, mirror), WithNormals({ 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f, 0.0f, 1.0f })).mesh;
+		Check(AllVertices(computed, { 0.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 0.0f, -1.0f }) && AllVertices(given, { 0.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 0.0f, -1.0f }),
+			"through a mirror MikkTSpace and TANGENT agree");
+		Check(Meshes::SaveMesh(Meshes::LoadMesh(Meshes::SaveMesh(computed))) == Meshes::SaveMesh(computed), "a mesh with computed tangents saves and loads");
+	}
+
+	void TestMaterialFactors()
+	{
+		const TemporaryFolder folder;
+		const std::string_view material = R"("materials": [ { "pbrMetallicRoughness": { "baseColorFactor": [ 1, 0.5, 0.25, 1 ], "baseColorTexture": { "index": 0 } } } ])";
+		const ConvertedMesh converted = ConvertQuad(folder, Replace(std::string(c_quadGltf), material, R"("materials": [ {
+			"pbrMetallicRoughness": { "baseColorTexture": { "index": 0 }, "metallicFactor": 0.25, "roughnessFactor": 0.5,
+				"metallicRoughnessTexture": { "index": 0 } },
+			"normalTexture": { "index": 0, "scale": -0.5 }, "occlusionTexture": { "index": 0, "strength": 0.75 },
+			"emissiveFactor": [ 0.5, 0.25, 0 ], "emissiveTexture": { "index": 0 } } ])"));
+		const Meshes::Submesh& submesh = converted.mesh.submeshes[0];
+		Check(submesh.metallic == 0.25f && submesh.roughness == 0.5f && submesh.normalScale == -0.5f && submesh.occlusionStrength == 0.75f &&
+			Near(submesh.emissive, { 0.5f, 0.25f, 0.0f }), "the factors of the material are read");
+		Check(submesh.texture == "Models/Texture.png" && submesh.metallicRoughnessTexture == "Models/Texture.png" &&
+			submesh.normalTexture == "Models/Texture.png" && submesh.occlusionTexture == "Models/Texture.png" && submesh.emissiveTexture == "Models/Texture.png" &&
+			converted.images.size() == 1, "every texture of the material names its image, which is copied once");
+
+		const Meshes::Submesh plain = ConvertQuad(folder, Replace(std::string(c_quadGltf), R"(, "material": 0 })", " }")).mesh.submeshes[0];
+		Check(Equal(plain.baseColor, { 1.0f, 1.0f, 1.0f, 1.0f }) && plain.metallic == 1.0f && plain.roughness == 1.0f && plain.normalScale == 1.0f &&
+			plain.occlusionStrength == 1.0f && Near(plain.emissive, { 0.0f, 0.0f, 0.0f }) && plain.texture.empty() && plain.normalTexture.empty(),
+			"the default material has the defaults of glTF");
+
+		const std::string_view texture = R"("baseColorTexture": { "index": 0 })";
+		CheckQuadRejected(folder, texture, R"("baseColorTexture": { "index": 0 }, "metallicFactor": 1.5)",
+			"materials[0].pbrMetallicRoughness.metallicFactor: it is not a number from 0 to 1", "a metallic factor above 1");
+		CheckQuadRejected(folder, texture, R"("baseColorTexture": { "index": 0 }, "roughnessFactor": -0.25)",
+			"pbrMetallicRoughness.roughnessFactor: it is not a number from 0 to 1", "a roughness factor below 0");
+		CheckQuadRejected(folder, texture, R"("baseColorTexture": { "index": 0 }, "metallicFactor": "1")",
+			"metallicFactor: it is not a number from 0 to 1", "a metallic factor that is not a number");
+		CheckQuadRejected(folder, R"("materials": [ {)", R"("materials": [ { "emissiveFactor": [ 2, 0, 0 ],)",
+			"materials[0].emissiveFactor: it is not three numbers from 0 to 1", "an emissive factor above 1");
+		CheckQuadRejected(folder, R"("materials": [ {)", R"("materials": [ { "occlusionTexture": { "index": 0, "strength": 1.5 },)",
+			"materials[0].occlusionTexture.strength: it is not a number from 0 to 1", "an occlusion strength above 1");
+		CheckQuadRejected(folder, R"("materials": [ {)", R"("materials": [ { "normalTexture": { "index": 0, "scale": [ 1 ] },)",
+			"materials[0].normalTexture.scale: it is not a number that a float holds", "a normal scale that is not a number");
+		CheckQuadRejected(folder, R"("materials": [ {)", R"("materials": [ { "normalTexture": { "index": 0, "texCoord": 1 },)",
+			"materials[0].normalTexture.texCoord: only TEXCOORD_0 is supported", "a normal texture of another texture coordinate set");
+		CheckQuadRejected(folder, R"("materials": [ {)", R"("materials": [ { "emissiveTexture": { "index": 5 },)",
+			"materials[0].emissiveTexture.index: it is 5, but there are 1 textures", "an emissive texture that is not there");
+		const std::string withoutUvs = Replace(Replace(std::string(c_quadGltf), material, R"("materials": [ { "normalTexture": { "index": 0 } } ])"),
+			R"("POSITION": 0, "TEXCOORD_0": 1)", R"("POSITION": 0)");
+		CheckThrowsWith([&] { ConvertQuad(folder, withoutUvs); }, "its material has a normal texture, but it has no TEXCOORD_0",
+			"a normal texture without texture coordinates");
 	}
 
 	void TestRejectedFiles()
@@ -1542,6 +1768,9 @@ int main()
 		TestIndexGeneration();
 		TestMeshlets();
 		TestMaterials();
+		TestNormals();
+		TestMikkTSpace();
+		TestMaterialFactors();
 		TestRejectedFiles();
 		TestRejectedGltf();
 		TestSkinnedMeshFile();

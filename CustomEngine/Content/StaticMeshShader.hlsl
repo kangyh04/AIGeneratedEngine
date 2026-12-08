@@ -1,9 +1,9 @@
 #include "Mesh.hlsli"
 
 // The vertices of a static mesh are in the space of its model already.
-float3 ModelPosition(uint vertex, float3 position)
+float4x4 VertexMatrix(uint vertex)
 {
-	return position;
+	return float4x4(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
 }
 
 #include "MeshShader.hlsli"

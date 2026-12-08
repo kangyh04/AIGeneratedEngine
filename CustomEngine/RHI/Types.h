@@ -26,16 +26,28 @@ namespace RHI
 	// Largest width and height of a texture that both APIs accept: Vulkan 1.3 guarantees maxImageDimension2D 4096, Direct3D 12 16384.
 	constexpr uint32_t c_maxTextureSize = 4096;
 
-	// Indices for SamplerDescriptorHeap in shaders. Every sampler clamps texture coordinates to the edge.
+	// Indices for SamplerDescriptorHeap in shaders. Every sampler clamps texture coordinates to the edge. The point sampler reads the
+	// nearest texel of the nearest mip, the linear sampler blends the texels around the point within each of the two nearest mips
+	// and then the two mips.
 	constexpr uint32_t c_pointClampSampler = 0;
 	constexpr uint32_t c_linearClampSampler = 1;
 
+	// Shaders read and write linear values in every format. The Srgb formats store red, green and blue with the sRGB transfer
+	// function (IEC 61966-2-1) and alpha as it is. The Float formats store 16-bit floats (IEEE 754 binary16); sampling one without
+	// blue and alpha reads them as 0 and 1.
 	enum class Format
 	{
 		B8G8R8A8Unorm,
+		B8G8R8A8Srgb,
 		R8G8B8A8Unorm,
+		R8G8B8A8Srgb,
+		R16G16B16A16Float,
+		R16G16Float,
 		D32Float,
 	};
+
+	// A cube texture has these faces in this order: +x, -x, +y, -y, +z, -z.
+	constexpr uint32_t c_cubeFaces = 6;
 
 	// What the GPU uses a texture for. The caller names the state before and after in every barrier.
 	enum class TextureState
