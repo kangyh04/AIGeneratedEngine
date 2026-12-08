@@ -109,12 +109,23 @@ private:
 - 곡선은 glTF 2.0(§3.11, 부록 C)의 step·linear·cubicspline이다. 키 시각은 0 이상이고 순증가하며, 끝 밖에서는 끝 값을 유지한다. bool·정수 속성은 step만 쓰고, 문자열·포인터 속성은 트랙이 없다.
 - 에셋은 에셋 루트 아래 `/`로 구분한 상대 경로로 가리킨다. `Scene::AssetFilePath`가 루트를 벗어나거나 Windows가 다르게 읽는 경로를 거부한다(규칙은 `Scene\AssetPath.h`가 정본). 모듈은 경로마다 클립을 한 번 읽어 공유한다.
 - `Animator`는 `speed` 속성(음수면 거꾸로)을 갖고 컨트롤러가 없으면 `Play`·`CrossFade`·`GetTime`·`SetTime`으로 클립을 재생한다. `controller` 속성(에셋 경로, 비면 없음)이 있으면 매개변수, `PlayState`·`CrossFadeState`, 레이어 가중치, 상태 조회로 재생하고, 모드에 맞지 않는 호출은 `std::logic_error`다. 컨트롤러는 `Start`나 그 전 첫 컨트롤러 호출 때 읽고, 그 뒤 속성을 바꿔도 다시 읽지 않는다. Level에는 `controller` 경로만 저장하고 재생 상태와 매개변수 값은 저장하지 않는다. 시간은 World가 그 Animator를 갱신할 때만 흐른다.
-- 섞기: 대상마다 그 대상을 다루는 클립끼리 가중치를 다시 정규화하고, 아무도 다루지 않는 대상은 쓰지 않는다(기본값으로 되돌리지 않는다). float·벡터는 가중 평균, 쿼터니언은 반구를 맞춘 가중 nlerp, bool·정수는 가중치가 가장 큰 값(같으면 먼저 재생한 클립)이다.
+- 섞기: 대상마다 그 대상을 다루는 클립끼리 가중치를 다시 정규화하고, 아무도 다루지 않는 대상은 쓰지 않는다(기본값으로 되돌리지 않는다). float·벡터는 가중 평균, 쿼터니언은 반구를 맞춘 가중 nlerp, bool·정수·문자열(스프라이트 프레임 이름)은 가중치가 가장 큰 값(같으면 먼저 재생한 클립)이다.
 - 컨트롤러는 엔진 자체 JSON 파일(`CustomEngine.AnimatorController`)이다. 매개변수(bool·int·float·trigger와 초기값)와 아래부터 쌓는 레이어로 이뤄진다. 레이어는 이름, 섞기 방식(override·additive), 초기 가중치, 마스크, 기본 상태, 상태, Any State 전이를 갖는다. 클립과 같은 규칙으로 신뢰하지 않는 입력으로 읽고, 모든 이름 참조를 불러올 때 검사한다. 파일 모양은 `Animation\Controller.cpp` 머리 주석이 정본이다. 모듈은 경로마다 컨트롤러를 한 번 읽고, 클립은 모듈 캐시에서 받는다.
 - 상태 머신: 레이어마다 프레임 시작에 Any State 전이를 먼저, 그다음 현재 상태의 전이를 데이터 순서로 보고 처음 통과한 하나를 고른다(조건 전부와 종료 시각). 고른 전이의 trigger는 꺼진다. 전환 중에는 전이를 평가하지 않는다. 들어가는 상태는 정규화 시간 0에서 시작한다. 정규화 시간은 모든 상태에서 계속 늘어난다. 반복 상태는 바퀴 수만큼 늘고, 반복하지 않는 상태는 끝 자세를 유지한 채 1을 넘어서도 늘며, 거꾸로 재생하면 0 아래로 내려간다(Unity와 같다). 종료 시각은 이 값으로 잰다.
 - 블렌드 트리: 1D는 임계값이 순증가하고, 양 끝 밖에서는 끝 자식만 쓰며, 이웃 둘을 선형으로 섞는다. 2D는 freeform cartesian(gradient band interpolation, Johansen 2009 §6.3)이다. 자식은 정규화 시간을 공유하고 상태 길이는 자식 길이의 가중 평균이다. 중첩하지 않는다. 자식 수 상한은 `Animation\Controller.h`의 `c_maxBlendChildren`이 정본이다. 2D는 불러올 때와 프레임마다 자식 수의 제곱만큼 일하기 때문이다.
-- 레이어: 레이어 안에서는 위의 섞기 규칙을 쓰고, 그 결과를 아래 레이어 결과에 차례로 합친다. 첫 레이어의 가중치는 무시하고 1로 쓴다(Unity와 같다). override는 레이어가 다루는 대상만 바꾼다. 아래 레이어도 다루는 대상은 가중치로 보간하고(bool·정수는 0.5 이상이면 레이어 값), 아래 레이어가 다루지 않는 대상은 가중치와 상관없이 레이어 값을 쓴다(레이어 안 재정규화와 같은 규칙). additive는 클립마다 첫 키 값과의 차이를 가중치만큼 더한다. 회전 차이는 대상의 로컬 축에서 적용하고, bool·정수는 쓰지 않는다. 마스크는 대상 경로 목록이다. 경로마다 그 대상과 자손을 남기고, 빈 목록이면 전부 남긴다. 마스크는 값만 거르고 이벤트는 거르지 않는다.
+- 레이어: 레이어 안에서는 위의 섞기 규칙을 쓰고, 그 결과를 아래 레이어 결과에 차례로 합친다. 첫 레이어의 가중치는 무시하고 1로 쓴다(Unity와 같다). override는 레이어가 다루는 대상만 바꾼다. 아래 레이어도 다루는 대상은 가중치로 보간하고(bool·정수·문자열은 0.5 이상이면 레이어 값), 아래 레이어가 다루지 않는 대상은 가중치와 상관없이 레이어 값을 쓴다(레이어 안 재정규화와 같은 규칙). additive는 클립마다 첫 키 값과의 차이를 가중치만큼 더한다. 회전 차이는 대상의 로컬 축에서 적용하고, bool·정수·문자열은 쓰지 않는다. 마스크는 대상 경로 목록이다. 경로마다 그 대상과 자손을 남기고, 빈 목록이면 전부 남긴다. 마스크는 값만 거르고 이벤트는 거르지 않는다.
 - 이벤트는 자세를 쓴 뒤 Animator 게임오브젝트에서 인터페이스 `Animation::AnimationEventListener`를 구현한 컴포넌트에 보낸다. 앞으로 재생하면 프레임 구간 (t0, t1], 거꾸로면 [t1, t0)의 키가 발생하고, 재생을 시작한 첫 프레임은 t0도 포함한다. 반복 클립은 끝을 넘을 때마다 끝과 시작의 키가 모두 발생하고(프레임당 바퀴 수 상한은 `c_maxLapsPerFrame`), 반복하지 않는 클립의 끝 키는 한 번 발생한다. 크로스페이드로 섞이는 클립도 모두 보내며 받는 쪽은 그 클립의 가중치를 받는다. 컨트롤러가 있으면 가중치가 있는 모든 레이어·상태·블렌드 트리 자식 클립에서 아래 레이어부터 보낸다. 가중치는 레이어 안 가중치에 레이어 가중치를 곱한 값이고, 받는 쪽은 레이어 이름과 상태 이름도 함께 받는다. 받을 수 있는지는 호출마다 다시 확인한다.
+
+**스프라이트.** 2D 그림은 스프라이트 시트의 프레임을 그리는 컴포넌트다(`Sprites\`).
+
+- 컴포넌트는 월드의 `Sprites::SpriteRenderer`와 화면의 `Sprites::ScreenSprite`다. 둘 다 `Sprites::Sprite`(시트 경로, 프레임 이름, 색)를 상속하고, `Sprite`는 직접 만들 수 없다. 게임오브젝트가 비활성이거나 시트가 비면 그리지 않는다. 시트에 없는 프레임이면 그래픽스 모듈이 시트 경로와 프레임 이름을 담은 `std::runtime_error`를 던진다.
+- 월드 스프라이트는 프레임의 피벗을 게임오브젝트 원점에 두고, 한 픽셀을 `1 / pixelsPerUnit` 단위로 그린다. 빌보드는 카메라 회전을 따르고 게임오브젝트의 월드 위치와 크기를 쓴다. 빌보드가 아니면 월드 행렬 전체를 쓰고 양면이 보인다. 불투명 스프라이트는 `alphaCutoff` 아래 픽셀을 버리고, 반투명 스프라이트는 미리 곱한 알파로 섞는다.
+- 화면 스프라이트는 창 클라이언트 영역의 픽셀 좌표(왼쪽 위 원점)에 피벗을 두고, 프레임 한 픽셀을 창 `scale`픽셀로 그린다. 렌더 타깃이 창보다 작으면(고해상도 화면의 절반 해상도 정책) 그만큼 흐려진다. 변환 정본은 `Sprites\ScreenTransform.h`다. `order`가 큰 것이 위에 온다. Transform은 쓰지 않는다.
+- 그리기 순서: 불투명(큐브, 컷아웃 스프라이트, 깊이 테스트+쓰기) → 반투명 월드 스프라이트(뷰 깊이가 먼 것부터, 깊이 테스트만) → 화면 스프라이트(`order` 오름차순, 깊이 끔). 같으면 World 안의 순서다. 정렬 정본은 `Sprites\SpriteOrder.h`다.
+- 시트는 엔진 자체 JSON(`CustomEngine.SpriteSheet`)이고 그림은 PNG다. 둘 다 신뢰하지 않는 입력으로 읽고, 오류는 출처와 위치를 담은 `std::runtime_error`다. 시트 형식 정본은 `Sprites\SpriteSheet.cpp` 머리 주석이다. PNG는 WIC로 미리 곱한 알파 RGBA8로 디코드하며, 그 전에 시그니처·모든 청크의 CRC·IEND 뒤에 데이터가 없는지를 검사한다. 남은 한계는 `Sprites\Png.h`의 `shortcut:`이다. 앱은 창 스레드에서 COM을 초기화한다(`RunApp`).
+- 렌더러(`Content\SpritePass`)가 시트와 텍스처를 경로마다 한 번 읽어 가지고, 디바이스를 다시 만들면 다시 읽는다. Null 그래픽스 모듈은 아무것도 읽지 않는다. 텍스처와 백 버퍼는 UNORM이라 섞기와 필터가 sRGB 공간에서 일어난다(`Modules\RhiGraphics.cpp`의 `shortcut:`).
+- 애니메이션: 트랙 종류 `sprite`(`Sprites::SpriteTrack`)가 대상 경로의 `Sprite` 컴포넌트의 프레임 이름을 step 키로 바꾼다. 앱이 `RegisterTrackKind`로 등록한다. 애니메이션 층은 그래픽스와 시트를 모른다.
+- 앱의 스프라이트 데모는 `Content\SpriteDemo.cpp`가 만들고 `CreateScene`이 부른다. 에셋은 `CustomEngine\Assets\Sprites\`에 있다.
 
 ## 4. 리플렉션
 
@@ -142,12 +153,12 @@ Unreal의 UHT처럼 코드 생성기가 헤더를 읽어 등록 코드를 만든
 
 ## 5. 지금 코드와의 관계
 
-GameObject·Component·Transform·Level·World·LevelFile은 `Scene\`에 있고 `SceneTests`가 시험한다. 물리 모듈과 물리 컴포넌트는 `Physics\`에 있고 `PhysicsTests`가 시험한다. 애니메이션 모듈과 `Animator`는 `Animation\`에 있고 `AnimationTests`가 시험한다. 에셋 경로 검사는 `Scene\AssetPath`에 있다. 앱의 장면은 `App.cpp`의 `CreateScene`이 만든다.
+GameObject·Component·Transform·Level·World·LevelFile은 `Scene\`에 있고 `SceneTests`가 시험한다. 물리 모듈과 물리 컴포넌트는 `Physics\`에 있고 `PhysicsTests`가 시험한다. 애니메이션 모듈과 `Animator`는 `Animation\`에 있고 `AnimationTests`가 시험한다. 스프라이트 컴포넌트·시트·PNG 읽기·스프라이트 트랙은 `Sprites\`에 있고 `SpriteTests`가 시험한다(스프라이트 트랙은 `AnimationTests`도). 에셋 경로 검사는 `Scene\AssetPath`에 있다. 앱의 장면은 `App.cpp`의 `CreateScene`이 만든다.
 
 | 지금 코드 | 이 구조에서 |
 |---|---|
 | `Scene::Camera`, `Scene::CameraController` | `CameraComponent`(시야각·가까운·먼 거리)와 그것을 입력으로 움직이는 `FreeCameraController`가 데이터·계산으로 쓴다 |
 | `Scene::DirectionalLight` 등 조명 구조체 | 조명 컴포넌트를 만들 때 그 데이터로 쓴다. 셰이더가 읽는 배치는 그대로다 |
-| `CubeRenderer` | `MeshRenderer`가 있는 활성 게임오브젝트마다 그 월드 행렬로 큐브를 그린다. 카메라는 활성인 첫 `CameraComponent`다. 큐브 회전은 `Rotator` 컴포넌트가 한다 |
+| `WorldRenderer` | `MeshRenderer`가 있는 활성 게임오브젝트마다 그 월드 행렬로 큐브를 그리고, 이어서 스프라이트를 그린다(`SpritePass`). 카메라는 활성인 첫 `CameraComponent`다. 큐브 회전은 `Rotator` 컴포넌트가 한다 |
 | `Input`, `RHI` | 입력 모듈(`Modules\Win32Input.cpp`)과 RHI 그래픽스 모듈(`Modules\RhiGraphics.cpp`)이 쓴다. 컴포넌트는 입력을 `Input::InputModule`로 본다 |
 | `Math` | 바뀌지 않는다 |

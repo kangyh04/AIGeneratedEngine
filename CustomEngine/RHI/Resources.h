@@ -40,6 +40,34 @@ namespace RHI
 	{
 	};
 
+	// A 2D image in R8G8B8A8Unorm without mipmaps that shaders read as Texture2D<float4>, set once at creation.
+	class SampledTexture : public Resource
+	{
+	public:
+		// Index for ResourceDescriptorHeap in shaders, fixed for the lifetime of the texture.
+		virtual uint32_t GetBindlessIndex() const = 0;
+	};
+
+	enum class BlendMode
+	{
+		None,
+		// The pixel shader outputs color already multiplied by alpha: result = source + destination * (1 - source alpha).
+		PremultipliedAlpha,
+	};
+
+	enum class DepthMode
+	{
+		TestAndWrite,
+		TestOnly,
+		Off,
+	};
+
+	enum class CullMode
+	{
+		Back,
+		None,
+	};
+
 	struct GraphicsPipelineDesc
 	{
 		// DXIL for the Direct3D 12 backend, SPIR-V with entry points named "main" for the Vulkan backend.
@@ -48,10 +76,13 @@ namespace RHI
 		std::span<const std::byte> PixelShader;
 		Format RenderTargetFormat;
 		Format DepthFormat;
+		BlendMode Blend;
+		DepthMode Depth;	// The depth test is "less".
+		CullMode Cull;
 	};
 
-	// Shaders with the state every draw uses: the mesh shader outputs triangles, solid fill, clockwise triangles are front faces,
-	// back faces are culled, depth test "less" with depth writes, no blending.
+	// Shaders with the state of the description and what every draw uses: the mesh shader outputs triangles, solid fill,
+	// clockwise triangles are front faces.
 	class GraphicsPipeline : public Resource
 	{
 	};

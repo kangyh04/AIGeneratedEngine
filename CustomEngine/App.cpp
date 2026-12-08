@@ -7,10 +7,12 @@
 #include "Content\FreeCameraController.h"
 #include "Content\PhysicsDemo.h"
 #include "Content\Rotator.h"
+#include "Content\SpriteDemo.h"
 #include "Modules\AppModule.h"
 #include "Physics\PhysicsModule.h"
 #include "Scene\CameraComponent.h"
 #include "Scene\MeshRenderer.h"
+#include "Sprites\SpriteTrack.h"
 
 #include <shellapi.h>
 
@@ -28,8 +30,8 @@ namespace
 	constexpr Math::Vector3 c_cameraPosition = { 0.0f, 0.7f, 1.5f };
 	constexpr Math::Vector3 c_cameraTarget = { 0.0f, -0.1f, 0.0f };
 
-	// A camera that the input moves, looking down at a rotating cube, the physics demo around the cube and the animation demo
-	// above it.
+	// A camera that the input moves, looking down at a rotating cube, the physics demo around the cube, the animation demo above
+	// it and the sprite demo around and over everything.
 	void CreateScene(Scene::World& world)
 	{
 		Scene::Level& level = world.AddLevel();
@@ -46,7 +48,24 @@ namespace
 
 		CreatePhysicsDemo(level);
 		CreateAnimationDemo(level);
+		CreateSpriteDemo(level);
 	}
+
+	// COM on the thread for the lifetime of the object. WIC, which decodes the images of sprites, needs it.
+	class ComInitialization
+	{
+	public:
+		ComInitialization()
+		{
+			ThrowIfFailed(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
+		}
+		ComInitialization(const ComInitialization&) = delete;
+		ComInitialization& operator=(const ComInitialization&) = delete;
+		~ComInitialization()
+		{
+			CoUninitialize();
+		}
+	};
 
 	std::wstring Utf8ToWide(const char* text)
 	{
@@ -191,6 +210,9 @@ namespace
 	{
 		try
 		{
+			// The window thread loads every asset.
+			const ComInitialization com;
+			Animation::RegisterTrackKind(std::string(Sprites::SpriteTrack::c_kind), &Sprites::SpriteTrack::Read);
 			App app(instance, showCommand);
 			return app.Run();
 		}
@@ -244,10 +266,11 @@ App::App(HINSTANCE instance, int showCommand)
 		ThrowLastError();
 	}
 
+	const std::filesystem::path assetRoot = GetExecutableDirectory() / "Assets";
 	m_world.AddModule(CreateWin32InputModule(m_window.get()));
-	m_world.AddModule(createGraphicsModule(m_window.get()));
+	m_world.AddModule(createGraphicsModule(m_window.get(), assetRoot));
 	m_world.AddModule(createPhysicsModule(broadPhase));
-	m_world.AddModule(Animation::CreateKeyframeAnimationModule(GetExecutableDirectory() / "Assets"));
+	m_world.AddModule(Animation::CreateKeyframeAnimationModule(assetRoot));
 
 	ShowWindow(m_window.get(), showCommand);
 }

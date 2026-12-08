@@ -35,7 +35,7 @@ namespace Animation
 
 		bool IsDiscrete(PropertyType type)
 		{
-			return type == PropertyType::Bool || type == PropertyType::Int32 || type == PropertyType::UInt32;
+			return type == PropertyType::Bool || type == PropertyType::Int32 || type == PropertyType::UInt32 || type == PropertyType::String;
 		}
 
 		bool Before(const void* a, const void* b)
@@ -65,9 +65,9 @@ namespace Animation
 				}
 				if (IsDiscrete(layer.type))
 				{
-					result.bits = weight >= c_halfWeight ? layer.bits : base.bits;
+					return weight >= c_halfWeight ? layer : base;
 				}
-				else if (layer.type == PropertyType::Quaternion)
+				if (layer.type == PropertyType::Quaternion)
 				{
 					result.floats = QuaternionLine(base.floats, layer.floats, weight);
 				}
@@ -81,7 +81,7 @@ namespace Animation
 				return result;
 			}
 
-			assert(!IsDiscrete(layer.type) && "a difference is not a bool or an integer");
+			assert(!IsDiscrete(layer.type) && "a difference is not a bool, an integer or a string");
 			if (layer.type == PropertyType::Quaternion)
 			{
 				// Applied before the base, so in the local axes of the target.
@@ -137,6 +137,12 @@ namespace Animation
 	void Pose::Add(Math::Quaternion& target, const Math::Quaternion& value, float weight)
 	{
 		Push(&target, PropertyType::Quaternion, { value.x, value.y, value.z, value.w }, 0, weight);
+	}
+
+	void Pose::Add(std::string& target, std::string_view value, float weight)
+	{
+		Push(&target, PropertyType::String, {}, 0, weight);
+		m_samples.back().text = value;
 	}
 
 	void Pose::Push(void* target, PropertyType type, const std::array<float, 4>& floats, uint32_t bits, float weight)
@@ -233,6 +239,7 @@ namespace Animation
 		case PropertyType::Bool:
 		case PropertyType::Int32:
 		case PropertyType::UInt32:
+		case PropertyType::String:
 		{
 			const Sample* chosen = &first;
 			for (const Sample& sample : samples)
@@ -243,6 +250,7 @@ namespace Animation
 				}
 			}
 			value.bits = chosen->bits;
+			value.text = chosen->text;
 			break;
 		}
 		case PropertyType::Quaternion:
@@ -284,9 +292,8 @@ namespace Animation
 				}
 			}
 			break;
-		case PropertyType::String:
 		case PropertyType::Pointer:
-			assert(false && "a pose has no strings or pointers");
+			assert(false && "a pose has no pointers");
 			break;
 		}
 		return value;
@@ -324,8 +331,10 @@ namespace Animation
 				*static_cast<Math::Quaternion*>(value.target) = ToQuaternion(floats);
 				break;
 			case PropertyType::String:
+				*static_cast<std::string*>(value.target) = value.text;
+				break;
 			case PropertyType::Pointer:
-				assert(false && "a pose has no strings or pointers");
+				assert(false && "a pose has no pointers");
 				break;
 			}
 		}

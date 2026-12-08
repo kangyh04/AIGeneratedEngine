@@ -36,6 +36,12 @@ namespace RHI
 		// The size is sizeof(T), with the same limits as a stride.
 		virtual std::unique_ptr<PerFrameBuffer> CreatePerFrameBuffer(uint32_t size, const char* name) = 0;
 
+		// The pixels are R8G8B8A8Unorm, rows from the top without padding, so 4 * width * height bytes; width and height are at
+		// most c_maxTextureSize. They are copied before the call returns, and frames submitted after it read the texture without
+		// a barrier.
+		virtual std::unique_ptr<SampledTexture> CreateTexture(uint32_t width, uint32_t height, std::span<const std::byte> pixels,
+			const char* name) = 0;
+
 		// Waits until fewer than c_frameCount frames are in progress and starts recording the next one.
 		virtual CommandList& BeginFrame() = 0;
 		virtual void SubmitFrame() = 0;

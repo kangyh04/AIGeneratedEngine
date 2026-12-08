@@ -1,6 +1,7 @@
 // Tests the animation layer: curves, clip data and files, asset paths, targets, playback and crossfades through Animator and the
-// keyframe animation module, events, track kinds that code adds, levels with an Animator, and animator controllers: their data
-// and files, transitions, blend trees, layers, masks and events. Prints every failed check and returns 1 if there is one.
+// keyframe animation module, events, track kinds that code adds, levels with an Animator, animator controllers: their data and
+// files, transitions, blend trees, layers, masks and events, and the sprite track. Prints every failed check and returns 1 if there
+// is one.
 
 #include "TestComponents.h"
 
@@ -15,6 +16,8 @@
 #include "..\Scene\Level.h"
 #include "..\Scene\LevelFile.h"
 #include "..\Scene\World.h"
+#include "..\Sprites\Sprite.h"
+#include "..\Sprites\SpriteTrack.h"
 
 #include <process.h>
 
@@ -2519,6 +2522,179 @@ namespace
 		Check(first == RunController(), "the same controller with the same frame times gives the same results");
 		Check(first.back() != first.front(), "and moves");
 	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Sprite track
+
+	// keys: the objects of the "keys" array.
+	std::string SpriteText(std::string_view target, std::string_view keys)
+	{
+		return std::format(R"({{"kind": "sprite", "target": "{}", "keys": [{}]}})", target, keys);
+	}
+
+	// One key at 0 s.
+	std::string HoldFrame(std::string_view target, std::string_view frame)
+	{
+		return SpriteText(target, std::format(R"({{"time": 0, "frame": "{}"}})", frame));
+	}
+
+	// Runs first of the sprite tests: the clip tests before them need the kind "sprite" to be unknown.
+	void TestSpriteTrack()
+	{
+		Animation::RegisterTrackKind(std::string(Sprites::SpriteTrack::c_kind), &Sprites::SpriteTrack::Read);
+
+		Stage stage;
+		GameObject* const hud = stage.Create("Hud", stage.root);
+		GameObject* const plain = stage.Create("Plain", stage.root);
+		Sprites::SpriteRenderer* const sprite = stage.root->AddComponent<Sprites::SpriteRenderer>();
+		Sprites::ScreenSprite* const screen = hud->AddComponent<Sprites::ScreenSprite>();
+		stage.Write("walk.json", ClipText(1.0f, true, SpriteText("", R"({"time": 0.25, "frame": "a"}, {"time": 0.5, "frame": "b"})") + ", " +
+			SpriteText("Hud", R"({"time": 0, "frame": "x"}, {"time": 0.75, "frame": "y"})") + ", " + HoldFrame("Plain", "p") + ", " +
+			HoldFrame("Missing", "m")));
+		stage.root->AddComponent<Animator>()->Play("walk.json");
+		stage.Frame(0.1f);
+		Check(sprite->frame == "a" && screen->frame == "x", "the first key holds before it, for a world and a screen sprite");
+		stage.Frame(0.2f);
+		Check(sprite->frame == "a", "a key holds until the next one");
+		stage.Frame(0.2f);
+		Check(sprite->frame == "b" && screen->frame == "x", "the next key takes over at its time");
+		stage.Frame(0.25f);
+		Check(sprite->frame == "b" && screen->frame == "y", "the last key holds to the end");
+		stage.Frame(0.3f);
+		Check(sprite->frame == "a" && screen->frame == "x", "and the clip loops");
+		Check(plain->GetComponents().empty(), "a target without a sprite gets nothing");
+	}
+
+	void TestSpriteClipData()
+	{
+		const std::string text = ClipText(1.0f, true, SpriteText("Arm/Hand", R"({"time": 0, "frame": "walk0"}, {"time": 0.5, "frame": "walk1"})"));
+		const std::vector<std::byte> saved = Clip::Load(Bytes(text)).Save();
+		Check(Clip::Load(saved).Save() == saved, "a clip with a sprite track saves and loads the same");
+		Clip made(1.0f, false);
+		made.AddTrack(std::make_unique<Sprites::SpriteTrack>("", std::vector<Sprites::SpriteTrack::Key>{ { 0.0f, "a" }, { 1.0f, "b" } }));
+		Check(Clip::Load(made.Save()).Save() == made.Save(), "a sprite track made in code saves and loads the same");
+		Check(made.GetTracks()[0]->GetLastKeyTime() == 1.0f && made.GetTracks()[0]->GetTarget() == "", "the last key and the target");
+
+		struct LoadError
+		{
+			std::string text;
+			std::string fragment;
+		};
+		const auto one = [](std::string_view track) { return ClipText(1.0f, false, track); };
+		const std::vector<LoadError> errors = {
+			{ one(R"({"kind": "sprite", "target": ""})"), "tracks[0]: \"keys\" is missing" },
+			{ one(R"({"kind": "sprite", "keys": []})"), "tracks[0]: \"target\" is missing" },
+			{ one(R"({"kind": "sprite", "target": "", "keys": {}})"), "tracks[0]: \"keys\" is not an array" },
+			{ one(SpriteText("", "")), "tracks[0]: there are no keys" },
+			{ one(SpriteText("", "3")), "tracks[0].keys[0]: it is not an object" },
+			{ one(SpriteText("", R"({"frame": "a"})")), "tracks[0].keys[0]: \"time\" is missing" },
+			{ one(SpriteText("", R"({"time": "0", "frame": "a"})")), "tracks[0].keys[0]: \"time\" is not a number" },
+			{ one(SpriteText("", R"({"time": 0})")), "tracks[0].keys[0]: \"frame\" is missing" },
+			{ one(SpriteText("", R"({"time": 0, "frame": 3})")), "tracks[0].keys[0]: \"frame\" is not a string" },
+			{ one(SpriteText("", R"({"time": 0, "frame": ""})")), "tracks[0]: keys[0] has an empty frame name" },
+			{ one(SpriteText("", R"({"time": -1, "frame": "a"})")), "tracks[0]: keys[0] is at -1 s, which is not a finite time from 0" },
+			{ one(SpriteText("", R"({"time": 0.5, "frame": "a"}, {"time": 0.5, "frame": "b"})")), "tracks[0]: keys[1] is at 0.5 s, not after keys[0]" },
+			{ one(SpriteText("", R"({"time": 0.5, "frame": "a"}, {"time": 0.25, "frame": "b"})")), "tracks[0]: keys[1] is at 0.25 s, not after keys[0]" },
+			{ one(HoldFrame("Arm//Hand", "a")), "tracks[0]: the target \"Arm//Hand\" has an empty name" },
+			{ ClipText(0.5f, false, SpriteText("", R"({"time": 1, "frame": "a"})")), "tracks[0]: a key is at 1 s, after the end of the clip" },
+		};
+		for (const LoadError& error : errors)
+		{
+			CheckThrowsWith<std::runtime_error>([&] { Clip::Load(Bytes(error.text)); }, "Clip data, " + error.fragment, "the sprite track " + error.text);
+		}
+
+		using Key = Sprites::SpriteTrack::Key;
+		CheckThrowsWith<std::runtime_error>([] { Sprites::SpriteTrack("", {}); }, "Cannot make the sprite track: there are no keys", "a track without keys");
+		CheckThrows<std::runtime_error>([] { Sprites::SpriteTrack("", { { std::numeric_limits<float>::quiet_NaN(), "a" } }); }, "a key at NaN");
+		CheckThrows<std::runtime_error>([] { Sprites::SpriteTrack("", { { std::numeric_limits<float>::infinity(), "a" } }); }, "an endless time");
+		CheckThrows<std::runtime_error>([] { Sprites::SpriteTrack("", { Key{ 0.0f, "" } }); }, "an empty frame name");
+		CheckThrows<std::runtime_error>([] { Sprites::SpriteTrack("Arm/", { Key{ 0.0f, "a" } }); }, "a target with an empty name");
+
+		size_t wrong = 0;
+		for (size_t size = 0; size < saved.size(); size++)
+		{
+			try
+			{
+				Clip::Load(std::span(saved).first(size));
+				wrong++;
+			}
+			catch (const std::runtime_error&)
+			{
+			}
+		}
+		Check(wrong == 0, std::format("{} of the {} shortened clips with a sprite track load", wrong, saved.size()));
+	}
+
+	void TestSpriteCrossFade()
+	{
+		Stage stage;
+		stage.Write("a.json", ClipText(1.0f, true, HoldFrame("", "a")));
+		stage.Write("b.json", ClipText(1.0f, true, HoldFrame("", "b")));
+		Sprites::SpriteRenderer* const sprite = stage.root->AddComponent<Sprites::SpriteRenderer>();
+		Animator* const animator = stage.root->AddComponent<Animator>();
+		animator->Play("a.json");
+		stage.Frame();
+		animator->CrossFade("b.json", 1.0f);
+		stage.Frame();
+		Check(sprite->frame == "a", "the larger weight chooses the frame");
+		stage.Frame();
+		Check(sprite->frame == "a", "equal weights choose the clip that played first");
+		stage.Frame();
+		Check(sprite->frame == "b", "the new clip wins with the larger weight");
+	}
+
+	// The root and "Arm" have sprites; base.json gives them "low" and "armLow", upper.json "high" and "armHigh" and also "Extra",
+	// which base.json does not animate, "extra".
+	struct SpriteLayerStage : ControllerStage
+	{
+		SpriteLayerStage()
+		{
+			GameObject* const arm = Create("Arm", root);
+			GameObject* const extra = Create("Extra", root);
+			sprite = root->AddComponent<Sprites::SpriteRenderer>();
+			armSprite = arm->AddComponent<Sprites::ScreenSprite>();
+			extraSprite = extra->AddComponent<Sprites::SpriteRenderer>();
+			Write("base.json", ClipText(1.0f, true, HoldFrame("", "low") + ", " + HoldFrame("Arm", "armLow")));
+			Write("upper.json", ClipText(1.0f, true, HoldFrame("", "high") + ", " + HoldFrame("Arm", "armHigh") + ", " + HoldFrame("Extra", "extra")));
+		}
+
+		Animator* PlayLayers(std::string_view blending, float weight, std::string_view mask)
+		{
+			return Play(ControllerText("", LayerText("Base", "override", 1.0f, "", "A", StateText("A", ClipMotion("base.json"), ""), "") + ", " +
+				LayerText("Upper", blending, weight, mask, "A", StateText("A", ClipMotion("upper.json"), ""), "")));
+		}
+
+		Sprites::SpriteRenderer* sprite = nullptr;
+		Sprites::ScreenSprite* armSprite = nullptr;
+		Sprites::SpriteRenderer* extraSprite = nullptr;
+	};
+
+	void TestSpriteLayers()
+	{
+		{
+			SpriteLayerStage stage;
+			Animator* const animator = stage.PlayLayers("override", 0.5f, "");
+			stage.Frame();
+			Check(stage.sprite->frame == "high" && stage.armSprite->frame == "armHigh", "an override layer gives its frame from the weight 0.5 on");
+			animator->SetLayerWeight(1, 0.25f);
+			stage.Frame();
+			Check(stage.sprite->frame == "low" && stage.armSprite->frame == "armLow", "and keeps the lower frame below it");
+			Check(stage.extraSprite->frame == "extra", "a frame that only the override layer gives takes it whatever the weight");
+		}
+		{
+			SpriteLayerStage stage;
+			stage.PlayLayers("additive", 1.0f, "");
+			stage.Frame();
+			Check(stage.sprite->frame == "low" && stage.armSprite->frame == "armLow" && stage.extraSprite->frame.empty(),
+				"an additive layer does not write frames");
+		}
+		{
+			SpriteLayerStage stage;
+			stage.PlayLayers("override", 1.0f, R"("Arm")");
+			stage.Frame();
+			Check(stage.sprite->frame == "low" && stage.armSprite->frame == "armHigh" && stage.extraSprite->frame.empty(),
+				"a mask keeps the frames of the layer to its paths");
+		}
+	}
 }
 
 int main()
@@ -2579,6 +2755,10 @@ int main()
 		TestAnimatorModes();
 		TestControllerLevelRoundTrip();
 		TestControllerDeterminism();
+		TestSpriteTrack();
+		TestSpriteClipData();
+		TestSpriteCrossFade();
+		TestSpriteLayers();
 	}
 	catch (const std::exception& exception)
 	{

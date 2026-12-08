@@ -28,9 +28,16 @@
 | ↳ `stride` | 필요하다. `StructureByteStride`가 셰이더 구조체의 크기와 같아야 한다 | 쓰지 않는다. 원소 간격은 SPIR-V의 `ArrayStride`에 들어 있다 | 위와 같음 |
 | `CreatePerFrameBuffer` | 업로드 힙 하나에 진행 중인 프레임 수만큼 사본을 두고 계속 매핑해 둔다. 사본마다 SRV가 있다 | host visible·coherent 메모리에 같은 구조로 둔다. 사본의 시작은 `minStorageBufferOffsetAlignment`(최대 256)에 맞춘다 | V/limits.html |
 | `CreateGraphicsPipeline` | `ID3D12Device2::CreatePipelineState`. 스트림에 증폭·메시·픽셀 셰이더를 넣는다. 입력 조립과 스트림 출력은 쓸 수 없고 정점·지오메트리·헐·도메인 셰이더를 함께 넣을 수 없다 | `vkCreateGraphicsPipelines`(태스크·메시·프래그먼트 단계). 메시 단계가 있으면 `pVertexInputState`와 `pInputAssemblyState`는 무시된다 | MS(CreatePipelineState), L/api/d3d12/ns-d3d12-d3d12_pipeline_state_stream_desc, R/VkGraphicsPipelineCreateInfo.html |
-| ↳ 고정 상태 | 뒷면 제거, `FrontCounterClockwise = FALSE`, 깊이 비교 `LESS` | 뒷면 제거, `VK_FRONT_FACE_CLOCKWISE`, `VK_COMPARE_OP_LESS`. 음수 높이 뷰포트를 쓰면 앞면 방향이 DirectX 12와 같다 **[추론]** | V/vertexpostproc.html |
+| ↳ 고정 상태 | 채우기 `SOLID`, `FrontCounterClockwise = FALSE`, 깊이 비교 `LESS` | `VK_POLYGON_MODE_FILL`, `VK_FRONT_FACE_CLOCKWISE`, `VK_COMPARE_OP_LESS`. 음수 높이 뷰포트를 쓰면 앞면 방향이 DirectX 12와 같다 **[추론]** | V/vertexpostproc.html |
+| ↳ `Blend` | `None`: `BlendEnable = FALSE`. `PremultipliedAlpha`: 색·알파 모두 `ONE`, `INV_SRC_ALPHA`, `ADD` | `blendEnable = VK_FALSE` / `VK_BLEND_FACTOR_ONE`, `VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA`, `VK_BLEND_OP_ADD` | L/api/d3d12/ns-d3d12-d3d12_render_target_blend_desc, R/VkPipelineColorBlendAttachmentState.html |
+| ↳ `Depth` | `TestAndWrite`: `DepthEnable = TRUE`, `DEPTH_WRITE_MASK_ALL`. `TestOnly`: 쓰기 마스크 `ZERO`. `Off`: `DepthEnable = FALSE`, 쓰기 마스크 `ZERO` | `depthTestEnable`·`depthWriteEnable` 둘 다 / 테스트만 / 둘 다 끔 | L/api/d3d12/ns-d3d12-d3d12_depth_stencil_desc, R/VkPipelineDepthStencilStateCreateInfo.html |
+| ↳ `Cull` | `D3D12_CULL_MODE_BACK`, `D3D12_CULL_MODE_NONE` | `VK_CULL_MODE_BACK_BIT`, `VK_CULL_MODE_NONE` | L/api/d3d12/ne-d3d12-d3d12_cull_mode, R/VkCullModeFlagBits.html |
+| `CreateTexture` | 기본 힙 `TEXTURE2D`(`R8G8B8A8_UNORM`, 밉 1), `CreateCommittedResource3` 첫 레이아웃 `COMMON`, `TEXTURE2D` SRV | `vkCreateImage`(`VK_FORMAT_R8G8B8A8_UNORM`, `SAMPLED`·`TRANSFER_DST`, 밉 1), `VkImageView`, sampled image 디스크립터 | L/api/d3d12/nf-d3d12-id3d12device10-createcommittedresource3, R/VkImageCreateInfo.html |
+| ↳ 업로드 | 업로드 버퍼의 행 간격은 `GetCopyableFootprints1`의 `RowPitch`(256의 배수), `CopyTextureRegion`(배치된 footprint → 서브리소스 번호). 자기 커맨드 리스트로 실행한다 | 스테이징 버퍼에서 `vkCmdCopyBufferToImage`. `bufferRowLength` 0은 빈틈없는 행이다. 복사 전 `UNDEFINED`→`TRANSFER_DST_OPTIMAL`, 뒤 `SHADER_READ_ONLY_OPTIMAL` 배리어 **[추론]** | L/api/d3d12/nf-d3d12-id3d12device8-getcopyablefootprints1, R/VkBufferImageCopy.html |
+| ↳ 뒤의 프레임이 배리어 없이 읽는 것 | `COMMON` 레이아웃 텍스처는 `ExecuteCommandLists`마다 배리어 없이 복사 대상·셰이더 리소스가 되고, 호출이 끝나면 캐시가 비워진다 | 업로드 끝의 레이아웃 전환 배리어가 프래그먼트 셰이더 읽기를 막는다 **[추론]** | EB(COMMON Layout, Barrier-Free Access, Synchronization) |
+| 고정 샘플러 | 셰이더에서 보이는 샘플러 힙(`MIN_MAG_MIP_POINT`, `MIN_MAG_MIP_LINEAR`, 둘 다 `CLAMP`), 루트 플래그 `SAMPLER_HEAP_DIRECTLY_INDEXED` | 바인딩 1의 `VkSampler`(`VK_FILTER_NEAREST`+`MIPMAP_MODE_NEAREST`, `LINEAR`+`LINEAR`, `CLAMP_TO_EDGE`) **[추론]** | SM66, R/VkSamplerCreateInfo.html |
 | `name` 인자 | `ID3D12Object::SetName`(UTF-16) | `vkSetDebugUtilsObjectNameEXT`(UTF-8) | L/api/d3d12/nf-d3d12-id3d12object-setname, R/vkSetDebugUtilsObjectNameEXT.html |
-| `BeginFrame` | 펜스 대기, 할당자와 리스트 `Reset`, `SetDescriptorHeaps`, `SetGraphicsRootSignature`. 힙을 루트 시그니처보다 먼저 설정해야 한다 | timeline semaphore 대기, 커맨드 풀 리셋, `vkBeginCommandBuffer`, 디스크립터 셋 바인드 | SM66(SetDescriptorHeaps and Set*RootSignature), R/vkWaitSemaphores.html |
+| `BeginFrame` | 펜스 대기, 할당자와 리스트 `Reset`, `SetDescriptorHeaps`(리소스 힙과 샘플러 힙), `SetGraphicsRootSignature`. 힙을 루트 시그니처보다 먼저 설정해야 한다 | timeline semaphore 대기, 커맨드 풀 리셋, `vkBeginCommandBuffer`, 디스크립터 셋 바인드 | SM66(SetDescriptorHeaps and Set*RootSignature), R/vkWaitSemaphores.html |
 | `SubmitFrame` | `Close`, `ExecuteCommandLists`, `Signal` | `vkQueueSubmit2`. 획득 세마포어를 기다리고, 표시 세마포어와 timeline semaphore에 신호를 보낸다 | L/api/d3d12/nf-d3d12-id3d12commandqueue-signal, R/vkQueueSubmit2.html |
 | `IsLost` | `GetDeviceRemovedReason`, 또는 호출이 `DXGI_ERROR_DEVICE_REMOVED`·`DXGI_ERROR_DEVICE_RESET`을 돌려준 적이 있음 | 호출이 `VK_ERROR_DEVICE_LOST`를 돌려준 적이 있음 | L/api/d3d12/nf-d3d12-id3d12device-getdeviceremovedreason, V/devsandqueues.html(Lost Device) |
 | `HasDefaultGpuChanged` | 새로 만든 팩토리의 `EnumAdapters1(0)`과 디바이스를 만들 때의 LUID 비교 | 새로 만든 `VkInstance`의 첫 물리 디바이스와 `VkPhysicalDeviceIDProperties::deviceLUID` 비교 **[추론]** | L/api/dxgi/nf-dxgi-idxgifactory1-enumadapters1, R/VkPhysicalDeviceIDProperties.html |
@@ -94,11 +101,12 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 | RHI | DirectX 12 | Vulkan |
 |---|---|---|
 | `B8G8R8A8Unorm` | `DXGI_FORMAT_B8G8R8A8_UNORM` | `VK_FORMAT_B8G8R8A8_UNORM`. 표면이 지원하는지 `vkGetPhysicalDeviceSurfaceFormatsKHR`로 확인한다 |
+| `R8G8B8A8Unorm` | `DXGI_FORMAT_R8G8B8A8_UNORM` | `VK_FORMAT_R8G8B8A8_UNORM`. 샘플링과 선형 필터를 지원하는지 조회한다 |
 | `D32Float` | `DXGI_FORMAT_D32_FLOAT` | `VK_FORMAT_D32_SFLOAT`. 깊이 첨부로 쓸 수 있는지 조회한다 |
 
 ## 6. 바인드리스 번호
 
-`Buffer::GetBindlessIndex`와 `PerFrameBuffer::Write`가 돌려주는 번호가 셰이더의 `ResourceDescriptorHeap[번호]`다.
+`Buffer::GetBindlessIndex`, `SampledTexture::GetBindlessIndex`, `PerFrameBuffer::Write`가 돌려주는 번호가 셰이더의 `ResourceDescriptorHeap[번호]`다. 고정 샘플러는 `SamplerDescriptorHeap[번호]`로 읽고, 번호는 `RHI\Types.h`의 상수다. DirectX 12는 샘플러 힙의 번호, Vulkan은 셋 0 바인딩 1 배열의 번호다.
 
 | DirectX 12 | Vulkan | 근거 |
 |---|---|---|
@@ -116,6 +124,7 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 | 드로우별 상수 | 루트 시그니처 전체 64 DWORD(256바이트) | 1.3은 128바이트, 1.4는 256바이트 | `c_maxDrawConstantsSize` |
 | 버퍼 원소 크기 | 2048바이트(`D3D12_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES`) | 따로 없음 | `c_maxBufferStride`, 4의 배수 |
 | 버퍼 전체 크기(뷰) | 원소 수로 정해짐 | `maxStorageBufferRange` 2^27바이트 | — |
+| 텍스처 너비·높이 | 16384(`D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION`) | `maxImageDimension2D` 4096 | `c_maxTextureSize` |
 | 차원당 메시 그룹 수 | 64K 미만 | 65535 | `c_maxMeshGroupCount` |
 | 전체 메시 그룹 수 | 2^22 | 2^22 | 한 차원만 쓰므로 걸리지 않음 |
 | 메시 그룹당 출력 정점, 도형 | 256, 256 | 256, 256 | 셰이더가 지킨다 |

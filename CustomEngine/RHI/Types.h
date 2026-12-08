@@ -18,9 +18,17 @@ namespace RHI
 	// Not a parameter of BeginRendering: Direct3D 12 wants the clear value when the depth buffer is created.
 	constexpr float c_clearDepth = 1.0f;
 
+	// Largest width and height of a texture that both APIs accept: Vulkan 1.3 guarantees maxImageDimension2D 4096, Direct3D 12 16384.
+	constexpr uint32_t c_maxTextureSize = 4096;
+
+	// Indices for SamplerDescriptorHeap in shaders. Every sampler clamps texture coordinates to the edge.
+	constexpr uint32_t c_pointClampSampler = 0;
+	constexpr uint32_t c_linearClampSampler = 1;
+
 	enum class Format
 	{
 		B8G8R8A8Unorm,
+		R8G8B8A8Unorm,
 		D32Float,
 	};
 

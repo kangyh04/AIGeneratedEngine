@@ -17,6 +17,7 @@
 | `ReflectionTests` | 콘솔 실행 파일 | 생성기 파서와 생성된 리플렉션 코드 시험 | 없음 |
 | `AnimationTests` | 콘솔 실행 파일 | 애니메이션 곡선·클립·Animator·이벤트 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `JsonTests` | 콘솔 실행 파일 | JSON 읽기·쓰기 시험 | 없음 |
+| `SpriteTests` | 콘솔 실행 파일 | PNG 디코드·스프라이트 시트·화면 변환·그리기 순서·스프라이트 Level 저장 시험(GPU 없이, [engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `SceneTests` | 콘솔 실행 파일 | 게임오브젝트·컴포넌트·World·Level 저장·불러오기 시험([engine-architecture.md](engine-architecture.md)) | 없음 |
 | `PhysicsTests` | 콘솔 실행 파일 | 물리 모듈·컴포넌트·이벤트·레이캐스트·넓은 단계·충돌 레이어·CCD 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 
@@ -49,6 +50,8 @@
 | `SwapChain` | `IDXGISwapChain3` | `VkSwapchainKHR` + `VkSurfaceKHR` |
 | `CommandList` | `ID3D12GraphicsCommandList7` | `VkCommandBuffer` |
 | `Buffer`, `Texture` | `ID3D12Resource` | `VkBuffer`, `VkImage` + 메모리 |
+| `SampledTexture` | `ID3D12Resource` + SRV | `VkImage` + `VkImageView` + 메모리 |
+| 고정 샘플러 | 셰이더에서 보이는 샘플러 힙의 디스크립터 | 바인딩 1의 `VkSampler` |
 | `GraphicsPipeline` | 증폭·메시·픽셀 셰이더 PSO(파이프라인 상태 스트림) | 태스크·메시·프래그먼트 `VkPipeline` |
 | 메시 그리기 | `DispatchMesh` | `vkCmdDrawMeshTasksEXT` |
 | 제출 번호 | 펜스 값 | timeline semaphore 값 |
@@ -73,6 +76,10 @@
 - `Device`가 소멸할 때는 GPU를 기다린 다음 대기 목록을 비운다. 이 대기는 예외를 던지지 않는다.
 - 디바이스는 자기가 만든 모든 객체보다 오래 살아야 한다.
 - 스왑체인은 예외로, 소멸할 때 GPU를 기다리고 바로 해제한다. 창 하나에는 스왑체인이 하나만 있을 수 있기 때문이다.
+
+**텍스처와 샘플러.** 셰이더가 읽는 텍스처는 `R8G8B8A8Unorm` 2D이고 밉이 없으며, 크기는 `c_maxTextureSize`까지다. 만들 때 픽셀을 복사하고, 그 뒤에 제출한 프레임은 배리어 없이 읽는다. 렌더 타깃·배리어에 쓰는 `Texture`와는 다른 클래스다. 샘플러는 디바이스가 만드는 고정 세트이고, 번호는 `RHI\Types.h`의 상수가 정본이다. 샘플러를 만드는 인터페이스는 없다.
+
+**파이프라인 상태.** 섞기(`None`·`PremultipliedAlpha`), 깊이(`TestAndWrite`·`TestOnly`·`Off`, 비교는 less), 컬링(`Back`·`None`)은 desc에 기본값 없이 적는다. 채우기, 앞면 방향, 깊이 비교는 고정이다.
 
 **상태와 배리어.** 텍스처 상태는 RHI의 열거형(`RenderTarget`, `DepthWrite`, `Present` 등)으로 표현하고 호출하는 쪽이 전·후 상태를 적는다. 백엔드는 열거형 하나를 자기 API의 동기화 단계·접근·레이아웃으로 바꾸는 표를 하나 가진다. 자동 상태 추적은 하지 않는다.
 

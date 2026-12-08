@@ -20,6 +20,8 @@ namespace RHI
 		std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc, const char* name) override;
 		std::unique_ptr<Buffer> CreateBuffer(std::span<const std::byte> data, uint32_t stride, const char* name) override;
 		std::unique_ptr<PerFrameBuffer> CreatePerFrameBuffer(uint32_t size, const char* name) override;
+		std::unique_ptr<SampledTexture> CreateTexture(uint32_t width, uint32_t height, std::span<const std::byte> pixels,
+			const char* name) override;
 
 		CommandList& BeginFrame() override;
 		void SubmitFrame() override;
@@ -47,9 +49,12 @@ namespace RHI
 
 		// Copies the data on the GPU. The copy is finished before any frame submitted later starts.
 		void Upload(ID3D12Resource& destination, std::span<const std::byte> data);
+		// To the only subresource of a 2D texture in the layout COMMON, from rows without padding.
+		void UploadTexture(ID3D12Resource& destination, const D3D12_RESOURCE_DESC1& desc, std::span<const std::byte> pixels);
 
-		// Creates a view for StructuredBuffer<T> in shaders and returns its bindless index.
+		// Creates a view for StructuredBuffer<T> or Texture2D<T> in shaders and returns its bindless index.
 		uint32_t CreateStructuredView(ID3D12Resource& resource, uint64_t firstElement, uint32_t elementCount, uint32_t stride);
+		uint32_t CreateTextureView(ID3D12Resource& resource, DXGI_FORMAT format);
 
 		// Keeps the object or the index until the GPU finished every frame that can use it.
 		void ReleaseAfterGpu(ComPtr<ID3D12Object> object);
@@ -74,6 +79,13 @@ namespace RHI
 		};
 
 		void CreateRootSignature();
+		void CreateSamplers();
+		uint32_t CreateView(ID3D12Resource& resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& desc);
+
+		// Fills an upload buffer of the size, records the copy from it in a list of its own and executes the list.
+		template <typename TFill, typename TRecord>
+		void CopyFromUploadBuffer(uint64_t size, TFill fill, TRecord record);
+
 		HRESULT SignalQueue() noexcept;
 		HRESULT WaitForSubmission(uint64_t submission) noexcept;
 		bool Execute(ID3D12CommandList& list);
@@ -96,6 +108,7 @@ namespace RHI
 
 		ComPtr<ID3D12DescriptorHeap> m_bindlessHeap;
 		BindlessIndexAllocator m_bindlessIndices;
+		ComPtr<ID3D12DescriptorHeap> m_samplerHeap;
 
 		// The fence counts submissions: it reaches a number when the GPU finished everything submitted up to it.
 		ComPtr<ID3D12Fence> m_fence;

@@ -14,4 +14,5 @@
   <Project Path="ReflectionGenerator/ReflectionGenerator.vcxproj" />
   <Project Path="ReflectionTests/ReflectionTests.vcxproj" />
   <Project Path="SceneTests/SceneTests.vcxproj" />
+  <Project Path="SpriteTests/SpriteTests.vcxproj" />
 </Solution>

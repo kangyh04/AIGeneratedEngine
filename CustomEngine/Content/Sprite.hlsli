@@ -1,0 +1,23 @@
+#pragma once
+
+#include "DrawConstants.hlsli"
+
+// Matches SpriteDrawConstants in SpritePass.cpp.
+struct SpriteDrawConstants
+{
+	float4x4 transform;	// From a corner of the quad, x to the right and y down from 0 to 1, to clip space.
+	float4 uvRect;		// The top left corner of the frame and its size, in texture coordinates.
+	float4 color;		// Multiplies the image, alpha not premultiplied.
+	uint texture;
+	uint textureSampler;
+	float alphaCutoff;
+	uint cutout;		// Nonzero: discards pixels below the cutoff and writes the others opaque.
+};
+
+DRAW_CONSTANTS(SpriteDrawConstants, g_draw);
+
+struct SpriteVertex
+{
+	float4 pos : SV_Position;
+	float2 uv : TEXCOORD0;
+};

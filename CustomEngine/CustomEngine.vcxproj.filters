@@ -28,6 +28,9 @@
     <Filter Include="Physics">
       <UniqueIdentifier>9d2f6b41-3e8a-4c75-b1d9-6a0e47c58f12</UniqueIdentifier>
     </Filter>
+    <Filter Include="Sprites">
+      <UniqueIdentifier>6b1d9e3a-2f47-4c85-a0b6-d84e17f3c592</UniqueIdentifier>
+    </Filter>
     <Filter Include="Scene">
       <UniqueIdentifier>c41e7b52-9a3d-4f68-8e15-2b7d0c93a6f4</UniqueIdentifier>
     </Filter>
@@ -64,8 +67,32 @@
     <ClInclude Include="Common\Win32Helper.h">
       <Filter>Common</Filter>
     </ClInclude>
-    <ClInclude Include="Content\CubeRenderer.h">
+    <ClInclude Include="Content\SpriteDemo.h">
       <Filter>Content</Filter>
+    </ClInclude>
+    <ClInclude Include="Content\SpritePass.h">
+      <Filter>Content</Filter>
+    </ClInclude>
+    <ClInclude Include="Content\WorldRenderer.h">
+      <Filter>Content</Filter>
+    </ClInclude>
+    <ClInclude Include="Sprites\Png.h">
+      <Filter>Sprites</Filter>
+    </ClInclude>
+    <ClInclude Include="Sprites\ScreenTransform.h">
+      <Filter>Sprites</Filter>
+    </ClInclude>
+    <ClInclude Include="Sprites\Sprite.h">
+      <Filter>Sprites</Filter>
+    </ClInclude>
+    <ClInclude Include="Sprites\SpriteOrder.h">
+      <Filter>Sprites</Filter>
+    </ClInclude>
+    <ClInclude Include="Sprites\SpriteSheet.h">
+      <Filter>Sprites</Filter>
+    </ClInclude>
+    <ClInclude Include="Sprites\SpriteTrack.h">
+      <Filter>Sprites</Filter>
     </ClInclude>
     <ClInclude Include="Content\AnimationDemo.h">
       <Filter>Content</Filter>
@@ -187,8 +214,23 @@
     <ClCompile Include="Animation\Tracks.cpp">
       <Filter>Animation</Filter>
     </ClCompile>
-    <ClCompile Include="Content\CubeRenderer.cpp">
+    <ClCompile Include="Content\SpriteDemo.cpp">
       <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Content\SpritePass.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Content\WorldRenderer.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Sprites\Png.cpp">
+      <Filter>Sprites</Filter>
+    </ClCompile>
+    <ClCompile Include="Sprites\SpriteSheet.cpp">
+      <Filter>Sprites</Filter>
+    </ClCompile>
+    <ClCompile Include="Sprites\SpriteTrack.cpp">
+      <Filter>Sprites</Filter>
     </ClCompile>
     <ClCompile Include="Content\AnimationDemo.cpp">
       <Filter>Content</Filter>
@@ -268,7 +310,16 @@
     <FxCompile Include="Content\CubePixelShader.hlsl">
       <Filter>Content</Filter>
     </FxCompile>
+    <FxCompile Include="Content\SpriteMeshShader.hlsl">
+      <Filter>Content</Filter>
+    </FxCompile>
+    <FxCompile Include="Content\SpritePixelShader.hlsl">
+      <Filter>Content</Filter>
+    </FxCompile>
     <None Include="Content\Cube.hlsli">
+      <Filter>Content</Filter>
+    </None>
+    <None Include="Content\Sprite.hlsli">
       <Filter>Content</Filter>
     </None>
     <None Include="Content\DrawConstants.hlsli">
@@ -289,6 +340,30 @@
       <Filter>Assets</Filter>
     </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Animations\SwayWide.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\Bubbles.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\Bubbles.png">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\Hud.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\Hud.png">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\SpriteDemoController.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\Walk.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\WorldSprites.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\WorldSprites.png">
       <Filter>Assets</Filter>
     </CopyFileToFolders>
   </ItemGroup>

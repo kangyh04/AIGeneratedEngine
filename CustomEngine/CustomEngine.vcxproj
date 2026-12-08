@@ -103,7 +103,9 @@
     <ClInclude Include="App.h" />
     <ClInclude Include="Common\StepTimer.h" />
     <ClInclude Include="Common\Win32Helper.h" />
-    <ClInclude Include="Content\CubeRenderer.h" />
+    <ClInclude Include="Content\SpriteDemo.h" />
+    <ClInclude Include="Content\SpritePass.h" />
+    <ClInclude Include="Content\WorldRenderer.h" />
     <ClInclude Include="Content\AnimationDemo.h" />
     <ClInclude Include="Content\FreeCameraController.h" />
     <ClInclude Include="Content\PhysicsDemo.h" />
@@ -138,10 +140,18 @@
     <ClInclude Include="Scene\Module.h" />
     <ClInclude Include="Scene\Transform.h" />
     <ClInclude Include="Scene\World.h" />
+    <ClInclude Include="Sprites\Png.h" />
+    <ClInclude Include="Sprites\ScreenTransform.h" />
+    <ClInclude Include="Sprites\Sprite.h" />
+    <ClInclude Include="Sprites\SpriteOrder.h" />
+    <ClInclude Include="Sprites\SpriteSheet.h" />
+    <ClInclude Include="Sprites\SpriteTrack.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="App.cpp" />
-    <ClCompile Include="Content\CubeRenderer.cpp" />
+    <ClCompile Include="Content\SpriteDemo.cpp" />
+    <ClCompile Include="Content\SpritePass.cpp" />
+    <ClCompile Include="Content\WorldRenderer.cpp" />
     <ClCompile Include="Content\AnimationDemo.cpp" />
     <ClCompile Include="Content\FreeCameraController.cpp" />
     <ClCompile Include="Content\PhysicsDemo.cpp" />
@@ -220,6 +230,15 @@
     <ClCompile Include="Scene\World.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Sprites\Png.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Sprites\SpriteSheet.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Sprites\SpriteTrack.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <Manifest Include="CustomEngine.manifest" />
@@ -231,7 +250,14 @@
     <FxCompile Include="Content\CubePixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
+    <FxCompile Include="Content\SpriteMeshShader.hlsl">
+      <ShaderType>Mesh</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Content\SpritePixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
     <None Include="Content\Cube.hlsli" />
+    <None Include="Content\Sprite.hlsli" />
     <None Include="Content\DrawConstants.hlsli" />
   </ItemGroup>
   <!-- Assets\ goes to $(OutDir)Assets\ with its folders, where the app reads it. -->
@@ -249,6 +275,30 @@
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Animations\SwayWide.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\Bubbles.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\Bubbles.png">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\Hud.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\Hud.png">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\SpriteDemoController.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\Walk.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\WorldSprites.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sprites\WorldSprites.png">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
   </ItemGroup>

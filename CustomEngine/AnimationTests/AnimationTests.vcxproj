@@ -93,6 +93,8 @@
     <ClInclude Include="..\Animation\Fade.h" />
     <ClInclude Include="..\Animation\Pose.h" />
     <ClInclude Include="..\Animation\Tracks.h" />
+    <ClInclude Include="..\Sprites\Sprite.h" />
+    <ClInclude Include="..\Sprites\SpriteTrack.h" />
     <ClInclude Include="TestComponents.h" />
   </ItemGroup>
   <ItemGroup>
@@ -111,6 +113,7 @@
     <ClCompile Include="..\Animation\KeyframeAnimation.cpp" />
     <ClCompile Include="..\Animation\Pose.cpp" />
     <ClCompile Include="..\Animation\Tracks.cpp" />
+    <ClCompile Include="..\Sprites\SpriteTrack.cpp" />
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

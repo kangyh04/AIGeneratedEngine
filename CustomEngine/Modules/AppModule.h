@@ -19,15 +19,15 @@ namespace CustomEngine
 		~AppModule() = default;
 	};
 
-	// Each module implementation has one function that creates it for the window of the app.
-	using CreateModuleFunction = std::unique_ptr<Scene::Module> (*)(HWND window);
+	// Each graphics module has one function that creates it for the window of the app and the folder of its assets.
+	using CreateModuleFunction = std::unique_ptr<Scene::Module> (*)(HWND window, const std::filesystem::path& assetRoot);
 
 	// Input::InputModule from the window messages, Raw Input and XInput.
 	std::unique_ptr<Scene::Module> CreateWin32InputModule(HWND window);
 
 	// Draws the world with the RHI into the window.
-	std::unique_ptr<Scene::Module> CreateRhiGraphicsModule(HWND window);
+	std::unique_ptr<Scene::Module> CreateRhiGraphicsModule(HWND window, const std::filesystem::path& assetRoot);
 
-	// Draws nothing and creates no GPU device.
-	std::unique_ptr<Scene::Module> CreateNullGraphicsModule(HWND window);
+	// Draws nothing, creates no GPU device and loads no asset.
+	std::unique_ptr<Scene::Module> CreateNullGraphicsModule(HWND window, const std::filesystem::path& assetRoot);
 }

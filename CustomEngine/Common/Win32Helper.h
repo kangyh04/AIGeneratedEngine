@@ -9,6 +9,16 @@ namespace CustomEngine
 			static_cast<uint32_t>(HRESULT_FROM_WIN32(error)), location.file_name(), location.line(), location.function_name()));
 	}
 
+	// For calls that return an HRESULT. The message carries it and the failing call site.
+	inline void ThrowIfFailed(HRESULT hr, const std::source_location& location = std::source_location::current())
+	{
+		if (FAILED(hr))
+		{
+			throw std::runtime_error(std::format("HRESULT 0x{:08X}\n{}({})\n{}", static_cast<uint32_t>(hr), location.file_name(),
+				location.line(), location.function_name()));
+		}
+	}
+
 	// For Win32 calls that report failure through GetLastError.
 	[[noreturn]] inline void ThrowLastError(const std::source_location& location = std::source_location::current())
 	{

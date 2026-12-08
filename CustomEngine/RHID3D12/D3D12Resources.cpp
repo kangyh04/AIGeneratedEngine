@@ -8,6 +8,9 @@ namespace RHI
 {
 	namespace
 	{
+		// Of R8G8B8A8Unorm, the only format of sampled textures.
+		constexpr uint64_t c_bytesPerPixel = 4;
+
 		void RequireStride(uint32_t stride)
 		{
 			Require(stride > 0 && stride % sizeof(uint32_t) == 0 && stride <= c_maxBufferStride,
@@ -64,6 +67,59 @@ namespace RHI
 		{
 			return { shader.data(), shader.size() };
 		}
+
+		D3D12_RENDER_TARGET_BLEND_DESC ToNative(BlendMode mode)
+		{
+			D3D12_RENDER_TARGET_BLEND_DESC desc = {};
+			desc.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+			switch (mode)
+			{
+			case BlendMode::None:
+				return desc;
+			case BlendMode::PremultipliedAlpha:
+				desc.BlendEnable = TRUE;
+				desc.SrcBlend = D3D12_BLEND_ONE;
+				desc.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+				desc.BlendOp = D3D12_BLEND_OP_ADD;
+				desc.SrcBlendAlpha = D3D12_BLEND_ONE;
+				desc.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+				desc.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+				return desc;
+			}
+			throw std::invalid_argument("Unknown blend mode.");
+		}
+
+		D3D12_DEPTH_STENCIL_DESC ToNative(DepthMode mode)
+		{
+			D3D12_DEPTH_STENCIL_DESC desc = {};
+			desc.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+			switch (mode)
+			{
+			case DepthMode::TestAndWrite:
+				desc.DepthEnable = TRUE;
+				desc.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+				return desc;
+			case DepthMode::TestOnly:
+				desc.DepthEnable = TRUE;
+				desc.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+				return desc;
+			case DepthMode::Off:
+				desc.DepthEnable = FALSE;
+				desc.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+				return desc;
+			}
+			throw std::invalid_argument("Unknown depth mode.");
+		}
+
+		D3D12_CULL_MODE ToNative(CullMode mode)
+		{
+			switch (mode)
+			{
+			case CullMode::Back:	return D3D12_CULL_MODE_BACK;
+			case CullMode::None:	return D3D12_CULL_MODE_NONE;
+			}
+			throw std::invalid_argument("Unknown cull mode.");
+		}
 	}
 
 	DXGI_FORMAT ToNative(Format format)
@@ -71,6 +127,7 @@ namespace RHI
 		switch (format)
 		{
 		case Format::B8G8R8A8Unorm:	return DXGI_FORMAT_B8G8R8A8_UNORM;
+		case Format::R8G8B8A8Unorm:	return DXGI_FORMAT_R8G8B8A8_UNORM;
 		case Format::D32Float:		return DXGI_FORMAT_D32_FLOAT;
 		}
 		throw std::invalid_argument("Unknown format.");
@@ -137,6 +194,39 @@ namespace RHI
 		return m_bindlessIndices[frame];
 	}
 
+	D3D12SampledTexture::D3D12SampledTexture(D3D12Device& device, uint32_t width, uint32_t height, std::span<const std::byte> pixels,
+		const char* name) :
+		m_device(device)
+	{
+		Require(width >= 1 && width <= c_maxTextureSize && height >= 1 && height <= c_maxTextureSize,
+			"The width and the height of a texture must be from 1 to c_maxTextureSize.");
+		Require(pixels.size() == uint64_t{ width } * height * c_bytesPerPixel, "A texture needs 4 bytes for each pixel.");
+
+		D3D12_HEAP_PROPERTIES heap = {};
+		heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+		D3D12_RESOURCE_DESC1 desc = {};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+		desc.Width = width;
+		desc.Height = height;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		desc.SampleDesc.Count = 1;
+		ThrowIfFailed(device.GetNative().CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_COMMON,
+			nullptr, nullptr, 0, nullptr, IID_PPV_ARGS(&m_resource)));
+		SetName(*m_resource.Get(), name);
+		m_bindlessIndex = device.CreateTextureView(*m_resource.Get(), desc.Format);
+
+		// Last, because an exception after it would release the resource while the GPU writes to it.
+		device.UploadTexture(*m_resource.Get(), desc, pixels);
+	}
+
+	D3D12SampledTexture::~D3D12SampledTexture()
+	{
+		m_device.ReleaseAfterGpu(std::move(m_resource));
+		m_device.ReleaseAfterGpu(m_bindlessIndex);
+	}
+
 	D3D12Texture::D3D12Texture(ComPtr<ID3D12Resource> resource, D3D12_CPU_DESCRIPTOR_HANDLE view) :
 		m_resource(std::move(resource)),
 		m_view(view)
@@ -167,13 +257,11 @@ namespace RHI
 		stream.MeshShader.Value = ToNative(desc.MeshShader);
 		stream.PixelShader.Value = ToNative(desc.PixelShader);
 		stream.Rasterizer.Value.FillMode = D3D12_FILL_MODE_SOLID;
-		stream.Rasterizer.Value.CullMode = D3D12_CULL_MODE_BACK;
+		stream.Rasterizer.Value.CullMode = ToNative(desc.Cull);
 		stream.Rasterizer.Value.FrontCounterClockwise = FALSE;
 		stream.Rasterizer.Value.DepthClipEnable = TRUE;
-		stream.Blend.Value.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-		stream.DepthStencil.Value.DepthEnable = TRUE;
-		stream.DepthStencil.Value.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-		stream.DepthStencil.Value.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+		stream.Blend.Value.RenderTarget[0] = ToNative(desc.Blend);
+		stream.DepthStencil.Value = ToNative(desc.Depth);
 		stream.RenderTargetFormats.Value.NumRenderTargets = 1;
 		stream.RenderTargetFormats.Value.RTFormats[0] = ToNative(desc.RenderTargetFormat);
 		stream.DepthFormat.Value = ToNative(desc.DepthFormat);

@@ -1,7 +1,7 @@
 #include "Cube.hlsli"
 #include "DrawConstants.hlsli"
 
-// The structures match the ones in CubeRenderer.cpp.
+// The structures match the ones in WorldRenderer.cpp.
 struct DrawConstants
 {
 	float4x4 model;

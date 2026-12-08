@@ -3,6 +3,7 @@
 #include "CreateD3D12Device.h"
 #include "D3D12SwapChain.h"
 
+#include <cassert>
 #include <cstring>
 
 #if defined(_DEBUG)
@@ -24,6 +25,10 @@ namespace RHI
 		constexpr uint32_t c_bindlessCapacity = 65536;
 
 		constexpr uint32_t c_noBindlessIndex = UINT32_MAX;
+
+		// The fixed samplers, in the order of their indices in Types.h.
+		constexpr D3D12_FILTER c_samplerFilters[] = { D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_FILTER_MIN_MAG_MIP_LINEAR };
+		static_assert(c_pointClampSampler == 0 && c_linearClampSampler == 1, "c_samplerFilters lists the samplers in index order");
 
 		// Submission of objects released while a frame is recorded, until SubmitFrame gives the frame its number.
 		constexpr uint64_t c_recordingSubmission = UINT64_MAX;
@@ -145,6 +150,7 @@ namespace RHI
 		heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 		ThrowIfFailed(m_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&m_bindlessHeap)));
 		SetName(*m_bindlessHeap.Get(), "Bindless resource heap");
+		CreateSamplers();
 
 		ThrowIfFailed(m_device->CreateFence(m_lastSubmission, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_fence)));
 		SetName(*m_fence.Get(), "Submission fence");
@@ -174,12 +180,38 @@ namespace RHI
 		desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
 		desc.Desc_1_1.NumParameters = 1;
 		desc.Desc_1_1.pParameters = &drawConstants;
-		desc.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
+		desc.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED;
 
 		ComPtr<ID3DBlob> signature;
 		ThrowIfFailed(D3D12SerializeVersionedRootSignature(&desc, &signature, nullptr));
 		ThrowIfFailed(m_device->CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(), IID_PPV_ARGS(&m_rootSignature)));
 		SetName(*m_rootSignature.Get(), "Bindless root signature");
+	}
+
+	void D3D12Device::CreateSamplers()
+	{
+		D3D12_DESCRIPTOR_HEAP_DESC heapDesc = {};
+		heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
+		heapDesc.NumDescriptors = static_cast<UINT>(std::size(c_samplerFilters));
+		heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+		ThrowIfFailed(m_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&m_samplerHeap)));
+		SetName(*m_samplerHeap.Get(), "Sampler heap");
+
+		D3D12_CPU_DESCRIPTOR_HANDLE descriptor = m_samplerHeap->GetCPUDescriptorHandleForHeapStart();
+		const UINT increment = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+		for (const D3D12_FILTER filter : c_samplerFilters)
+		{
+			D3D12_SAMPLER_DESC desc = {};
+			desc.Filter = filter;
+			desc.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+			desc.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+			desc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+			desc.MaxAnisotropy = 1;
+			desc.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+			desc.MaxLOD = D3D12_FLOAT32_MAX;
+			m_device->CreateSampler(&desc, descriptor);
+			descriptor.ptr += increment;
+		}
 	}
 
 	std::unique_ptr<SwapChain> D3D12Device::CreateSwapChain(HWND window, uint32_t width, uint32_t height, Format format)
@@ -207,6 +239,12 @@ namespace RHI
 		return std::make_unique<D3D12PerFrameBuffer>(*this, size, name);
 	}
 
+	std::unique_ptr<SampledTexture> D3D12Device::CreateTexture(uint32_t width, uint32_t height, std::span<const std::byte> pixels,
+		const char* name)
+	{
+		return std::make_unique<D3D12SampledTexture>(*this, width, height, pixels, name);
+	}
+
 	CommandList& D3D12Device::BeginFrame()
 	{
 		m_frameIndex = (m_frameIndex + 1) % c_frameCount;
@@ -219,9 +257,9 @@ namespace RHI
 		Succeeded(list.Reset(frame.Allocator.Get(), nullptr));
 		m_recording = true;
 
-		// Direct heap indexing requires the heap to be set before the root signature.
-		ID3D12DescriptorHeap* const heap = m_bindlessHeap.Get();
-		list.SetDescriptorHeaps(1, &heap);
+		// Direct heap indexing requires the heaps to be set before the root signature.
+		ID3D12DescriptorHeap* const heaps[] = { m_bindlessHeap.Get(), m_samplerHeap.Get() };
+		list.SetDescriptorHeaps(static_cast<UINT>(std::size(heaps)), heaps);
 		list.SetGraphicsRootSignature(m_rootSignature.Get());
 		return *m_commandList;
 	}
@@ -348,16 +386,17 @@ namespace RHI
 		return resource;
 	}
 
-	void D3D12Device::Upload(ID3D12Resource& destination, std::span<const std::byte> data)
+	template <typename TFill, typename TRecord>
+	void D3D12Device::CopyFromUploadBuffer(uint64_t size, TFill fill, TRecord record)
 	{
-		// Loading many buffers between two frames must not pile up the memory of finished uploads.
+		// Loading many resources between two frames must not pile up the memory of finished uploads.
 		ReleaseFinished();
 
-		const ComPtr<ID3D12Resource> source = CreateBufferResource(D3D12_HEAP_TYPE_UPLOAD, data.size(), "Upload buffer");
+		const ComPtr<ID3D12Resource> source = CreateBufferResource(D3D12_HEAP_TYPE_UPLOAD, size, "Upload buffer");
 		void* mapped = nullptr;
 		const D3D12_RANGE noRead = {};
 		ThrowIfFailed(source->Map(0, &noRead, &mapped));
-		std::memcpy(mapped, data.data(), data.size());
+		fill(static_cast<std::byte*>(mapped));
 		source->Unmap(0, nullptr);
 
 		ComPtr<ID3D12CommandAllocator> allocator;
@@ -365,14 +404,51 @@ namespace RHI
 		ComPtr<ID3D12GraphicsCommandList> list;
 		ThrowIfFailed(m_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)));
 
-		// No barriers: a buffer can be used without one in every ExecuteCommandLists call that did not use it before.
-		list->CopyResource(&destination, source.Get());
+		record(*list.Get(), *source.Get());
 		ThrowIfFailed(list->Close());
 		Execute(*list.Get());
 
 		// Not ReleaseAfterGpu, which would wait for the frame being recorded.
 		m_released.push_back({ m_lastSubmission, source, c_noBindlessIndex });
 		m_released.push_back({ m_lastSubmission, allocator, c_noBindlessIndex });
+	}
+
+	void D3D12Device::Upload(ID3D12Resource& destination, std::span<const std::byte> data)
+	{
+		// No barriers: a buffer can be used without one in every ExecuteCommandLists call that did not use it before.
+		CopyFromUploadBuffer(data.size(), [&](std::byte* mapped) { std::memcpy(mapped, data.data(), data.size()); },
+			[&](ID3D12GraphicsCommandList& list, ID3D12Resource& source) { list.CopyResource(&destination, &source); });
+	}
+
+	void D3D12Device::UploadTexture(ID3D12Resource& destination, const D3D12_RESOURCE_DESC1& desc, std::span<const std::byte> pixels)
+	{
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
+		UINT rowCount = 0;
+		UINT64 rowSize = 0;
+		UINT64 totalSize = 0;
+		m_device->GetCopyableFootprints1(&desc, 0, 1, 0, &footprint, &rowCount, &rowSize, &totalSize);
+		assert(rowSize * rowCount == pixels.size());
+
+		// No barriers: a texture in the layout COMMON can be a copy destination, and a shader resource in a later
+		// ExecuteCommandLists call, without one.
+		CopyFromUploadBuffer(totalSize, [&](std::byte* mapped)
+		{
+			for (UINT row = 0; row < rowCount; row++)
+			{
+				std::memcpy(mapped + footprint.Offset + uint64_t{ row } * footprint.Footprint.RowPitch, pixels.data() + row * rowSize, rowSize);
+			}
+		}, [&](ID3D12GraphicsCommandList& list, ID3D12Resource& source)
+		{
+			D3D12_TEXTURE_COPY_LOCATION to = {};
+			to.pResource = &destination;
+			to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+			to.SubresourceIndex = 0;
+			D3D12_TEXTURE_COPY_LOCATION from = {};
+			from.pResource = &source;
+			from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+			from.PlacedFootprint = footprint;
+			list.CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+		});
 	}
 
 	uint32_t D3D12Device::CreateStructuredView(ID3D12Resource& resource, uint64_t firstElement, uint32_t elementCount, uint32_t stride)
@@ -383,7 +459,21 @@ namespace RHI
 		desc.Buffer.FirstElement = firstElement;
 		desc.Buffer.NumElements = elementCount;
 		desc.Buffer.StructureByteStride = stride;
+		return CreateView(resource, desc);
+	}
 
+	uint32_t D3D12Device::CreateTextureView(ID3D12Resource& resource, DXGI_FORMAT format)
+	{
+		D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
+		desc.Format = format;
+		desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+		desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		desc.Texture2D.MipLevels = 1;
+		return CreateView(resource, desc);
+	}
+
+	uint32_t D3D12Device::CreateView(ID3D12Resource& resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& desc)
+	{
 		const uint32_t index = m_bindlessIndices.Allocate();
 		D3D12_CPU_DESCRIPTOR_HANDLE descriptor = m_bindlessHeap->GetCPUDescriptorHandleForHeapStart();
 		descriptor.ptr += SIZE_T{ index } * m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);

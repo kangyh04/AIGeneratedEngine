@@ -2,7 +2,7 @@
 #include "AppModule.h"
 
 #include "..\Common\Win32Helper.h"
-#include "..\Content\CubeRenderer.h"
+#include "..\Content\WorldRenderer.h"
 #include "..\RHID3D12\CreateD3D12Device.h"
 
 #include <utility>
@@ -11,6 +11,8 @@ namespace CustomEngine
 {
 	namespace
 	{
+		// shortcut: the back buffer and sprite textures are UNORM, so sRGB images show their colors unchanged but blend and filter
+		// in sRGB space; use the _SRGB formats of both when lighting needs linear color.
 		constexpr RHI::Format c_backBufferFormat = RHI::Format::B8G8R8A8Unorm;
 
 		namespace DisplayMetrics
@@ -25,11 +27,13 @@ namespace CustomEngine
 
 		struct OutputSize
 		{
-			uint32_t Width;
+			uint32_t Width;			// Of the render target.
 			uint32_t Height;
+			uint32_t WindowWidth;	// Of the client area, which shows the render target stretched.
+			uint32_t WindowHeight;
 		};
 
-		// Size of the render target in pixels, at least 1 x 1.
+		// Sizes in pixels, each at least 1 x 1.
 		OutputSize GetOutputSize(HWND window)
 		{
 			// The process is Per-Monitor V2 DPI aware through the application manifest, so this reports physical pixels.
@@ -38,7 +42,8 @@ namespace CustomEngine
 			{
 				ThrowLastError();
 			}
-			OutputSize size = { static_cast<uint32_t>(clientRect.right), static_cast<uint32_t>(clientRect.bottom) };
+			const uint32_t windowWidth = std::max(static_cast<uint32_t>(clientRect.right), 1u);
+			const uint32_t windowHeight = std::max(static_cast<uint32_t>(clientRect.bottom), 1u);
 
 			const UINT dpi = GetDpiForWindow(window);
 			if (dpi == 0)
@@ -49,12 +54,12 @@ namespace CustomEngine
 
 			// The larger side is compared with the width, so the rule is the same in portrait orientation.
 			if (!DisplayMetrics::SupportHighResolutions && dpi > DisplayMetrics::DpiThreshold &&
-				std::max(size.Width, size.Height) > DisplayMetrics::WidthThreshold &&
-				std::min(size.Width, size.Height) > DisplayMetrics::HeightThreshold)
+				std::max(windowWidth, windowHeight) > DisplayMetrics::WidthThreshold &&
+				std::min(windowWidth, windowHeight) > DisplayMetrics::HeightThreshold)
 			{
-				size = { (size.Width + 1) / 2, (size.Height + 1) / 2 };
+				return { (windowWidth + 1) / 2, (windowHeight + 1) / 2, windowWidth, windowHeight };
 			}
-			return { std::max(size.Width, 1u), std::max(size.Height, 1u) };
+			return { windowWidth, windowHeight, windowWidth, windowHeight };
 		}
 
 #if defined(_DEBUG)
@@ -83,7 +88,9 @@ namespace CustomEngine
 		{
 		public:
 			// The window must outlive the module.
-			explicit RhiGraphics(HWND window) : m_window(window)
+			RhiGraphics(HWND window, std::filesystem::path assetRoot) :
+				m_window(window),
+				m_assetRoot(std::move(assetRoot))
 			{
 				CreateDeviceObjects();
 			}
@@ -132,7 +139,7 @@ namespace CustomEngine
 					{
 						return;	// The next frame creates a new device with the current size.
 					}
-					m_renderer->SetOutputSize(size.Width, size.Height);
+					m_renderer->SetOutputSize(size.Width, size.Height, size.WindowWidth, size.WindowHeight);
 				}
 
 				m_backBuffer = m_swapChain->AcquireNextImage();
@@ -173,8 +180,8 @@ namespace CustomEngine
 				const OutputSize size = GetOutputSize(m_window);
 				m_device = RHI::CreateD3D12Device();
 				m_swapChain = m_device->CreateSwapChain(m_window, size.Width, size.Height, c_backBufferFormat);
-				m_renderer = std::make_unique<CubeRenderer>(*m_device, c_backBufferFormat);
-				m_renderer->SetOutputSize(size.Width, size.Height);
+				m_renderer = std::make_unique<WorldRenderer>(*m_device, c_backBufferFormat, m_assetRoot);
+				m_renderer->SetOutputSize(size.Width, size.Height, size.WindowWidth, size.WindowHeight);
 			}
 
 			// Releases everything that uses the device. The device is idle afterwards and can be destroyed.
@@ -186,12 +193,13 @@ namespace CustomEngine
 			}
 
 			const HWND m_window;
+			const std::filesystem::path m_assetRoot;
 
 			// Destroyed in reverse order, also when an exception unwinds: the device outlives what it created. The world destroys
 			// this module before the app destroys the window, so the window outlives the swap chain that presents to it.
 			std::unique_ptr<RHI::Device> m_device;
 			std::unique_ptr<RHI::SwapChain> m_swapChain;
-			std::unique_ptr<CubeRenderer> m_renderer;
+			std::unique_ptr<WorldRenderer> m_renderer;
 
 			// The image and the commands of the frame from BeginFrame to Render, if the swap chain gave an image.
 			RHI::Texture* m_backBuffer = nullptr;
@@ -202,8 +210,8 @@ namespace CustomEngine
 		};
 	}
 
-	std::unique_ptr<Scene::Module> CreateRhiGraphicsModule(HWND window)
+	std::unique_ptr<Scene::Module> CreateRhiGraphicsModule(HWND window, const std::filesystem::path& assetRoot)
 	{
-		return std::make_unique<RhiGraphics>(window);
+		return std::make_unique<RhiGraphics>(window, assetRoot);
 	}
 }

@@ -1,5 +1,5 @@
 #include "pch.h"
-#include "CubeRenderer.h"
+#include "WorldRenderer.h"
 
 #include "..\Common\Win32Helper.h"
 #include "..\Scene\CameraComponent.h"
@@ -99,12 +99,13 @@ namespace CustomEngine
 		}
 	}
 
-	CubeRenderer::CubeRenderer(RHI::Device& device, RHI::Format renderTargetFormat) :
+	WorldRenderer::WorldRenderer(RHI::Device& device, RHI::Format renderTargetFormat, const std::filesystem::path& assetRoot) :
 		m_device(device),
 		m_vertices(device.CreateBuffer(std::as_bytes(std::span(c_vertices)), sizeof(Vertex), "Cube vertices")),
 		m_meshlets(device.CreateBuffer(std::as_bytes(std::span(c_meshlets)), sizeof(Meshlet), "Cube meshlets")),
 		m_triangles(device.CreateBuffer(std::as_bytes(std::span(c_triangles)), sizeof(uint32_t), "Cube triangles")),
-		m_frameConstantsBuffer(device.CreatePerFrameBuffer(sizeof(FrameConstants), "Frame constants"))
+		m_frameConstantsBuffer(device.CreatePerFrameBuffer(sizeof(FrameConstants), "Frame constants")),
+		m_sprites(device, renderTargetFormat, c_depthFormat, assetRoot)
 	{
 		const std::vector<std::byte> meshShader = ReadData(L"CubeMeshShader.cso");
 		const std::vector<std::byte> pixelShader = ReadData(L"CubePixelShader.cso");
@@ -112,19 +113,24 @@ namespace CustomEngine
 			.MeshShader = meshShader,
 			.PixelShader = pixelShader,
 			.RenderTargetFormat = renderTargetFormat,
-			.DepthFormat = c_depthFormat }, "Cube pipeline");
+			.DepthFormat = c_depthFormat,
+			.Blend = RHI::BlendMode::None,
+			.Depth = RHI::DepthMode::TestAndWrite,
+			.Cull = RHI::CullMode::Back }, "Cube pipeline");
 	}
 
-	void CubeRenderer::SetOutputSize(uint32_t width, uint32_t height)
+	void WorldRenderer::SetOutputSize(uint32_t width, uint32_t height, uint32_t windowWidth, uint32_t windowHeight)
 	{
 		m_width = width;
 		m_height = height;
+		m_windowWidth = windowWidth;
+		m_windowHeight = windowHeight;
 		m_depthBuffer = m_device.CreateDepthBuffer(width, height, c_depthFormat, "Depth buffer");
 	}
 
-	void CubeRenderer::Render(RHI::CommandList& commandList, RHI::Texture& renderTarget, const Scene::World& world)
+	void WorldRenderer::Render(RHI::CommandList& commandList, RHI::Texture& renderTarget, const Scene::World& world)
 	{
-		commandList.BeginEvent("Draw the cube");
+		commandList.BeginEvent("Draw the world");
 
 		commandList.TextureBarrier(renderTarget, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
 		commandList.TextureBarrier(*m_depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
@@ -146,10 +152,12 @@ namespace CustomEngine
 			{
 				lens.fovAngleY *= 2.0f;
 			}
+			const Math::Matrix4x4 view = Scene::ViewMatrix(camera);
+			const Math::Matrix4x4 projection = Scene::ProjectionMatrix(lens, aspectRatio);
 			const FrameConstants frameConstants =
 			{
-				.view = Math::Transpose(Scene::ViewMatrix(camera)),
-				.projection = Math::Transpose(Scene::ProjectionMatrix(lens, aspectRatio)),
+				.view = Math::Transpose(view),
+				.projection = Math::Transpose(projection),
 			};
 
 			commandList.SetPipeline(*m_pipeline);
@@ -173,7 +181,9 @@ namespace CustomEngine
 					commandList.DispatchMesh(static_cast<uint32_t>(std::size(c_meshlets)));
 				}
 			}
+			m_sprites.DrawWorld(commandList, world, view, view * projection, camera.rotation);
 		}
+		m_sprites.DrawScreen(commandList, world, m_windowWidth, m_windowHeight);
 		commandList.EndRendering();
 
 		commandList.TextureBarrier(renderTarget, RHI::TextureState::RenderTarget, RHI::TextureState::Present);

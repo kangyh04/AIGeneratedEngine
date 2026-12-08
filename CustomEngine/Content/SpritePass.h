@@ -1,0 +1,91 @@
+#pragma once
+
+#include "Math\Matrix4x4.h"
+#include "Math\Quaternion.h"
+#include "RHI\Device.h"
+#include "Scene\World.h"
+#include "Sprites\SpriteSheet.h"
+
+#include <map>
+
+namespace Sprites
+{
+	class Sprite;
+	class SpriteRenderer;
+	class ScreenSprite;
+}
+
+namespace CustomEngine
+{
+	// Draws the Sprites::SpriteRenderer and Sprites::ScreenSprite components of the active game objects of a world, each with one
+	// mesh shader group. Loads each sheet and each image once, on the first draw that needs it, so a new device needs a new pass.
+	// Throws std::runtime_error for a sheet or an image that cannot be loaded, a frame that the sheet lacks, and a pixelsPerUnit
+	// that is not finite and more than 0.
+	class SpritePass
+	{
+	public:
+		// The device must outlive the pass.
+		SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, std::filesystem::path assetRoot);
+
+		// After the opaque meshes: the opaque world sprites, which test and write depth, then the translucent ones from far to
+		// near, which only test it. The camera looks along -z of its rotation in world space.
+		void DrawWorld(RHI::CommandList& commandList, const Scene::World& world, const Math::Matrix4x4& view,
+			const Math::Matrix4x4& viewProjection, const Math::Quaternion& cameraRotation);
+
+		// Last: the screen sprites by order, without depth, at pixels of a window of this client size, whatever the size of the
+		// render target.
+		void DrawScreen(RHI::CommandList& commandList, const Scene::World& world, uint32_t windowWidth, uint32_t windowHeight);
+
+	private:
+		struct LoadedImage
+		{
+			std::unique_ptr<RHI::SampledTexture> texture;
+			uint32_t width;
+			uint32_t height;
+		};
+
+		struct LoadedSheet
+		{
+			Sprites::SpriteSheet sheet;
+			const LoadedImage* image;
+		};
+
+		struct WorldDraw
+		{
+			const Sprites::SpriteRenderer* sprite;
+			Math::Matrix4x4 world;	// Of the quad with the pivot at the origin.
+			float viewDepth;
+			uint32_t sequence;
+		};
+
+		struct ScreenDraw
+		{
+			const Sprites::ScreenSprite* sprite;
+			int32_t order;
+			uint32_t sequence;
+		};
+
+		const LoadedSheet& GetSheet(const std::string& path);
+
+		// Sets the draw constants and draws. `quadToClip` takes a corner of the frame, x to the right and y down from 0 to 1.
+		void Draw(RHI::CommandList& commandList, const Sprites::Sprite& sprite, const Math::Matrix4x4& quadToClip,
+			const LoadedSheet& sheet, const Sprites::SpriteFrame& frame, float alphaCutoff, bool cutout);
+
+		const Sprites::SpriteFrame& FindFrame(const Sprites::Sprite& sprite, const LoadedSheet& sheet) const;
+
+		RHI::Device& m_device;
+		std::filesystem::path m_assetRoot;
+		std::unique_ptr<RHI::GraphicsPipeline> m_opaquePipeline;
+		std::unique_ptr<RHI::GraphicsPipeline> m_translucentPipeline;
+		std::unique_ptr<RHI::GraphicsPipeline> m_screenPipeline;
+
+		// By asset path.
+		std::map<std::string, LoadedImage, std::less<>> m_images;
+		std::map<std::string, LoadedSheet, std::less<>> m_sheets;
+
+		// Of the frame being drawn, kept so that their memory is reused.
+		std::vector<WorldDraw> m_opaque;
+		std::vector<WorldDraw> m_translucent;
+		std::vector<ScreenDraw> m_screen;
+	};
+}

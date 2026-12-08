@@ -1,0 +1,228 @@
+#include "pch.h"
+#include "SpritePass.h"
+
+#include "..\Common\Win32Helper.h"
+#include "..\Scene\AssetPath.h"
+#include "..\Sprites\Png.h"
+#include "..\Sprites\ScreenTransform.h"
+#include "..\Sprites\Sprite.h"
+#include "..\Sprites\SpriteOrder.h"
+
+namespace CustomEngine
+{
+	namespace
+	{
+		// Matches SpriteDrawConstants in Sprite.hlsli.
+		struct SpriteDrawConstants
+		{
+			Math::Matrix4x4 transform;	// Transposed, because shaders read matrices column by column.
+			Math::Vector4 uvRect;
+			Math::Vector4 color;
+			uint32_t texture;
+			uint32_t textureSampler;
+			float alphaCutoff;
+			uint32_t cutout;
+		};
+		static_assert(sizeof(SpriteDrawConstants) <= RHI::c_maxDrawConstantsSize);
+
+		// The quad of a sprite has its two triangles in one group.
+		constexpr uint32_t c_groupsPerSprite = 1;
+
+		// Only opaque sprites, which cut out, read the cutoff.
+		constexpr float c_unusedCutoff = 0.0f;
+
+		// Calls `draw` with each component of the type and its game object, for the active game objects of the world in order.
+		template <typename TComponent, typename TFunction>
+		void ForEachActive(const Scene::World& world, TFunction draw)
+		{
+			for (const std::unique_ptr<Scene::Level>& level : world.GetLevels())
+			{
+				for (const std::unique_ptr<Scene::GameObject>& gameObject : level->GetGameObjects())
+				{
+					if (!gameObject->IsActiveInHierarchy())
+					{
+						continue;
+					}
+					for (const std::unique_ptr<Scene::Component>& component : gameObject->GetComponents())
+					{
+						if (const TComponent* const typed = dynamic_cast<const TComponent*>(component.get()))
+						{
+							draw(*typed, *gameObject);
+						}
+					}
+				}
+			}
+		}
+
+		// From a corner of the frame to units around its pivot, y up.
+		Math::Matrix4x4 QuadToLocal(const Sprites::SpriteFrame& frame, float pixelsPerUnit)
+		{
+			const float width = static_cast<float>(frame.width) / pixelsPerUnit;
+			const float height = static_cast<float>(frame.height) / pixelsPerUnit;
+			return { {
+				{ width, 0.0f, 0.0f, 0.0f },
+				{ 0.0f, -height, 0.0f, 0.0f },
+				{ 0.0f, 0.0f, 1.0f, 0.0f },
+				{ -frame.pivot.x * width, frame.pivot.y * height, 0.0f, 1.0f } } };
+		}
+
+		Math::Vector3 Row(const Math::Matrix4x4& matrix, int row)
+		{
+			return { matrix.m[row][0], matrix.m[row][1], matrix.m[row][2] };
+		}
+
+		std::unique_ptr<RHI::GraphicsPipeline> CreatePipeline(RHI::Device& device, std::span<const std::byte> meshShader,
+			std::span<const std::byte> pixelShader, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::BlendMode blend,
+			RHI::DepthMode depth, const char* name)
+		{
+			return device.CreateGraphicsPipeline({
+				.MeshShader = meshShader,
+				.PixelShader = pixelShader,
+				.RenderTargetFormat = renderTargetFormat,
+				.DepthFormat = depthFormat,
+				.Blend = blend,
+				.Depth = depth,
+				.Cull = RHI::CullMode::None }, name);
+		}
+	}
+
+	SpritePass::SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, std::filesystem::path assetRoot) :
+		m_device(device),
+		m_assetRoot(std::move(assetRoot))
+	{
+		const std::vector<std::byte> meshShader = ReadData(L"SpriteMeshShader.cso");
+		const std::vector<std::byte> pixelShader = ReadData(L"SpritePixelShader.cso");
+		m_opaquePipeline = CreatePipeline(device, meshShader, pixelShader, renderTargetFormat, depthFormat, RHI::BlendMode::None,
+			RHI::DepthMode::TestAndWrite, "Opaque sprite pipeline");
+		m_translucentPipeline = CreatePipeline(device, meshShader, pixelShader, renderTargetFormat, depthFormat,
+			RHI::BlendMode::PremultipliedAlpha, RHI::DepthMode::TestOnly, "Translucent sprite pipeline");
+		m_screenPipeline = CreatePipeline(device, meshShader, pixelShader, renderTargetFormat, depthFormat,
+			RHI::BlendMode::PremultipliedAlpha, RHI::DepthMode::Off, "Screen sprite pipeline");
+	}
+
+	// shortcut: every frame walks all game objects and casts their components to find the sprites, and draws each with its own
+	// DispatchMesh and draw constants; keep lists that the components register in, and draw the sprites of a frame from an instance
+	// buffer with one dispatch, when scenes have many sprites.
+	void SpritePass::DrawWorld(RHI::CommandList& commandList, const Scene::World& world, const Math::Matrix4x4& view,
+		const Math::Matrix4x4& viewProjection, const Math::Quaternion& cameraRotation)
+	{
+		m_opaque.clear();
+		m_translucent.clear();
+		uint32_t sequence = 0;
+		ForEachActive<Sprites::SpriteRenderer>(world, [&](const Sprites::SpriteRenderer& sprite, const Scene::GameObject& gameObject)
+		{
+			if (sprite.sheet.empty())
+			{
+				return;
+			}
+			if (!(sprite.pixelsPerUnit > 0.0f && sprite.pixelsPerUnit <= FLT_MAX))
+			{
+				throw std::runtime_error(std::format("The SpriteRenderer of the game object \"{}\" has the pixelsPerUnit {}, which is not "
+					"finite and more than 0.", gameObject.name, sprite.pixelsPerUnit));
+			}
+			Math::Matrix4x4 matrix = gameObject.transform.GetWorldMatrix();
+			const Math::Vector3 position = Row(matrix, 3);
+			if (sprite.billboard)
+			{
+				const Math::Vector3 scale = { Math::Length(Row(matrix, 0)), Math::Length(Row(matrix, 1)), Math::Length(Row(matrix, 2)) };
+				matrix = Math::Scaling(scale) * Math::ToMatrix(cameraRotation) * Math::Translation(position);
+			}
+			// The camera looks along -z of view space.
+			const WorldDraw draw = { &sprite, matrix, -Math::TransformPoint(position, view).z, sequence++ };
+			(sprite.translucent ? m_translucent : m_opaque).push_back(draw);
+		});
+		Sprites::SortFarToNear(std::span(m_translucent));
+
+		commandList.BeginEvent("Draw world sprites");
+		const auto drawAll = [&](const std::vector<WorldDraw>& draws, bool cutout)
+		{
+			for (const WorldDraw& draw : draws)
+			{
+				const LoadedSheet& sheet = GetSheet(draw.sprite->sheet);
+				const Sprites::SpriteFrame& frame = FindFrame(*draw.sprite, sheet);
+				Draw(commandList, *draw.sprite, QuadToLocal(frame, draw.sprite->pixelsPerUnit) * draw.world * viewProjection, sheet, frame,
+					draw.sprite->alphaCutoff, cutout);
+			}
+		};
+		commandList.SetPipeline(*m_opaquePipeline);
+		drawAll(m_opaque, true);
+		commandList.SetPipeline(*m_translucentPipeline);
+		drawAll(m_translucent, false);
+		commandList.EndEvent();
+	}
+
+	void SpritePass::DrawScreen(RHI::CommandList& commandList, const Scene::World& world, uint32_t windowWidth, uint32_t windowHeight)
+	{
+		m_screen.clear();
+		uint32_t sequence = 0;
+		ForEachActive<Sprites::ScreenSprite>(world, [&](const Sprites::ScreenSprite& sprite, const Scene::GameObject&)
+		{
+			if (!sprite.sheet.empty())
+			{
+				m_screen.push_back({ &sprite, sprite.order, sequence++ });
+			}
+		});
+		Sprites::SortByOrder(std::span(m_screen));
+
+		commandList.BeginEvent("Draw screen sprites");
+		commandList.SetPipeline(*m_screenPipeline);
+		for (const ScreenDraw& draw : m_screen)
+		{
+			const LoadedSheet& sheet = GetSheet(draw.sprite->sheet);
+			const Sprites::SpriteFrame& frame = FindFrame(*draw.sprite, sheet);
+			const Math::Matrix4x4 transform =
+				Sprites::QuadToScreen(frame, draw.sprite->position, draw.sprite->scale, windowWidth, windowHeight);
+			Draw(commandList, *draw.sprite, transform, sheet, frame, c_unusedCutoff, false);
+		}
+		commandList.EndEvent();
+	}
+
+	const SpritePass::LoadedSheet& SpritePass::GetSheet(const std::string& path)
+	{
+		if (const auto found = m_sheets.find(path); found != m_sheets.end())
+		{
+			return found->second;
+		}
+		Sprites::SpriteSheet sheet = Sprites::SpriteSheet::LoadFile(Scene::AssetFilePath(m_assetRoot, path));
+		auto image = m_images.find(sheet.GetImage());
+		if (image == m_images.end())
+		{
+			const Sprites::Image loaded = Sprites::LoadPngFile(Scene::AssetFilePath(m_assetRoot, sheet.GetImage()), RHI::c_maxTextureSize);
+			std::unique_ptr<RHI::SampledTexture> texture = m_device.CreateTexture(loaded.width, loaded.height, loaded.pixels,
+				sheet.GetImage().c_str());
+			image = m_images.emplace(sheet.GetImage(), LoadedImage{ std::move(texture), loaded.width, loaded.height }).first;
+		}
+		sheet.CheckImageSize(image->second.width, image->second.height);
+		return m_sheets.emplace(path, LoadedSheet{ std::move(sheet), &image->second }).first->second;
+	}
+
+	const Sprites::SpriteFrame& SpritePass::FindFrame(const Sprites::Sprite& sprite, const LoadedSheet& sheet) const
+	{
+		const Sprites::SpriteFrame* const frame = sheet.sheet.FindFrame(sprite.frame);
+		if (frame == nullptr)
+		{
+			throw std::runtime_error(std::format("The sprite sheet {} has no frame \"{}\".", sprite.sheet, sprite.frame));
+		}
+		return *frame;
+	}
+
+	void SpritePass::Draw(RHI::CommandList& commandList, const Sprites::Sprite& sprite, const Math::Matrix4x4& quadToClip,
+		const LoadedSheet& sheet, const Sprites::SpriteFrame& frame, float alphaCutoff, bool cutout)
+	{
+		const float imageWidth = static_cast<float>(sheet.image->width);
+		const float imageHeight = static_cast<float>(sheet.image->height);
+		const SpriteDrawConstants constants =
+		{
+			.transform = Math::Transpose(quadToClip),
+			.uvRect = { static_cast<float>(frame.x) / imageWidth, static_cast<float>(frame.y) / imageHeight,
+				static_cast<float>(frame.width) / imageWidth, static_cast<float>(frame.height) / imageHeight },
+			.color = sprite.color,
+			.texture = sheet.image->texture->GetBindlessIndex(),
+			.textureSampler = sheet.sheet.GetFilter() == Sprites::SpriteFilter::Point ? RHI::c_pointClampSampler : RHI::c_linearClampSampler,
+			.alphaCutoff = alphaCutoff,
+			.cutout = cutout ? 1u : 0u,
+		};
+		commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+		commandList.DispatchMesh(c_groupsPerSprite);
+	}
+}

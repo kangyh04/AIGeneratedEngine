@@ -1,0 +1,13 @@
+{
+  "format": "CustomEngine.SpriteSheet",
+  "version": 1,
+  "image": "Sprites/WorldSprites.png",
+  "filter": "point",
+  "frames": [
+    { "name": "walk0", "x": 0, "y": 0, "width": 16, "height": 16, "pivot": [0.5, 1] },
+    { "name": "walk1", "x": 16, "y": 0, "width": 16, "height": 16, "pivot": [0.5, 1] },
+    { "name": "walk2", "x": 32, "y": 0, "width": 16, "height": 16, "pivot": [0.5, 1] },
+    { "name": "walk3", "x": 48, "y": 0, "width": 16, "height": 16, "pivot": [0.5, 1] },
+    { "name": "sign", "x": 64, "y": 0, "width": 16, "height": 16, "pivot": [0.5, 1] }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "format": "CustomEngine.AnimationClip",
+  "version": 1,
+  "length": 0.8,
+  "loop": true,
+  "tracks": [
+    {
+      "kind": "sprite",
+      "target": "",
+      "keys": [
+        { "time": 0, "frame": "walk0" },
+        { "time": 0.2, "frame": "walk1" },
+        { "time": 0.4, "frame": "walk2" },
+        { "time": 0.6, "frame": "walk3" }
+      ]
+    },
+    {
+      "kind": "sprite",
+      "target": "Heart",
+      "keys": [
+        { "time": 0, "frame": "heart_full" },
+        { "time": 0.4, "frame": "heart_empty" }
+      ]
+    }
+  ]
+}

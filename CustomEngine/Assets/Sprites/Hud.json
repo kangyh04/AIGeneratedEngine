@@ -1,0 +1,11 @@
+{
+  "format": "CustomEngine.SpriteSheet",
+  "version": 1,
+  "image": "Sprites/Hud.png",
+  "filter": "point",
+  "frames": [
+    { "name": "panel", "x": 0, "y": 0, "width": 32, "height": 16, "pivot": [0, 0] },
+    { "name": "heart_full", "x": 32, "y": 0, "width": 8, "height": 8, "pivot": [0.5, 0.5] },
+    { "name": "heart_empty", "x": 40, "y": 0, "width": 8, "height": 8, "pivot": [0.5, 0.5] }
+  ]
+}

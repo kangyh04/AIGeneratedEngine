@@ -1,0 +1,18 @@
+{
+  "format": "CustomEngine.AnimatorController",
+  "version": 1,
+  "parameters": [],
+  "layers": [
+    {
+      "name": "Base",
+      "blending": "override",
+      "weight": 1,
+      "mask": [],
+      "defaultState": "Walk",
+      "states": [
+        { "name": "Walk", "clip": "Sprites/Walk.json", "transitions": [] }
+      ],
+      "anyStateTransitions": []
+    }
+  ]
+}

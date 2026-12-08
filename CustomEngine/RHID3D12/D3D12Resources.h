@@ -41,6 +41,21 @@ namespace RHI
 		std::array<uint32_t, c_frameCount> m_bindlessIndices;
 	};
 
+	class D3D12SampledTexture final : public SampledTexture
+	{
+	public:
+		D3D12SampledTexture(D3D12Device& device, uint32_t width, uint32_t height, std::span<const std::byte> pixels, const char* name);
+		~D3D12SampledTexture() override;
+
+		uint32_t GetBindlessIndex() const override { return m_bindlessIndex; }
+		ID3D12Resource& GetResource() const { return *m_resource.Get(); }
+
+	private:
+		D3D12Device& m_device;
+		ComPtr<ID3D12Resource> m_resource;
+		uint32_t m_bindlessIndex;
+	};
+
 	// A texture and its render target or depth view. The owner of the view keeps the descriptor heap.
 	class D3D12Texture : public Texture
 	{

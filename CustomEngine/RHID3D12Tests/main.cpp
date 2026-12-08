@@ -3,14 +3,21 @@
 
 #include "..\RHID3D12\BindlessIndexAllocator.h"
 #include "..\RHID3D12\CreateD3D12Device.h"
+#include "..\RHID3D12\D3D12Device.h"
+#include "..\RHID3D12\D3D12Resources.h"
+
+#include "SpriteMeshShader.h"
+#include "SpritePixelShader.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <set>
 #include <source_location>
 #include <stdexcept>
+#include <vector>
 
 namespace
 {
@@ -140,6 +147,155 @@ namespace
 		Check(reusedIndices == std::set<uint32_t>{ index, temporaryIndex, newIndex }, "all of them are released once the frame is done");
 	}
 
+	constexpr uint32_t c_bytesPerPixel = 4;
+
+	// Every byte different from its neighbors, so that a shifted or padded row shows.
+	std::vector<std::byte> Pixels(uint32_t width, uint32_t height)
+	{
+		std::vector<std::byte> pixels(size_t{ width } * height * c_bytesPerPixel);
+		for (size_t i = 0; i < pixels.size(); i++)
+		{
+			pixels[i] = static_cast<std::byte>(i * 7 + 1);
+		}
+		return pixels;
+	}
+
+	std::unique_ptr<RHI::SampledTexture> CreateTexture(RHI::Device& device)
+	{
+		return device.CreateTexture(1, 1, Pixels(1, 1), "Test texture");
+	}
+
+	void TestTextureArguments(RHI::Device& device)
+	{
+		constexpr uint32_t c_max = RHI::c_maxTextureSize;
+		const std::vector<std::byte> pixels = Pixels(c_max + 1, 1);
+		const std::span<const std::byte> bytes(pixels);
+
+		CheckThrows<std::invalid_argument>([&] { device.CreateTexture(0, 1, {}, "Test"); }, "a width of 0 throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateTexture(1, 0, {}, "Test"); }, "a height of 0 throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateTexture(c_max + 1, 1, bytes, "Test"); }, "a width above the limit throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateTexture(1, c_max + 1, bytes, "Test"); }, "a height above the limit throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateTexture(2, 2, bytes.first(15), "Test"); }, "too few pixels throw");
+		CheckThrows<std::invalid_argument>([&] { device.CreateTexture(2, 2, bytes.first(20), "Test"); }, "too many pixels throw");
+		CheckThrows<std::invalid_argument>([&] { device.CreateTexture(2, 2, {}, "Test"); }, "no pixels throw");
+		Check(device.CreateTexture(c_max, 1, bytes.first(c_max * c_bytesPerPixel), "Test") != nullptr, "the largest width works");
+		Check(device.CreateTexture(1, c_max, bytes.first(c_max * c_bytesPerPixel), "Test") != nullptr, "the largest height works");
+	}
+
+	void TestTextureIndices(RHI::Device& device)
+	{
+		device.WaitForGpu();
+		std::unique_ptr<RHI::SampledTexture> texture = CreateTexture(device);
+		const uint32_t index = texture->GetBindlessIndex();
+		texture.reset();
+		device.WaitForGpu();
+		texture = CreateTexture(device);
+		Check(texture->GetBindlessIndex() == index, "a texture destroyed between frames gives its index back after the GPU is done");
+
+		device.BeginFrame();
+		texture.reset();
+		const uint32_t temporaryIndex = CreateTexture(device)->GetBindlessIndex();
+		device.WaitForGpu();
+		texture = CreateTexture(device);
+		Check(texture->GetBindlessIndex() != index && texture->GetBindlessIndex() != temporaryIndex,
+			"textures destroyed while a frame is recorded keep their indices, even if everything submitted before is done");
+		device.SubmitFrame();
+		device.WaitForGpu();
+		const std::array<std::unique_ptr<RHI::SampledTexture>, 2> reused = { CreateTexture(device), CreateTexture(device) };
+		Check(std::set<uint32_t>{ reused[0]->GetBindlessIndex(), reused[1]->GetBindlessIndex() } == std::set<uint32_t>{ index, temporaryIndex },
+			"the indices come back once the frame is done");
+	}
+
+	// Copies the texture that CreateTexture made back to the CPU, outside of the RHI.
+	void TestTextureContents(RHI::Device& device)
+	{
+		// A row of 12 bytes, which the upload pads to D3D12_TEXTURE_DATA_PITCH_ALIGNMENT.
+		constexpr uint32_t c_width = 3;
+		constexpr uint32_t c_height = 2;
+		const std::vector<std::byte> pixels = Pixels(c_width, c_height);
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTexture(c_width, c_height, pixels, "Test readback texture");
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		ID3D12Resource& resource = static_cast<RHI::D3D12SampledTexture&>(*texture).GetResource();
+		RHI::ComPtr<ID3D12Resource2> resource2;
+		RHI::ThrowIfFailed(resource.QueryInterface(IID_PPV_ARGS(&resource2)));
+		const D3D12_RESOURCE_DESC1 desc = resource2->GetDesc1();
+		Check(desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM && desc.Width == c_width &&
+			desc.Height == c_height && desc.MipLevels == 1 && desc.DepthOrArraySize == 1, "the texture is R8G8B8A8 of the size, without mips");
+
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
+		UINT rowCount = 0;
+		UINT64 rowSize = 0;
+		UINT64 totalSize = 0;
+		native.GetNative().GetCopyableFootprints1(&desc, 0, 1, 0, &footprint, &rowCount, &rowSize, &totalSize);
+		Check(footprint.Footprint.RowPitch > rowSize, "the rows of the copy are padded");
+		const RHI::ComPtr<ID3D12Resource> readback = native.CreateBufferResource(D3D12_HEAP_TYPE_READBACK, totalSize, "Test readback buffer");
+
+		RHI::ComPtr<ID3D12CommandAllocator> allocator;
+		RHI::ThrowIfFailed(native.GetNative().CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+		RHI::ComPtr<ID3D12GraphicsCommandList> list;
+		RHI::ThrowIfFailed(native.GetNative().CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)));
+		D3D12_TEXTURE_COPY_LOCATION destination = {};
+		destination.pResource = readback.Get();
+		destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+		destination.PlacedFootprint = footprint;
+		D3D12_TEXTURE_COPY_LOCATION source = {};
+		source.pResource = &resource;
+		source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		source.SubresourceIndex = 0;
+		list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+		RHI::ThrowIfFailed(list->Close());
+		ID3D12CommandList* const lists[] = { list.Get() };
+		native.GetQueue().ExecuteCommandLists(1, lists);
+		device.WaitForGpu();
+
+		void* mapped = nullptr;
+		const D3D12_RANGE readRange = { 0, static_cast<SIZE_T>(totalSize) };
+		RHI::ThrowIfFailed(readback->Map(0, &readRange, &mapped));
+		bool same = true;
+		for (uint32_t row = 0; row < c_height; row++)
+		{
+			const std::byte* const copied = static_cast<const std::byte*>(mapped) + footprint.Offset + size_t{ row } * footprint.Footprint.RowPitch;
+			same = same && std::memcmp(copied, pixels.data() + size_t{ row } * c_width * c_bytesPerPixel, c_width * c_bytesPerPixel) == 0;
+		}
+		const D3D12_RANGE noWrite = {};
+		readback->Unmap(0, &noWrite);
+		Check(same, "the texture holds the pixels row by row");
+	}
+
+	void TestPipelines(RHI::Device& device)
+	{
+		const RHI::GraphicsPipelineDesc base = { {}, std::as_bytes(std::span(g_SpriteMeshShader)), std::as_bytes(std::span(g_SpritePixelShader)),
+			RHI::Format::B8G8R8A8Unorm, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::TestAndWrite, RHI::CullMode::Back };
+		int created = 0;
+		for (const RHI::BlendMode blend : { RHI::BlendMode::None, RHI::BlendMode::PremultipliedAlpha })
+		{
+			for (const RHI::DepthMode depth : { RHI::DepthMode::TestAndWrite, RHI::DepthMode::TestOnly, RHI::DepthMode::Off })
+			{
+				for (const RHI::CullMode cull : { RHI::CullMode::Back, RHI::CullMode::None })
+				{
+					RHI::GraphicsPipelineDesc desc = base;
+					desc.Blend = blend;
+					desc.Depth = depth;
+					desc.Cull = cull;
+					created += device.CreateGraphicsPipeline(desc, "Test pipeline") != nullptr ? 1 : 0;
+				}
+			}
+		}
+		Check(created == 12, "every blend, depth and cull mode makes a pipeline with the sprite shaders, which sample a texture");
+
+		constexpr int c_unknown = 7;
+		RHI::GraphicsPipelineDesc desc = base;
+		desc.Blend = static_cast<RHI::BlendMode>(c_unknown);
+		CheckThrows<std::invalid_argument>([&] { device.CreateGraphicsPipeline(desc, "Test"); }, "an unknown blend mode throws");
+		desc = base;
+		desc.Depth = static_cast<RHI::DepthMode>(c_unknown);
+		CheckThrows<std::invalid_argument>([&] { device.CreateGraphicsPipeline(desc, "Test"); }, "an unknown depth mode throws");
+		desc = base;
+		desc.Cull = static_cast<RHI::CullMode>(c_unknown);
+		CheckThrows<std::invalid_argument>([&] { device.CreateGraphicsPipeline(desc, "Test"); }, "an unknown cull mode throws");
+	}
+
 	void TestIndicesDoNotGrow(RHI::Device& device)
 	{
 		constexpr int c_frames = 500;
@@ -170,6 +326,10 @@ int main()
 		TestPerFrameBuffer(*device);
 		TestDeferredRelease(*device);
 		TestIndicesDoNotGrow(*device);
+		TestTextureArguments(*device);
+		TestTextureIndices(*device);
+		TestTextureContents(*device);
+		TestPipelines(*device);
 
 		Check(!device->IsLost(), "the device is not lost");
 #if defined(_DEBUG)
