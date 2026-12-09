@@ -8,6 +8,7 @@
 
 #include "..\Environments\Half.h"
 
+#include "SampleDepthPixelShader.h"
 #include "SampleTexturePixelShader.h"
 #include "SpriteMeshShader.h"
 #include "SpritePixelShader.h"
@@ -18,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <optional>
 #include <set>
 #include <source_location>
 #include <stdexcept>
@@ -723,6 +725,180 @@ namespace
 		CheckSamples(device, *texture, false, texels, "an R16G16Float texture reads red and green, 0 for blue and 1 for alpha");
 	}
 
+	void TestDepthTextureArguments(RHI::Device& device)
+	{
+		constexpr uint32_t c_max = RHI::c_maxTextureSize;
+		constexpr RHI::Format c_format = RHI::Format::D32Float;
+		CheckThrows<std::invalid_argument>([&] { device.CreateDepthTexture(0, 1, 1, c_format, "Test"); }, "a depth texture with a width of 0 throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateDepthTexture(1, 0, 1, c_format, "Test"); }, "a depth texture with a height of 0 throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateDepthTexture(c_max + 1, 1, 1, c_format, "Test"); },
+			"a depth texture with a width above the limit throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateDepthTexture(1, c_max + 1, 1, c_format, "Test"); },
+			"a depth texture with a height above the limit throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateDepthTexture(1, 1, 0, c_format, "Test"); }, "a depth texture without slices throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateDepthTexture(1, 1, RHI::c_maxTextureSlices + 1, c_format, "Test"); },
+			"a depth texture with more slices than the limit throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateDepthTexture(1, 1, 1, RHI::Format::R8G8B8A8Unorm, "Test"); },
+			"a depth texture of a color format throws");
+		Check(device.CreateDepthTexture(1, 1, RHI::c_maxTextureSlices, c_format, "Test") != nullptr, "a depth texture with the most slices works");
+
+		RHI::GraphicsPipelineDesc withoutPixelShader = { {}, std::as_bytes(std::span(g_SpriteMeshShader)), {}, RHI::Format::R8G8B8A8Unorm,
+			c_format, RHI::BlendMode::None, RHI::DepthMode::TestAndWrite, RHI::CullMode::None };
+		CheckThrows<std::invalid_argument>([&] { device.CreateGraphicsPipeline(withoutPixelShader, "Test"); },
+			"a pipeline with a render target and without a pixel shader throws");
+
+		const std::unique_ptr<RHI::DepthTexture> depthTexture = device.CreateDepthTexture(1, 1, 2, c_format, "Test depth texture");
+		const std::unique_ptr<RHI::Texture> depthBuffer = device.CreateDepthBuffer(1, 1, c_format, "Test depth buffer");
+		RHI::CommandList& commandList = device.BeginFrame();
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*depthTexture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget); },
+			"a depth texture that becomes a render target throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::PixelShaderRead); },
+			"a depth buffer that pixel shaders read throws");
+		commandList.TextureBarrier(*depthTexture, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		CheckThrows<std::invalid_argument>([&] { commandList.BeginRendering(*depthTexture, 2); }, "rendering into a slice past the last throws");
+		// The last slice works, and clearing it gives the frame work besides barriers, which the debug layer warns about.
+		commandList.BeginRendering(*depthTexture, 1);
+		commandList.EndRendering();
+		device.SubmitFrame();
+	}
+
+	// Matches DepthSampleDrawConstants in SampleDepthPixelShader.hlsl.
+	struct DepthSampleDrawConstants
+	{
+		float transform[4][4];	// Transposed, because shaders read matrices column by column.
+		float uvRect[4];
+		float coordinates[4];
+		uint32_t texture;
+		uint32_t textureSampler;
+	};
+
+	struct DepthSample
+	{
+		float u;
+		float slice;
+		float depth;		// To compare with.
+		uint8_t expected;	// Red of R8G8B8A8Unorm: the part of the 2 x 2 texels around u that are at least as far as the depth.
+	};
+
+	// A depth texture of 2 x 1 texels and 2 slices gets a depth in each texel of each slice from a pipeline without a render target or
+	// pixel shader, and then pixel shaders compare depths with it through the comparison sampler.
+	void TestDepthTexture(RHI::Device& device)
+	{
+		constexpr uint32_t c_width = 2;
+		constexpr uint32_t c_height = 1;
+		constexpr uint32_t c_slices = 2;
+		constexpr RHI::Format c_depthFormat = RHI::Format::D32Float;
+		// The texels of slice 1 have the depths of slice 0 the other way around, so a sample that reads the wrong slice fails.
+		constexpr float c_depths[c_slices][c_width] = { { 0.25f, 0.75f }, { 0.75f, 0.25f } };
+		constexpr float c_firstTexel = 0.25f;
+		constexpr float c_secondTexel = 0.75f;
+		constexpr float c_betweenTexels = 0.5f;
+		constexpr uint8_t c_none = 0;
+		constexpr uint8_t c_half = 128;
+		constexpr uint8_t c_all = 255;
+		const DepthSample samples[] =
+		{
+			{ c_firstTexel, 0.0f, 0.2f, c_all },
+			{ c_firstTexel, 0.0f, 0.3f, c_none },
+			{ c_secondTexel, 0.0f, 0.5f, c_all },
+			{ c_firstTexel, 1.0f, 0.5f, c_all },
+			{ c_secondTexel, 1.0f, 0.5f, c_none },
+			{ c_betweenTexels, 0.0f, 0.5f, c_half },	// Linear filtering weighs the two texels equally.
+			{ c_betweenTexels, 1.0f, 0.8f, c_none },
+		};
+		const uint32_t width = static_cast<uint32_t>(std::size(samples));
+		constexpr RHI::Format c_targetFormat = RHI::Format::R8G8B8A8Unorm;
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+
+		D3D12_HEAP_PROPERTIES heap = {};
+		heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+		D3D12_RESOURCE_DESC1 desc = {};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+		desc.Width = width;
+		desc.Height = c_height;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.Format = RHI::ToNative(c_targetFormat);
+		desc.SampleDesc.Count = 1;
+		desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+		D3D12_CLEAR_VALUE clearValue = { desc.Format, { clearColor.Red, clearColor.Green, clearColor.Blue, clearColor.Alpha } };
+		RHI::ComPtr<ID3D12Resource> resource;
+		RHI::ThrowIfFailed(native.GetNative().CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED,
+			&clearValue, nullptr, 0, nullptr, IID_PPV_ARGS(&resource)));
+		const RHI::ComPtr<ID3D12DescriptorHeap> viewHeap = RHI::CreateViewHeap(native.GetNative(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
+		const D3D12_CPU_DESCRIPTOR_HANDLE view = viewHeap->GetCPUDescriptorHandleForHeapStart();
+		native.GetNative().CreateRenderTargetView(resource.Get(), nullptr, view);
+		RHI::D3D12Texture target(resource, view);
+
+		const std::unique_ptr<RHI::DepthTexture> depthTexture = device.CreateDepthTexture(c_width, c_height, c_slices, c_depthFormat,
+			"Test depth texture");
+		const std::unique_ptr<RHI::GraphicsPipeline> depthPipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
+			{}, std::nullopt, c_depthFormat, RHI::BlendMode::None, RHI::DepthMode::TestAndWrite, RHI::CullMode::None }, "Test depth pipeline");
+		const std::unique_ptr<RHI::Texture> depthBuffer = device.CreateDepthBuffer(width, c_height, c_depthFormat, "Test depth buffer");
+		const std::unique_ptr<RHI::GraphicsPipeline> samplePipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
+			std::as_bytes(std::span(g_SampleDepthPixelShader)), c_targetFormat, c_depthFormat, RHI::BlendMode::None, RHI::DepthMode::Off,
+			RHI::CullMode::None }, "Test depth sample pipeline");
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		commandList.TextureBarrier(*depthTexture, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		for (uint32_t slice = 0; slice < c_slices; slice++)
+		{
+			commandList.BeginRendering(*depthTexture, slice);
+			commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(c_width), static_cast<float>(c_height) });
+			commandList.SetPipeline(*depthPipeline);
+			for (uint32_t texel = 0; texel < c_width; texel++)
+			{
+				// The quad covers the viewport at the depth of the texel, and the scissor rectangle keeps the texel.
+				const SpriteDrawConstants constants =
+				{
+					.transform = { { 2.0f, 0.0f, 0.0f, -1.0f }, { 0.0f, -2.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, c_depths[slice][texel] },
+						{ 0.0f, 0.0f, 0.0f, 1.0f } },
+					.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+				};
+				commandList.SetScissorRect({ texel, 0, 1, c_height });
+				commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+				commandList.DispatchMesh(1);
+			}
+			commandList.EndRendering();
+		}
+		commandList.TextureBarrier(*depthTexture, RHI::TextureState::DepthWrite, RHI::TextureState::PixelShaderRead);
+
+		commandList.TextureBarrier(target, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(target, clearColor, *depthBuffer);
+		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(c_height) });
+		commandList.SetPipeline(*samplePipeline);
+		for (uint32_t pixel = 0; pixel < width; pixel++)
+		{
+			const DepthSample& sample = samples[pixel];
+			const DepthSampleDrawConstants constants =
+			{
+				.transform = { { 2.0f, 0.0f, 0.0f, -1.0f }, { 0.0f, -2.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } },
+				.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+				.coordinates = { sample.u, 0.5f, sample.slice, sample.depth },
+				.texture = depthTexture->GetBindlessIndex(),
+				.textureSampler = RHI::c_depthCompareSampler,
+			};
+			commandList.SetScissorRect({ pixel, 0, 1, c_height });
+			commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+			commandList.DispatchMesh(1);
+		}
+		commandList.EndRendering();
+		// The layout PRESENT is COMMON, which a later ExecuteCommandLists call can copy from without a barrier.
+		commandList.TextureBarrier(target, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+
+		const std::vector<std::byte> pixels = ReadTexture(native, *resource.Get());
+		std::vector<uint8_t> expected;
+		for (const DepthSample& sample : samples)
+		{
+			expected.insert(expected.end(), { sample.expected, c_none, c_none, c_all });
+		}
+		Check(PixelsAre(pixels, expected), "each slice of a depth texture keeps the depths drawn into it, and the comparison sampler compares "
+			"them with a depth, blended between texels");
+	}
+
 	void TestPipelines(RHI::Device& device)
 	{
 		const RHI::GraphicsPipelineDesc base = { {}, std::as_bytes(std::span(g_SpriteMeshShader)), std::as_bytes(std::span(g_SpritePixelShader)),
@@ -795,6 +971,8 @@ int main()
 		TestCubeTextureArguments(*device);
 		TestCubeTextureContents(*device);
 		TestCubeSampling(*device);
+		TestDepthTextureArguments(*device);
+		TestDepthTexture(*device);
 		TestPipelines(*device);
 
 		Check(!device->IsLost(), "the device is not lost");

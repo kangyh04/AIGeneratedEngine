@@ -48,10 +48,11 @@ namespace CustomEngine
 		constexpr float c_lampIntensity = 0.3f;
 		constexpr float c_lampRange = 1.5f;
 
-		// The sun shines from this point toward the origin: the mean direction of the brightest pixels of the .hdr by luminance.
-		constexpr Math::Vector3 c_sunPosition = { 0.581f, 0.164f, -0.797f };
-		constexpr Math::Vector3 c_sunColor = { 1.0f, 0.96f, 0.9f };
-		constexpr float c_sunIntensity = 3.0f;
+		// The sun that the build takes out of the environment below gives its light as this directional light, which shines from this
+		// point toward the origin, so that the light counts once: the values that EnvironmentConverter prints for the .hdr.
+		constexpr Math::Vector3 c_sunPosition = { 0.5809f, 0.1644f, -0.7972f };
+		constexpr Math::Vector3 c_sunColor = { 1.0f, 0.8387f, 0.6021f };
+		constexpr float c_sunIntensity = 11.7579f;
 		constexpr Math::Vector3 c_origin = { 0.0f, 0.0f, 0.0f };
 
 		// Above and in front of the fox, aimed at its body.
@@ -103,12 +104,14 @@ namespace CustomEngine
 		lampLight->color = c_lampColor;
 		lampLight->intensity = c_lampIntensity;
 		lampLight->range = c_lampRange;
+		lampLight->castShadows = true;
 
 		Scene::GameObject* const sun = level.CreateGameObject("Sun");
 		sun->transform.rotation = Aim(c_sunPosition, c_origin);
 		Scene::DirectionalLightComponent* const sunLight = sun->AddComponent<Scene::DirectionalLightComponent>();
 		sunLight->color = c_sunColor;
 		sunLight->intensity = c_sunIntensity;
+		sunLight->castShadows = true;
 
 		Scene::GameObject* const spot = level.CreateGameObject("Spot light");
 		spot->transform.position = c_spotPosition;
@@ -119,6 +122,7 @@ namespace CustomEngine
 		spotLight->range = c_spotRange;
 		spotLight->innerConeAngle = c_spotInnerConeAngle;
 		spotLight->outerConeAngle = c_spotOuterConeAngle;
+		spotLight->castShadows = true;
 
 		level.CreateGameObject("Environment")->AddComponent<Scene::EnvironmentComponent>()->environment = c_environment;
 	}

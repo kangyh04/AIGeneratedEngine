@@ -12,17 +12,25 @@ namespace CustomEngine
 	// Draws the Scene::MeshRenderer components with a mesh file (Meshes\MeshFile.h) and the Scene::SkinnedMeshRenderer components
 	// of the active game objects of a world, one mesh shader group per meshlet, lit by the lights and the environment of the frame
 	// (Lighting.hlsli); a skinned mesh in the pose of its joints, or in the bind pose while the component has no poses for its mesh.
-	// Loads each mesh and each texture once, on the first draw that needs it, so a new device needs a new pass. Throws
+	// Loads each mesh and each texture once, when a frame first needs it, so a new device needs a new pass. Throws
 	// std::runtime_error for a mesh or a texture that cannot be loaded, or a mesh without a skeleton in a SkinnedMeshRenderer.
 	class MeshPass
 	{
 	public:
-		// The device must outlive the pass.
-		MeshPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, std::filesystem::path assetRoot);
+		// The device must outlive the pass. The shadow format and bias are those of the shadow map that DrawShadows draws into.
+		MeshPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::Format shadowFormat,
+			const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
+
+		// Finds the meshes of the world and poses the skinned ones for the frame. Once per frame, before Draw and DrawShadows.
+		void Prepare(const Scene::World& world);
 
 		// Between BeginRendering and EndRendering with the opaque meshes, testing and writing depth. frameConstants is the bindless
 		// index of the camera and the lights of the frame (FrameConstants of Frame.hlsli).
-		void Draw(RHI::CommandList& commandList, const Scene::World& world, uint32_t frameConstants);
+		void Draw(RHI::CommandList& commandList, uint32_t frameConstants);
+
+		// Between BeginRendering and EndRendering of a slice of a shadow map: only the depth of the meshes, through the view and
+		// projection of the frame constants.
+		void DrawShadows(RHI::CommandList& commandList, uint32_t frameConstants);
 
 	private:
 		struct LoadedSubmesh
@@ -43,6 +51,17 @@ namespace CustomEngine
 			Meshes::Skeleton skeleton;
 		};
 
+		// A mesh of the frame, its world matrix transposed for shaders and, for a skinned mesh, the bindless index of its joint
+		// matrices in the frame.
+		struct MeshDraw
+		{
+			const LoadedMesh* mesh;
+			Math::Matrix4x4 model;
+			uint32_t jointMatrices;
+		};
+
+		void Draw(RHI::CommandList& commandList, uint32_t frameConstants, const RHI::GraphicsPipeline& pipeline,
+			const RHI::GraphicsPipeline& skinnedPipeline);
 		const LoadedMesh& GetMesh(const std::string& path);
 		// The bindless index of the texture of the PNG file at the path in the format, or the index for no texture if the path is
 		// empty.
@@ -52,6 +71,12 @@ namespace CustomEngine
 		std::filesystem::path m_assetRoot;
 		std::unique_ptr<RHI::GraphicsPipeline> m_pipeline;
 		std::unique_ptr<RHI::GraphicsPipeline> m_skinnedPipeline;
+		std::unique_ptr<RHI::GraphicsPipeline> m_shadowPipeline;
+		std::unique_ptr<RHI::GraphicsPipeline> m_skinnedShadowPipeline;
+
+		// The meshes that Prepare found. They point into m_meshes, a map, whose elements stay in place as it grows.
+		std::vector<MeshDraw> m_staticDraws;
+		std::vector<MeshDraw> m_skinnedDraws;
 
 		// The joint matrices of the skinned meshes of a frame, one buffer for each in the order of drawing, as each is written once
 		// per frame.

@@ -29,6 +29,11 @@ namespace RHI
 		// B8G8R8A8Srgb shaders write linear color.
 		virtual std::unique_ptr<SwapChain> CreateSwapChain(HWND__* window, uint32_t width, uint32_t height, Format format) = 0;
 		virtual std::unique_ptr<Texture> CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name) = 0;
+		// A DepthTexture of `slices` slices, from 1 to c_maxTextureSlices, each width x height texels with the limits of CreateTexture.
+		// The format is D32Float.
+		virtual std::unique_ptr<DepthTexture> CreateDepthTexture(uint32_t width, uint32_t height, uint32_t slices, Format format,
+			const char* name) = 0;
+		// A pipeline with a render target needs a pixel shader.
 		virtual std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc, const char* name) = 0;
 
 		// The data is copied before the call returns. Frames submitted after the call can read the buffer without a barrier.

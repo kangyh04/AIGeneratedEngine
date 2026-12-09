@@ -28,6 +28,9 @@ namespace RHI
 				return { D3D12_BARRIER_SYNC_DEPTH_STENCIL, D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE, D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE };
 			case TextureState::Present:
 				return { D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_LAYOUT_PRESENT };
+			case TextureState::PixelShaderRead:
+				// Some hardware can read compressed depth in the direct queue layout without decompressing it first.
+				return { D3D12_BARRIER_SYNC_PIXEL_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE, D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE };
 			}
 			throw std::invalid_argument("Unknown texture state.");
 		}
@@ -46,6 +49,24 @@ namespace RHI
 
 	void D3D12CommandList::TextureBarrier(Texture& texture, TextureState before, TextureState after)
 	{
+		Require(before != TextureState::PixelShaderRead && after != TextureState::PixelShaderRead,
+			"Only a depth texture can be in TextureState::PixelShaderRead.");
+		Barrier(ToNative(texture).GetResource(), before, after);
+	}
+
+	void D3D12CommandList::TextureBarrier(DepthTexture& texture, TextureState before, TextureState after)
+	{
+		const auto isDepthTextureState = [](TextureState state)
+		{
+			return state == TextureState::Undefined || state == TextureState::DepthWrite || state == TextureState::PixelShaderRead;
+		};
+		Require(isDepthTextureState(before) && isDepthTextureState(after),
+			"A depth texture can only be in TextureState::Undefined, DepthWrite and PixelShaderRead.");
+		Barrier(static_cast<D3D12DepthTexture&>(texture).GetResource(), before, after);
+	}
+
+	void D3D12CommandList::Barrier(ID3D12Resource& resource, TextureState before, TextureState after)
+	{
 		const BarrierState stateBefore = ToBarrierState(before);
 		const BarrierState stateAfter = ToBarrierState(after);
 
@@ -56,7 +77,7 @@ namespace RHI
 		barrier.AccessAfter = stateAfter.Access;
 		barrier.LayoutBefore = stateBefore.Layout;
 		barrier.LayoutAfter = stateAfter.Layout;
-		barrier.pResource = &ToNative(texture).GetResource();
+		barrier.pResource = &resource;
 		barrier.Subresources.IndexOrFirstMipLevel = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 
 		D3D12_BARRIER_GROUP group = {};
@@ -74,6 +95,15 @@ namespace RHI
 		m_list->ClearRenderTargetView(renderTargetView, color, 0, nullptr);
 		m_list->ClearDepthStencilView(depthView, D3D12_CLEAR_FLAG_DEPTH, c_clearDepth, 0, 0, nullptr);
 		m_list->OMSetRenderTargets(1, &renderTargetView, FALSE, &depthView);
+	}
+
+	void D3D12CommandList::BeginRendering(DepthTexture& depthTexture, uint32_t slice)
+	{
+		const D3D12DepthTexture& native = static_cast<const D3D12DepthTexture&>(depthTexture);
+		Require(slice < native.GetSliceCount(), "The slice must be one of the depth texture.");
+		const D3D12_CPU_DESCRIPTOR_HANDLE depthView = native.GetView(slice);
+		m_list->ClearDepthStencilView(depthView, D3D12_CLEAR_FLAG_DEPTH, c_clearDepth, 0, 0, nullptr);
+		m_list->OMSetRenderTargets(0, nullptr, FALSE, &depthView);
 	}
 
 	void D3D12CommandList::EndRendering()

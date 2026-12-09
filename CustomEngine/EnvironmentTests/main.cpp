@@ -1,5 +1,6 @@
 // Tests environments without a GPU: 16-bit floats, Radiance pictures with what they reject, the cube map faces, the conversion of a
-// panorama into the specular and irradiance cubes, the environment BRDF table, and environment data and files with what they reject.
+// panorama into the specular and irradiance cubes, the sun taken out of it, the environment BRDF table, and environment data and
+// files with what they reject.
 // Prints every failed check and returns 1 if there is one.
 #include "..\Environments\EnvironmentBrdf.h"
 #include "..\Environments\EnvironmentFile.h"
@@ -20,6 +21,7 @@
 #include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <numbers>
 #include <source_location>
 #include <span>
 #include <stdexcept>
@@ -358,24 +360,25 @@ namespace
 		// A half has 11 significant bits, about 5e-4 relative; the sums add rounding of floats.
 		constexpr float c_relativeTolerance = 1e-3f;
 		const Math::Vector3 color = { 0.5f, 1.0f, 2.0f };
+		Environments::Sun sun = {};
 		const Environments::EnvironmentData environment = Environments::FilterEnvironment(Panorama(16, 8, [&](uint32_t, uint32_t) { return color; }),
-			16, 5, 4, 64);
+			16, 5, 4, 64, sun);
 		Check(environment.specularSize == 16 && environment.specularMipCount == 5 && environment.irradianceSize == 4, "the environment has the sizes");
 		Check(environment.specular.size() == Environments::CubeTexelCount(16, 5) * 4 && environment.irradiance.size() == Environments::CubeTexelCount(4, 1) * 4,
 			"the cubes have the texels of their sizes");
 		Check(AllTexelsNear(environment.specular, color, c_relativeTolerance), "a uniform environment has the same light in every mip of the specular cube");
 		Check(AllTexelsNear(environment.irradiance, color, c_relativeTolerance), "a uniform environment has its light as the irradiance");
 
-		CheckThrowsWith([] { Environments::FilterEnvironment(Panorama(8, 8, [](uint32_t, uint32_t) { return Math::Vector3{}; }), 16, 5, 4, 64); },
+		CheckThrowsWith([&] { Environments::FilterEnvironment(Panorama(8, 8, [](uint32_t, uint32_t) { return Math::Vector3{}; }), 16, 5, 4, 64, sun); },
 			"The panorama is 8 x 8 pixels instead of twice as wide as high", "a panorama that is not twice as wide as high");
-		CheckThrowsWith<std::invalid_argument>([] { Environments::FilterEnvironment(Panorama(8, 4, [](uint32_t, uint32_t) { return Math::Vector3{}; }), 16, 5, 32, 64); },
+		CheckThrowsWith<std::invalid_argument>([&] { Environments::FilterEnvironment(Panorama(8, 4, [](uint32_t, uint32_t) { return Math::Vector3{}; }), 16, 5, 32, 64, sun); },
 			"are not powers of two with the second up to the first", "an irradiance cube larger than the specular cube");
-		CheckThrowsWith<std::invalid_argument>([] { Environments::FilterEnvironment(Panorama(8, 4, [](uint32_t, uint32_t) { return Math::Vector3{}; }), 16, 6, 4, 64); },
+		CheckThrowsWith<std::invalid_argument>([&] { Environments::FilterEnvironment(Panorama(8, 4, [](uint32_t, uint32_t) { return Math::Vector3{}; }), 16, 6, 4, 64, sun); },
 			"6 mips from a chain of 5", "more specular mips than the chain");
 
 		// Values above the largest half are stored as the largest half.
 		const Environments::EnvironmentData bright = Environments::FilterEnvironment(Panorama(8, 4, [](uint32_t, uint32_t) { return Math::Vector3{ 1e6f, 1e6f, 1e6f }; }),
-			4, 1, 1, 1);
+			4, 1, 1, 1, sun);
 		Check(Environments::FromHalf(bright.specular[0]) == Environments::c_maxHalf && Environments::FromHalf(bright.irradiance[0]) == Environments::c_maxHalf,
 			"light above the largest half becomes the largest half");
 	}
@@ -412,6 +415,141 @@ namespace
 		constexpr float c_tolerance = 0.05f;
 		Check(Near(up, 1.0f, c_tolerance) && Near(down, 0.0f, c_tolerance) && Near(side, 0.5f, c_tolerance),
 			std::format("the rough reflection facing up, down and sideways is 1, 0 and 0.5 instead of {}, {} and {}", up, down, side));
+	}
+
+	// The sun needs to cover less than 1 / 1000 of the sphere to be 1000 times its mean, and two of them as well: 4 pixels of 256 x 128
+	// cover 1 / 5200 near the horizon.
+	constexpr uint32_t c_sunPanoramaWidth = 256;
+	constexpr uint32_t c_sunPanoramaHeight = 128;
+	constexpr Math::Vector3 c_skyColor = { 0.5f, 0.6f, 0.7f };
+	constexpr Math::Vector3 c_sunColor = { 20000.0f, 18000.0f, 15000.0f };
+
+	// A sky that brightens toward the bottom, (row + 1) / 128 times its color.
+	Math::Vector3 SkyRow(uint32_t y)
+	{
+		return c_skyColor * (static_cast<float>(y + 1) / c_sunPanoramaHeight);
+	}
+
+	// The pixels of a sun of 2 x 2 at the columns and rows around the horizon a quarter turn to the right of the center, along +x
+	// (TestEquirectangular), or at other columns and rows: around the center for -z, and from row 31 for 45 degrees above the horizon.
+	bool IsSunPixel(uint32_t x, uint32_t y, uint32_t firstColumn = 191, uint32_t firstRow = 63)
+	{
+		return (x == firstColumn || x == firstColumn + 1) && (y == firstRow || y == firstRow + 1);
+	}
+
+	Environments::HdrImage SunPanorama()
+	{
+		return Panorama(c_sunPanoramaWidth, c_sunPanoramaHeight, [](uint32_t x, uint32_t y) { return IsSunPixel(x, y) ? c_sunColor : SkyRow(y); });
+	}
+
+	bool PanoramaPixelNear(const Environments::HdrImage& image, uint32_t x, uint32_t y, const Math::Vector3& color, float tolerance)
+	{
+		const float* const pixel = image.pixels.data() + (size_t{ y } * image.width + x) * 3;
+		return Near(pixel[0], color.x, tolerance) && Near(pixel[1], color.y, tolerance) && Near(pixel[2], color.z, tolerance);
+	}
+
+	void TestRemoveSun()
+	{
+		Environments::HdrImage image = SunPanorama();
+		const Environments::Sun sun = Environments::RemoveSun(image);
+		// The 12 pixels around the sun are 4 of row 62, 4 of row 65 and 2 each of rows 63 and 64, so their mean is the sky of row 63.5.
+		const Math::Vector3 fill = SkyRow(63) + (SkyRow(64) - SkyRow(63)) * 0.5f;
+		// Rows 63 and 64 lie half a row from the horizon, where a pixel spans 2π / 256 by π / 128 times cos(π / 256).
+		constexpr float c_pi = std::numbers::pi_v<float>;
+		const float solidAngle = 2.0f * c_pi / c_sunPanoramaWidth * c_pi / c_sunPanoramaHeight * std::cos(c_pi / c_sunPanoramaWidth);
+		const Math::Vector3 irradiance = (c_sunColor - fill) * (4.0f * solidAngle);
+		constexpr float c_relativeTolerance = 1e-5f;
+		Check(sun.pixels == 4, std::format("the sun has 4 pixels instead of {}", sun.pixels));
+		Check(Near(sun.irradiance.x, irradiance.x, c_relativeTolerance * irradiance.x) && Near(sun.irradiance.y, irradiance.y, c_relativeTolerance * irradiance.y) &&
+			Near(sun.irradiance.z, irradiance.z, c_relativeTolerance * irradiance.z),
+			std::format("the light of the sun is the sum of (L - fill) times the solid angle of its pixels, ({}, {}, {}), instead of ({}, {}, {})", irradiance.x, irradiance.y, irradiance.z,
+				sun.irradiance.x, sun.irradiance.y, sun.irradiance.z));
+		constexpr float c_directionTolerance = 1e-5f;
+		Check(Near(sun.direction.x, 1.0f, c_directionTolerance) && Near(sun.direction.y, 0.0f, c_directionTolerance) && Near(sun.direction.z, 0.0f, c_directionTolerance),
+			std::format("the sun lies along +x instead of ({}, {}, {})", sun.direction.x, sun.direction.y, sun.direction.z));
+		bool filled = true;
+		bool unchanged = true;
+		for (uint32_t y = 0; y < c_sunPanoramaHeight; y++)
+		{
+			for (uint32_t x = 0; x < c_sunPanoramaWidth; x++)
+			{
+				if (IsSunPixel(x, y))
+				{
+					filled = filled && PanoramaPixelNear(image, x, y, fill, 1e-6f);
+				}
+				else
+				{
+					unchanged = unchanged && PanoramaPixelNear(image, x, y, SkyRow(y), 0.0f);
+				}
+			}
+		}
+		Check(filled, "the pixels of the sun take the mean color of the pixels around them");
+		Check(unchanged, "the other pixels stay as they were");
+
+		Environments::HdrImage high = Panorama(c_sunPanoramaWidth, c_sunPanoramaHeight,
+			[](uint32_t x, uint32_t y) { return IsSunPixel(x, y, 127, 31) ? c_sunColor : c_skyColor; });
+		const Environments::Sun highSun = Environments::RemoveSun(high);
+		// The rows 31 and 32 lie 0.7 degrees above and below 45 degrees, and the lower one covers a little more of the sphere.
+		constexpr float c_halfSqrt2 = 0.70710678f;
+		constexpr float c_rowTolerance = 1e-3f;
+		Check(Near(highSun.direction.x, 0.0f, c_directionTolerance) && Near(highSun.direction.y, c_halfSqrt2, c_rowTolerance) &&
+			Near(highSun.direction.z, -c_halfSqrt2, c_rowTolerance), std::format("a sun at the center 45 degrees above the horizon lies along (0, 0.71, -0.71) instead of ({}, {}, {})",
+				highSun.direction.x, highSun.direction.y, highSun.direction.z));
+
+		// A spot 900 times as bright as the sky is below 1000 times the mean, which it raises by 17 %.
+		const auto spot = [](uint32_t x, uint32_t y) { return IsSunPixel(x, y) ? c_skyColor * 900.0f : c_skyColor; };
+		Environments::HdrImage noSun = Panorama(c_sunPanoramaWidth, c_sunPanoramaHeight, spot);
+		const Environments::Sun none = Environments::RemoveSun(noSun);
+		Check(none.pixels == 0 && none.direction.x == 0.0f && none.direction.y == 0.0f && none.direction.z == 0.0f && none.irradiance.x == 0.0f &&
+			none.irradiance.y == 0.0f && none.irradiance.z == 0.0f, "a panorama without a pixel above 1000 times the mean has no sun");
+		Check(noSun.pixels == Panorama(c_sunPanoramaWidth, c_sunPanoramaHeight, spot).pixels, "a panorama without a sun stays as it is");
+
+		// Two suns a quarter turn apart lie 45 degrees from their mean direction, and the outer pixels of each 0.7 degrees more, as a
+		// pixel is 1.4 degrees wide.
+		Environments::HdrImage twoSuns = Panorama(c_sunPanoramaWidth, c_sunPanoramaHeight,
+			[](uint32_t x, uint32_t y) { return IsSunPixel(x, y) || IsSunPixel(x, y, 127) ? c_sunColor : c_skyColor; });
+		CheckThrowsWith([&] { Environments::RemoveSun(twoSuns); }, "has light above 1000 times its mean luminance 45.7 degrees from the direction of its sun",
+			"bright light in two places is not one sun");
+	}
+
+	// Texels of the specular cubes of two environments that differ, and whether they are all in mip 0.
+	bool OnlyMip0Differs(const Environments::EnvironmentData& a, const Environments::EnvironmentData& b, uint32_t& differing)
+	{
+		const uint64_t faceTexels = Environments::CubeTexelCount(a.specularSize, a.specularMipCount) / 6;
+		const uint64_t mip0Texels = uint64_t{ a.specularSize } * a.specularSize;
+		bool onlyMip0 = true;
+		differing = 0;
+		for (uint64_t texel = 0; texel < a.specular.size() / Environments::c_halvesPerTexel; texel++)
+		{
+			const uint64_t i = texel * Environments::c_halvesPerTexel;
+			if (!std::equal(a.specular.begin() + i, a.specular.begin() + i + Environments::c_halvesPerTexel, b.specular.begin() + i))
+			{
+				differing++;
+				onlyMip0 = onlyMip0 && texel % faceTexels < mip0Texels;
+			}
+		}
+		return onlyMip0;
+	}
+
+	void TestEnvironmentWithoutSun()
+	{
+		// The environment of the panorama without its sun is the environment of the panorama apart from mip 0, the background.
+		const Environments::HdrImage image = SunPanorama();
+		Environments::HdrImage withoutSun = image;
+		Environments::RemoveSun(withoutSun);
+		Environments::Sun sun = {};
+		const Environments::EnvironmentData environment = Environments::FilterEnvironment(image, 32, 6, 4, 64, sun);
+		Environments::Sun none = {};
+		const Environments::EnvironmentData expected = Environments::FilterEnvironment(withoutSun, 32, 6, 4, 64, none);
+		Check(sun.pixels == 4 && sun.direction.x > 0.99f && none.pixels == 0, "the environment takes out the sun and gives it");
+		Check(environment.irradiance == expected.irradiance, "the irradiance cube has no light of the sun");
+		uint32_t differing = 0;
+		Check(OnlyMip0Differs(environment, expected, differing) && differing > 0,
+			std::format("only mip 0 of the specular cube keeps the sun, in {} texels", differing));
+		Environments::Sun twoSuns = {};
+		CheckThrowsWith([&] { Environments::FilterEnvironment(Panorama(c_sunPanoramaWidth, c_sunPanoramaHeight,
+			[](uint32_t x, uint32_t y) { return IsSunPixel(x, y) || IsSunPixel(x, y, 127) ? c_sunColor : c_skyColor; }), 32, 6, 4, 64, twoSuns); },
+			"degrees from the direction of its sun", "an environment with bright light in two places");
 	}
 
 	void TestBrdf()
@@ -528,6 +666,8 @@ int main()
 		TestUniformEnvironment();
 		TestIrradiance();
 		TestSpecularOrientation();
+		TestRemoveSun();
+		TestEnvironmentWithoutSun();
 		TestBrdf();
 		TestEnvironmentFile();
 		TestEnvironmentFiles();

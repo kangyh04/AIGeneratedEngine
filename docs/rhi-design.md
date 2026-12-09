@@ -23,7 +23,7 @@
 | `EnvironmentConverter` | 콘솔 실행 파일 | 빌드 때 Radiance `.hdr`를 엔진 환경 파일로 바꾸는 변환 도구([ibl-design.md](ibl-design.md)) | 없음 |
 | `EnvironmentTests` | 콘솔 실행 파일 | `.hdr` 읽기·큐브 변환·밉·GGX 필터링·irradiance·BRDF 표·환경 파일 시험(GPU 없이) | 없음 |
 | `mikktspace` | 정적 라이브러리 | `ThirdParty\mikktspace`의 외부 C 소스(zlib 형식 고지). 변환 도구와 `MeshTests`만 링크한다 | 없음 |
-| `SpriteTests` | 콘솔 실행 파일 | PNG 디코드·스프라이트 시트·화면 변환·그리기 순서·스프라이트 Level 저장 시험(GPU 없이, [engine-architecture.md](engine-architecture.md) §3) | 없음 |
+| `SpriteTests` | 콘솔 실행 파일 | PNG 디코드·스프라이트 시트·화면 변환·그리기 순서·그림자 빌보드 회전·스프라이트 Level 저장 시험(GPU 없이, [engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `SceneTests` | 콘솔 실행 파일 | 게임오브젝트·컴포넌트·World·Level 저장·불러오기·조명 모으기 시험([engine-architecture.md](engine-architecture.md)) | 없음 |
 | `PhysicsTests` | 콘솔 실행 파일 | 물리 모듈·컴포넌트·이벤트·레이캐스트·넓은 단계·충돌 레이어·CCD 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 
@@ -57,6 +57,7 @@
 | `CommandList` | `ID3D12GraphicsCommandList7` | `VkCommandBuffer` |
 | `Buffer`, `Texture` | `ID3D12Resource` | `VkBuffer`, `VkImage` + 메모리 |
 | `SampledTexture` | `ID3D12Resource` + SRV | `VkImage` + `VkImageView` + 메모리 |
+| `DepthTexture` | 형식 없는(typeless) `ID3D12Resource` + 슬라이스마다 DSV + 배열 SRV | `VkImage` + 슬라이스마다 뷰 + 배열 뷰 + 메모리 |
 | 고정 샘플러 | 셰이더에서 보이는 샘플러 힙의 디스크립터 | 바인딩 1의 `VkSampler` |
 | `GraphicsPipeline` | 증폭·메시·픽셀 셰이더 PSO(파이프라인 상태 스트림) | 태스크·메시·프래그먼트 `VkPipeline` |
 | 메시 그리기 | `DispatchMesh` | `vkCmdDrawMeshTasksEXT` |
@@ -74,7 +75,7 @@
 
 **지오메트리.** 정점 셰이더를 쓰지 않는다. 태스크(DirectX 이름은 증폭) 셰이더가 그릴 메시렛을 고르고, 메시 셰이더가 정점과 삼각형을 만들고, 픽셀 셰이더가 색을 쓴다.
 - 입력 조립 단계가 없으므로 정점·인덱스 버퍼 바인딩, 입력 레이아웃, 인덱스 드로우도 없다. 정점과 메시렛 데이터는 셰이더가 전역 목록에서 읽는다.
-- 태스크 셰이더는 없어도 된다. 메시 셰이더와 픽셀 셰이더는 항상 있다.
+- 태스크 셰이더는 없어도 된다. 메시 셰이더는 항상 있다. 픽셀 셰이더는 렌더 타깃이 없는 파이프라인(깊이만 쓰는 그림자 패스)에서만 빠질 수 있다.
 - 두 API에서 모두 되는 한도 안에서 쓴다: 그룹당 스레드 128개, 메시 셰이더 그룹당 출력 정점 256개·삼각형 256개, 태스크에서 메시로 넘기는 페이로드 16KB.
 
 **자원 해제.** GPU가 다 쓴 자원만 해제한다. 이 책임은 RHI 안에 있다.
@@ -83,11 +84,13 @@
 - 디바이스는 자기가 만든 모든 객체보다 오래 살아야 한다.
 - 스왑체인은 예외로, 소멸할 때 GPU를 기다리고 바로 해제한다. 창 하나에는 스왑체인이 하나만 있을 수 있기 때문이다.
 
-**텍스처와 샘플러.** 셰이더가 읽는 텍스처는 밉이 없는 2D(`CreateTexture`)와 밉이 있는 큐브(`CreateCubeTexture`, 면 순서는 `c_cubeFaces`)이고, 크기는 `c_maxTextureSize`까지다. 형식은 색이면 `R8G8B8A8Srgb`, 그 밖의 0~1 데이터면 `R8G8B8A8Unorm`, 0~1 밖의 값이면 `R16G16B16A16Float`·`R16G16Float`이다. 큐브에서 방향이 면·텍셀을 고르는 방식은 Vulkan의 큐브 면 선택을 따른다([rhi-mapping.md](rhi-mapping.md)). `Srgb` 텍스처는 샘플링할 때 빨강·초록·파랑을 필터 전에 선형으로 풀고 알파는 그대로 둔다. 만들 때 픽셀을 복사하고, 그 뒤에 제출한 프레임은 배리어 없이 읽는다. 렌더 타깃·배리어에 쓰는 `Texture`와는 다른 클래스다. 샘플러는 디바이스가 만드는 고정 세트이고, 번호는 `RHI\Types.h`의 상수가 정본이다. 샘플러를 만드는 인터페이스는 없다.
+**텍스처와 샘플러.** 셰이더가 읽는 텍스처는 밉이 없는 2D(`CreateTexture`)와 밉이 있는 큐브(`CreateCubeTexture`, 면 순서는 `c_cubeFaces`)이고, 크기는 `c_maxTextureSize`까지다. 형식은 색이면 `R8G8B8A8Srgb`, 그 밖의 0~1 데이터면 `R8G8B8A8Unorm`, 0~1 밖의 값이면 `R16G16B16A16Float`·`R16G16Float`이다. 큐브에서 방향이 면·텍셀을 고르는 방식은 Vulkan의 큐브 면 선택을 따른다([rhi-mapping.md](rhi-mapping.md)). `Srgb` 텍스처는 샘플링할 때 빨강·초록·파랑을 필터 전에 선형으로 풀고 알파는 그대로 둔다. 만들 때 픽셀을 복사하고, 그 뒤에 제출한 프레임은 배리어 없이 읽는다. 렌더 타깃·배리어에 쓰는 `Texture`와는 다른 클래스다. 샘플러는 디바이스가 만드는 고정 세트(깊이 비교 샘플러 포함)이고, 번호는 `RHI\Types.h`의 상수가 정본이다. 샘플러를 만드는 인터페이스는 없다.
+
+**깊이 텍스처.** 깊이를 쓴 뒤 셰이더가 읽는 텍스처(그림자 맵)는 `DepthTexture`(`CreateDepthTexture`)다. 슬라이스 배열이고(슬라이스 수 상한 `c_maxTextureSlices`), `BeginRendering`이 슬라이스 하나를 지우고 깊이 대상으로 묶는다. 셰이더는 바인드리스 번호로 `Texture2DArray<float>`를 받아 깊이 비교 샘플러로 읽는다. 상태는 `Undefined`·`DepthWrite`·`PixelShaderRead`만 쓰고, 배리어는 모든 슬라이스에 한 번에 건다. 화면용 깊이 버퍼(`CreateDepthBuffer`)와는 다른 클래스다.
 
 **색 공간.** 셰이더는 선형 값으로 계산한다. 스왑체인 형식은 이미지를 렌더 타깃으로 쓸 때의 형식이고, 파이프라인 `RenderTargetFormat`에도 같은 값을 넣는다. 백 버퍼 `B8G8R8A8Srgb`는 셰이더 출력과 지우기 색을 sRGB로 인코딩해 저장하고, 섞기는 선형에서 한다. 엔진의 색 값(컴포넌트 속성, 코드 상수, 메시 파일 기본색)은 선형이고, sRGB로 저장되는 것은 이미지와 백 버퍼뿐이다.
 
-**파이프라인 상태.** 섞기(`None`·`PremultipliedAlpha`), 깊이(`TestAndWrite`·`TestOnly`·`Off`, 비교는 less), 컬링(`Back`·`None`)은 desc에 기본값 없이 적는다. 채우기, 앞면 방향, 깊이 비교는 고정이다.
+**파이프라인 상태.** 섞기(`None`·`PremultipliedAlpha`), 깊이(`TestAndWrite`·`TestOnly`·`Off`, 비교는 less), 컬링(`Back`·`None`), 깊이 바이어스(상수·기울기 배율·clamp, 쓰지 않으면 0)는 desc에 기본값 없이 적는다. 렌더 타깃 형식은 비울 수 있고(깊이만 쓰는 파이프라인), 렌더 타깃이 있으면 픽셀 셰이더가 있어야 한다. 렌더 타깃이 없는 파이프라인의 픽셀 셰이더는 픽셀을 버리기만 하고 색을 내지 않는다(`SV_Target`을 내면 Direct3D 12 디버그 레이어가 경고한다. [rhi-mapping.md](rhi-mapping.md)). 채우기, 앞면 방향, 깊이 비교는 고정이다.
 
 **상태와 배리어.** 텍스처 상태는 RHI의 열거형(`RenderTarget`, `DepthWrite`, `Present` 등)으로 표현하고 호출하는 쪽이 전·후 상태를 적는다. 백엔드는 열거형 하나를 자기 API의 동기화 단계·접근·레이아웃으로 바꾸는 표를 하나 가진다. 자동 상태 추적은 하지 않는다.
 

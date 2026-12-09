@@ -5,6 +5,10 @@
 #include "SpritePass.h"
 
 #include "Scene\LightComponents.h"
+#include "Scene\ShadowCascades.h"
+#include "Scene\SpotPointShadows.h"
+
+#include <array>
 
 namespace CustomEngine
 {
@@ -12,8 +16,11 @@ namespace CustomEngine
 	// first the background of the environment of the world (EnvironmentPass), then what is opaque, the cube, which consists of one
 	// meshlet, for every MeshRenderer without a mesh file, the meshes of the others (MeshPass) and the opaque world sprites, then the
 	// translucent world sprites, then the screen sprites over everything. The cube and the meshes are lit by the light components
-	// of the world (Scene::CollectLights, which throws for lights that it rejects) and by its environment; sprites are not. Without
-	// such a camera it draws only the screen sprites.
+	// of the world (Scene::CollectLights, which throws for lights that it rejects) and by its environment; sprites are not. Before
+	// all that, if a directional light casts shadows, the cubes, the meshes and the opaque world sprites are drawn into the
+	// cascades of its shadow map (Scene::ComputeShadowCascades), which then darkens the direct light of that light on the cubes and
+	// the meshes, and so for a spot light and a point light that cast shadows into the slice and the six faces of theirs
+	// (Scene\SpotPointShadows.h). Without such a camera it draws only the screen sprites.
 	class WorldRenderer
 	{
 	public:
@@ -28,6 +35,15 @@ namespace CustomEngine
 		void Render(RHI::CommandList& commandList, RHI::Texture& renderTarget, const Scene::World& world);
 
 	private:
+		// Match the constants of Frame.hlsli. The map of the spot light and the point light has the slice of the spot light first, then
+		// the faces of the point light.
+		static constexpr uint32_t c_shadowCascades = 4;
+		static constexpr uint32_t c_spotShadowSlice = 0;
+		static constexpr uint32_t c_pointShadowFirstSlice = 1;
+		static constexpr uint32_t c_spotPointShadowSlices = c_pointShadowFirstSlice + Scene::c_pointShadowFaces;
+		// The cascades, then a pass for each slice of the map of the spot light and the point light.
+		static constexpr uint32_t c_shadowPasses = c_shadowCascades + c_spotPointShadowSlices;
+
 		// Matches FrameConstants in Frame.hlsli.
 		struct FrameConstants
 		{
@@ -46,9 +62,41 @@ namespace CustomEngine
 			uint32_t environmentSampler;
 			float environmentIntensity;
 			uint32_t specularMipCount;
+			uint32_t shadowLight;
+			std::array<Math::Matrix4x4, c_shadowCascades> shadowMatrices;	// Transposed.
+			std::array<float, c_shadowCascades> shadowCascadeEnds;
+			std::array<float, c_shadowCascades> shadowBlendStarts;
+			std::array<float, c_shadowCascades> shadowTexelSizes;
+			uint32_t shadowMap;
+			uint32_t shadowSampler;
+			uint32_t spotShadowLight;
+			uint32_t pointShadowLight;
+			Math::Matrix4x4 spotShadowMatrix;	// Transposed.
+			std::array<Math::Matrix4x4, Scene::c_pointShadowFaces> pointShadowMatrices;	// Transposed.
+			uint32_t spotPointShadowMap;
+			float spotShadowTexelScale;
+			float pointShadowTexelScale;
 			uint32_t padding;
 		};
-		static_assert(sizeof(FrameConstants) == 192);
+		static_assert(sizeof(FrameConstants) == 976);
+
+		// Draws a cube for every MeshRenderer without a mesh file of the active game objects, with the pipeline.
+		void DrawCubes(RHI::CommandList& commandList, const Scene::World& world, const RHI::GraphicsPipeline& pipeline, uint32_t frameConstants);
+
+		// Draws the cascades of the shadow map of the light that travels in the direction for the view of the camera, before the
+		// main pass, and sets the cascade members of the frame constants.
+		void DrawShadows(RHI::CommandList& commandList, const Scene::World& world, const Scene::Camera& camera, float aspectRatio,
+			const Math::Vector3& lightDirection, FrameConstants& frameConstants);
+
+		// Draws the slices of the spot light and the point light of m_lights that cast shadows, before the main pass, and sets their
+		// members of the frame constants.
+		void DrawSpotPointShadows(RHI::CommandList& commandList, const Scene::World& world, FrameConstants& frameConstants);
+
+		// Draws the depth of the cubes, the meshes and the opaque world sprites of the world into the slice of the map through the
+		// view-projection matrix, with the frame constants of the pass. The light is a direction toward it with w 0 or its position
+		// with w 1, toward which billboards turn.
+		void DrawShadowPass(RHI::CommandList& commandList, const Scene::World& world, RHI::DepthTexture& map, uint32_t slice, uint32_t mapSize,
+			const Math::Matrix4x4& viewProjection, const Math::Vector4& light, uint32_t pass);
 
 		RHI::Device& m_device;
 		std::unique_ptr<RHI::Buffer> m_vertices;
@@ -60,6 +108,11 @@ namespace CustomEngine
 		std::unique_ptr<RHI::PerFrameBuffer> m_spotLightBuffer;
 		Scene::Lights m_lights = {};
 		std::unique_ptr<RHI::GraphicsPipeline> m_pipeline;
+		std::unique_ptr<RHI::GraphicsPipeline> m_shadowPipeline;	// The cube into the shadow map.
+		std::unique_ptr<RHI::DepthTexture> m_shadowMap;			// A slice for each cascade.
+		std::unique_ptr<RHI::DepthTexture> m_spotPointShadowMap;	// The slice of the spot light, then the faces of the point light.
+		// The frame constants that each shadow pass draws with: its view and projection, and nothing else.
+		std::array<std::unique_ptr<RHI::PerFrameBuffer>, c_shadowPasses> m_shadowPassConstantsBuffers;
 		std::unique_ptr<RHI::Texture> m_depthBuffer;
 		MeshPass m_meshes;
 		SpritePass m_sprites;

@@ -21,3 +21,9 @@ struct SpriteVertex
 	float4 pos : SV_Position;
 	float2 uv : TEXCOORD0;
 };
+
+// Whether a sprite that cuts out leaves out a pixel of the alpha: below the cutoff, or 0.
+bool IsCutOut(float alpha)
+{
+	return !(alpha >= g_draw.alphaCutoff && alpha > 0.0f);
+}

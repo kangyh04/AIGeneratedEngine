@@ -4,6 +4,7 @@
 #include "..\Scene\Level.h"
 #include "..\Scene\LevelFile.h"
 #include "..\Scene\World.h"
+#include "..\Sprites\Billboard.h"
 #include "..\Sprites\Png.h"
 #include "..\Sprites\ScreenTransform.h"
 #include "..\Sprites\Sprite.h"
@@ -593,6 +594,86 @@ namespace
 		}
 	}
 
+	// ---------------------------------------------------------------------------------------------------------------- Billboards
+
+	Math::Vector3 Row(const Math::Matrix4x4& matrix, int row)
+	{
+		return { matrix.m[row][0], matrix.m[row][1], matrix.m[row][2] };
+	}
+
+	bool Near(const Math::Vector3& a, const Math::Vector3& b, float tolerance)
+	{
+		return Math::Length(a - b) <= tolerance;
+	}
+
+	// Upright, its front along the horizontal part of toLight, and a rotation: unit axes, right-handed, nothing else.
+	bool FacesHorizontally(const Math::Matrix4x4& rotation, const Math::Vector3& toLight, float tolerance)
+	{
+		const Math::Vector3 horizontal = Math::Normalize(Math::Vector3{ toLight.x, 0.0f, toLight.z });
+		const Math::Vector3 up = { 0.0f, 1.0f, 0.0f };
+		const Math::Vector3 front = Row(rotation, 2);
+		return Near(front, horizontal, tolerance) && Near(Row(rotation, 1), up, tolerance) &&
+			Near(Row(rotation, 0), Math::Cross(up, front), tolerance) && Near(Row(rotation, 3), {}, 0.0f) && rotation.m[3][3] == 1.0f &&
+			rotation.m[0][3] == 0.0f && rotation.m[1][3] == 0.0f && rotation.m[2][3] == 0.0f;
+	}
+
+	void TestShadowBillboard()
+	{
+		constexpr float c_tolerance = 1e-5f;
+		const Math::Vector3 position = { -0.7f, -0.51f, 0.45f };
+
+		// The direction of the sun of the demo, axes, and directions that are almost vertical, lie in every quadrant or are long.
+		const Math::Vector3 towardLights[] = { { 0.5809f, 0.1644f, -0.7972f }, { 1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f },
+			{ 0.0f, 0.0f, -1.0f }, { 0.001f, 1.0f, 0.0f }, { 0.0f, -1.0f, -0.001f }, { -3.0f, 2.0f, 4.0f }, { 2.5f, -0.5f, -0.25f },
+			{ -1000.0f, 5.0f, -2000.0f } };
+		for (const Math::Vector3& toLight : towardLights)
+		{
+			const std::string light = std::format("({}, {}, {})", toLight.x, toLight.y, toLight.z);
+			const Math::Matrix4x4 directional = Sprites::ShadowBillboardRotation(position, { toLight.x, toLight.y, toLight.z, 0.0f });
+			Check(FacesHorizontally(directional, toLight, c_tolerance), "a billboard stands upright and faces a directional light toward " + light);
+			const Math::Vector3 lightPosition = position + toLight;
+			const Math::Matrix4x4 positional =
+				Sprites::ShadowBillboardRotation(position, { lightPosition.x, lightPosition.y, lightPosition.z, 1.0f });
+			Check(FacesHorizontally(positional, toLight, c_tolerance), "a billboard stands upright and faces a light at its offset " + light);
+		}
+
+		// Lights that see it edge on: it stays upright, with some turn.
+		const Math::Vector4 edgeOnLights[] = { { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, -1.0f, 0.0f, 0.0f }, { -0.0f, 1.0f, -0.0f, 0.0f },
+			{ position.x, position.y + 2.0f, position.z, 1.0f }, { position.x, position.y, position.z, 1.0f } };
+		for (const Math::Vector4& light : edgeOnLights)
+		{
+			const Math::Matrix4x4 rotation = Sprites::ShadowBillboardRotation(position, light);
+			const Math::Vector3 front = Row(rotation, 2);
+			Check(front.y == 0.0f && std::abs(Math::Length(front) - 1.0f) <= c_tolerance &&
+				FacesHorizontally(rotation, front, c_tolerance), std::format("a light at ({}, {}, {}, {}) above, below or at the billboard "
+				"leaves it upright", light.x, light.y, light.z, light.w));
+		}
+
+		// Random lights all around, the same in every run.
+		std::mt19937 random(c_seed);
+		std::uniform_real_distribution<float> coordinate(-10.0f, 10.0f);
+		constexpr int c_randomLights = 1000;
+		int facing = 0;
+		for (int i = 0; i < c_randomLights; i++)
+		{
+			const Math::Vector3 lightPosition = { coordinate(random), coordinate(random), coordinate(random) };
+			const Math::Matrix4x4 rotation =
+				Sprites::ShadowBillboardRotation(position, { lightPosition.x, lightPosition.y, lightPosition.z, 1.0f });
+			facing += FacesHorizontally(rotation, lightPosition - position, c_tolerance) ? 1 : 0;
+		}
+		Check(facing == c_randomLights, std::format("billboards face {} of {} random lights", facing, c_randomLights));
+
+		// The billboard keeps the position and the scale of the world matrix of its game object, and drops its rotation.
+		const Math::Vector3 scale = { 2.0f, 3.0f, 0.5f };
+		const Math::Matrix4x4 world = Math::Scaling(scale) * Math::RotationAxis({ 1.0f, 2.0f, -0.5f }, 0.9f) * Math::Translation(position);
+		const Math::Matrix4x4 rotation = Sprites::ShadowBillboardRotation(position, { -3.0f, 2.0f, 4.0f, 0.0f });
+		const Math::Matrix4x4 billboard = Sprites::Billboard(world, rotation);
+		Check(Near(Row(billboard, 0), Row(rotation, 0) * scale.x, c_tolerance) && Near(Row(billboard, 1), Row(rotation, 1) * scale.y, c_tolerance) &&
+			Near(Row(billboard, 2), Row(rotation, 2) * scale.z, c_tolerance), "the billboard has the scale of the game object along the turned axes");
+		Check(Near(Row(billboard, 3), position, c_tolerance) && billboard.m[3][3] == 1.0f, "the billboard is at the position of the game object");
+		Check(Near(Math::TransformPoint({ 0.0f, 0.0f, 0.0f }, billboard), position, c_tolerance), "the pivot stays at the game object");
+	}
+
 	// ---------------------------------------------------------------------------------------------------------------- Levels
 
 	void TestLevelRoundTrip()
@@ -654,6 +735,7 @@ int main()
 		TestSheetFile();
 		TestDrawOrders();
 		TestScreenTransform();
+		TestShadowBillboard();
 		TestLevelRoundTrip();
 		std::printf("%d checks, %d failed\n", g_checks, g_failures);
 		result = g_failures == 0 ? 0 : 1;

@@ -2,7 +2,9 @@
 
 // Direct light from the lights of KHR_lights_punctual on the metallic-roughness material of glTF 2.0, with the sample BRDF of its
 // appendix B, light from the environment all around (image-based light, ibl-design.md), then the tone mapping of the result for the
-// render target. Without an environment a surface that no light reaches is black, apart from its emissive color.
+// render target. Without an environment a surface that no light reaches is black, apart from its emissive color. The shadow maps
+// of the frame darken the direct light of the directional light, the spot light and the point light that cast shadows, and only
+// that.
 
 #include "Frame.hlsli"
 #include "..\..\ThirdParty\PBR_Neutral\PbrNeutral.hlsli"
@@ -40,8 +42,9 @@ struct SpotLight
 struct Surface
 {
 	float3 position;
-	float3 normal;		// Unit length.
-	float3 baseColor;	// Linear.
+	float3 normal;			// Unit length.
+	float3 geometricNormal;	// The interpolated normal of the vertices, without a normal texture, unit length.
+	float3 baseColor;		// Linear.
 	float metallic;
 	float roughness;
 };
@@ -59,11 +62,22 @@ static const float c_minLightDistance = 0.001f;
 // KHR_lights_punctual: the least difference of the cosines of the cone angles that the falloff of a spot light divides by.
 static const float c_minConeCosineDifference = 0.001f;
 // Scales the light of the scene before tone mapping. PBR Neutral shows base colors as they are under light of 1 (unitary-white
-// lighting, PBR_Neutral/README.md of KhronosGroup/ToneMapping); a white diffuse surface facing up in the demo reflects about 0.91,
-// 0.76 from its environment and 0.15 from its sun 9.5 degrees above the horizon (MeshDemo.cpp), which this brings near 1.
-static const float c_exposure = 1.1f;
+// lighting, PBR_Neutral/README.md of KhronosGroup/ToneMapping); a white diffuse surface facing up in the demo reflects a luminance
+// of about 0.76, 0.23 from its environment without the sun and 0.53 from the sun 9.5 degrees above the horizon (MeshDemo.cpp),
+// which this brings near 1.
+static const float c_exposure = 1.3f;
 // Matches c_noEnvironment in EnvironmentPass.h.
 static const uint c_noEnvironment = 0xFFFFFFFF;
+// Matches Scene::c_noShadowLight.
+static const uint c_noShadowLight = 0xFFFFFFFF;
+// Texels of a shadow map by which a point moves along its geometric normal, times the sine of the angle to the light, before it
+// is compared with the map: as many texels of the depth slope of its surface farther from that surface in the map, which with the
+// depth bias of the map (WorldRenderer.cpp) keeps a surface from shadowing itself, and only so far that small gaps between
+// casters and receivers stay closed. In the perspective maps of spot and point lights the texels grow with the depth.
+static const float c_shadowNormalOffset = 1.5f;
+// The filter compares the point with 3 x 3 places of the shadow map a texel apart, each with the 2 x 2 texels around it.
+static const int c_shadowFilterRadius = 1;
+static const float c_shadowFilterTaps = (2 * c_shadowFilterRadius + 1) * (2 * c_shadowFilterRadius + 1);
 
 // B.3.2: the Trowbridge-Reitz/GGX distribution D = α² χ⁺(N·H) / (π ((N·H)² (α² - 1) + 1)²).
 float DistributionGgx(float nDotH, float alphaSquared)
@@ -130,6 +144,97 @@ float SpotAttenuation(SpotLight light, float3 toLight)
 	return attenuation * attenuation;
 }
 
+// The position of the surface moved by the normal offset for light from toLight and texels of the size in meters.
+float3 ShadowPosition(Surface surface, float3 toLight, float texelSize)
+{
+	const float cosine = dot(surface.geometricNormal, toLight);
+	const float sine = sqrt(saturate(1.0f - cosine * cosine));
+	return surface.position + surface.geometricNormal * (c_shadowNormalOffset * texelSize * sine);
+}
+
+// The part of the places of the filter around the position, x and y from -1 to 1 across a slice of a shadow map with y up, at which
+// the map lets light reach the depth, from 0 to 1.
+float FilterShadow(Texture2DArray<float> shadowMap, SamplerComparisonState shadowSampler, float2 position, uint slice, float depth)
+{
+	// Texture coordinates run down from the top, where y is 1.
+	const float3 coordinates = float3(position * float2(0.5f, -0.5f) + 0.5f, slice);
+	float lit = 0.0f;
+	[unroll]
+	for (int y = -c_shadowFilterRadius; y <= c_shadowFilterRadius; y++)
+	{
+		[unroll]
+		for (int x = -c_shadowFilterRadius; x <= c_shadowFilterRadius; x++)
+		{
+			lit += shadowMap.SampleCmpLevelZero(shadowSampler, coordinates, depth, int2(x, y));
+		}
+	}
+	return lit / c_shadowFilterTaps;
+}
+
+// The part of the light from toLight that one cascade of the shadow map lets reach the surface, from 0 to 1.
+float CascadeShadow(Surface surface, float3 toLight, FrameConstants frame, uint cascade)
+{
+	Texture2DArray<float> shadowMap = ResourceDescriptorHeap[frame.shadowMap];
+	SamplerComparisonState shadowSampler = SamplerDescriptorHeap[frame.shadowSampler];
+
+	const float3 position = ShadowPosition(surface, toLight, frame.shadowTexelSizes[cascade]);
+	// A parallel projection, so w is 1.
+	const float3 projected = mul(float4(position, 1.0f), frame.shadowMatrices[cascade]).xyz;
+	return FilterShadow(shadowMap, shadowSampler, projected.xy, cascade, projected.z);
+}
+
+// The part of the light from toLight that the shadow map lets reach the surface, from 0 to 1: the cascade of its view depth,
+// blended into the next one at its end, and full light beyond the last one, into which the last one fades.
+float DirectionalShadow(Surface surface, float3 toLight, FrameConstants frame)
+{
+	const float viewDepth = -mul(float4(surface.position, 1.0f), frame.view).z;
+	uint cascade = 0;
+	while (cascade < c_shadowCascades && viewDepth >= frame.shadowCascadeEnds[cascade])
+	{
+		cascade++;
+	}
+	if (cascade == c_shadowCascades)
+	{
+		return 1.0f;
+	}
+	float lit = CascadeShadow(surface, toLight, frame, cascade);
+	const float blendStart = frame.shadowBlendStarts[cascade];
+	if (viewDepth > blendStart)
+	{
+		const float next = cascade + 1 < c_shadowCascades ? CascadeShadow(surface, toLight, frame, cascade + 1) : 1.0f;
+		lit = lerp(lit, next, (viewDepth - blendStart) / (frame.shadowCascadeEnds[cascade] - blendStart));
+	}
+	return lit;
+}
+
+// The part of the light from toLight that the slice of the spot and point shadow map with the matrix lets reach the surface, from 0
+// to 1. Its texels are texelScale meters wide per meter of depth, which is w of the matrix.
+float PerspectiveShadow(Surface surface, float3 toLight, FrameConstants frame, float4x4 matrix, uint slice, float texelScale)
+{
+	Texture2DArray<float> shadowMap = ResourceDescriptorHeap[frame.spotPointShadowMap];
+	SamplerComparisonState shadowSampler = SamplerDescriptorHeap[frame.shadowSampler];
+
+	const float depth = mul(float4(surface.position, 1.0f), matrix).w;
+	const float4 projected = mul(float4(ShadowPosition(surface, toLight, texelScale * depth), 1.0f), matrix);
+	return FilterShadow(shadowMap, shadowSampler, projected.xy / projected.w, slice, projected.z / projected.w);
+}
+
+// The face of the shadow map of a point light that sees the offset from the light: the one along its largest component, in the
+// order of Scene::c_pointShadowFaces. Where components are equal both faces see it, inside their borders.
+uint PointShadowFace(float3 offset)
+{
+	const float3 size = abs(offset);
+	if (size.x >= size.y && size.x >= size.z)
+	{
+		return offset.x >= 0.0f ? 0 : 1;
+	}
+	if (size.y >= size.z)
+	{
+		return offset.y >= 0.0f ? 2 : 3;
+	}
+	return offset.z >= 0.0f ? 4 : 5;
+}
+
 // The light of every light of the frame that leaves the surface toward the camera.
 float3 DirectLight(Surface surface, FrameConstants frame)
 {
@@ -140,7 +245,14 @@ float3 DirectLight(Surface surface, FrameConstants frame)
 	for (uint i = 0; i < frame.directionalLightCount; i++)
 	{
 		const DirectionalLight light = directionalLights[i];
-		color += Reflect(surface, toEye, -light.direction, light.color * light.intensity);
+		const float3 toLight = -light.direction;
+		float3 arriving = light.color * light.intensity;
+		// A surface that faces away gets none of the light anyway.
+		if (i == frame.shadowLight && dot(surface.normal, toLight) > 0.0f)
+		{
+			arriving *= DirectionalShadow(surface, toLight, frame);
+		}
+		color += Reflect(surface, toEye, toLight, arriving);
 	}
 
 	StructuredBuffer<PointLight> pointLights = ResourceDescriptorHeap[frame.pointLights];
@@ -149,7 +261,15 @@ float3 DirectLight(Surface surface, FrameConstants frame)
 		const PointLight light = pointLights[p];
 		const float3 offset = light.position - surface.position;
 		const float distance = max(length(offset), c_minLightDistance);
-		color += Reflect(surface, toEye, offset / distance, light.color * light.intensity * RangeAttenuation(distance, light.range));
+		const float3 toLight = offset / distance;
+		float3 arriving = light.color * light.intensity * RangeAttenuation(distance, light.range);
+		if (p == frame.pointShadowLight && distance < light.range && dot(surface.normal, toLight) > 0.0f)
+		{
+			const uint face = PointShadowFace(-offset);
+			arriving *= PerspectiveShadow(surface, toLight, frame, frame.pointShadowMatrices[face], c_pointShadowFirstSlice + face,
+				frame.pointShadowTexelScale);
+		}
+		color += Reflect(surface, toEye, toLight, arriving);
 	}
 
 	StructuredBuffer<SpotLight> spotLights = ResourceDescriptorHeap[frame.spotLights];
@@ -159,8 +279,14 @@ float3 DirectLight(Surface surface, FrameConstants frame)
 		const float3 offset = light.position - surface.position;
 		const float distance = max(length(offset), c_minLightDistance);
 		const float3 toLight = offset / distance;
-		color += Reflect(surface, toEye, toLight, light.color * light.intensity * RangeAttenuation(distance, light.range) *
-			SpotAttenuation(light, toLight));
+		const float attenuation = RangeAttenuation(distance, light.range) * SpotAttenuation(light, toLight);
+		float3 arriving = light.color * light.intensity * attenuation;
+		// Light only reaches the surface inside the cone, which the map covers.
+		if (s == frame.spotShadowLight && attenuation > 0.0f && dot(surface.normal, toLight) > 0.0f)
+		{
+			arriving *= PerspectiveShadow(surface, toLight, frame, frame.spotShadowMatrix, c_spotShadowSlice, frame.spotShadowTexelScale);
+		}
+		color += Reflect(surface, toEye, toLight, arriving);
 	}
 	return color;
 }

@@ -1,9 +1,11 @@
-// Tests the math library and the camera built on it. Expected values are calculated with scalar doubles or, for the conventions,
+// Tests the math library and the camera and the shadow maps built on it. Expected values are calculated with scalar doubles or, for the conventions,
 // known without calculating. The results are also compared with DirectXMath, which is used nowhere else.
 // Prints every failed check and returns 1 if there is one.
 
 #include "..\Math\Quaternion.h"
 #include "..\Scene\Camera.h"
+#include "..\Scene\ShadowCascades.h"
+#include "..\Scene\SpotPointShadows.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -557,6 +559,283 @@ namespace
 		}
 	}
 
+	void TestOrthographic(Random& random)
+	{
+		for (int sample = 0; sample < c_samples; sample++)
+		{
+			const float left = random.Get(-100.0f, 100.0f);
+			const float right = left + random.Get(0.1f, 100.0f);
+			const float bottom = random.Get(-100.0f, 100.0f);
+			const float top = bottom + random.Get(0.1f, 100.0f);
+			const float nearZ = random.Get(-100.0f, 100.0f);
+			const float farZ = nearZ + random.Get(0.1f, 100.0f);
+
+			const double width = static_cast<double>(right) - left;
+			const double height = static_cast<double>(top) - bottom;
+			const double depth = static_cast<double>(nearZ) - farZ;
+			const DMatrix expected = { Scale(c_xAxis, 2.0 / width), Scale(c_yAxis, 2.0 / height), Scale(c_zAxis, 1.0 / depth),
+				{ -(static_cast<double>(left) + right) / width, -(static_cast<double>(top) + bottom) / height, nearZ / depth, 1.0 } };
+
+			// A difference and its reciprocal, and in the last row a product with a sum or the near plane. The sums cancel out, so
+			// their errors are measured against the sum of the absolute values.
+			const DMatrix magnitude = { Absolute(expected[0]), Absolute(expected[1]), Absolute(expected[2]),
+				{ (std::abs(left) + std::abs(right)) / width, (std::abs(top) + std::abs(bottom)) / height, std::abs(nearZ / depth), 1.0 } };
+			CheckMatrix("OrthographicOffCenterRH", OrthographicOffCenterRH(left, right, bottom, top, nearZ, farZ), expected,
+				DirectX::XMMatrixOrthographicOffCenterRH(left, right, bottom, top, nearZ, farZ), 4.0, 4.0, magnitude);
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------- Shadow cascades
+
+	// Settings that ComputeShadowCascades accepts, for the invalid inputs that change one of them.
+	constexpr Scene::ShadowCascadeSettings c_cascadeSettings = { .distance = 20.0f, .splitWeight = 0.75f, .blendFraction = 0.1f,
+		.casterDistance = 20.0f, .mapSize = 2048, .borderTexels = 3 };
+	constexpr Scene::Camera c_cascadeCamera = { { 0.0f, 0.0f, 0.0f }, c_noRotation, 1.0f, 0.1f, 100.0f };
+	constexpr Vector3 c_down = { 0.0f, -1.0f, 0.0f };
+	constexpr size_t c_maxCascades = 4;
+
+	void ComputeCascades(const Scene::Camera& camera, float aspectRatio, const Vector3& lightDirection,
+		const Scene::ShadowCascadeSettings& settings, size_t count)
+	{
+		std::array<Scene::ShadowCascade, c_maxCascades> cascades;
+		Scene::ComputeShadowCascades(camera, aspectRatio, lightDirection, settings, std::span(cascades).first(count));
+	}
+
+	void TestShadowCascades(Random& random)
+	{
+		// Up to 8 degrees from vertical the view of the light takes z as up, so some lights are that steep.
+		constexpr int c_steepLightInterval = 8;
+		constexpr float c_steepSpread = 0.1f;
+		constexpr uint32_t c_mapSizes[] = { 16, 256, 2048 };
+		constexpr float c_maxBorderTexels = 4.0f;
+		// The cascades are computed with floats from values up to about this many meters: the position of the camera, the view depth
+		// and the caster distance. The results go through fewer than this many roundings of them.
+		constexpr double c_cascadeRoundings = 32.0;
+
+		for (int sample = 0; sample < c_samples; sample++)
+		{
+			const Scene::Camera camera = { random.GetVector3(10.0f), random.GetRotation(), random.Get(0.2f, 2.5f), random.Get(0.01f, 1.0f),
+				random.Get(2.0f, 10000.0f) };
+			const float aspectRatio = random.Get(0.2f, 5.0f);
+			const Vector3 lightDirection = sample % c_steepLightInterval == 0
+				? Normalize(Vector3{ random.Get(-c_steepSpread, c_steepSpread), random.Get(0.0f, 1.0f) < 0.5f ? -1.0f : 1.0f,
+					random.Get(-c_steepSpread, c_steepSpread) })
+				: Normalize(random.GetDirection());
+			const Scene::ShadowCascadeSettings settings = { .distance = random.Get(2.0f, 500.0f), .splitWeight = random.Get(0.0f, 1.0f),
+				.blendFraction = random.Get(0.0f, 0.5f), .casterDistance = random.Get(0.0f, 100.0f),
+				.mapSize = c_mapSizes[static_cast<size_t>(random.Get(0.0f, 1.0f) * std::size(c_mapSizes)) % std::size(c_mapSizes)],
+				.borderTexels = static_cast<uint32_t>(random.Get(0.0f, c_maxBorderTexels)) };
+			const size_t count = 1 + static_cast<size_t>(random.Get(0.0f, 1.0f) * c_maxCascades) % c_maxCascades;
+
+			std::array<Scene::ShadowCascade, c_maxCascades> cascades;
+			Scene::ComputeShadowCascades(camera, aspectRatio, lightDirection, settings, std::span(cascades).first(count));
+
+			const double nearZ = camera.nearZ;
+			const double farZ = std::min(settings.distance, camera.farZ);
+			const double tangent = std::tan(camera.fovAngleY / 2.0);
+			const DVector forward = ToDouble(Rotate(Vector3{ 0.0f, 0.0f, -1.0f }, camera.rotation));
+			const DVector right = ToDouble(Rotate(Vector3{ 1.0f, 0.0f, 0.0f }, camera.rotation));
+			const DVector up = ToDouble(Rotate(Vector3{ 0.0f, 1.0f, 0.0f }, camera.rotation));
+			const DVector position = Add(ToDouble(camera.position), c_origin);
+			const DVector toLight = Scale(ToDouble(lightDirection), -settings.casterDistance);
+			const double mapSize = settings.mapSize;
+			// The sphere fills the map up to the border, give or take the half texel by which the map moves to its grid.
+			const double inside = 1.0 - 2.0 * settings.borderTexels / mapSize;
+
+			double sliceStart = nearZ;
+			double coverStart = nearZ;
+			for (size_t i = 0; i < count; i++)
+			{
+				const Scene::ShadowCascade& cascade = cascades[i];
+				const double t = static_cast<double>(i + 1) / static_cast<double>(count);
+				const double split = std::lerp(nearZ + (farZ - nearZ) * t, nearZ * std::pow(farZ / nearZ, t), static_cast<double>(settings.splitWeight));
+				const double expectedEnd = i + 1 == count ? farZ : split;
+				CheckNear("the end of a slice", cascade.end, expectedEnd, c_cascadeRoundings * c_rounding * farZ);
+				CheckNear("the start of the blend of a slice", cascade.blendStart, cascade.end - (cascade.end - sliceStart) * settings.blendFraction,
+					c_cascadeRoundings * c_rounding * farZ);
+				Check(cascade.end > sliceStart && cascade.blendStart <= cascade.end && cascade.blendStart >= sliceStart,
+					"each slice ends after the one before it and blends after its start");
+
+				// The map is on a grid of its texels in the view of the light, whose origin is the world origin: its translation is
+				// a whole number of texels. The view has no translation, so the last row of the product is that of the projection.
+				const double halfSize = cascade.texelSize * mapSize / 2.0;
+				for (int axis = 0; axis < 2; axis++)
+				{
+					const double texels = -cascade.viewProjection.m[3][axis] * mapSize / 2.0;
+					CheckNear("the offset of a map in texels", texels, std::round(texels), 8.0 * c_rounding * (std::abs(texels) + mapSize));
+				}
+
+				// Every corner of the part of the view that the map covers is inside its border, and so are the casters up to the caster
+				// distance toward the light from them.
+				const double magnitude = Length(ToDouble(camera.position)) + cascade.end * (1.0 + tangent * (1.0 + aspectRatio))
+					+ settings.casterDistance;
+				// Meters from depth 0 to 1: the depth column of the product is the direction of the light divided by them.
+				const double depthRange = 1.0
+					/ Length(ToDouble(Vector3{ cascade.viewProjection.m[0][2], cascade.viewProjection.m[1][2], cascade.viewProjection.m[2][2] }));
+				const double tolerance = c_cascadeRoundings * c_rounding * magnitude / halfSize;
+				const double depthTolerance = c_cascadeRoundings * c_rounding * magnitude / depthRange;
+				const DMatrix viewProjection = ToDouble(cascade.viewProjection);
+				for (const double depth : { coverStart, static_cast<double>(cascade.end) })
+				{
+					for (const double sideways : { -1.0, 1.0 })
+					{
+						for (const double vertical : { -1.0, 1.0 })
+						{
+							const DVector corner = Add(Add(Add(position, Scale(forward, depth)), Scale(right, sideways * depth * tangent * aspectRatio)),
+								Scale(up, vertical * depth * tangent));
+							const DVector projected = Multiply(corner, viewProjection);
+							Check(std::abs(projected[0]) <= inside + tolerance && std::abs(projected[1]) <= inside + tolerance,
+								"a corner of the covered part of a slice is inside the border of the map");
+							Check(projected[2] >= -depthTolerance && projected[2] <= 1.0 + depthTolerance, "a corner of a slice is in the depth of the map");
+							const DVector caster = Multiply(Add(corner, toLight), viewProjection);
+							Check(caster[2] >= -depthTolerance, "a caster up to the caster distance toward the light is in the depth of the map");
+							Check(caster[2] <= projected[2] + depthTolerance, "depth grows away from the light");
+						}
+					}
+				}
+				sliceStart = cascade.end;
+				coverStart = cascade.blendStart;
+			}
+
+			// The size of the maps depends on the lens, not on where the camera is or where it looks.
+			Scene::Camera moved = camera;
+			moved.position = random.GetVector3(10.0f);
+			moved.rotation = random.GetRotation();
+			std::array<Scene::ShadowCascade, c_maxCascades> movedCascades;
+			Scene::ComputeShadowCascades(moved, aspectRatio, lightDirection, settings, std::span(movedCascades).first(count));
+			for (size_t i = 0; i < count; i++)
+			{
+				Check(movedCascades[i].texelSize == cascades[i].texelSize && movedCascades[i].end == cascades[i].end
+					&& movedCascades[i].blendStart == cascades[i].blendStart, "a moved camera keeps the slices and the size of their texels");
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------- Spot and point shadows
+
+	// Settings and lights that ComputeSpotShadow and ComputePointShadow accept, for the invalid inputs that change one of them.
+	constexpr Scene::SpotPointShadowSettings c_spotPointSettings = { .nearZ = 0.05f, .mapSize = 1024, .borderTexels = 4 };
+	constexpr Scene::SpotLight c_spotLight = { { 1.0f, 1.0f, 1.0f }, 1.0f, { 0.0f, 0.0f, 0.0f }, 3.0f, { 0.0f, -1.0f, 0.0f }, 0.2f, 0.35f, {} };
+	constexpr Scene::PointLight c_pointLight = { { 1.0f, 1.0f, 1.0f }, 1.0f, { 0.0f, 0.0f, 0.0f }, 1.5f };
+
+	// The point projected through the matrix and divided by w, with w kept in the last element.
+	DVector Project(const DVector& point, const Matrix4x4& matrix)
+	{
+		const DVector projected = Multiply(point, ToDouble(matrix));
+		return { projected[0] / projected[3], projected[1] / projected[3], projected[2] / projected[3], projected[3] };
+	}
+
+	// Depth after the division by w of a perspective view from nearZ to farZ for a point at this depth along its direction of view.
+	double PerspectiveDepth(double depth, double nearZ, double farZ)
+	{
+		return farZ / (farZ - nearZ) * (1.0 - nearZ / depth);
+	}
+
+	void TestSpotPointShadows(Random& random)
+	{
+		constexpr uint32_t c_mapSizes[] = { 16, 256, 1024 };
+		constexpr float c_maxBorderTexels = 4.0f;
+		// Up to 8 degrees from vertical the view of a spot light takes z as up, so some lights are that steep.
+		constexpr int c_steepLightInterval = 8;
+		constexpr float c_steepSpread = 0.1f;
+		constexpr int c_pointsPerLight = 16;
+		// The matrices and the projected points go through fewer than this many roundings of the positions and depths.
+		constexpr double c_shadowRoundings = 64.0;
+
+		for (int sample = 0; sample < c_samples; sample++)
+		{
+			const Scene::SpotPointShadowSettings settings = { .nearZ = random.Get(0.01f, 0.5f),
+				.mapSize = c_mapSizes[static_cast<size_t>(random.Get(0.0f, 1.0f) * std::size(c_mapSizes)) % std::size(c_mapSizes)],
+				.borderTexels = static_cast<uint32_t>(random.Get(0.0f, c_maxBorderTexels)) };
+			const double nearZ = settings.nearZ;
+			const double mapSize = settings.mapSize;
+			const double coverage = 1.0 - 2.0 * settings.borderTexels / mapSize;
+			const Vector3 position = random.GetVector3(10.0f);
+			const double farZ = settings.nearZ + random.Get(0.1f, 20.0f);
+			const double depthScale = farZ / (farZ - nearZ);
+
+			// A spot light: its cone fills the map up to the border, as seen along its axis.
+			const Vector3 direction = sample % c_steepLightInterval == 0
+				? Normalize(Vector3{ random.Get(-c_steepSpread, c_steepSpread), random.Get(0.0f, 1.0f) < 0.5f ? -1.0f : 1.0f,
+					random.Get(-c_steepSpread, c_steepSpread) })
+				: Normalize(random.GetDirection());
+			const float outerConeAngle = random.Get(0.05f, 1.45f);
+			const Scene::SpotLight spot = { { 1.0f, 1.0f, 1.0f }, 1.0f, position, static_cast<float>(farZ), direction, 0.0f, outerConeAngle, {} };
+			const Scene::SpotShadow spotShadow = Scene::ComputeSpotShadow(spot, settings);
+			const double tangent = std::tan(static_cast<double>(outerConeAngle));
+			CheckNear("the texel scale of a spot light", spotShadow.texelScale, 2.0 * tangent / (coverage * mapSize),
+				c_shadowRoundings * c_rounding * spotShadow.texelScale);
+
+			const DVector axis = ToDouble(direction);
+			const DVector across = Normalize(Cross(axis, std::abs(axis[0]) < 0.5 ? c_xAxis : c_yAxis));
+			const DVector other = Cross(axis, across);
+			for (int i = 0; i < c_pointsPerLight; i++)
+			{
+				// The first point is on the edge of the cone.
+				const double angle = i == 0 ? outerConeAngle : random.Get(0.0f, outerConeAngle);
+				const double azimuth = random.GetAngle();
+				const double depth = random.Get(settings.nearZ, static_cast<float>(farZ));
+				const DVector sideways = Add(Scale(across, std::cos(azimuth)), Scale(other, std::sin(azimuth)));
+				const DVector point = Add(Add(ToDouble(position), c_origin), Scale(Add(axis, Scale(sideways, std::tan(angle))), depth));
+				const DVector projected = Project(point, spotShadow.viewProjection);
+				const double magnitude = Length(ToDouble(position)) + depth / std::cos(angle);
+				CheckNear("w of a point lit by a spot light, its depth along the axis", projected[3], depth, c_shadowRoundings * c_rounding * magnitude);
+				CheckNear("the distance of a point lit by a spot light from the center of the map", std::hypot(projected[0], projected[1]),
+					coverage * std::tan(angle) / tangent, c_shadowRoundings * c_rounding * magnitude * coverage / (tangent * depth));
+				CheckNear("the depth of a point lit by a spot light", projected[2], PerspectiveDepth(depth, nearZ, farZ),
+					c_shadowRoundings * c_rounding * depthScale * (1.0 + nearZ * magnitude / (depth * depth)));
+			}
+
+			// A point light: a point belongs to the face along its largest component, which sees it inside the border.
+			const Scene::PointLight pointLight = { { 1.0f, 1.0f, 1.0f }, 1.0f, position, static_cast<float>(farZ) };
+			const Scene::PointShadow pointShadow = Scene::ComputePointShadow(pointLight, settings);
+			CheckNear("the texel scale of a point light", pointShadow.texelScale, 2.0 / (coverage * mapSize),
+				c_shadowRoundings * c_rounding * pointShadow.texelScale);
+			for (int i = 0; i < c_pointsPerLight; i++)
+			{
+				// The first points are in the corners of the cube around the light, which are on the borders of three faces.
+				constexpr int c_corners = 8;
+				const DVector direction = i < c_corners
+					? DVector{ (i & 1) != 0 ? 1.0 : -1.0, (i & 2) != 0 ? 1.0 : -1.0, (i & 4) != 0 ? 1.0 : -1.0, 0.0 }
+					: ToDouble(random.GetDirection());
+				const double depth = random.Get(settings.nearZ, static_cast<float>(farZ));
+				const double largest = std::max({ std::abs(direction[0]), std::abs(direction[1]), std::abs(direction[2]) });
+				const DVector offset = Scale(direction, depth / largest);
+				const DVector point = Add(Add(ToDouble(position), c_origin), offset);
+				const double magnitude = Length(ToDouble(position)) + Length(offset);
+				for (uint32_t face = 0; face < Scene::c_pointShadowFaces; face++)
+				{
+					const uint32_t faceAxis = face / 2;
+					const double sign = face % 2 == 0 ? 1.0 : -1.0;
+					const DVector projected = Project(point, pointShadow.viewProjections[face]);
+					CheckNear("w of a point lit by a point light, its depth along the axis of a face", projected[3], sign * offset[faceAxis],
+						c_shadowRoundings * c_rounding * magnitude);
+					if (sign * direction[faceAxis] != largest)
+					{
+						continue;
+					}
+					// Each face looks along its axis, so the other two components are the position across it.
+					const double first = direction[(faceAxis + 1) % 3] / largest;
+					const double second = direction[(faceAxis + 2) % 3] / largest;
+					const double tolerance = c_shadowRoundings * c_rounding * magnitude * coverage / depth;
+					CheckNear("the distance of a point lit by a point light from the center of its face", std::hypot(projected[0], projected[1]),
+						coverage * std::hypot(first, second), tolerance);
+					Check(std::max(std::abs(projected[0]), std::abs(projected[1])) <= coverage + tolerance,
+						"a point lit by a point light is inside the border of its face");
+					CheckNear("the depth of a point lit by a point light", projected[2], PerspectiveDepth(depth, nearZ, farZ),
+						c_shadowRoundings * c_rounding * depthScale * (1.0 + nearZ * magnitude / (depth * depth)));
+				}
+			}
+		}
+
+		// The widest cone of a spot light that casts shadows still makes a finite map.
+		Scene::SpotLight widest = c_spotLight;
+		widest.outerConeAngle = std::nextafter(std::numbers::pi_v<float> / 2.0f, 0.0f);
+		const Scene::SpotShadow widestShadow = Scene::ComputeSpotShadow(widest, c_spotPointSettings);
+		Check(std::ranges::all_of(std::bit_cast<std::array<float, 16>>(widestShadow.viewProjection), [](float value) { return std::isfinite(value); }) &&
+			std::isfinite(widestShadow.texelScale), "the map of a spot light with an outer cone angle just below a quarter turn is finite");
+	}
+
 	// ---------------------------------------------------------------------------------------- Quaternions
 
 	void TestQuaternions(Random& random)
@@ -786,6 +1065,14 @@ namespace
 			{ 1.0f, 1.0f, 1.0f });
 		CheckNear("w of the far plane", farPoint.w, 10.0, 0.0);
 
+		// A parallel projection takes the box from left, bottom and the near plane to the right, top and the far plane to x and y from
+		// -1 to 1 and depth from 0 to 1.
+		const Matrix4x4 parallel = OrthographicOffCenterRH(-1.0f, 3.0f, -2.0f, 2.0f, 1.0f, 5.0f);
+		CheckPoint("the lower left corner of the near plane of a parallel projection", TransformPoint({ -1.0f, -2.0f, -1.0f }, parallel),
+			{ -1.0f, -1.0f, 0.0f });
+		CheckPoint("the upper right corner of the far plane of a parallel projection", TransformPoint({ 3.0f, 2.0f, -5.0f }, parallel),
+			{ 1.0f, 1.0f, 1.0f });
+
 		// Scaled by 2, 4 and 8, then moved.
 		const Matrix4x4 transform = Scaling({ 2.0f, 4.0f, 8.0f }) * translation;
 		CheckPoint("a transformed point", TransformPoint({ 1.0f, 1.0f, 1.0f }, transform), { 3.0f, 6.0f, 11.0f });
@@ -920,6 +1207,9 @@ namespace
 		{ "PerspectiveFovRH without an aspect ratio asserts", [] { PerspectiveFovRH(1.0f, 0.0f, 0.1f, 10.0f); } },
 		{ "PerspectiveFovRH with the near plane at the camera asserts", [] { PerspectiveFovRH(1.0f, 1.0f, 0.0f, 10.0f); } },
 		{ "PerspectiveFovRH with equal planes asserts", [] { PerspectiveFovRH(1.0f, 1.0f, 10.0f, 10.0f); } },
+		{ "OrthographicOffCenterRH without a width asserts", [] { OrthographicOffCenterRH(1.0f, 1.0f, -1.0f, 1.0f, 0.0f, 1.0f); } },
+		{ "OrthographicOffCenterRH without a height asserts", [] { OrthographicOffCenterRH(-1.0f, 1.0f, 2.0f, 2.0f, 0.0f, 1.0f); } },
+		{ "OrthographicOffCenterRH with equal planes asserts", [] { OrthographicOffCenterRH(-1.0f, 1.0f, -1.0f, 1.0f, 3.0f, 3.0f); } },
 		{ "QuaternionFromAxisAngle without an axis asserts", [] { QuaternionFromAxisAngle({ 0.0f, 0.0f, 0.0f }, 1.0f); } },
 		{ "Rotate with a quaternion of length 2 asserts", [] { Rotate({ 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 2.0f }); } },
 		{ "ToMatrix with a quaternion of length 2 asserts", [] { ToMatrix({ 0.0f, 0.0f, 0.0f, 2.0f }); } },
@@ -933,6 +1223,78 @@ namespace
 		{ "ProjectionMatrix with the near plane at the camera asserts", []
 			{
 				Scene::ProjectionMatrix({ { 0.0f, 0.0f, 0.0f }, c_noRotation, 1.0f, 0.0f, 10.0f }, 1.0f);
+			} },
+		{ "ComputeShadowCascades without cascades asserts", [] { ComputeCascades(c_cascadeCamera, 1.0f, c_down, c_cascadeSettings, 0); } },
+		{ "ComputeShadowCascades without an aspect ratio asserts", [] { ComputeCascades(c_cascadeCamera, 0.0f, c_down, c_cascadeSettings, 4); } },
+		{ "ComputeShadowCascades with a light direction of length 2 asserts", []
+			{
+				ComputeCascades(c_cascadeCamera, 1.0f, c_down * 2.0f, c_cascadeSettings, 4);
+			} },
+		{ "ComputeShadowCascades with the distance at the near plane asserts", []
+			{
+				Scene::ShadowCascadeSettings settings = c_cascadeSettings;
+				settings.distance = c_cascadeCamera.nearZ;
+				ComputeCascades(c_cascadeCamera, 1.0f, c_down, settings, 4);
+			} },
+		{ "ComputeShadowCascades with a split weight above 1 asserts", []
+			{
+				Scene::ShadowCascadeSettings settings = c_cascadeSettings;
+				settings.splitWeight = 1.5f;
+				ComputeCascades(c_cascadeCamera, 1.0f, c_down, settings, 4);
+			} },
+		{ "ComputeShadowCascades with a blend over the whole slice asserts", []
+			{
+				Scene::ShadowCascadeSettings settings = c_cascadeSettings;
+				settings.blendFraction = 1.0f;
+				ComputeCascades(c_cascadeCamera, 1.0f, c_down, settings, 4);
+			} },
+		{ "ComputeShadowCascades with a negative caster distance asserts", []
+			{
+				Scene::ShadowCascadeSettings settings = c_cascadeSettings;
+				settings.casterDistance = -1.0f;
+				ComputeCascades(c_cascadeCamera, 1.0f, c_down, settings, 4);
+			} },
+		{ "ComputeShadowCascades with a map no larger than its borders asserts", []
+			{
+				Scene::ShadowCascadeSettings settings = c_cascadeSettings;
+				settings.mapSize = 2 * settings.borderTexels + 1;
+				ComputeCascades(c_cascadeCamera, 1.0f, c_down, settings, 4);
+			} },
+		{ "ComputeSpotShadow with an outer cone angle of a quarter turn asserts", []
+			{
+				Scene::SpotLight light = c_spotLight;
+				light.outerConeAngle = std::numbers::pi_v<float> / 2.0f;
+				Scene::ComputeSpotShadow(light, c_spotPointSettings);
+			} },
+		{ "ComputeSpotShadow with a direction of length 2 asserts", []
+			{
+				Scene::SpotLight light = c_spotLight;
+				light.direction = c_down * 2.0f;
+				Scene::ComputeSpotShadow(light, c_spotPointSettings);
+			} },
+		{ "ComputeSpotShadow with the range at the near plane asserts", []
+			{
+				Scene::SpotLight light = c_spotLight;
+				light.range = c_spotPointSettings.nearZ;
+				Scene::ComputeSpotShadow(light, c_spotPointSettings);
+			} },
+		{ "ComputePointShadow with the range at the near plane asserts", []
+			{
+				Scene::PointLight light = c_pointLight;
+				light.range = c_spotPointSettings.nearZ;
+				Scene::ComputePointShadow(light, c_spotPointSettings);
+			} },
+		{ "ComputePointShadow without a near plane asserts", []
+			{
+				Scene::SpotPointShadowSettings settings = c_spotPointSettings;
+				settings.nearZ = 0.0f;
+				Scene::ComputePointShadow(c_pointLight, settings);
+			} },
+		{ "ComputePointShadow with a map no larger than its borders asserts", []
+			{
+				Scene::SpotPointShadowSettings settings = c_spotPointSettings;
+				settings.mapSize = 2 * settings.borderTexels;
+				Scene::ComputePointShadow(c_pointLight, settings);
 			} },
 	};
 
@@ -977,9 +1339,12 @@ int main([[maybe_unused]] int argumentCount, [[maybe_unused]] char** arguments)
 	TestTransformMatrices(random);
 	TestLookAt(random);
 	TestPerspective(random);
+	TestOrthographic(random);
 	TestQuaternions(random);
 	TestSlerp(random);
 	TestCamera(random);
+	TestShadowCascades(random);
+	TestSpotPointShadows(random);
 	TestConventions();
 	TestMemoryAccess();
 

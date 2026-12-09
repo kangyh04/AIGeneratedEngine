@@ -12,6 +12,7 @@ float4 main(VertexOutput input) : SV_Target
 	Surface surface;
 	surface.position = input.worldPosition;
 	surface.normal = normalize(input.normal);
+	surface.geometricNormal = surface.normal;
 	surface.baseColor = input.color;
 	surface.metallic = c_cubeMetallic;
 	surface.roughness = c_cubeRoughness;

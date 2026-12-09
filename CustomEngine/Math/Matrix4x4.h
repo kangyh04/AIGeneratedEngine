@@ -298,4 +298,20 @@ namespace Math
 			{ 0.0f, 0.0f, depthScale, -1.0f },
 			{ 0.0f, 0.0f, depthScale * nearZ, 0.0f } } };
 	}
+
+	// Parallel projection of the box from left to right, bottom to top and nearZ to farZ along the negative z axis to x and y from
+	// -1 to 1 and depth from 0 at nearZ to 1 at farZ. nearZ and farZ are distances, and either can be negative.
+	inline Matrix4x4 OrthographicOffCenterRH(float left, float right, float bottom, float top, float nearZ, float farZ)
+	{
+		assert(left != right && bottom != top && nearZ != farZ);
+
+		const float reciprocalWidth = 1.0f / (right - left);
+		const float reciprocalHeight = 1.0f / (top - bottom);
+		const float depthScale = 1.0f / (nearZ - farZ);
+		return { {
+			{ reciprocalWidth + reciprocalWidth, 0.0f, 0.0f, 0.0f },
+			{ 0.0f, reciprocalHeight + reciprocalHeight, 0.0f, 0.0f },
+			{ 0.0f, 0.0f, depthScale, 0.0f },
+			{ -(left + right) * reciprocalWidth, -(top + bottom) * reciprocalHeight, depthScale * nearZ, 1.0f } } };
+	}
 }

@@ -1,6 +1,8 @@
 // Converts a Radiance panorama (.hdr) into an environment file (Environments\EnvironmentFile.h) for the incremental build of
 // Environments\EnvironmentConversion.props.
-// Errors are printed as "file : error : message" so that MSBuild lists them and stops the build.
+// Errors are printed as "file : error : message" so that MSBuild lists them and stops the build. On success it prints the sun that
+// it took out of the environment as the directional light that gives its light instead: its direction toward the sun, its color
+// (largest channel 1) and its intensity.
 // Usage: EnvironmentConverter <.hdr file> <environment file>
 
 #include "..\Environments\EnvironmentFilter.h"
@@ -61,9 +63,21 @@ int wmain(int argumentCount, wchar_t* arguments[])
 	try
 	{
 		const Environments::HdrImage image = Environments::LoadHdrFile(source);
+		Environments::Sun sun = {};
 		const Environments::EnvironmentData environment = Environments::FilterEnvironment(image, c_specularSize, c_specularMipCount,
-			c_irradianceSize, c_sampleCount);
+			c_irradianceSize, c_sampleCount, sun);
 		WriteFile(std::filesystem::absolute(arguments[2]), Environments::SaveEnvironment(environment));
+		if (sun.pixels == 0)
+		{
+			std::printf("%s : no sun\n", Utf8(source).c_str());
+		}
+		else
+		{
+			const float intensity = std::max({ sun.irradiance.x, sun.irradiance.y, sun.irradiance.z });
+			const Math::Vector3 color = sun.irradiance / intensity;
+			std::printf("%s : sun of %u pixels toward (%.4f, %.4f, %.4f), color (%.4f, %.4f, %.4f), intensity %.4f\n", Utf8(source).c_str(),
+				sun.pixels, sun.direction.x, sun.direction.y, sun.direction.z, color.x, color.y, color.z, intensity);
+		}
 	}
 	catch (const std::exception& exception)
 	{

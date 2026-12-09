@@ -27,9 +27,20 @@ namespace RHI
 
 		constexpr uint32_t c_noBindlessIndex = UINT32_MAX;
 
-		// The fixed samplers, in the order of their indices in Types.h.
-		constexpr D3D12_FILTER c_samplerFilters[] = { D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_FILTER_MIN_MAG_MIP_LINEAR };
-		static_assert(c_pointClampSampler == 0 && c_linearClampSampler == 1, "c_samplerFilters lists the samplers in index order");
+		// The fixed samplers, in the order of their indices in Types.h. Only a comparison filter uses the comparison function.
+		struct SamplerSetting
+		{
+			D3D12_FILTER Filter;
+			D3D12_COMPARISON_FUNC Comparison;
+		};
+		constexpr SamplerSetting c_samplers[] =
+		{
+			{ D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_COMPARISON_FUNC_NEVER },
+			{ D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_COMPARISON_FUNC_NEVER },
+			{ D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_COMPARISON_FUNC_LESS_EQUAL },
+		};
+		static_assert(c_pointClampSampler == 0 && c_linearClampSampler == 1 && c_depthCompareSampler == 2,
+			"c_samplers lists the samplers in index order");
 
 		// Submission of objects released while a frame is recorded, until SubmitFrame gives the frame its number.
 		constexpr uint64_t c_recordingSubmission = UINT64_MAX;
@@ -193,22 +204,22 @@ namespace RHI
 	{
 		D3D12_DESCRIPTOR_HEAP_DESC heapDesc = {};
 		heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-		heapDesc.NumDescriptors = static_cast<UINT>(std::size(c_samplerFilters));
+		heapDesc.NumDescriptors = static_cast<UINT>(std::size(c_samplers));
 		heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 		ThrowIfFailed(m_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&m_samplerHeap)));
 		SetName(*m_samplerHeap.Get(), "Sampler heap");
 
 		D3D12_CPU_DESCRIPTOR_HANDLE descriptor = m_samplerHeap->GetCPUDescriptorHandleForHeapStart();
 		const UINT increment = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
-		for (const D3D12_FILTER filter : c_samplerFilters)
+		for (const SamplerSetting& sampler : c_samplers)
 		{
 			D3D12_SAMPLER_DESC desc = {};
-			desc.Filter = filter;
+			desc.Filter = sampler.Filter;
 			desc.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
 			desc.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
 			desc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
 			desc.MaxAnisotropy = 1;
-			desc.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+			desc.ComparisonFunc = sampler.Comparison;
 			desc.MaxLOD = D3D12_FLOAT32_MAX;
 			m_device->CreateSampler(&desc, descriptor);
 			descriptor.ptr += increment;
@@ -223,6 +234,15 @@ namespace RHI
 	std::unique_ptr<Texture> D3D12Device::CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name)
 	{
 		return std::make_unique<D3D12DepthBuffer>(*this, width, height, format, name);
+	}
+
+	std::unique_ptr<DepthTexture> D3D12Device::CreateDepthTexture(uint32_t width, uint32_t height, uint32_t slices, Format format,
+		const char* name)
+	{
+		Require(width >= 1 && width <= c_maxTextureSize && height >= 1 && height <= c_maxTextureSize,
+			"The width and the height of a depth texture must be from 1 to c_maxTextureSize.");
+		Require(slices >= 1 && slices <= c_maxTextureSlices, "A depth texture must have from 1 to c_maxTextureSlices slices.");
+		return std::make_unique<D3D12DepthTexture>(*this, width, height, slices, format, name);
 	}
 
 	std::unique_ptr<GraphicsPipeline> D3D12Device::CreateGraphicsPipeline(const GraphicsPipelineDesc& desc, const char* name)

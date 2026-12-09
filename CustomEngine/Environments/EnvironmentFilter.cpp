@@ -20,6 +20,8 @@ namespace Environments
 		constexpr float c_texelCenter = 0.5f;
 		// Above this |N·z| the tangent frame of a direction starts from x instead of z, which would be nearly parallel to it.
 		constexpr float c_maxUpCosine = 0.999f;
+		// ITU-R BT.709: the luminance of linear RGB with the primaries of sRGB.
+		constexpr Math::Vector3 c_luminanceWeights = { 0.2126f, 0.7152f, 0.0722f };
 
 		enum Face : uint32_t { PositiveX, NegativeX, PositiveY, NegativeY, PositiveZ, NegativeZ };
 
@@ -108,6 +110,14 @@ namespace Environments
 			const float x1 = x0 + scale;
 			const float y1 = y0 + scale;
 			return AreaElement(x0, y0) - AreaElement(x0, y1) - AreaElement(x1, y0) + AreaElement(x1, y1);
+		}
+
+		// The direction through the center of a pixel of a panorama, as EquirectangularToCube maps directions to it.
+		Math::Vector3 PanoramaDirection(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
+		{
+			const float azimuth = ((x + c_texelCenter) / width - 0.5f) * 2.0f * c_pi;
+			const float polar = (y + c_texelCenter) / height * c_pi;
+			return { std::sin(polar) * std::sin(azimuth), std::cos(polar), -std::sin(polar) * std::cos(azimuth) };
 		}
 
 		void AppendHalves(std::vector<uint16_t>& halves, const CubeImage& cube, uint32_t face)
@@ -349,8 +359,102 @@ namespace Environments
 		return irradiance;
 	}
 
+	Sun RemoveSun(HdrImage& image)
+	{
+		const uint32_t width = image.width;
+		const uint32_t height = image.height;
+		const auto color = [&](size_t index) { const float* const p = image.pixels.data() + index * c_channels; return Math::Vector3{ p[0], p[1], p[2] }; };
+		// A pixel of row y spans 2π / width in azimuth by π / height in polar angle, a solid angle of their product times the sine of
+		// the polar angle of its center.
+		const auto solidAngle = [&](uint32_t y) { return 2.0f * c_pi / width * c_pi / height * std::sin((y + c_texelCenter) / height * c_pi); };
+
+		// Doubles, as a float sum of half a million small terms loses digits.
+		double luminanceSum = 0.0;
+		double solidAngleSum = 0.0;
+		for (uint32_t y = 0; y < height; y++)
+		{
+			for (uint32_t x = 0; x < width; x++)
+			{
+				luminanceSum += double{ Math::Dot(color(size_t{ y } * width + x), c_luminanceWeights) } * solidAngle(y);
+				solidAngleSum += solidAngle(y);
+			}
+		}
+		const float threshold = static_cast<float>(c_sunLuminanceRatio * luminanceSum / solidAngleSum);
+
+		enum class Kind : uint8_t { Sky, Sun, Around };
+		std::vector<Kind> kinds(size_t{ width } * height, Kind::Sky);
+		std::vector<size_t> sunPixels;
+		for (size_t i = 0; i < kinds.size(); i++)
+		{
+			if (Math::Dot(color(i), c_luminanceWeights) > threshold)
+			{
+				kinds[i] = Kind::Sun;
+				sunPixels.push_back(i);
+			}
+		}
+		if (sunPixels.empty())
+		{
+			return { 0, {}, {} };
+		}
+
+		// Rows stop at the poles, and columns wrap around. Some pixel is at most the mean, so some neighbor is not part of the sun.
+		Math::Vector3 fill = { 0.0f, 0.0f, 0.0f };
+		uint32_t aroundCount = 0;
+		for (const size_t i : sunPixels)
+		{
+			const int64_t x = static_cast<int64_t>(i % width);
+			const int64_t y = static_cast<int64_t>(i / width);
+			for (int64_t ny = std::max<int64_t>(y - 1, 0); ny <= std::min<int64_t>(y + 1, height - 1); ny++)
+			{
+				for (int64_t dx = -1; dx <= 1; dx++)
+				{
+					const size_t neighbor = static_cast<size_t>(ny) * width + static_cast<size_t>((x + dx + width) % width);
+					if (kinds[neighbor] == Kind::Sky)
+					{
+						kinds[neighbor] = Kind::Around;
+						fill = fill + color(neighbor);
+						aroundCount++;
+					}
+				}
+			}
+		}
+		fill = fill / static_cast<float>(aroundCount);
+
+		Sun sun = { static_cast<uint32_t>(sunPixels.size()), { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f } };
+		Math::Vector3 weightedDirection = { 0.0f, 0.0f, 0.0f };
+		for (const size_t i : sunPixels)
+		{
+			const uint32_t x = static_cast<uint32_t>(i % width);
+			const uint32_t y = static_cast<uint32_t>(i / width);
+			const Math::Vector3 removed = (color(i) - fill) * solidAngle(y);
+			sun.irradiance = sun.irradiance + removed;
+			weightedDirection = weightedDirection + PanoramaDirection(x, y, width, height) * Math::Dot(removed, c_luminanceWeights);
+			float* const p = image.pixels.data() + i * c_channels;
+			p[0] = fill.x;
+			p[1] = fill.y;
+			p[2] = fill.z;
+		}
+		// Each pixel gives up light of positive luminance, as it is brighter than each pixel around it. Only light from opposite sides
+		// cancels out to no direction, which no pixel is near, so the check below throws for it.
+		const float length = Math::Length(weightedDirection);
+		sun.direction = length > 0.0f ? weightedDirection / length : Math::Vector3{ 0.0f, 0.0f, 0.0f };
+
+		const float minCosine = std::cos(c_maxSunRadiusDegrees * c_pi / 180.0f);
+		for (const size_t i : sunPixels)
+		{
+			const float cosine = Math::Dot(PanoramaDirection(static_cast<uint32_t>(i % width), static_cast<uint32_t>(i / width), width, height), sun.direction);
+			if (cosine < minCosine)
+			{
+				throw std::runtime_error(std::format("The panorama has light above {} times its mean luminance {:.1f} degrees from the "
+					"direction of its sun, farther than the {} degrees of one sun.", c_sunLuminanceRatio,
+					std::acos(std::clamp(cosine, -1.0f, 1.0f)) * 180.0f / c_pi, c_maxSunRadiusDegrees));
+			}
+		}
+		return sun;
+	}
+
 	EnvironmentData FilterEnvironment(const HdrImage& image, uint32_t specularSize, uint32_t specularMipCount, uint32_t irradianceSize,
-		uint32_t sampleCount)
+		uint32_t sampleCount, Sun& sun)
 	{
 		if (!std::has_single_bit(specularSize) || !std::has_single_bit(irradianceSize) || irradianceSize > specularSize)
 		{
@@ -362,8 +466,13 @@ namespace Environments
 			throw std::runtime_error(std::format("The panorama is {} x {} pixels instead of twice as wide as high, as an equirectangular "
 				"panorama is.", image.width, image.height));
 		}
-		const std::vector<CubeImage> mips = CreateMips(EquirectangularToCube(image, specularSize));
-		const std::vector<CubeImage> specular = PrefilterSpecular(mips, specularMipCount, sampleCount);
+		HdrImage withoutSun = image;
+		sun = RemoveSun(withoutSun);
+		const std::vector<CubeImage> mips = CreateMips(EquirectangularToCube(withoutSun, specularSize));
+		std::vector<CubeImage> specular = PrefilterSpecular(mips, specularMipCount, sampleCount);
+		// shortcut: reflections of a roughness below 1 / (specularMipCount - 1) read mip 0 and count the sun twice, with its directional
+		// light; store the background as a cube of its own when a material that smooth needs it.
+		specular[0] = EquirectangularToCube(image, specularSize);
 		const CubeImage irradiance = ComputeIrradiance(mips[std::countr_zero(specularSize / irradianceSize)]);
 
 		EnvironmentData environment = { specularSize, specularMipCount, irradianceSize, {}, {} };

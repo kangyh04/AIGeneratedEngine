@@ -153,9 +153,12 @@
     <ClInclude Include="Scene\LightComponents.h" />
     <ClInclude Include="Scene\MeshRenderer.h" />
     <ClInclude Include="Scene\Module.h" />
+    <ClInclude Include="Scene\ShadowCascades.h" />
+    <ClInclude Include="Scene\SpotPointShadows.h" />
     <ClInclude Include="Scene\SkinnedMeshRenderer.h" />
     <ClInclude Include="Scene\Transform.h" />
     <ClInclude Include="Scene\World.h" />
+    <ClInclude Include="Sprites\Billboard.h" />
     <ClInclude Include="Sprites\Png.h" />
     <ClInclude Include="Sprites\ScreenTransform.h" />
     <ClInclude Include="Sprites\Sprite.h" />
@@ -306,6 +309,9 @@
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
     <FxCompile Include="Content\SpritePixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Content\SpriteShadowPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
     <FxCompile Include="Content\StaticMeshShader.hlsl">

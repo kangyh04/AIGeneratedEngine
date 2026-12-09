@@ -24,8 +24,15 @@ namespace CustomEngine
 	class SpritePass
 	{
 	public:
-		// The device must outlive the pass.
-		SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, std::filesystem::path assetRoot);
+		// The device must outlive the pass. The shadow format and bias are those of the shadow maps that DrawShadows draws into.
+		SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::Format shadowFormat,
+			const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
+
+		// Between BeginRendering and EndRendering of a slice of a shadow map: only the depth of the opaque world sprites, cut out as
+		// DrawWorld cuts them out, through the view-projection matrix. Billboards turn toward the light, a direction toward it with
+		// w 0 or its position with w 1 (Sprites\Billboard.h).
+		void DrawShadows(RHI::CommandList& commandList, const Scene::World& world, const Math::Vector4& light,
+			const Math::Matrix4x4& viewProjection);
 
 		// After the opaque meshes: the opaque world sprites, which test and write depth, then the translucent ones from far to
 		// near, which only test it. The camera looks along -z of its rotation in world space.
@@ -78,6 +85,7 @@ namespace CustomEngine
 		std::unique_ptr<RHI::GraphicsPipeline> m_opaquePipeline;
 		std::unique_ptr<RHI::GraphicsPipeline> m_translucentPipeline;
 		std::unique_ptr<RHI::GraphicsPipeline> m_screenPipeline;
+		std::unique_ptr<RHI::GraphicsPipeline> m_shadowPipeline;	// The opaque world sprites into a shadow map.
 
 		// By asset path.
 		std::map<std::string, LoadedImage, std::less<>> m_images;

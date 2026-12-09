@@ -26,11 +26,17 @@ namespace RHI
 	// Largest width and height of a texture that both APIs accept: Vulkan 1.3 guarantees maxImageDimension2D 4096, Direct3D 12 16384.
 	constexpr uint32_t c_maxTextureSize = 4096;
 
+	// Most array slices of a texture that both APIs accept: Vulkan 1.3 guarantees maxImageArrayLayers 256, Direct3D 12 2048.
+	constexpr uint32_t c_maxTextureSlices = 256;
+
 	// Indices for SamplerDescriptorHeap in shaders. Every sampler clamps texture coordinates to the edge. The point sampler reads the
 	// nearest texel of the nearest mip, the linear sampler blends the texels around the point within each of the two nearest mips
-	// and then the two mips.
+	// and then the two mips. The depth compare sampler is a SamplerComparisonState for a DepthTexture: for each of the 2 x 2 texels
+	// around the point in mip 0, 1 where the reference value is less than or equal to the texel and 0 elsewhere, blended like the
+	// linear sampler blends texels.
 	constexpr uint32_t c_pointClampSampler = 0;
 	constexpr uint32_t c_linearClampSampler = 1;
+	constexpr uint32_t c_depthCompareSampler = 2;
 
 	// Shaders read and write linear values in every format. The Srgb formats store red, green and blue with the sRGB transfer
 	// function (IEC 61966-2-1) and alpha as it is. The Float formats store 16-bit floats (IEEE 754 binary16); sampling one without
@@ -53,11 +59,13 @@ namespace RHI
 	enum class TextureState
 	{
 		// Only as the state before: the contents are lost, but earlier GPU work on the texture still finishes first.
-		// New depth buffers and acquired swap chain images are in this state.
+		// New depth buffers, depth textures and acquired swap chain images are in this state.
 		Undefined,
 		RenderTarget,
 		DepthWrite,
 		Present,
+		// Read by pixel shaders. Only for a DepthTexture.
+		PixelShaderRead,
 	};
 
 	struct Color

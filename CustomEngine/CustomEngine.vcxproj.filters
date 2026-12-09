@@ -91,6 +91,9 @@
     <ClInclude Include="Sprites\Png.h">
       <Filter>Sprites</Filter>
     </ClInclude>
+    <ClInclude Include="Sprites\Billboard.h">
+      <Filter>Sprites</Filter>
+    </ClInclude>
     <ClInclude Include="Sprites\ScreenTransform.h">
       <Filter>Sprites</Filter>
     </ClInclude>
@@ -197,6 +200,12 @@
       <Filter>Scene</Filter>
     </ClInclude>
     <ClInclude Include="Scene\Camera.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="Scene\ShadowCascades.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="Scene\SpotPointShadows.h">
       <Filter>Scene</Filter>
     </ClInclude>
     <ClInclude Include="Scene\CameraComponent.h">
@@ -404,6 +413,9 @@
       <Filter>Content</Filter>
     </FxCompile>
     <FxCompile Include="Content\SpritePixelShader.hlsl">
+      <Filter>Content</Filter>
+    </FxCompile>
+    <FxCompile Include="Content\SpriteShadowPixelShader.hlsl">
       <Filter>Content</Filter>
     </FxCompile>
     <None Include="Content\Cube.hlsli">

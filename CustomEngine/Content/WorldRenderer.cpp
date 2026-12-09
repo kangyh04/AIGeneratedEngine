@@ -10,6 +10,42 @@ namespace CustomEngine
 	namespace
 	{
 		constexpr RHI::Format c_depthFormat = RHI::Format::D32Float;
+
+		// The shadow map of the directional light. The cascades reach 20 m, beyond which the demo has nothing to shadow; three
+		// quarters of the logarithmic split give the near cascades most of the texels without leaving the nearest one only the
+		// bottom edge of the view, as the near plane of 0.01 m would: with the 70 degrees of the default camera the first two
+		// cascades, which hold the demo scene, end 1.3 m and 2.8 m away, with 2048 texels of about 2 mm and 4 mm. Casters up to
+		// 20 m toward the light from a cascade still shadow it. The border keeps what the filter of Lighting.hlsli reads inside the
+		// map: up to 1.5 texels of normal offset, a texel to its outer places and a texel to the far side of their 2 x 2 texels.
+		constexpr RHI::Format c_shadowFormat = RHI::Format::D32Float;
+		constexpr Scene::ShadowCascadeSettings c_shadowSettings =
+		{
+			.distance = 20.0f,
+			.splitWeight = 0.75f,
+			.blendFraction = 0.1f,
+			.casterDistance = 20.0f,
+			.mapSize = 2048,
+			.borderTexels = 4,
+		};
+		// The slope part and the normal offset of Lighting.hlsli keep a plane from shadowing itself: in texels of its depth slope
+		// they add up to at least 2 / sqrt(2) + 1.5 = 2.9, as the slope of a primitive may be the larger of its horizontal and
+		// vertical ones, which is 1 / sqrt(2) of it on a diagonal, and that is more than the 2 sqrt(2) texels by which the 3 x 3
+		// filter of 2 x 2 texels reaches toward the light on a diagonal. The constant part covers the rounding of depth on surfaces
+		// that face the light; the clamp keeps surfaces almost along the light from moving far from their casters.
+		constexpr RHI::DepthBias c_shadowBias = { .Constant = 100, .SlopeScaled = 2.0f, .Clamp = 0.002f };
+		// The maps of the spot light and the point light draw with the same bias: z / w is linear across a primitive also in a
+		// perspective view, so the slope part counts texels there too, and the normal offset of Lighting.hlsli grows with the texels
+		// away from the light. Their depth z / w is about 1 - nearZ / distance, so the clamp lets a surface move up to about
+		// clamp * distance^2 / nearZ: 4 cm 1 m from the light, like the 5 cm of the first cascades with their depth of about 25 m.
+		// shortcut: 3 m from the light, the range of the spot light of the demo, the clamp allows 36 cm, which only surfaces almost along
+		// the light need; give these maps a bias of their own when lights cast shadows much farther.
+		// 1024 texels are 2 mm wide on a face 1 m from the point light, like those of the first cascade. The border of the cascades
+		// keeps the filter inside a face also for a point that the normal offset moves past its edge.
+		constexpr Scene::SpotPointShadowSettings c_spotPointShadowSettings = { .nearZ = Scene::c_shadowNearZ, .mapSize = 1024, .borderTexels = 4 };
+
+		// The shadow passes draw with the matrix of their map as their projection, after this view.
+		constexpr Math::Matrix4x4 c_identity = { {
+			{ 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
 		// Cornflower blue, sRGB (100, 149, 237) decoded to linear.
 		constexpr RHI::Color c_backgroundColor = { 0.127437681f, 0.300543785f, 0.846873224f, 1.0f };
 
@@ -132,8 +168,8 @@ namespace CustomEngine
 		m_directionalLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::DirectionalLight), Scene::c_maxDirectionalLights, "Directional lights")),
 		m_pointLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::PointLight), Scene::c_maxPointLights, "Point lights")),
 		m_spotLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::SpotLight), Scene::c_maxSpotLights, "Spot lights")),
-		m_meshes(device, renderTargetFormat, c_depthFormat, assetRoot),
-		m_sprites(device, renderTargetFormat, c_depthFormat, assetRoot),
+		m_meshes(device, renderTargetFormat, c_depthFormat, c_shadowFormat, c_shadowBias, assetRoot),
+		m_sprites(device, renderTargetFormat, c_depthFormat, c_shadowFormat, c_shadowBias, assetRoot),
 		m_environment(device, renderTargetFormat, c_depthFormat, assetRoot)
 	{
 		const std::vector<std::byte> meshShader = ReadData(L"CubeMeshShader.cso");
@@ -146,6 +182,24 @@ namespace CustomEngine
 			.Blend = RHI::BlendMode::None,
 			.Depth = RHI::DepthMode::TestAndWrite,
 			.Cull = RHI::CullMode::Back }, "Cube pipeline");
+		m_shadowPipeline = device.CreateGraphicsPipeline({
+			.MeshShader = meshShader,
+			.DepthFormat = c_shadowFormat,
+			.Blend = RHI::BlendMode::None,
+			.Depth = RHI::DepthMode::TestAndWrite,
+			.Cull = RHI::CullMode::Back,
+			.Bias = c_shadowBias }, "Cube shadow pipeline");
+
+		// shortcut: the shadow maps take their 64 MiB and 28 MiB also in worlds without lights that cast shadows; create them when the
+		// first such light appears if memory gets tight.
+		m_shadowMap = device.CreateDepthTexture(c_shadowSettings.mapSize, c_shadowSettings.mapSize, c_shadowCascades, c_shadowFormat, "Shadow map");
+		m_spotPointShadowMap = device.CreateDepthTexture(c_spotPointShadowSettings.mapSize, c_spotPointShadowSettings.mapSize,
+			c_spotPointShadowSlices, c_shadowFormat, "Spot and point shadow map");
+		for (uint32_t pass = 0; pass < c_shadowPasses; pass++)
+		{
+			m_shadowPassConstantsBuffers[pass] = device.CreatePerFrameBuffer(sizeof(FrameConstants), 1,
+				std::format("Shadow pass {} constants", pass).c_str());
+		}
 	}
 
 	void WorldRenderer::SetOutputSize(uint32_t width, uint32_t height, uint32_t windowWidth, uint32_t windowHeight)
@@ -161,18 +215,17 @@ namespace CustomEngine
 	{
 		commandList.BeginEvent("Draw the world");
 
-		commandList.TextureBarrier(renderTarget, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
-		commandList.TextureBarrier(*m_depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
-
-		commandList.BeginRendering(renderTarget, c_backgroundColor, *m_depthBuffer);
-		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height) });
-		commandList.SetScissorRect({ 0, 0, m_width, m_height });
-
 		// shortcut: every frame walks all game objects and casts their components to find the camera and the meshes; keep lists
 		// that the components register in when scenes grow to many game objects.
-		if (const Scene::CameraComponent* const cameraComponent = FindCamera(world))
+		const Scene::CameraComponent* const cameraComponent = FindCamera(world);
+		Scene::Camera camera = {};
+		Math::Matrix4x4 view = {};
+		Math::Matrix4x4 viewProjection = {};
+		EnvironmentPass::Lighting environment = {};
+		uint32_t frameConstantsIndex = 0;
+		if (cameraComponent != nullptr)
 		{
-			const Scene::Camera camera = cameraComponent->GetCamera();
+			camera = cameraComponent->GetCamera();
 
 			// A window that is taller than wide gets a wider angle, so the cube still fits.
 			const float aspectRatio = static_cast<float>(m_width) / static_cast<float>(m_height);
@@ -181,11 +234,13 @@ namespace CustomEngine
 			{
 				lens.fovAngleY *= 2.0f;
 			}
-			const Math::Matrix4x4 view = Scene::ViewMatrix(camera);
+			view = Scene::ViewMatrix(camera);
 			const Math::Matrix4x4 projection = Scene::ProjectionMatrix(lens, aspectRatio);
+			viewProjection = view * projection;
 			Scene::CollectLights(world, m_lights);
-			const EnvironmentPass::Lighting environment = m_environment.GetLighting(world);
-			const FrameConstants frameConstants =
+			environment = m_environment.GetLighting(world);
+			m_meshes.Prepare(world);
+			FrameConstants frameConstants =
 			{
 				.view = Math::Transpose(view),
 				.projection = Math::Transpose(projection),
@@ -202,33 +257,34 @@ namespace CustomEngine
 				.environmentSampler = environment.sampler,
 				.environmentIntensity = environment.intensity,
 				.specularMipCount = environment.specularMipCount,
+				.shadowLight = m_lights.shadowLight,
+				.shadowSampler = RHI::c_depthCompareSampler,
+				.spotShadowLight = m_lights.spotShadowLight,
+				.pointShadowLight = m_lights.pointShadowLight,
 			};
-
-			DrawConstants drawConstants =
+			if (m_lights.shadowLight != Scene::c_noShadowLight)
 			{
-				.frameConstants = m_frameConstantsBuffer->Write(std::as_bytes(std::span(&frameConstants, 1))),
-				.vertices = m_vertices->GetBindlessIndex(),
-				.meshlets = m_meshlets->GetBindlessIndex(),
-				.triangles = m_triangles->GetBindlessIndex(),
-			};
-			m_environment.DrawBackground(commandList, environment, drawConstants.frameConstants);
-			commandList.SetPipeline(*m_pipeline);
-			for (const std::unique_ptr<Scene::Level>& level : world.GetLevels())
-			{
-				for (const std::unique_ptr<Scene::GameObject>& gameObject : level->GetGameObjects())
-				{
-					const Scene::MeshRenderer* const renderer = gameObject->GetComponent<Scene::MeshRenderer>();
-					if (renderer == nullptr || !renderer->mesh.empty() || !gameObject->IsActiveInHierarchy())
-					{
-						continue;
-					}
-					drawConstants.model = Math::Transpose(gameObject->transform.GetWorldMatrix());
-					commandList.SetDrawConstants(std::as_bytes(std::span(&drawConstants, 1)));
-					commandList.DispatchMesh(static_cast<uint32_t>(std::size(c_meshlets)));
-				}
+				DrawShadows(commandList, world, lens, aspectRatio, m_lights.directional[m_lights.shadowLight].direction, frameConstants);
 			}
-			m_meshes.Draw(commandList, world, drawConstants.frameConstants);
-			m_sprites.DrawWorld(commandList, world, view, view * projection, camera.rotation);
+			if (m_lights.spotShadowLight != Scene::c_noShadowLight || m_lights.pointShadowLight != Scene::c_noShadowLight)
+			{
+				DrawSpotPointShadows(commandList, world, frameConstants);
+			}
+			frameConstantsIndex = m_frameConstantsBuffer->Write(std::as_bytes(std::span(&frameConstants, 1)));
+		}
+
+		commandList.TextureBarrier(renderTarget, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*m_depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+
+		commandList.BeginRendering(renderTarget, c_backgroundColor, *m_depthBuffer);
+		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height) });
+		commandList.SetScissorRect({ 0, 0, m_width, m_height });
+		if (cameraComponent != nullptr)
+		{
+			m_environment.DrawBackground(commandList, environment, frameConstantsIndex);
+			DrawCubes(commandList, world, *m_pipeline, frameConstantsIndex);
+			m_meshes.Draw(commandList, frameConstantsIndex);
+			m_sprites.DrawWorld(commandList, world, view, viewProjection, camera.rotation);
 		}
 		m_sprites.DrawScreen(commandList, world, m_windowWidth, m_windowHeight);
 		commandList.EndRendering();
@@ -236,5 +292,107 @@ namespace CustomEngine
 		commandList.TextureBarrier(renderTarget, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
 
 		commandList.EndEvent();
+	}
+
+	void WorldRenderer::DrawCubes(RHI::CommandList& commandList, const Scene::World& world, const RHI::GraphicsPipeline& pipeline,
+		uint32_t frameConstants)
+	{
+		DrawConstants drawConstants =
+		{
+			.frameConstants = frameConstants,
+			.vertices = m_vertices->GetBindlessIndex(),
+			.meshlets = m_meshlets->GetBindlessIndex(),
+			.triangles = m_triangles->GetBindlessIndex(),
+		};
+		commandList.SetPipeline(pipeline);
+		for (const std::unique_ptr<Scene::Level>& level : world.GetLevels())
+		{
+			for (const std::unique_ptr<Scene::GameObject>& gameObject : level->GetGameObjects())
+			{
+				const Scene::MeshRenderer* const renderer = gameObject->GetComponent<Scene::MeshRenderer>();
+				if (renderer == nullptr || !renderer->mesh.empty() || !gameObject->IsActiveInHierarchy())
+				{
+					continue;
+				}
+				drawConstants.model = Math::Transpose(gameObject->transform.GetWorldMatrix());
+				commandList.SetDrawConstants(std::as_bytes(std::span(&drawConstants, 1)));
+				commandList.DispatchMesh(static_cast<uint32_t>(std::size(c_meshlets)));
+			}
+		}
+	}
+
+	void WorldRenderer::DrawShadows(RHI::CommandList& commandList, const Scene::World& world, const Scene::Camera& camera, float aspectRatio,
+		const Math::Vector3& lightDirection, FrameConstants& frameConstants)
+	{
+		std::array<Scene::ShadowCascade, c_shadowCascades> cascades;
+		Scene::ComputeShadowCascades(camera, aspectRatio, lightDirection, c_shadowSettings, cascades);
+
+		const Math::Vector4 light = { -lightDirection.x, -lightDirection.y, -lightDirection.z, 0.0f };
+		commandList.BeginEvent("Draw the shadow map");
+		commandList.TextureBarrier(*m_shadowMap, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		for (uint32_t cascade = 0; cascade < c_shadowCascades; cascade++)
+		{
+			DrawShadowPass(commandList, world, *m_shadowMap, cascade, c_shadowSettings.mapSize, cascades[cascade].viewProjection, light, cascade);
+			frameConstants.shadowMatrices[cascade] = Math::Transpose(cascades[cascade].viewProjection);
+			frameConstants.shadowCascadeEnds[cascade] = cascades[cascade].end;
+			frameConstants.shadowBlendStarts[cascade] = cascades[cascade].blendStart;
+			frameConstants.shadowTexelSizes[cascade] = cascades[cascade].texelSize;
+		}
+		commandList.TextureBarrier(*m_shadowMap, RHI::TextureState::DepthWrite, RHI::TextureState::PixelShaderRead);
+		commandList.EndEvent();
+
+		frameConstants.shadowMap = m_shadowMap->GetBindlessIndex();
+	}
+
+	void WorldRenderer::DrawSpotPointShadows(RHI::CommandList& commandList, const Scene::World& world, FrameConstants& frameConstants)
+	{
+		constexpr uint32_t c_mapSize = c_spotPointShadowSettings.mapSize;
+		// A closed mesh around a light, like the bulb of the lamp of the demo, shows the light only its back faces, which the shadow
+		// pipelines cull, so it casts no shadow of its own light.
+		commandList.BeginEvent("Draw the spot and point shadow map");
+		commandList.TextureBarrier(*m_spotPointShadowMap, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		if (m_lights.spotShadowLight != Scene::c_noShadowLight)
+		{
+			const Scene::SpotLight& light = m_lights.spot[m_lights.spotShadowLight];
+			const Scene::SpotShadow shadow = Scene::ComputeSpotShadow(light, c_spotPointShadowSettings);
+			frameConstants.spotShadowMatrix = Math::Transpose(shadow.viewProjection);
+			frameConstants.spotShadowTexelScale = shadow.texelScale;
+			DrawShadowPass(commandList, world, *m_spotPointShadowMap, c_spotShadowSlice, c_mapSize, shadow.viewProjection,
+				{ light.position.x, light.position.y, light.position.z, 1.0f }, c_shadowCascades + c_spotShadowSlice);
+		}
+		if (m_lights.pointShadowLight != Scene::c_noShadowLight)
+		{
+			const Scene::PointLight& light = m_lights.point[m_lights.pointShadowLight];
+			const Scene::PointShadow shadow = Scene::ComputePointShadow(light, c_spotPointShadowSettings);
+			frameConstants.pointShadowTexelScale = shadow.texelScale;
+			// shortcut: all six faces draw, also those whose view the camera does not see; skip those if point shadows cost too much.
+			for (uint32_t face = 0; face < Scene::c_pointShadowFaces; face++)
+			{
+				frameConstants.pointShadowMatrices[face] = Math::Transpose(shadow.viewProjections[face]);
+				DrawShadowPass(commandList, world, *m_spotPointShadowMap, c_pointShadowFirstSlice + face, c_mapSize, shadow.viewProjections[face],
+					{ light.position.x, light.position.y, light.position.z, 1.0f }, c_shadowCascades + c_pointShadowFirstSlice + face);
+			}
+		}
+		commandList.TextureBarrier(*m_spotPointShadowMap, RHI::TextureState::DepthWrite, RHI::TextureState::PixelShaderRead);
+		commandList.EndEvent();
+
+		frameConstants.spotPointShadowMap = m_spotPointShadowMap->GetBindlessIndex();
+	}
+
+	void WorldRenderer::DrawShadowPass(RHI::CommandList& commandList, const Scene::World& world, RHI::DepthTexture& map, uint32_t slice,
+		uint32_t mapSize, const Math::Matrix4x4& viewProjection, const Math::Vector4& light, uint32_t pass)
+	{
+		const FrameConstants passConstants = { .view = c_identity, .projection = Math::Transpose(viewProjection),
+			.shadowLight = Scene::c_noShadowLight, .spotShadowLight = Scene::c_noShadowLight, .pointShadowLight = Scene::c_noShadowLight };
+		const uint32_t passConstantsIndex = m_shadowPassConstantsBuffers[pass]->Write(std::as_bytes(std::span(&passConstants, 1)));
+
+		// shortcut: every pass draws every caster, also those outside its view; cull them to the view when scenes grow beyond the demo.
+		commandList.BeginRendering(map, slice);
+		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(mapSize), static_cast<float>(mapSize) });
+		commandList.SetScissorRect({ 0, 0, mapSize, mapSize });
+		DrawCubes(commandList, world, *m_shadowPipeline, passConstantsIndex);
+		m_meshes.DrawShadows(commandList, passConstantsIndex);
+		m_sprites.DrawShadows(commandList, world, light, viewProjection);
+		commandList.EndRendering();
 	}
 }

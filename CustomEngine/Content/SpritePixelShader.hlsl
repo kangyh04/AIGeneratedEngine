@@ -8,7 +8,7 @@ float4 main(SpriteVertex input) : SV_Target
 	const float4 color = image.Sample(imageSampler, input.uv) * float4(g_draw.color.rgb * g_draw.color.a, g_draw.color.a);
 	if (g_draw.cutout != 0)
 	{
-		if (!(color.a >= g_draw.alphaCutoff && color.a > 0.0f))
+		if (IsCutOut(color.a))
 		{
 			discard;
 		}

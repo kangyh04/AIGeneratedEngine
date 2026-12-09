@@ -86,6 +86,30 @@ namespace RHI
 		ComPtr<ID3D12DescriptorHeap> m_viewHeap;
 	};
 
+	// A typeless resource, so that depth views write D32_FLOAT and the shader view reads R32_FLOAT, with a depth view per slice.
+	class D3D12DepthTexture final : public DepthTexture
+	{
+	public:
+		// Checks the format; the device checks the rest of the arguments.
+		D3D12DepthTexture(D3D12Device& device, uint32_t width, uint32_t height, uint32_t slices, Format format, const char* name);
+		~D3D12DepthTexture() override;
+
+		uint32_t GetBindlessIndex() const override { return m_bindlessIndex; }
+		ID3D12Resource& GetResource() const { return *m_resource.Get(); }
+		uint32_t GetSliceCount() const { return m_slices; }
+		D3D12_CPU_DESCRIPTOR_HANDLE GetView(uint32_t slice) const;
+
+	private:
+		D3D12Device& m_device;
+		uint32_t m_slices;
+		ComPtr<ID3D12Resource> m_resource;
+		uint32_t m_bindlessIndex;
+
+		// Not kept for the GPU, which never reads it: recording a command copies the view.
+		ComPtr<ID3D12DescriptorHeap> m_viewHeap;
+		UINT m_viewIncrement;
+	};
+
 	class D3D12GraphicsPipeline final : public GraphicsPipeline
 	{
 	public:

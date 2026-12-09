@@ -78,12 +78,15 @@
   <ItemGroup>
     <ClCompile Include="main.cpp" />
   </ItemGroup>
-  <!-- The sprite shaders of the app and a shader that samples textures, as arrays in headers, for pipelines in the tests. -->
+  <!-- The sprite shaders of the app and shaders that sample textures, as arrays in headers, for pipelines in the tests. -->
   <ItemGroup>
     <FxCompile Include="..\Content\SpriteMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
     <FxCompile Include="..\Content\SpritePixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="SampleDepthPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
     <FxCompile Include="SampleTexturePixelShader.hlsl">

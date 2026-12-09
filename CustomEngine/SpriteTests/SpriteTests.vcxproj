@@ -88,6 +88,7 @@
     <ClInclude Include="..\Scene\SkinnedMeshRenderer.h" />
     <ClInclude Include="..\Scene\Transform.h" />
     <ClInclude Include="..\Scene\World.h" />
+    <ClInclude Include="..\Sprites\Billboard.h" />
     <ClInclude Include="..\Sprites\Png.h" />
     <ClInclude Include="..\Sprites\ScreenTransform.h" />
     <ClInclude Include="..\Sprites\Sprite.h" />

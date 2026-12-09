@@ -13,7 +13,9 @@ namespace RHI
 		ID3D12GraphicsCommandList7& GetNative() const { return *m_list.Get(); }
 
 		void TextureBarrier(Texture& texture, TextureState before, TextureState after) override;
+		void TextureBarrier(DepthTexture& texture, TextureState before, TextureState after) override;
 		void BeginRendering(Texture& renderTarget, const Color& clearColor, Texture& depthBuffer) override;
+		void BeginRendering(DepthTexture& depthTexture, uint32_t slice) override;
 		void EndRendering() override;
 		void SetViewport(const Viewport& viewport) override;
 		void SetScissorRect(const ScissorRect& rect) override;
@@ -24,6 +26,8 @@ namespace RHI
 		void EndEvent() override;
 
 	private:
+		void Barrier(ID3D12Resource& resource, TextureState before, TextureState after);
+
 		ComPtr<ID3D12GraphicsCommandList7> m_list;
 	};
 }

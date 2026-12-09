@@ -119,9 +119,9 @@ private:
 **스프라이트.** 2D 그림은 스프라이트 시트의 프레임을 그리는 컴포넌트다(`Sprites\`).
 
 - 컴포넌트는 월드의 `Sprites::SpriteRenderer`와 화면의 `Sprites::ScreenSprite`다. 둘 다 `Sprites::Sprite`(시트 경로, 프레임 이름, 색)를 상속하고, `Sprite`는 직접 만들 수 없다. 게임오브젝트가 비활성이거나 시트가 비면 그리지 않는다. 시트에 없는 프레임이면 그래픽스 모듈이 시트 경로와 프레임 이름을 담은 `std::runtime_error`를 던진다.
-- 월드 스프라이트는 프레임의 피벗을 게임오브젝트 원점에 두고, 한 픽셀을 `1 / pixelsPerUnit` 단위로 그린다. 빌보드는 카메라 회전을 따르고 게임오브젝트의 월드 위치와 크기를 쓴다. 빌보드가 아니면 월드 행렬 전체를 쓰고 양면이 보인다. 불투명 스프라이트는 `alphaCutoff` 아래 픽셀을 버리고, 반투명 스프라이트는 미리 곱한 알파로 섞는다.
+- 월드 스프라이트는 프레임의 피벗을 게임오브젝트 원점에 두고, 한 픽셀을 `1 / pixelsPerUnit` 단위로 그린다. 빌보드는 카메라 회전을 따르고(그림자 맵에서는 조명 쪽, 아래 **조명**의 컷아웃 스프라이트 그림자) 게임오브젝트의 월드 위치와 크기를 쓴다. 빌보드가 아니면 월드 행렬 전체를 쓰고 양면이 보인다. 불투명 스프라이트는 `alphaCutoff` 아래 픽셀을 버리고, 반투명 스프라이트는 미리 곱한 알파로 섞는다.
 - 화면 스프라이트는 창 클라이언트 영역의 픽셀 좌표(왼쪽 위 원점)에 피벗을 두고, 프레임 한 픽셀을 창 `scale`픽셀로 그린다. 렌더 타깃이 창보다 작으면(고해상도 화면의 절반 해상도 정책) 그만큼 흐려진다. 변환 정본은 `Sprites\ScreenTransform.h`다. `order`가 큰 것이 위에 온다. Transform은 쓰지 않는다.
-- 그리기 순서: 배경(환경이 있을 때, 깊이 끔) → 불투명(큐브, 컷아웃 스프라이트, 깊이 테스트+쓰기) → 반투명 월드 스프라이트(뷰 깊이가 먼 것부터, 깊이 테스트만) → 화면 스프라이트(`order` 오름차순, 깊이 끔). 같으면 World 안의 순서다. 정렬 정본은 `Sprites\SpriteOrder.h`다.
+- 그리기 순서: 그림자 맵(그림자를 드리우는 조명이 있을 때 큐브·메시·컷아웃 스프라이트의 깊이만: 방향광 캐스케이드 → 스포트 → 점 6면) → 배경(환경이 있을 때, 깊이 끔) → 불투명(큐브, 컷아웃 스프라이트, 깊이 테스트+쓰기) → 반투명 월드 스프라이트(뷰 깊이가 먼 것부터, 깊이 테스트만) → 화면 스프라이트(`order` 오름차순, 깊이 끔). 같으면 World 안의 순서다. 정렬 정본은 `Sprites\SpriteOrder.h`다.
 - 시트는 엔진 자체 JSON(`CustomEngine.SpriteSheet`)이고 그림은 PNG다. 둘 다 신뢰하지 않는 입력으로 읽고, 오류는 출처와 위치를 담은 `std::runtime_error`다. 시트 형식 정본은 `Sprites\SpriteSheet.cpp` 머리 주석이다. PNG는 WIC로 디코드하고, 그 전에 시그니처·모든 청크의 CRC·IEND 뒤에 데이터가 없는지를 검사한다. 스프라이트는 색을 선형에서 알파와 곱해 sRGB로 다시 인코딩한 RGBA8(`PngAlpha::Premultiplied`, 알파는 그대로)로, 메시 텍스처는 파일의 바이트 그대로(`PngAlpha::Straight`) 쓴다. 남은 한계는 `Sprites\Png.h`의 `shortcut:`이다. 앱은 창 스레드에서 COM을 초기화한다(`RunApp`).
 - 렌더러(`Content\SpritePass`)가 시트와 텍스처를 경로마다 한 번 읽어 가지고, 디바이스를 다시 만들면 다시 읽는다. Null 그래픽스 모듈은 아무것도 읽지 않는다. 텍스처는 `R8G8B8A8Srgb`, 백 버퍼는 `B8G8R8A8Srgb`라 필터와 섞기가 선형 공간에서 일어난다. `Sprite::color`는 선형 색이다.
 - 애니메이션: 트랙 종류 `sprite`(`Sprites::SpriteTrack`)가 대상 경로의 `Sprite` 컴포넌트의 프레임 이름을 step 키로 바꾼다. 앱이 `RegisterTrackKind`로 등록한다. 애니메이션 층은 그래픽스와 시트를 모른다.
@@ -141,19 +141,23 @@ private:
 
 **조명.** 조명 컴포넌트는 KHR_lights_punctual의 세 종류 `Scene::DirectionalLightComponent`·`PointLightComponent`·`SpotLightComponent`(`Scene\LightComponents.h`)다.
 
-- 위치는 게임오브젝트의 월드 위치, 방향은 로컬 −z이고, 크기는 세기·범위를 바꾸지 않는다. 속성은 `color`(선형 0~1), `intensity`(단위 없는 배율), `range`(점·스포트, 유한한 양수), `innerConeAngle`·`outerConeAngle`(0 ≤ inner < outer ≤ π/2)이다.
-- 렌더러가 매 프레임 `Scene::CollectLights`로 활성 게임오브젝트의 조명을 Level·게임오브젝트 순서로 `Scene\Light.h` 구조체에 모아 종류별 프레임별 버퍼에 쓴다. 종류별 상한(`Scene\LightComponents.h`의 `c_max*Lights`)을 넘거나 값이 범위 밖이면 게임오브젝트 이름을 담은 `std::runtime_error`다.
-- 프레임 상수(`Content\Frame.hlsli`)는 뷰·투영·카메라 위치·조명 버퍼 번호와 개수, 환경(정반사·irradiance 큐브와 BRDF 표 번호, 샘플러, 세기, 정반사 밉 수)이다.
-- 음영(`Content\Lighting.hlsli`, 메시·큐브 공용)은 glTF 2.0 부록 B 표본 BRDF(GGX, Smith, Schlick, Lambert, α = 거칠기²)에 KHR 감쇠를 곱한 직접광, IBL(irradiance 확산 + split-sum 정반사, × 오클루전), 방출의 합이다. 광원과 표면 사이 거리는 최소 `c_minLightDistance`로 본다. 환경이 없으면 조명을 등진 면은 검다.
+- 위치는 게임오브젝트의 월드 위치, 방향은 로컬 −z이고, 크기는 세기·범위를 바꾸지 않는다. 속성은 `color`(선형 0~1), `intensity`(단위 없는 배율), `range`(점·스포트, 유한한 양수), `innerConeAngle`·`outerConeAngle`(0 ≤ inner < outer ≤ π/2), `castShadows`(기본 false)이다.
+- 렌더러가 매 프레임 `Scene::CollectLights`로 활성 게임오브젝트의 조명을 Level·게임오브젝트 순서로 `Scene\Light.h` 구조체에 모아 종류별 프레임별 버퍼에 쓴다. 종류별 상한(`Scene\LightComponents.h`의 `c_max*Lights`)이나 그림자를 드리우는 조명의 종류별 상한(`c_maxShadow*Lights`)을 넘거나 값이 범위 밖이면 게임오브젝트 이름을 담은 `std::runtime_error`다.
+- 프레임 상수(`Content\Frame.hlsli`)는 뷰·투영·카메라 위치·조명 버퍼 번호와 개수, 환경(정반사·irradiance 큐브와 BRDF 표 번호, 샘플러, 세기, 정반사 밉 수), 그림자(종류별로 그림자를 드리우는 조명 번호, 캐스케이드마다 행렬·끝 뷰 깊이·혼합 시작 깊이·텍셀 크기, 스포트와 점 6면의 행렬·텍셀 배율, 그림자 맵 둘과 비교 샘플러 번호)이다.
+- 음영(`Content\Lighting.hlsli`, 메시·큐브 공용)은 glTF 2.0 부록 B 표본 BRDF(GGX, Smith, Schlick, Lambert, α = 거칠기²)에 KHR 감쇠를 곱한 직접광, IBL(irradiance 확산 + split-sum 정반사, × 오클루전), 방출의 합이다. 그림자를 드리우는 조명의 직접광에만 그림자 값을 곱하고, 다른 조명과 IBL은 가리지 않는다. 광원과 표면 사이 거리는 최소 `c_minLightDistance`로 본다. 환경이 없으면 조명을 등진 면은 검다.
 - 노출 상수 뒤 Khronos PBR Neutral(`ThirdParty\PBR_Neutral`, Apache-2.0)로 톤 매핑하고, sRGB 렌더 타깃이 인코딩한다. 노출 값과 근거는 `Content\Lighting.hlsli`의 `c_exposure`에 있다.
+- 그림자(방향광 캐스케이드 그림자 맵): `Scene::ComputeShadowCascades`(`Scene\ShadowCascades.h`)가 카메라 시야를 뷰 깊이로 조각내고(로그·균등 분할 혼합), 조각마다 경계 구를 덮는 직교 투영을 텍셀 단위로 맞춰 카메라가 움직여도 텍셀이 월드에 고정되게 한다. 렌더러는 조각마다 `RHI::DepthTexture`의 슬라이스 하나에 큐브·정적 메시·스키닝 메시·컷아웃 스프라이트(아래)의 깊이를 깊이 바이어스와 함께 그린다. 셰이더는 뷰 깊이로 캐스케이드를 고르고, 조각 끝에서 다음 캐스케이드와 섞으며, 노멀 오프셋 뒤 비교 샘플러로 3×3번 읽는다. 값은 `Content\WorldRenderer.cpp`의 `c_shadowSettings`·`c_shadowBias`, 셰이더 쪽 값은 `Content\Lighting.hlsli`에 있다.
+- 그림자(스포트·점 원근 그림자 맵): `Scene::ComputeSpotShadow`·`ComputePointShadow`(`Scene\SpotPointShadows.h`)가 조명 위치에서 보는 정사각 원근 투영을 만든다. 스포트는 바깥 콘을 덮는 한 장, 점은 축마다 한 장씩 여섯 장(큐브 텍스처의 면 순서)이고, 둘 다 가장자리에 필터용 여백을 둔다. 먼 거리는 `range`, 가까운 거리는 `Scene::c_shadowNearZ`이므로 그림자를 드리우는 조명은 `range`가 그보다 커야 하고, 스포트는 바깥 콘 각이 π/2 미만이어야 한다. 렌더러는 두 종류를 `RHI::DepthTexture` 하나의 슬라이스에 그리고, 깊이 바이어스·노멀 오프셋·필터는 캐스케이드와 같다(노멀 오프셋의 텍셀 크기는 깊이에 비례). 셰이더는 점 조명에서 표면 쪽 방향의 가장 큰 성분으로 면을 고른다. 값은 `Content\WorldRenderer.cpp`의 `c_spotPointShadowSettings`에 있다. 조명이 닫힌 메시 안에 있으면(데모의 램프) 조명 쪽에서는 그 메시의 뒷면만 보이고 그림자 패스가 뒷면을 컬링하므로, 그 메시는 자기 빛을 가리지 않는다.
+- 그림자(컷아웃 스프라이트): 불투명(컷아웃) 월드 스프라이트는 모든 그림자 맵(캐스케이드, 스포트, 점 6면)에 메인 패스와 같은 텍스처·`alphaCutoff`·색 알파로 잘라 깊이를 그린다(`SpritePass::DrawShadows`). 반투명 월드 스프라이트와 화면 스프라이트는 드리우지 않고, 스프라이트는 그림자를 받지 않는다. 빌보드는 그림자 맵에서만 세로축으로 돌아 조명 쪽을 본다(방향광은 빛이 오는 방향, 스포트·점은 조명 위치. `Sprites\Billboard.h`의 `ShadowBillboardRotation`). 그래서 카메라를 돌려도 그림자 모양이 같고 점 조명의 여섯 면에서 방향이 같으며, 서 있는 모양의 그림자 길이가 조명 높이를 따른다. 조명이 바로 위나 아래에 있으면 옆에서 보는 셈이라 그림자가 거의 없다. 빌보드가 아닌 스프라이트는 월드 행렬 그대로 드리우고, 조명에 뒷면을 보일 수 있으므로 스프라이트 그림자 패스는 컬링하지 않는다.
 - 법선은 (스키닝 ×) 모델 행렬의 역전치로 바꾸고, 탄젠트 w에는 행렬식 부호를 곱한다.
 - 스프라이트는 조명을 받지 않는다.
-- 데모(`Content\MeshDemo.cpp`)는 조명 셋과 `MaterialSpheres`·`NormalTile`(`TANGENT` 없음)·`Lamp`(방출)를 둔다. 태양은 환경 HDRI의 해 방향(가장 밝은 픽셀들의 휘도 가중 평균 방향)에서 비춘다. 환경이 해를 이미 담고 있으므로, 태양은 그 위에 더하는 또렷한 직접광이고 세기는 HDRI의 해보다 작다.
+- 데모(`Content\MeshDemo.cpp`)는 조명 셋과 `MaterialSpheres`·`NormalTile`(`TANGENT` 없음)·`Lamp`(방출)를 둔다. 태양은 환경 변환 도구가 HDRI에서 뺀 해의 방향·색·세기(변환 도구가 출력하는 값)를 상수로 쓴다. 조명 셋 모두 그림자를 드리운다. 해의 빛은 환경이 아니라 이 방향광이 주므로 한 번만 센다.
 
 **환경(IBL).** 주변광과 배경은 빌드 때 HDRI에서 만든 엔진 환경 파일(`.environment`)이다. 설계와 근거는 [ibl-design.md](ibl-design.md)다.
 
 - `Scene::EnvironmentComponent`(`Scene\EnvironmentComponent.h`)의 `environment`는 환경 파일의 에셋 경로, `intensity`는 단위 없는 배율(유한한 0 이상)이다. 범위 밖이면 게임오브젝트 이름을 담은 `std::runtime_error`다. 렌더러는 `Scene::FindEnvironment`가 주는 활성인 첫 환경을 쓰고, 없으면 환경광과 배경 없이 그린다.
 - 변환: `CustomEngine.vcxproj`의 `EnvironmentSource` 항목(`Assets\` 아래 `.hdr`)마다 `Environments\EnvironmentConversion.props`가 `EnvironmentConverter`를 실행해 `$(OutDir)Assets\`의 같은 상대 경로에 `.environment`를 쓴다. 증분 입력·출력과 read/write tlog는 메시 변환과 같은 방식이고, 결과는 git에 올리지 않는다. 실패하면 `.hdr`를 가리키는 오류로 빌드가 실패한다.
+- 해: 변환 도구가 파노라마의 해를 irradiance와 정반사 mip 1 이상에서 빼고, 뺀 빛을 방향광 값(해 쪽 방향, 색, 세기)으로 출력한다. 판정과 채움은 `Environments\EnvironmentFilter.h`의 `RemoveSun` 주석이 정본이다. 정반사 mip 0(배경)에는 해가 남는다.
 - 정본: `.hdr`가 받는 것·거부하는 것은 `Environments\Hdr.cpp` 머리 주석, 환경 파일 형식은 `Environments\EnvironmentFile.cpp` 머리 주석, 한도는 `Environments\EnvironmentFile.h`의 `c_max*` 상수다. 런타임 읽기도 신뢰하지 않는 입력으로 다루고, 오류의 출처는 "Environment file <경로>"다.
 - 렌더러(`Content\EnvironmentPass`)가 경로마다 한 번 읽어 큐브 둘(`R16G16B16A16Float`)로 가지고, BRDF 표(`R16G16Float`)는 만들 때 CPU로 계산한다. 디바이스를 다시 만들면 다시 읽는다. 배경은 불투명 패스 전에 화면 전체 삼각형으로 깊이 없이 그리고, 메시와 같은 노출·톤 매핑을 거친다.
 - 데모 환경은 `Assets\Environments\aarfontein_dirt_road_1k.hdr`(Poly Haven, CC0)이고, 받은 곳은 옆의 README에 있다.
@@ -184,12 +188,12 @@ Unreal의 UHT처럼 코드 생성기가 헤더를 읽어 등록 코드를 만든
 
 ## 5. 지금 코드와의 관계
 
-GameObject·Component·Transform·Level·World·LevelFile은 `Scene\`에 있고 `SceneTests`가 시험한다. 물리 모듈과 물리 컴포넌트는 `Physics\`에 있고 `PhysicsTests`가 시험한다. 애니메이션 모듈과 `Animator`는 `Animation\`에 있고 `AnimationTests`가 시험한다. 스프라이트 컴포넌트·시트·PNG 읽기·스프라이트 트랙은 `Sprites\`에 있고 `SpriteTests`가 시험한다(스프라이트 트랙은 `AnimationTests`도). 메시 파일 읽기·쓰기와 뼈대는 `Meshes\`, glTF 변환 도구는 `MeshConverter\`에 있고 둘 다 `MeshTests`가 시험한다. 조명 컴포넌트와 `CollectLights`는 `Scene\LightComponents`에 있고 `SceneTests`가 시험한다. 환경 컴포넌트와 `FindEnvironment`는 `Scene\EnvironmentComponent`에 있고 `SceneTests`가 시험한다. `.hdr` 읽기·큐브 필터링·BRDF 표·환경 파일은 `Environments\`, 변환 도구는 `EnvironmentConverter\`에 있고 `EnvironmentTests`가 시험한다. 에셋 경로 검사는 `Scene\AssetPath`에 있다. 앱의 장면은 `App.cpp`의 `CreateScene`이 만든다.
+GameObject·Component·Transform·Level·World·LevelFile은 `Scene\`에 있고 `SceneTests`가 시험한다. 물리 모듈과 물리 컴포넌트는 `Physics\`에 있고 `PhysicsTests`가 시험한다. 애니메이션 모듈과 `Animator`는 `Animation\`에 있고 `AnimationTests`가 시험한다. 스프라이트 컴포넌트·시트·PNG 읽기·스프라이트 트랙은 `Sprites\`에 있고 `SpriteTests`가 시험한다(스프라이트 트랙은 `AnimationTests`도). 메시 파일 읽기·쓰기와 뼈대는 `Meshes\`, glTF 변환 도구는 `MeshConverter\`에 있고 둘 다 `MeshTests`가 시험한다. 조명 컴포넌트와 `CollectLights`는 `Scene\LightComponents`에 있고 `SceneTests`가 시험한다. 캐스케이드와 스포트·점 그림자 행렬 계산은 `Scene\ShadowCascades.h`·`Scene\SpotPointShadows.h`에 있고 `MathTests`가 시험한다. 빌보드 행렬과 그림자 빌보드 회전은 `Sprites\Billboard.h`에 있고 `SpriteTests`가 시험한다. 환경 컴포넌트와 `FindEnvironment`는 `Scene\EnvironmentComponent`에 있고 `SceneTests`가 시험한다. `.hdr` 읽기·큐브 필터링·BRDF 표·환경 파일은 `Environments\`, 변환 도구는 `EnvironmentConverter\`에 있고 `EnvironmentTests`가 시험한다. 에셋 경로 검사는 `Scene\AssetPath`에 있다. 앱의 장면은 `App.cpp`의 `CreateScene`이 만든다.
 
 | 지금 코드 | 이 구조에서 |
 |---|---|
 | `Scene::Camera`, `Scene::CameraController` | `CameraComponent`(시야각·가까운·먼 거리)와 그것을 입력으로 움직이는 `FreeCameraController`가 데이터·계산으로 쓴다 |
 | `Scene::DirectionalLight` 등 조명 구조체 | `CollectLights`가 조명 컴포넌트를 이 배치로 모아 셰이더에 넘긴다(`Content\Lighting.hlsli`가 같은 배치) |
-| `WorldRenderer` | `MeshRenderer`가 있는 활성 게임오브젝트마다 그 월드 행렬로 큐브(`mesh`가 빈 것)나 메시(`MeshPass`)를, `SkinnedMeshRenderer`가 있으면 스키닝 메시(`MeshPass`)를 그리고, 이어서 스프라이트를 그린다(`SpritePass`). 매 프레임 조명을 모아 프레임 상수와 조명 버퍼에 쓴다. 활성인 첫 환경이 있으면 배경을 먼저 그린다(`EnvironmentPass`). 카메라는 활성인 첫 `CameraComponent`다. 큐브 회전은 `Rotator` 컴포넌트가 한다 |
+| `WorldRenderer` | `MeshRenderer`가 있는 활성 게임오브젝트마다 그 월드 행렬로 큐브(`mesh`가 빈 것)나 메시(`MeshPass`)를, `SkinnedMeshRenderer`가 있으면 스키닝 메시(`MeshPass`)를 그리고, 이어서 스프라이트를 그린다(`SpritePass`). 매 프레임 조명을 모아 프레임 상수와 조명 버퍼에 쓴다. 그림자를 드리우는 조명이 있으면 먼저 그 그림자 맵(방향광은 캐스케이드마다, 스포트는 한 장, 점은 여섯 면)에 큐브·메시·컷아웃 스프라이트의 깊이를 그린다. 활성인 첫 환경이 있으면 배경을 먼저 그린다(`EnvironmentPass`). 카메라는 활성인 첫 `CameraComponent`다. 큐브 회전은 `Rotator` 컴포넌트가 한다 |
 | `Input`, `RHI` | 입력 모듈(`Modules\Win32Input.cpp`)과 RHI 그래픽스 모듈(`Modules\RhiGraphics.cpp`)이 쓴다. 컴포넌트는 입력을 `Input::InputModule`로 본다 |
 | `Math` | 바뀌지 않는다 |

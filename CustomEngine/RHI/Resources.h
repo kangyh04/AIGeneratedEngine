@@ -3,6 +3,7 @@
 #include "Types.h"
 
 #include <cstddef>
+#include <optional>
 #include <span>
 
 namespace RHI
@@ -51,6 +52,16 @@ namespace RHI
 		virtual uint32_t GetBindlessIndex() const = 0;
 	};
 
+	// Depth in array slices of the same size, D32Float, that draws write one slice at a time (CommandList::BeginRendering) and pixel
+	// shaders read as Texture2DArray<float>, usually with c_depthCompareSampler. Its states are Undefined, DepthWrite and
+	// PixelShaderRead.
+	class DepthTexture : public Resource
+	{
+	public:
+		// Index for ResourceDescriptorHeap in shaders, of all the slices, fixed for the lifetime of the texture.
+		virtual uint32_t GetBindlessIndex() const = 0;
+	};
+
 	enum class BlendMode
 	{
 		None,
@@ -71,17 +82,29 @@ namespace RHI
 		None,
 	};
 
+	// Added to the depth of every pixel of a triangle before the depth test and write, all 0 for none. The bias is Constant times
+	// the smallest step of depth near the triangle (for D32Float, 2 to the power of the exponent of the largest depth of the
+	// triangle minus 23) plus SlopeScaled times the larger of the changes of depth from one pixel to the next in x and in y, then
+	// limited to at most Clamp if Clamp is positive or at least Clamp if it is negative.
+	struct DepthBias
+	{
+		int32_t Constant;
+		float SlopeScaled;
+		float Clamp;
+	};
+
 	struct GraphicsPipelineDesc
 	{
 		// DXIL for the Direct3D 12 backend, SPIR-V with entry points named "main" for the Vulkan backend.
 		std::span<const std::byte> TaskShader;	// Amplification shader in HLSL. Empty if the mesh shader runs on its own.
 		std::span<const std::byte> MeshShader;
-		std::span<const std::byte> PixelShader;
-		Format RenderTargetFormat;
+		std::span<const std::byte> PixelShader;	// Empty for drawing only depth; without a render target it outputs no color.
+		std::optional<Format> RenderTargetFormat;	// None for drawing without a render target, as into a DepthTexture.
 		Format DepthFormat;
 		BlendMode Blend;
 		DepthMode Depth;	// The depth test is "less".
 		CullMode Cull;
+		DepthBias Bias;
 	};
 
 	// Shaders with the state of the description and what every draw uses: the mesh shader outputs triangles, solid fill,

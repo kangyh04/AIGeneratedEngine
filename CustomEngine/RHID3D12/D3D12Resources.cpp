@@ -34,7 +34,9 @@ namespace RHI
 				"The stride of a buffer must be a multiple of 4 and at most c_maxBufferStride.");
 		}
 
-		ComPtr<ID3D12Resource> CreateDepthResource(ID3D12Device10& device, uint32_t width, uint32_t height, Format format)
+		// The clear value has the format of the depth views, which can differ from a typeless resource format.
+		ComPtr<ID3D12Resource> CreateDepthResource(ID3D12Device10& device, uint32_t width, uint32_t height, uint32_t slices,
+			DXGI_FORMAT resourceFormat, DXGI_FORMAT viewFormat)
 		{
 			D3D12_HEAP_PROPERTIES heap = {};
 			heap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -43,14 +45,14 @@ namespace RHI
 			desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
 			desc.Width = width;
 			desc.Height = height;
-			desc.DepthOrArraySize = 1;
+			desc.DepthOrArraySize = static_cast<UINT16>(slices);
 			desc.MipLevels = 1;
-			desc.Format = ToNative(format);
+			desc.Format = resourceFormat;
 			desc.SampleDesc.Count = 1;
 			desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
 
 			D3D12_CLEAR_VALUE clearValue = {};
-			clearValue.Format = desc.Format;
+			clearValue.Format = viewFormat;
 			clearValue.DepthStencil.Depth = c_clearDepth;
 
 			ComPtr<ID3D12Resource> resource;
@@ -261,7 +263,7 @@ namespace RHI
 	}
 
 	D3D12DepthBuffer::D3D12DepthBuffer(D3D12Device& device, uint32_t width, uint32_t height, Format format, const char* name) :
-		D3D12Texture(CreateDepthResource(device.GetNative(), width, height, format), {}),
+		D3D12Texture(CreateDepthResource(device.GetNative(), width, height, 1, ToNative(format), ToNative(format)), {}),
 		m_device(device),
 		m_viewHeap(CreateViewHeap(device.GetNative(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1))
 	{
@@ -275,9 +277,54 @@ namespace RHI
 		m_device.ReleaseAfterGpu(std::move(m_resource));
 	}
 
+	D3D12DepthTexture::D3D12DepthTexture(D3D12Device& device, uint32_t width, uint32_t height, uint32_t slices, Format format,
+		const char* name) :
+		m_device(device),
+		m_slices(slices)
+	{
+		Require(format == Format::D32Float, "A depth texture must be D32Float.");
+		m_resource = CreateDepthResource(device.GetNative(), width, height, slices, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_D32_FLOAT);
+		SetName(*m_resource.Get(), name);
+
+		m_viewHeap = CreateViewHeap(device.GetNative(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, slices);
+		m_viewIncrement = device.GetNative().GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+		for (uint32_t slice = 0; slice < slices; slice++)
+		{
+			D3D12_DEPTH_STENCIL_VIEW_DESC view = {};
+			view.Format = DXGI_FORMAT_D32_FLOAT;
+			view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+			view.Texture2DArray.FirstArraySlice = slice;
+			view.Texture2DArray.ArraySize = 1;
+			device.GetNative().CreateDepthStencilView(m_resource.Get(), &view, GetView(slice));
+		}
+
+		D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
+		view.Format = DXGI_FORMAT_R32_FLOAT;
+		view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+		view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		view.Texture2DArray.MipLevels = 1;
+		view.Texture2DArray.ArraySize = slices;
+		m_bindlessIndex = device.CreateView(*m_resource.Get(), view);
+	}
+
+	D3D12DepthTexture::~D3D12DepthTexture()
+	{
+		m_device.ReleaseAfterGpu(std::move(m_resource));
+		m_device.ReleaseAfterGpu(m_bindlessIndex);
+	}
+
+	D3D12_CPU_DESCRIPTOR_HANDLE D3D12DepthTexture::GetView(uint32_t slice) const
+	{
+		D3D12_CPU_DESCRIPTOR_HANDLE view = m_viewHeap->GetCPUDescriptorHandleForHeapStart();
+		view.ptr += SIZE_T{ slice } * m_viewIncrement;
+		return view;
+	}
+
 	D3D12GraphicsPipeline::D3D12GraphicsPipeline(D3D12Device& device, const GraphicsPipelineDesc& desc, const char* name) :
 		m_device(device)
 	{
+		Require(!desc.PixelShader.empty() || !desc.RenderTargetFormat, "A pipeline with a render target needs a pixel shader.");
+
 		MeshPipelineStream stream;
 		stream.RootSignature.Value = &device.GetRootSignature();
 		stream.TaskShader.Value = ToNative(desc.TaskShader);
@@ -287,10 +334,16 @@ namespace RHI
 		stream.Rasterizer.Value.CullMode = ToNative(desc.Cull);
 		stream.Rasterizer.Value.FrontCounterClockwise = FALSE;
 		stream.Rasterizer.Value.DepthClipEnable = TRUE;
+		stream.Rasterizer.Value.DepthBias = desc.Bias.Constant;
+		stream.Rasterizer.Value.SlopeScaledDepthBias = desc.Bias.SlopeScaled;
+		stream.Rasterizer.Value.DepthBiasClamp = desc.Bias.Clamp;
 		stream.Blend.Value.RenderTarget[0] = ToNative(desc.Blend);
 		stream.DepthStencil.Value = ToNative(desc.Depth);
-		stream.RenderTargetFormats.Value.NumRenderTargets = 1;
-		stream.RenderTargetFormats.Value.RTFormats[0] = ToNative(desc.RenderTargetFormat);
+		if (desc.RenderTargetFormat)
+		{
+			stream.RenderTargetFormats.Value.NumRenderTargets = 1;
+			stream.RenderTargetFormats.Value.RTFormats[0] = ToNative(*desc.RenderTargetFormat);
+		}
 		stream.DepthFormat.Value = ToNative(desc.DepthFormat);
 
 		const D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = { sizeof(stream), &stream };

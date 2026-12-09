@@ -17,6 +17,8 @@ namespace RHI
 
 		std::unique_ptr<SwapChain> CreateSwapChain(HWND window, uint32_t width, uint32_t height, Format format) override;
 		std::unique_ptr<Texture> CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name) override;
+		std::unique_ptr<DepthTexture> CreateDepthTexture(uint32_t width, uint32_t height, uint32_t slices, Format format,
+			const char* name) override;
 		std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc, const char* name) override;
 		std::unique_ptr<Buffer> CreateBuffer(std::span<const std::byte> data, uint32_t stride, const char* name) override;
 		std::unique_ptr<PerFrameBuffer> CreatePerFrameBuffer(uint32_t stride, uint32_t count, const char* name) override;
@@ -58,6 +60,8 @@ namespace RHI
 		// and returns its bindless index. A texture of c_cubeFaces array slices is a cube.
 		uint32_t CreateStructuredView(ID3D12Resource& resource, uint64_t firstElement, uint32_t elementCount, uint32_t stride);
 		uint32_t CreateTextureView(ID3D12Resource& resource, const D3D12_RESOURCE_DESC1& desc);
+		// Any other shader view, with its bindless index.
+		uint32_t CreateView(ID3D12Resource& resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& desc);
 
 		// Keeps the object or the index until the GPU finished every frame that can use it.
 		void ReleaseAfterGpu(ComPtr<ID3D12Object> object);
@@ -83,7 +87,6 @@ namespace RHI
 
 		void CreateRootSignature();
 		void CreateSamplers();
-		uint32_t CreateView(ID3D12Resource& resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& desc);
 
 		// Fills an upload buffer of the size, records the copy from it in a list of its own and executes the list.
 		template <typename TFill, typename TRecord>

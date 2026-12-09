@@ -24,6 +24,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -1864,6 +1865,161 @@ namespace
 		Check(directional != nullptr && directional->intensity == 0.5f, "a level creates a directional light");
 	}
 
+	void TestShadowLight()
+	{
+		World world;
+		Level& level = world.AddLevel();
+		level.CreateGameObject("Fill")->AddComponent<Scene::DirectionalLightComponent>();
+		Scene::Lights lights;
+		Scene::CollectLights(world, lights);
+		Check(lights.shadowLight == Scene::c_noShadowLight, "a world without a directional light that casts shadows has no shadow light");
+
+		GameObject* const off = level.CreateGameObject("Off");
+		off->active = false;
+		off->AddComponent<Scene::DirectionalLightComponent>()->castShadows = true;
+		level.CreateGameObject("Sun")->AddComponent<Scene::DirectionalLightComponent>()->castShadows = true;
+		Scene::CollectLights(world, lights);
+		Check(lights.directionalCount == 2 && lights.shadowLight == 1,
+			"the shadow light is the index of the active directional light that casts shadows, not of an inactive one");
+
+		World withoutShadows;
+		withoutShadows.AddLevel().CreateGameObject("Fill")->AddComponent<Scene::DirectionalLightComponent>();
+		Scene::CollectLights(withoutShadows, lights);
+		Check(lights.shadowLight == Scene::c_noShadowLight, "collecting another world forgets the shadow light");
+
+		level.CreateGameObject("Second sun")->AddComponent<Scene::DirectionalLightComponent>()->castShadows = true;
+		CheckCollectFails(world, std::format("\"Second sun\": the world has more than the limit of {} such lights that cast shadows",
+			Scene::c_maxShadowDirectionalLights), "more directional lights that cast shadows than their limit");
+	}
+
+	void TestSpotPointShadowLights()
+	{
+		World world;
+		Level& level = world.AddLevel();
+		level.CreateGameObject("Fill")->AddComponent<Scene::PointLightComponent>();
+		level.CreateGameObject("Wash")->AddComponent<Scene::SpotLightComponent>();
+		Scene::Lights lights;
+		Scene::CollectLights(world, lights);
+		Check(lights.pointShadowLight == Scene::c_noShadowLight && lights.spotShadowLight == Scene::c_noShadowLight,
+			"a world without point and spot lights that cast shadows has no such shadow lights");
+
+		GameObject* const off = level.CreateGameObject("Off");
+		off->active = false;
+		off->AddComponent<Scene::PointLightComponent>()->castShadows = true;
+		off->AddComponent<Scene::SpotLightComponent>()->castShadows = true;
+		level.CreateGameObject("Lamp")->AddComponent<Scene::PointLightComponent>()->castShadows = true;
+		level.CreateGameObject("Torch")->AddComponent<Scene::SpotLightComponent>()->castShadows = true;
+		Scene::CollectLights(world, lights);
+		Check(lights.pointCount == 2 && lights.pointShadowLight == 1,
+			"the point shadow light is the index of the active point light that casts shadows, not of an inactive one");
+		Check(lights.spotCount == 2 && lights.spotShadowLight == 1,
+			"the spot shadow light is the index of the active spot light that casts shadows, not of an inactive one");
+		Check(lights.shadowLight == Scene::c_noShadowLight, "point and spot lights that cast shadows are not the directional one");
+
+		World withoutShadows;
+		withoutShadows.AddLevel().CreateGameObject("Fill")->AddComponent<Scene::PointLightComponent>();
+		Scene::CollectLights(withoutShadows, lights);
+		Check(lights.pointShadowLight == Scene::c_noShadowLight && lights.spotShadowLight == Scene::c_noShadowLight,
+			"collecting another world forgets the point and spot shadow lights");
+
+		World points;
+		Level& pointLevel = points.AddLevel();
+		pointLevel.CreateGameObject("Lamp")->AddComponent<Scene::PointLightComponent>()->castShadows = true;
+		pointLevel.CreateGameObject("Second lamp")->AddComponent<Scene::PointLightComponent>()->castShadows = true;
+		CheckCollectFails(points, std::format("The PointLightComponent of the game object \"Second lamp\": the world has more than the limit of {} "
+			"such lights that cast shadows", Scene::c_maxShadowPointLights), "more point lights that cast shadows than their limit");
+
+		World spots;
+		Level& spotLevel = spots.AddLevel();
+		spotLevel.CreateGameObject("Torch")->AddComponent<Scene::SpotLightComponent>()->castShadows = true;
+		spotLevel.CreateGameObject("Second torch")->AddComponent<Scene::SpotLightComponent>()->castShadows = true;
+		CheckCollectFails(spots, std::format("The SpotLightComponent of the game object \"Second torch\": the world has more than the limit of {} "
+			"such lights that cast shadows", Scene::c_maxShadowSpotLights), "more spot lights that cast shadows than their limit");
+
+		const auto shadowRange = std::format("the range {} of a light that casts shadows does not reach beyond the near plane of its shadow map, "
+			"{} meters from it", Scene::c_shadowNearZ, Scene::c_shadowNearZ);
+		CheckLightFails<Scene::PointLightComponent>([](GameObject&, Scene::PointLightComponent& light)
+			{
+				light.castShadows = true;
+				light.range = Scene::c_shadowNearZ;
+			}, shadowRange, "a point light that casts shadows with its range at the near plane of its map");
+		CheckLightFails<Scene::SpotLightComponent>([](GameObject&, Scene::SpotLightComponent& light)
+			{
+				light.castShadows = true;
+				light.range = Scene::c_shadowNearZ;
+			}, shadowRange, "a spot light that casts shadows with its range at the near plane of its map");
+		CheckLightFails<Scene::SpotLightComponent>([](GameObject&, Scene::SpotLightComponent& light)
+			{
+				light.castShadows = true;
+				light.outerConeAngle = std::numbers::pi_v<float> / 2.0f;
+			}, std::format("the outer cone angle {} of a light that casts shadows is not below pi / 2", std::numbers::pi_v<float> / 2.0f),
+			"a spot light that casts shadows with an outer cone angle of a quarter turn");
+
+		World edges;
+		Level& edgeLevel = edges.AddLevel();
+		Scene::PointLightComponent* const nearLamp = edgeLevel.CreateGameObject("Near lamp")->AddComponent<Scene::PointLightComponent>();
+		nearLamp->range = std::nextafter(Scene::c_shadowNearZ, 1.0f);
+		nearLamp->castShadows = true;
+		Scene::SpotLightComponent* const wide = edgeLevel.CreateGameObject("Wide")->AddComponent<Scene::SpotLightComponent>();
+		wide->outerConeAngle = std::nextafter(std::numbers::pi_v<float> / 2.0f, 0.0f);
+		wide->castShadows = true;
+		edgeLevel.CreateGameObject("Flood")->AddComponent<Scene::SpotLightComponent>()->outerConeAngle = std::numbers::pi_v<float> / 2.0f;
+		Scene::CollectLights(edges, lights);
+		Check(lights.pointShadowLight == 0 && lights.spotShadowLight == 0 && lights.spotCount == 2,
+			"a range just beyond the near plane and an outer cone angle just below a quarter turn cast shadows, and a spot light of a "
+			"quarter turn that casts none is still a light");
+	}
+
+	void TestLoadSpotPointShadowLights()
+	{
+		constexpr std::string_view c_level = R"({"format": "CustomEngine.Level", "version": 1, "gameObjects": [
+			{"id": 1, "parent": null, "properties": {"Scene::GameObject": {"name": "Lamp"}}, "transform": {"id": 2, "properties": {}},
+			 "components": [
+				{"id": 3, "type": "Scene::PointLightComponent", "properties": {"Scene::PointLightComponent": {"castShadows": true}}},
+				{"id": 4, "type": "Scene::SpotLightComponent", "properties": {"Scene::SpotLightComponent": {"castShadows": true}}}]},
+			{"id": 5, "parent": null, "properties": {"Scene::GameObject": {"name": "Fill"}}, "transform": {"id": 6, "properties": {}},
+			 "components": [
+				{"id": 7, "type": "Scene::PointLightComponent", "properties": {"Scene::PointLightComponent": {}}},
+				{"id": 8, "type": "Scene::SpotLightComponent", "properties": {"Scene::SpotLightComponent": {}}}]}]})";
+		const auto castsShadows = [](const Level& loaded, size_t index)
+		{
+			GameObject& gameObject = *loaded.GetGameObjects()[index];
+			return std::pair(gameObject.GetComponent<Scene::PointLightComponent>()->castShadows,
+				gameObject.GetComponent<Scene::SpotLightComponent>()->castShadows);
+		};
+		World world;
+		Level& level = LevelFile::Load(world, Bytes(c_level));
+		Check(castsShadows(level, 0) == std::pair(true, true), "a level creates point and spot lights that cast shadows");
+		Check(castsShadows(level, 1) == std::pair(false, false), "point and spot lights cast no shadows unless the level says so");
+
+		World reloaded;
+		Level& again = LevelFile::Load(reloaded, LevelFile::Save(level));
+		Check(castsShadows(again, 0) == std::pair(true, true) && castsShadows(again, 1) == std::pair(false, false),
+			"saving and loading a level keeps whether its point and spot lights cast shadows");
+	}
+
+	void TestLoadShadowLight()
+	{
+		constexpr std::string_view c_level = R"({"format": "CustomEngine.Level", "version": 1, "gameObjects": [
+			{"id": 1, "parent": null, "properties": {"Scene::GameObject": {"name": "Sun"}}, "transform": {"id": 2, "properties": {}},
+			 "components": [{"id": 3, "type": "Scene::DirectionalLightComponent",
+				"properties": {"Scene::DirectionalLightComponent": {"castShadows": true}}}]},
+			{"id": 4, "parent": null, "properties": {"Scene::GameObject": {"name": "Fill"}}, "transform": {"id": 5, "properties": {}},
+			 "components": [{"id": 6, "type": "Scene::DirectionalLightComponent", "properties": {"Scene::DirectionalLightComponent": {}}}]}]})";
+		World world;
+		Level& level = LevelFile::Load(world, Bytes(c_level));
+		const auto castsShadows = [](const Level& loaded, size_t index)
+		{
+			return loaded.GetGameObjects()[index]->GetComponent<Scene::DirectionalLightComponent>()->castShadows;
+		};
+		Check(castsShadows(level, 0), "a level creates a directional light that casts shadows");
+		Check(!castsShadows(level, 1), "a directional light casts no shadows unless the level says so");
+
+		World reloaded;
+		Level& again = LevelFile::Load(reloaded, LevelFile::Save(level));
+		Check(castsShadows(again, 0) && !castsShadows(again, 1), "saving and loading a level keeps whether its lights cast shadows");
+	}
+
 	void TestFindEnvironment()
 	{
 		World world;
@@ -2057,6 +2213,10 @@ int main(int argumentCount, char* arguments[])
 		TestCollectLights();
 		TestLightErrors();
 		TestLoadLights();
+		TestShadowLight();
+		TestLoadShadowLight();
+		TestSpotPointShadowLights();
+		TestLoadSpotPointShadowLights();
 		TestFindEnvironment();
 		TestLoadEnvironment();
 	}

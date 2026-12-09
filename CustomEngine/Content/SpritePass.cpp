@@ -3,6 +3,7 @@
 
 #include "..\Common\Win32Helper.h"
 #include "..\Scene\AssetPath.h"
+#include "..\Sprites\Billboard.h"
 #include "..\Sprites\Png.h"
 #include "..\Sprites\ScreenTransform.h"
 #include "..\Sprites\Sprite.h"
@@ -54,6 +55,25 @@ namespace CustomEngine
 			}
 		}
 
+		// Calls `draw` with each world sprite with a sheet and its game object, as ForEachActive does.
+		template <typename TFunction>
+		void ForEachWorldSprite(const Scene::World& world, TFunction draw)
+		{
+			ForEachActive<Sprites::SpriteRenderer>(world, [&](const Sprites::SpriteRenderer& sprite, const Scene::GameObject& gameObject)
+			{
+				if (sprite.sheet.empty())
+				{
+					return;
+				}
+				if (!(sprite.pixelsPerUnit > 0.0f && sprite.pixelsPerUnit <= FLT_MAX))
+				{
+					throw std::runtime_error(std::format("The SpriteRenderer of the game object \"{}\" has the pixelsPerUnit {}, which is not "
+						"finite and more than 0.", gameObject.name, sprite.pixelsPerUnit));
+				}
+				draw(sprite, gameObject);
+			});
+		}
+
 		// From a corner of the frame to units around its pivot, y up.
 		Math::Matrix4x4 QuadToLocal(const Sprites::SpriteFrame& frame, float pixelsPerUnit)
 		{
@@ -86,7 +106,8 @@ namespace CustomEngine
 		}
 	}
 
-	SpritePass::SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, std::filesystem::path assetRoot) :
+	SpritePass::SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::Format shadowFormat,
+		const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot) :
 		m_device(device),
 		m_assetRoot(std::move(assetRoot))
 	{
@@ -98,6 +119,16 @@ namespace CustomEngine
 			RHI::BlendMode::PremultipliedAlpha, RHI::DepthMode::TestOnly, "Translucent sprite pipeline");
 		m_screenPipeline = CreatePipeline(device, meshShader, pixelShader, renderTargetFormat, depthFormat,
 			RHI::BlendMode::PremultipliedAlpha, RHI::DepthMode::Off, "Screen sprite pipeline");
+		// No culling, as for the other sprites: a sprite that is not a billboard may show the light its back.
+		const std::vector<std::byte> shadowPixelShader = ReadData(L"SpriteShadowPixelShader.cso");
+		m_shadowPipeline = device.CreateGraphicsPipeline({
+			.MeshShader = meshShader,
+			.PixelShader = shadowPixelShader,
+			.DepthFormat = shadowFormat,
+			.Blend = RHI::BlendMode::None,
+			.Depth = RHI::DepthMode::TestAndWrite,
+			.Cull = RHI::CullMode::None,
+			.Bias = shadowBias }, "Sprite shadow pipeline");
 	}
 
 	// shortcut: every frame walks all game objects and casts their components to find the sprites, and draws each with its own
@@ -109,23 +140,13 @@ namespace CustomEngine
 		m_opaque.clear();
 		m_translucent.clear();
 		uint32_t sequence = 0;
-		ForEachActive<Sprites::SpriteRenderer>(world, [&](const Sprites::SpriteRenderer& sprite, const Scene::GameObject& gameObject)
+		ForEachWorldSprite(world, [&](const Sprites::SpriteRenderer& sprite, const Scene::GameObject& gameObject)
 		{
-			if (sprite.sheet.empty())
-			{
-				return;
-			}
-			if (!(sprite.pixelsPerUnit > 0.0f && sprite.pixelsPerUnit <= FLT_MAX))
-			{
-				throw std::runtime_error(std::format("The SpriteRenderer of the game object \"{}\" has the pixelsPerUnit {}, which is not "
-					"finite and more than 0.", gameObject.name, sprite.pixelsPerUnit));
-			}
 			Math::Matrix4x4 matrix = gameObject.transform.GetWorldMatrix();
 			const Math::Vector3 position = Row(matrix, 3);
 			if (sprite.billboard)
 			{
-				const Math::Vector3 scale = { Math::Length(Row(matrix, 0)), Math::Length(Row(matrix, 1)), Math::Length(Row(matrix, 2)) };
-				matrix = Math::Scaling(scale) * Math::ToMatrix(cameraRotation) * Math::Translation(position);
+				matrix = Sprites::Billboard(matrix, Math::ToMatrix(cameraRotation));
 			}
 			// The camera looks along -z of view space.
 			const WorldDraw draw = { &sprite, matrix, -Math::TransformPoint(position, view).z, sequence++ };
@@ -149,6 +170,28 @@ namespace CustomEngine
 		commandList.SetPipeline(*m_translucentPipeline);
 		drawAll(m_translucent, false);
 		commandList.EndEvent();
+	}
+
+	// shortcut: each shadow pass walks the game objects again; collect the opaque sprites once a frame when that shows in frame time.
+	void SpritePass::DrawShadows(RHI::CommandList& commandList, const Scene::World& world, const Math::Vector4& light,
+		const Math::Matrix4x4& viewProjection)
+	{
+		commandList.SetPipeline(*m_shadowPipeline);
+		ForEachWorldSprite(world, [&](const Sprites::SpriteRenderer& sprite, const Scene::GameObject& gameObject)
+		{
+			if (sprite.translucent)
+			{
+				return;
+			}
+			Math::Matrix4x4 matrix = gameObject.transform.GetWorldMatrix();
+			if (sprite.billboard)
+			{
+				matrix = Sprites::Billboard(matrix, Sprites::ShadowBillboardRotation(Row(matrix, 3), light));
+			}
+			const LoadedSheet& sheet = GetSheet(sprite.sheet);
+			const Sprites::SpriteFrame& frame = FindFrame(sprite, sheet);
+			Draw(commandList, sprite, QuadToLocal(frame, sprite.pixelsPerUnit) * matrix * viewProjection, sheet, frame, sprite.alphaCutoff, true);
+		});
 	}
 
 	void SpritePass::DrawScreen(RHI::CommandList& commandList, const Scene::World& world, uint32_t windowWidth, uint32_t windowHeight)

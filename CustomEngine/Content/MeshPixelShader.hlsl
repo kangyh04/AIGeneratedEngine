@@ -39,6 +39,7 @@ float4 main(MeshVertexOutput input) : SV_Target
 	}
 
 	surface.normal = normalize(input.normal);
+	surface.geometricNormal = surface.normal;
 	if (material.normalTexture != c_noTexture)
 	{
 		// §3.9.3: scaledNormal = normalize((sampled * 2 - 1) * (scale, scale, 1)) in the space of the tangent, whose bitangent is
