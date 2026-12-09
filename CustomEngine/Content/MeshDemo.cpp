@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "MeshDemo.h"
 
+#include "AudioDemo.h"
+
 #include "..\Animation\Animator.h"
 #include "..\Scene\CameraController.h"
 #include "..\Scene\EnvironmentComponent.h"
@@ -87,6 +89,7 @@ namespace CustomEngine
 		fox->AddComponent<Scene::SkinnedMeshRenderer>()->mesh = c_foxMesh;
 		fox->AddComponent<Animation::Animator>()->controller = c_foxController;
 		fox->AddComponent<FoxDemoDriver>();
+		AddFootstepSound(*fox);
 
 		Scene::GameObject* const spheres = level.CreateGameObject("Material spheres");
 		spheres->transform.position = c_spheresPosition;

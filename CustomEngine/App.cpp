@@ -2,8 +2,11 @@
 #include "App.h"
 
 #include "Animation\AnimationModule.h"
+#include "Audio\AudioListener.h"
+#include "Audio\AudioModule.h"
 #include "Common\Win32Helper.h"
 #include "Content\AnimationDemo.h"
+#include "Content\AudioDemo.h"
 #include "Content\FreeCameraController.h"
 #include "Content\MeshDemo.h"
 #include "Content\PhysicsDemo.h"
@@ -32,7 +35,7 @@ namespace
 	constexpr Math::Vector3 c_cameraTarget = { 0.0f, -0.1f, 0.0f };
 
 	// A camera that the input moves, looking down at a rotating cube, the physics demo around the cube, the animation demo above
-	// it and the sprite demo around and over everything.
+	// it, the sprite demo around and over everything, and music.
 	void CreateScene(Scene::World& world)
 	{
 		Scene::Level& level = world.AddLevel();
@@ -42,6 +45,7 @@ namespace
 		camera->transform.rotation = Scene::CameraRotation(Scene::LookAtAngles(c_cameraPosition, c_cameraTarget));
 		camera->AddComponent<Scene::CameraComponent>();
 		camera->AddComponent<FreeCameraController>();
+		camera->AddComponent<Audio::AudioListener>();
 
 		Scene::GameObject* const cube = level.CreateGameObject("Cube");
 		cube->AddComponent<Scene::MeshRenderer>();
@@ -51,6 +55,7 @@ namespace
 		CreateAnimationDemo(level);
 		CreateSpriteDemo(level);
 		CreateMeshDemo(level);
+		CreateAudioDemo(level);
 	}
 
 	// COM on the thread for the lifetime of the object. WIC, which decodes the images of sprites, needs it.
@@ -126,6 +131,14 @@ namespace
 	{
 		{ L"impulse", Physics::CreateImpulsePhysicsModule },
 		{ L"null", Physics::CreateNullPhysicsModule },
+	};
+
+	// -audio=<name> chooses one. Without the option, the first.
+	constexpr std::wstring_view c_audioOption = L"-audio=";
+	constexpr Choice<Audio::CreateAudioFunction> c_audioModules[] =
+	{
+		{ L"miniaudio", Audio::CreateMiniaudioModule },
+		{ L"null", Audio::CreateNullAudioModule },
 	};
 
 	// -broadphase=<name> chooses how the physics module finds the pairs of colliders that it tests, also with -physics=null, which
@@ -244,6 +257,7 @@ App::App(HINSTANCE instance, int showCommand)
 	const CreateModuleFunction createGraphicsModule = Choose(c_graphicsOption, c_graphicsModules, "graphics module");
 	const Physics::CreatePhysicsFunction createPhysicsModule = Choose(c_physicsOption, c_physicsModules, "physics module");
 	const Physics::BroadPhaseKind broadPhase = Choose(c_broadPhaseOption, c_broadPhases, "broad phase");
+	const Audio::CreateAudioFunction createAudioModule = Choose(c_audioOption, c_audioModules, "audio module");
 	CreateScene(m_world);
 
 	WNDCLASSEXW windowClass = {};
@@ -273,6 +287,7 @@ App::App(HINSTANCE instance, int showCommand)
 	m_world.AddModule(createGraphicsModule(m_window.get(), assetRoot));
 	m_world.AddModule(createPhysicsModule(broadPhase));
 	m_world.AddModule(Animation::CreateKeyframeAnimationModule(assetRoot));
+	m_world.AddModule(createAudioModule(assetRoot));
 
 	ShowWindow(m_window.get(), showCommand);
 }

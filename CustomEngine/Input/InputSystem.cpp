@@ -68,6 +68,11 @@ namespace Input
 		return ReadCameraControls(m_state, m_gamepad.Poll(elapsedSeconds), elapsedSeconds);
 	}
 
+	bool InputSystem::WasKeyPressed(int key) const
+	{
+		return m_state.WasPressed(key);
+	}
+
 	void InputSystem::EndFrame()
 	{
 		m_state.EndFrame();

@@ -26,6 +26,8 @@
 | `SpriteTests` | 콘솔 실행 파일 | PNG 디코드·스프라이트 시트·화면 변환·그리기 순서·그림자 빌보드 회전·스프라이트 Level 저장 시험(GPU 없이, [engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `SceneTests` | 콘솔 실행 파일 | 게임오브젝트·컴포넌트·World·Level 저장·불러오기·조명 모으기 시험([engine-architecture.md](engine-architecture.md)) | 없음 |
 | `PhysicsTests` | 콘솔 실행 파일 | 물리 모듈·컴포넌트·이벤트·레이캐스트·넓은 단계·충돌 레이어·CCD 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
+| `miniaudio` | 정적 라이브러리 | `ThirdParty\miniaudio`의 외부 소스(miniaudio는 public domain 또는 MIT No Attribution, 함께 든 stb_vorbis는 public domain 또는 MIT). 엔진과 `AudioTests`가 링크한다 | 없음 |
+| `AudioTests` | 콘솔 실행 파일 | 오디오 모듈·`AudioSource`·`AudioListener`·그룹·스트리밍·3D 감쇠·패닝·도플러·비활성·손상 파일·Level 저장 시험(장치 없이, [engine-architecture.md](engine-architecture.md) §3) | 없음 |
 
 의존 방향: `CustomEngine` → `RHI` ← `RHID3D12`, `RHIVulkan`.
 

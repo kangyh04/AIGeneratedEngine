@@ -21,6 +21,11 @@ namespace CustomEngine
 				return m_input.GetCameraControls(elapsedSeconds);
 			}
 
+			bool WasKeyPressed(int key) const override
+			{
+				return m_input.WasKeyPressed(key);
+			}
+
 			// The components have read the presses and the movement of this frame.
 			void EndUpdate() override
 			{

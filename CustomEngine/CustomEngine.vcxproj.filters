@@ -7,6 +7,9 @@
     <Filter Include="Assets">
       <UniqueIdentifier>3e9c4b71-8d25-4a6f-b0e3-71c5a2d94f18</UniqueIdentifier>
     </Filter>
+    <Filter Include="Audio">
+      <UniqueIdentifier>f44b57a5-58be-4181-b4f0-1103d17c27cf</UniqueIdentifier>
+    </Filter>
     <Filter Include="Common">
       <UniqueIdentifier>4998b06d-f495-41e3-b0b5-767b7f4769fd</UniqueIdentifier>
     </Filter>
@@ -141,6 +144,21 @@
     </ClInclude>
     <ClInclude Include="Content\Rotator.h">
       <Filter>Content</Filter>
+    </ClInclude>
+    <ClInclude Include="Content\AudioDemo.h">
+      <Filter>Content</Filter>
+    </ClInclude>
+    <ClInclude Include="Audio\AudioListener.h">
+      <Filter>Audio</Filter>
+    </ClInclude>
+    <ClInclude Include="Audio\AudioModule.h">
+      <Filter>Audio</Filter>
+    </ClInclude>
+    <ClInclude Include="Audio\AudioSource.h">
+      <Filter>Audio</Filter>
+    </ClInclude>
+    <ClInclude Include="Audio\MiniaudioOffline.h">
+      <Filter>Audio</Filter>
     </ClInclude>
     <ClInclude Include="Input\CameraControls.h">
       <Filter>Input</Filter>
@@ -358,6 +376,21 @@
     <ClCompile Include="Physics\NullPhysics.cpp">
       <Filter>Physics</Filter>
     </ClCompile>
+    <ClCompile Include="Content\AudioDemo.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Audio\AudioListener.cpp">
+      <Filter>Audio</Filter>
+    </ClCompile>
+    <ClCompile Include="Audio\AudioSource.cpp">
+      <Filter>Audio</Filter>
+    </ClCompile>
+    <ClCompile Include="Audio\MiniaudioAudio.cpp">
+      <Filter>Audio</Filter>
+    </ClCompile>
+    <ClCompile Include="Audio\NullAudio.cpp">
+      <Filter>Audio</Filter>
+    </ClCompile>
     <ClCompile Include="Physics\Rigidbody.cpp">
       <Filter>Physics</Filter>
     </ClCompile>
@@ -453,6 +486,15 @@
     <CopyFileToFolders Include="Assets\Animations\FoxController.json">
       <Filter>Assets</Filter>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\FoxRunSteps.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\FoxSurveySteps.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\FoxWalkSteps.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Animations\Hop.json">
       <Filter>Assets</Filter>
     </CopyFileToFolders>
@@ -543,6 +585,21 @@
     <EnvironmentSource Include="Assets\Environments\aarfontein_dirt_road_1k.hdr">
       <Filter>Assets</Filter>
     </EnvironmentSource>
+    <CopyFileToFolders Include="Assets\Sounds\A Brand New Wisdom.ogg">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sounds\engine.ogg">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sounds\impact.ogg">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sounds\land.ogg">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <None Include="Assets\Sounds\README.md">
+      <Filter>Assets</Filter>
+    </None>
     <None Include="Assets\Environments\README.md">
       <Filter>Assets</Filter>
     </None>

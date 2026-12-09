@@ -25,6 +25,8 @@ namespace Input
 		// Polls the gamepad and maps the input of this frame to the camera.
 		CameraControls GetCameraControls(float elapsedSeconds);
 
+		bool WasKeyPressed(int key) const;
+
 		// Starts a new frame of presses, releases, mouse movement and wheel rotation.
 		void EndFrame();
 

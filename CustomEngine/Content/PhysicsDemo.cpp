@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "PhysicsDemo.h"
 
+#include "AudioDemo.h"
+
 #include "..\Physics\Collider.h"
 #include "..\Physics\Rigidbody.h"
 #include "..\Scene\MeshRenderer.h"
@@ -51,6 +53,7 @@ namespace CustomEngine
 			Scene::GameObject* const box = AddBox(level, falling.name, falling.position, falling.size);
 			box->transform.rotation = Math::QuaternionFromAxisAngle(falling.axis, falling.angle);
 			box->AddComponent<Physics::Rigidbody>();
+			AddHitSound(*box);
 		}
 	}
 }

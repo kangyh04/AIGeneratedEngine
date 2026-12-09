@@ -27,6 +27,29 @@
         }
       ],
       "anyStateTransitions": []
+    },
+    {
+      "name": "Footsteps",
+      "blending": "override",
+      "weight": 1,
+      "mask": [],
+      "defaultState": "Move",
+      "states": [
+        {
+          "name": "Move",
+          "blendTree": {
+            "type": "1d",
+            "parameter": "speed",
+            "children": [
+              { "clip": "Animations/FoxSurveySteps.json", "threshold": 0 },
+              { "clip": "Animations/FoxWalkSteps.json", "threshold": 0.5 },
+              { "clip": "Animations/FoxRunSteps.json", "threshold": 1 }
+            ]
+          },
+          "transitions": []
+        }
+      ],
+      "anyStateTransitions": []
     }
   ]
 }

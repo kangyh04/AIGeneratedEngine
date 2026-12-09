@@ -82,9 +82,9 @@ private:
 - 프레임 지점: `BeginFrame`은 프레임 시간을 읽기 전이라 GPU를 기다릴 수 있다. `EndUpdate`는 갱신과 삭제 뒤다(입력이 이번 프레임의 누름을 지운다). `Render`는 마지막이라 삭제된 객체를 그리지 않는다. `Simulate`는 `PrePhysics` 그룹 뒤에 프레임 시간을 받는다(물리 모듈이 고정 간격 스텝을 돈다). `Animate`는 `DuringPhysics` 그룹 뒤에 프레임 시간을 받는다(애니메이션 모듈이 클립 시간을 옮기고 자세를 쓴 뒤 이벤트를 보낸다). 쓰는 모듈이 없는 지점은 만들지 않는다.
 - 모듈은 자기 자원을 직접 가진다. 그래픽스 모듈이 디바이스·스왑체인·렌더러와 디바이스 재생성을, 입력 모듈이 입력 시스템을 가진다. 두 번째 World가 그릴 때 디바이스를 공유하는 방법과 입력 포커스는 그때 정한다.
 - 플랫폼에 기대는 구현은 앱에(`Modules\`), 플랫폼과 무관한 구현은 자기 폴더(`Physics\`)에 두고 시험 프로젝트가 같은 소스를 컴파일한다. 구현마다 이름으로 고르는 생성 함수가 하나 있다. 창이 필요한 모듈은 앱 쪽 인터페이스 `AppModule`도 상속해 창 메시지와 정상 종료 때의 `Shutdown`을 받는다. `Scene\` 코어는 Win32를 모른다.
-- 그래픽스 모듈은 명령줄 `-graphics=<이름>`, 물리 모듈은 `-physics=<이름>`, 물리의 넓은 단계는 `-broadphase=<이름>`으로 고른다. 이름과 기본값은 `App.cpp`의 `c_graphicsModules`·`c_physicsModules`·`c_broadPhases`가 정본이다. 모르는 이름이거나 같은 옵션이 두 번이면 오류를 보이고 끝내며, 다른 모듈로 바꿔 실행하지 않는다.
+- 그래픽스 모듈은 명령줄 `-graphics=<이름>`, 물리 모듈은 `-physics=<이름>`, 물리의 넓은 단계는 `-broadphase=<이름>`, 오디오 모듈은 `-audio=<이름>`으로 고른다. 이름과 기본값은 `App.cpp`의 `c_graphicsModules`·`c_physicsModules`·`c_broadPhases`·`c_audioModules`가 정본이다. 모르는 이름이거나 같은 옵션이 두 번이면 오류를 보이고 끝내며, 다른 모듈로 바꿔 실행하지 않는다.
 - 애니메이션 모듈은 구현이 하나라 명령줄로 고르지 않는다. 앱은 실행 파일 폴더의 `Assets\`를 에셋 루트로 준다. `CustomEngine\Assets\`의 파일은 빌드 때 하위 폴더째 `$(OutDir)Assets\`로 복사된다(VS의 Copy file 항목). vcxproj는 와일드카드를 쓰지 않으므로 에셋 파일마다 항목을 더한다.
-- Null 그래픽스 모듈은 GPU 디바이스를 만들지 않고 아무것도 그리지 않는다. Null 물리 모듈은 아무것도 움직이지 않고 광선에 아무것도 맞지 않는다. D3D12와 Vulkan은 모듈이 아니라 RHI 그래픽스 모듈 안의 백엔드다([rhi-design.md](rhi-design.md) §1).
+- Null 그래픽스 모듈은 GPU 디바이스를 만들지 않고 아무것도 그리지 않는다. Null 물리 모듈은 아무것도 움직이지 않고 광선에 아무것도 맞지 않는다. Null 오디오 모듈은 장치를 열지 않고 클립을 읽지도 재생하지도 않으며, 그룹 볼륨·음소거만 기억하고 소스·리스너 규칙을 검사하지 않는다. D3D12와 Vulkan은 모듈이 아니라 RHI 그래픽스 모듈 안의 백엔드다([rhi-design.md](rhi-design.md) §1).
 - 모듈은 정적 링크한다. DLL로 옮길 때는 생성 함수가 DLL의 내보내기 진입점이 되고, `Scene` 코어와 리플렉션 레지스트리를 공유 DLL로 옮기며, 모든 프로젝트가 공유 CRT(`/MD`)를 유지해야 한다.
 
 **물리.** 엔진이 직접 구현한 강체 물리다(`Physics\`). 컴포넌트는 `Physics::PhysicsModule`(중력, 레이어 충돌 표, 레이캐스트)과 아래 컴포넌트로만 물리를 쓴다.
@@ -162,6 +162,19 @@ private:
 - 렌더러(`Content\EnvironmentPass`)가 경로마다 한 번 읽어 큐브 둘(`R16G16B16A16Float`)로 가지고, BRDF 표(`R16G16Float`)는 만들 때 CPU로 계산한다. 디바이스를 다시 만들면 다시 읽는다. 배경은 불투명 패스 전에 화면 전체 삼각형으로 깊이 없이 그리고, 메시와 같은 노출·톤 매핑을 거친다.
 - 데모 환경은 `Assets\Environments\aarfontein_dirt_road_1k.hdr`(Poly Haven, CC0)이고, 받은 곳은 옆의 README에 있다.
 
+**오디오.** 소리는 miniaudio(`ThirdParty\miniaudio`) 위의 오디오 모듈이다(`Audio\`). 컴포넌트는 `Audio::AudioModule`(효과음·배경음 두 그룹의 볼륨·음소거)과 아래 컴포넌트로만 소리를 쓴다.
+
+- `Audio::AudioSource`는 클립(WAV·Ogg Vorbis 파일의 에셋 경로)을 재생한다. 속성은 그룹(`music`), 스트리밍, 시작 때 재생, 반복, 볼륨, 피치이고, `Play`(처음부터)·`Stop`·`IsPlaying`으로 다룬다. 클립은 `Start`에서 그 자리에서 읽는다. 범위 밖 속성, `Scene::AssetFilePath`가 거부하는 경로, 읽거나 디코드할 수 없는 파일은 게임오브젝트 이름과 클립을 담은 `std::runtime_error`다. 스트리밍하는 클립은 miniaudio의 작업 스레드가 재생하면서 앞부분을 디코드한다.
+- `spatial`인 소스는 게임오브젝트 위치에서 들린다. 거리 감쇠는 miniaudio inverse 모델(`minDistance`·`maxDistance`·`rolloff`, 식은 `Audio\AudioSource.h`)이고, 좌우 패닝과 도플러(`dopplerFactor`)가 있다. 도플러 속도는 모듈이 프레임마다 월드 위치 차이로 구한다. 첫 프레임과 다시 활성이 된 첫 프레임은 0이고, 순간이동이 음높이를 무한히 올리지 않도록 속력에 상한이 있다(`Audio\MiniaudioAudio.cpp`의 `c_maxSpeedShare`).
+- `Audio::AudioListener`는 듣는 위치다(게임오브젝트의 −z가 앞, +y가 위, 카메라와 같다). 활성인 리스너만 세고, 둘 이상이거나 리스너 없이 3D 소스가 재생 중이면 모듈이 `EndUpdate`에서 `std::runtime_error`를 던진다.
+- 비활성 게임오브젝트의 소리는 그 자리에 멈추고 다시 활성이 되면 이어서 재생한다. 멈춘 동안 `IsPlaying`은 true다. 그동안의 `Play`·`Stop` 규칙은 `Audio\AudioSource.h`가 정본이다.
+- 모듈은 miniaudio를 World 스레드에서만 부르고, 매 프레임 넣는 값은 오디오 스레드를 기다리지 않는 저장만 쓴다. 근거는 `Audio\MiniaudioAudio.cpp` 클래스 주석이다. 리스너의 위쪽 방향 설정은 그렇지 않아서 소스를 리스너 기준 상대 위치로 넘긴다.
+- 받아들인 miniaudio 동작: 피치를 바꾸는 리샘플러 때문에 소리가 1프레임 늦게 시작하고 마지막 1프레임이 나오지 않는다. 재생 중이거나 막 멈춘 소리의 `Play`는 믹서가 미리 읽은 한 주기 뒤에 처음부터 들린다. 스트림의 처음 두 페이지 뒤에 나는 디코드 오류는 알려지지 않고 소리가 일찍 끝난다.
+- 디코더는 WAV와 Vorbis(stb_vorbis)만 켠다(FLAC·MP3·인코딩 끔, `ThirdParty\miniaudio\MiniaudioLibrary.c`). 소리 파일은 신뢰하지 않는 입력이다. 시험은 잘린·손상된 파일이 예외나 정상 결과로 끝나는지만 확인하며, 디코더에 퍼징 수준의 보장은 없다(miniaudio 보안 정책은 문제를 공개 이슈로 다루고 처리가 늦을 수 있다고 적는다).
+- 기본 오디오 모듈이 재생 장치를 열지 못하면 `-audio=null` 안내를 담은 예외로 끝나고, Null 모듈로 바꿔 실행하지 않는다.
+- `AudioTests`는 장치 없는 miniaudio 엔진(`Audio\MiniaudioOffline.h`)으로 믹스 결과를 읽어 시험한다.
+- 앱의 오디오 데모는 `Content\AudioDemo.cpp`가 만든다: 스트리밍 배경음과 배경음 그룹 음소거 키(`c_musicMuteKey`), 카메라 뒤를 빠르게 오가는 도플러용 엔진 소리, 물리 데모 상자의 충돌음(`ContactListener`), 여우의 발소리. 발소리는 Fox 컨트롤러의 두 번째 레이어가 첫 레이어와 같은 블렌드 트리로 이벤트만 있는 클립(`Assets\Animations\Fox*Steps.json`)을 재생해 보낸다. 소리의 출처와 라이선스는 `CustomEngine\Assets\Sounds\README.md`에 있다.
+
 ## 4. 리플렉션
 
 Unreal의 UHT처럼 코드 생성기가 헤더를 읽어 등록 코드를 만든다. 생성기는 C++로 만든다.
@@ -188,7 +201,7 @@ Unreal의 UHT처럼 코드 생성기가 헤더를 읽어 등록 코드를 만든
 
 ## 5. 지금 코드와의 관계
 
-GameObject·Component·Transform·Level·World·LevelFile은 `Scene\`에 있고 `SceneTests`가 시험한다. 물리 모듈과 물리 컴포넌트는 `Physics\`에 있고 `PhysicsTests`가 시험한다. 애니메이션 모듈과 `Animator`는 `Animation\`에 있고 `AnimationTests`가 시험한다. 스프라이트 컴포넌트·시트·PNG 읽기·스프라이트 트랙은 `Sprites\`에 있고 `SpriteTests`가 시험한다(스프라이트 트랙은 `AnimationTests`도). 메시 파일 읽기·쓰기와 뼈대는 `Meshes\`, glTF 변환 도구는 `MeshConverter\`에 있고 둘 다 `MeshTests`가 시험한다. 조명 컴포넌트와 `CollectLights`는 `Scene\LightComponents`에 있고 `SceneTests`가 시험한다. 캐스케이드와 스포트·점 그림자 행렬 계산은 `Scene\ShadowCascades.h`·`Scene\SpotPointShadows.h`에 있고 `MathTests`가 시험한다. 빌보드 행렬과 그림자 빌보드 회전은 `Sprites\Billboard.h`에 있고 `SpriteTests`가 시험한다. 환경 컴포넌트와 `FindEnvironment`는 `Scene\EnvironmentComponent`에 있고 `SceneTests`가 시험한다. `.hdr` 읽기·큐브 필터링·BRDF 표·환경 파일은 `Environments\`, 변환 도구는 `EnvironmentConverter\`에 있고 `EnvironmentTests`가 시험한다. 에셋 경로 검사는 `Scene\AssetPath`에 있다. 앱의 장면은 `App.cpp`의 `CreateScene`이 만든다.
+GameObject·Component·Transform·Level·World·LevelFile은 `Scene\`에 있고 `SceneTests`가 시험한다. 물리 모듈과 물리 컴포넌트는 `Physics\`에 있고 `PhysicsTests`가 시험한다. 오디오 모듈과 `AudioSource`·`AudioListener`는 `Audio\`에 있고 `AudioTests`가 시험한다. 애니메이션 모듈과 `Animator`는 `Animation\`에 있고 `AnimationTests`가 시험한다. 스프라이트 컴포넌트·시트·PNG 읽기·스프라이트 트랙은 `Sprites\`에 있고 `SpriteTests`가 시험한다(스프라이트 트랙은 `AnimationTests`도). 메시 파일 읽기·쓰기와 뼈대는 `Meshes\`, glTF 변환 도구는 `MeshConverter\`에 있고 둘 다 `MeshTests`가 시험한다. 조명 컴포넌트와 `CollectLights`는 `Scene\LightComponents`에 있고 `SceneTests`가 시험한다. 캐스케이드와 스포트·점 그림자 행렬 계산은 `Scene\ShadowCascades.h`·`Scene\SpotPointShadows.h`에 있고 `MathTests`가 시험한다. 빌보드 행렬과 그림자 빌보드 회전은 `Sprites\Billboard.h`에 있고 `SpriteTests`가 시험한다. 환경 컴포넌트와 `FindEnvironment`는 `Scene\EnvironmentComponent`에 있고 `SceneTests`가 시험한다. `.hdr` 읽기·큐브 필터링·BRDF 표·환경 파일은 `Environments\`, 변환 도구는 `EnvironmentConverter\`에 있고 `EnvironmentTests`가 시험한다. 에셋 경로 검사는 `Scene\AssetPath`에 있다. 앱의 장면은 `App.cpp`의 `CreateScene`이 만든다.
 
 | 지금 코드 | 이 구조에서 |
 |---|---|

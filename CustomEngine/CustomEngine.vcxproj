@@ -105,12 +105,17 @@
     <ClInclude Include="Animation\SkeletonClipFile.h" />
     <ClInclude Include="Animation\Tracks.h" />
     <ClInclude Include="App.h" />
+    <ClInclude Include="Audio\AudioListener.h" />
+    <ClInclude Include="Audio\AudioModule.h" />
+    <ClInclude Include="Audio\AudioSource.h" />
+    <ClInclude Include="Audio\MiniaudioOffline.h" />
     <ClInclude Include="Common\StepTimer.h" />
     <ClInclude Include="Common\Win32Helper.h" />
     <ClInclude Include="Content\SpriteDemo.h" />
     <ClInclude Include="Content\SpritePass.h" />
     <ClInclude Include="Content\WorldRenderer.h" />
     <ClInclude Include="Content\AnimationDemo.h" />
+    <ClInclude Include="Content\AudioDemo.h" />
     <ClInclude Include="Content\FreeCameraController.h" />
     <ClInclude Include="Content\MeshDemo.h" />
     <ClInclude Include="Content\EnvironmentPass.h" />
@@ -172,6 +177,7 @@
     <ClCompile Include="Content\SpritePass.cpp" />
     <ClCompile Include="Content\WorldRenderer.cpp" />
     <ClCompile Include="Content\AnimationDemo.cpp" />
+    <ClCompile Include="Content\AudioDemo.cpp" />
     <ClCompile Include="Content\FreeCameraController.cpp" />
     <ClCompile Include="Content\MeshDemo.cpp" />
     <ClCompile Include="Content\EnvironmentPass.cpp" />
@@ -211,6 +217,18 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Animation\Tracks.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Audio\AudioListener.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Audio\AudioSource.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Audio\MiniaudioAudio.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Audio\NullAudio.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Json\Json.cpp">
@@ -335,6 +353,15 @@
     <CopyFileToFolders Include="Assets\Animations\FoxController.json">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\FoxRunSteps.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\FoxSurveySteps.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Animations\FoxWalkSteps.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Animations\Hop.json">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
@@ -371,6 +398,19 @@
     <CopyFileToFolders Include="Assets\Sprites\WorldSprites.png">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sounds\A Brand New Wisdom.ogg">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sounds\engine.ogg">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sounds\impact.ogg">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Sounds\land.ogg">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <None Include="Assets\Sounds\README.md" />
   </ItemGroup>
   <!-- glTF files that the build converts into mesh files in $(OutDir)Assets\ (Meshes\MeshConversion.props); their buffers and images
        are read from here. -->
@@ -407,6 +447,9 @@
     </ProjectReference>
     <ProjectReference Include="RHID3D12\RHID3D12.vcxproj">
       <Project>{3b6a1f0e-7c52-4d1b-a8e4-52f90d6c1b77}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\ThirdParty\miniaudio\miniaudio.vcxproj">
+      <Project>{dc249698-23d3-4e84-8461-abd209aca0d3}</Project>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

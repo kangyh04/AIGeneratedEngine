@@ -4,6 +4,7 @@
   </Configurations>
   <Project Path="CustomEngine.vcxproj" />
   <Project Path="AnimationTests/AnimationTests.vcxproj" />
+  <Project Path="AudioTests/AudioTests.vcxproj" />
   <Project Path="EnvironmentConverter/EnvironmentConverter.vcxproj" />
   <Project Path="EnvironmentTests/EnvironmentTests.vcxproj" />
   <Project Path="InputTests/InputTests.vcxproj" />
@@ -21,4 +22,5 @@
   <Project Path="SpriteTests/SpriteTests.vcxproj" />
   <Project Path="../ThirdParty/meshoptimizer/meshoptimizer.vcxproj" />
   <Project Path="../ThirdParty/mikktspace/mikktspace.vcxproj" />
+  <Project Path="../ThirdParty/miniaudio/miniaudio.vcxproj" />
 </Solution>

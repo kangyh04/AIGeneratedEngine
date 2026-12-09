@@ -12,5 +12,8 @@ namespace Input
 	public:
 		// Polls the gamepad and maps the input of this frame to the camera.
 		virtual CameraControls GetCameraControls(float elapsedSeconds) = 0;
+
+		// Whether the key, a virtual-key code like 'M', went down during this frame.
+		virtual bool WasKeyPressed(int key) const = 0;
 	};
 }

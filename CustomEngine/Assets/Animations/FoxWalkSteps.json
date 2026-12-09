@@ -1,0 +1,17 @@
+{
+  "format": "CustomEngine.AnimationClip",
+  "version": 1,
+  "length": 0.7083333,
+  "loop": true,
+  "tracks": [
+    {
+      "kind": "event",
+      "events": [
+        { "time": 0.05, "name": "footstep" },
+        { "time": 0.403, "name": "footstep" },
+        { "time": 0.523, "name": "footstep" },
+        { "time": 0.701, "name": "footstep" }
+      ]
+    }
+  ]
+}
