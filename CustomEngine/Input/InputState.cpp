@@ -3,6 +3,25 @@
 
 namespace Input
 {
+	namespace
+	{
+		struct MouseButton
+		{
+			WPARAM key;
+			WPARAM flag;	// Of WM_MOUSEMOVE.
+		};
+		constexpr MouseButton c_mouseButtons[] = {
+			{ VK_LBUTTON, MK_LBUTTON },
+			{ VK_RBUTTON, MK_RBUTTON },
+			{ VK_MBUTTON, MK_MBUTTON },
+			{ VK_XBUTTON1, MK_XBUTTON1 },
+			{ VK_XBUTTON2, MK_XBUTTON2 },
+		};
+
+		// From the corner of a pixel to its center.
+		constexpr float c_pixelCenter = 0.5f;
+	}
+
 	void InputState::OnMessage(UINT message, WPARAM wParam)
 	{
 		switch (message)
@@ -55,6 +74,10 @@ namespace Input
 			m_wheelDelta += GET_WHEEL_DELTA_WPARAM(wParam);
 			break;
 
+		case WM_MOUSELEAVE:
+			m_hasCursor = false;
+			break;
+
 		case WM_KILLFOCUS:
 			// Keys that go up while another window has the focus send their WM_KEYUP there.
 			m_released |= m_down;
@@ -64,6 +87,19 @@ namespace Input
 		case WM_ACTIVATEAPP:
 			m_active = (wParam != FALSE);
 			break;
+		}
+	}
+
+	void InputState::OnMouseMove(POINT clientPosition, WPARAM keys)
+	{
+		m_cursor = clientPosition;
+		m_hasCursor = true;
+		for (const MouseButton& button : c_mouseButtons)
+		{
+			if ((keys & button.flag) == 0)
+			{
+				Release(button.key);
+			}
 		}
 	}
 
@@ -104,6 +140,21 @@ namespace Input
 	bool InputState::IsActive() const
 	{
 		return m_active;
+	}
+
+	std::optional<Pointer> InputState::GetPointer(uint32_t windowWidth, uint32_t windowHeight) const
+	{
+		if (!m_active || !m_hasCursor || windowWidth == 0 || windowHeight == 0)
+		{
+			return std::nullopt;
+		}
+		return Pointer{
+			{ static_cast<float>(m_cursor.x) + c_pixelCenter, static_cast<float>(m_cursor.y) + c_pixelCenter },
+			windowWidth,
+			windowHeight,
+			IsDown(VK_LBUTTON),
+			WasPressed(VK_LBUTTON),
+			WasReleased(VK_LBUTTON) };
 	}
 
 	void InputState::EndFrame()

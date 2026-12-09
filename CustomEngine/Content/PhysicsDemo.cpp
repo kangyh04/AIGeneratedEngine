@@ -43,6 +43,11 @@ namespace CustomEngine
 			box->AddComponent<Physics::BoxCollider>();
 			return box;
 		}
+
+		Math::Quaternion StartRotation(const FallingBox& falling)
+		{
+			return Math::QuaternionFromAxisAngle(falling.axis, falling.angle);
+		}
 	}
 
 	void CreatePhysicsDemo(Scene::Level& level)
@@ -51,9 +56,31 @@ namespace CustomEngine
 		for (const FallingBox& falling : c_fallingBoxes)
 		{
 			Scene::GameObject* const box = AddBox(level, falling.name, falling.position, falling.size);
-			box->transform.rotation = Math::QuaternionFromAxisAngle(falling.axis, falling.angle);
+			box->transform.rotation = StartRotation(falling);
 			box->AddComponent<Physics::Rigidbody>();
 			AddHitSound(*box);
+		}
+	}
+
+	void DropFallingBoxes(Scene::Level& level)
+	{
+		const std::span<const std::unique_ptr<Scene::GameObject>> gameObjects = level.GetGameObjects();
+		for (const FallingBox& falling : c_fallingBoxes)
+		{
+			const auto found = std::ranges::find_if(gameObjects, [&](const std::unique_ptr<Scene::GameObject>& gameObject)
+			{
+				return gameObject->name == falling.name;
+			});
+			if (found == gameObjects.end())
+			{
+				throw std::logic_error(std::format("The level has no falling box \"{}\".", falling.name));
+			}
+			Scene::GameObject& box = **found;
+			box.transform.position = falling.position;
+			box.transform.rotation = StartRotation(falling);
+			Physics::Rigidbody& body = *box.GetComponent<Physics::Rigidbody>();
+			body.linearVelocity = { 0.0f, 0.0f, 0.0f };
+			body.angularVelocity = { 0.0f, 0.0f, 0.0f };
 		}
 	}
 }

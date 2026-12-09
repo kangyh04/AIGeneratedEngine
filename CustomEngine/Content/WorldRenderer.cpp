@@ -170,6 +170,7 @@ namespace CustomEngine
 		m_spotLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::SpotLight), Scene::c_maxSpotLights, "Spot lights")),
 		m_meshes(device, renderTargetFormat, c_depthFormat, c_shadowFormat, c_shadowBias, assetRoot),
 		m_sprites(device, renderTargetFormat, c_depthFormat, c_shadowFormat, c_shadowBias, assetRoot),
+		m_ui(device, renderTargetFormat, c_depthFormat, assetRoot, m_sprites),
 		m_environment(device, renderTargetFormat, c_depthFormat, assetRoot)
 	{
 		const std::vector<std::byte> meshShader = ReadData(L"CubeMeshShader.cso");
@@ -287,6 +288,7 @@ namespace CustomEngine
 			m_sprites.DrawWorld(commandList, world, view, viewProjection, camera.rotation);
 		}
 		m_sprites.DrawScreen(commandList, world, m_windowWidth, m_windowHeight);
+		m_ui.Draw(commandList, world, m_windowWidth, m_windowHeight);
 		commandList.EndRendering();
 
 		commandList.TextureBarrier(renderTarget, RHI::TextureState::RenderTarget, RHI::TextureState::Present);

@@ -79,11 +79,11 @@ private:
 
 - World가 모듈을 소유한다. 앱이 `AddModule`로 넣고, `Update` 중에는 넣을 수 없다. 모듈은 넣은 반대 순서로, Level보다 나중에 없어진다. 그래서 World가 없어질 때 컴포넌트의 `OnDestroy`도 모듈을 쓸 수 있다.
 - 컴포넌트는 `GetGameObject().GetLevel().GetWorld().GetModule<T>()`로 모듈을 찾고, 구현이 아니라 추상 클래스(`Input::InputModule` 등)로 쓴다. World에 없는 모듈을 찾으면 예외를 던진다.
-- 프레임 지점: `BeginFrame`은 프레임 시간을 읽기 전이라 GPU를 기다릴 수 있다. `EndUpdate`는 갱신과 삭제 뒤다(입력이 이번 프레임의 누름을 지운다). `Render`는 마지막이라 삭제된 객체를 그리지 않는다. `Simulate`는 `PrePhysics` 그룹 뒤에 프레임 시간을 받는다(물리 모듈이 고정 간격 스텝을 돈다). `Animate`는 `DuringPhysics` 그룹 뒤에 프레임 시간을 받는다(애니메이션 모듈이 클립 시간을 옮기고 자세를 쓴 뒤 이벤트를 보낸다). 쓰는 모듈이 없는 지점은 만들지 않는다.
+- 프레임 지점: `BeginFrame`은 프레임 시간을 읽기 전이라 GPU를 기다릴 수 있다. `EndUpdate`는 갱신과 삭제 뒤다(입력이 이번 프레임의 누름을 지운다). `Render`는 마지막이라 삭제된 객체를 그리지 않는다. `Simulate`는 `PrePhysics` 그룹 뒤에 프레임 시간을 받는다(UI 모듈이 클릭을 처리하고, 물리 모듈이 고정 간격 스텝을 돈다). 같은 지점의 모듈은 넣은 순서로 불린다. `Animate`는 `DuringPhysics` 그룹 뒤에 프레임 시간을 받는다(애니메이션 모듈이 클립 시간을 옮기고 자세를 쓴 뒤 이벤트를 보낸다). 쓰는 모듈이 없는 지점은 만들지 않는다.
 - 모듈은 자기 자원을 직접 가진다. 그래픽스 모듈이 디바이스·스왑체인·렌더러와 디바이스 재생성을, 입력 모듈이 입력 시스템을 가진다. 두 번째 World가 그릴 때 디바이스를 공유하는 방법과 입력 포커스는 그때 정한다.
 - 플랫폼에 기대는 구현은 앱에(`Modules\`), 플랫폼과 무관한 구현은 자기 폴더(`Physics\`)에 두고 시험 프로젝트가 같은 소스를 컴파일한다. 구현마다 이름으로 고르는 생성 함수가 하나 있다. 창이 필요한 모듈은 앱 쪽 인터페이스 `AppModule`도 상속해 창 메시지와 정상 종료 때의 `Shutdown`을 받는다. `Scene\` 코어는 Win32를 모른다.
 - 그래픽스 모듈은 명령줄 `-graphics=<이름>`, 물리 모듈은 `-physics=<이름>`, 물리의 넓은 단계는 `-broadphase=<이름>`, 오디오 모듈은 `-audio=<이름>`으로 고른다. 이름과 기본값은 `App.cpp`의 `c_graphicsModules`·`c_physicsModules`·`c_broadPhases`·`c_audioModules`가 정본이다. 모르는 이름이거나 같은 옵션이 두 번이면 오류를 보이고 끝내며, 다른 모듈로 바꿔 실행하지 않는다.
-- 애니메이션 모듈은 구현이 하나라 명령줄로 고르지 않는다. 앱은 실행 파일 폴더의 `Assets\`를 에셋 루트로 준다. `CustomEngine\Assets\`의 파일은 빌드 때 하위 폴더째 `$(OutDir)Assets\`로 복사된다(VS의 Copy file 항목). vcxproj는 와일드카드를 쓰지 않으므로 에셋 파일마다 항목을 더한다.
+- 애니메이션 모듈과 UI 모듈은 구현이 하나라 명령줄로 고르지 않는다. 앱은 실행 파일 폴더의 `Assets\`를 에셋 루트로 준다. `CustomEngine\Assets\`의 파일은 빌드 때 하위 폴더째 `$(OutDir)Assets\`로 복사된다(VS의 Copy file 항목). vcxproj는 와일드카드를 쓰지 않으므로 에셋 파일마다 항목을 더한다.
 - Null 그래픽스 모듈은 GPU 디바이스를 만들지 않고 아무것도 그리지 않는다. Null 물리 모듈은 아무것도 움직이지 않고 광선에 아무것도 맞지 않는다. Null 오디오 모듈은 장치를 열지 않고 클립을 읽지도 재생하지도 않으며, 그룹 볼륨·음소거만 기억하고 소스·리스너 규칙을 검사하지 않는다. D3D12와 Vulkan은 모듈이 아니라 RHI 그래픽스 모듈 안의 백엔드다([rhi-design.md](rhi-design.md) §1).
 - 모듈은 정적 링크한다. DLL로 옮길 때는 생성 함수가 DLL의 내보내기 진입점이 되고, `Scene` 코어와 리플렉션 레지스트리를 공유 DLL로 옮기며, 모든 프로젝트가 공유 CRT(`/MD`)를 유지해야 한다.
 
@@ -175,6 +175,17 @@ private:
 - `AudioTests`는 장치 없는 miniaudio 엔진(`Audio\MiniaudioOffline.h`)으로 믹스 결과를 읽어 시험한다.
 - 앱의 오디오 데모는 `Content\AudioDemo.cpp`가 만든다: 스트리밍 배경음과 배경음 그룹 음소거 키(`c_musicMuteKey`), 카메라 뒤를 빠르게 오가는 도플러용 엔진 소리, 물리 데모 상자의 충돌음(`ContactListener`), 여우의 발소리. 발소리는 Fox 컨트롤러의 두 번째 레이어가 첫 레이어와 같은 블렌드 트리로 이벤트만 있는 클립(`Assets\Animations\Fox*Steps.json`)을 재생해 보낸다. 소리의 출처와 라이선스는 `CustomEngine\Assets\Sounds\README.md`에 있다.
 
+**게임 UI.** 화면 픽셀 위의 텍스트와 마우스 버튼이다(`UI\`). 그래픽스 모듈이 화면 스프라이트 위에 그리고, UI 모듈(`UI::UIModule`)이 클릭을 처리한다.
+
+- 글꼴: `CustomEngine.vcxproj`의 `FontSource` 항목마다 `Fonts\FontConversion.props`가 `FontConverter`를 실행해 `$(OutDir)Assets\`의 같은 상대 경로에 `.font`를 쓴다. 변환 결과는 git에 올리지 않는다. 글꼴 파일은 글리프마다 부호 있는 거리장(SDF)을 단일 채널 아틀라스(`RHI::Format::R8Unorm`)에 담고, 커닝 쌍을 함께 담는다. 변환 도구가 담는 글자는 ASCII 출력 문자와 KS X 1001 한글 완성형(Windows 코드 페이지 949에서 디코드), 그리고 없는 글자를 대신하는 `.notdef`다. 커닝은 ASCII 쌍만 담는다.
+- 변환 도구는 stb_truetype(`ThirdParty\stb_truetype`)로 윤곽을 읽고 곡선을 평탄화한다. 거리와 안팎(nonzero 감김)은 직접 계산하므로 CFF(3차 곡선) 글꼴도 된다. 출력 규약은 `stbtt_GetGlyphSDF`와 같다. stb_truetype은 신뢰하는 글꼴에만 쓰므로 빌드 도구에서만 쓰고 앱은 링크하지 않는다. 변환 매개변수(em 픽셀, 패딩, 아틀라스 폭 등)의 정본은 `FontConverter\FontConversion.cpp` 앞부분의 상수다.
+- 앱은 글꼴 파일을 신뢰하지 않는 입력으로 읽는다. 형식은 `Fonts\FontFile.cpp` 머리 주석, 한도는 `Fonts\FontFile.h`의 `c_max*` 상수가 정본이다.
+- `UI::ScreenRect`는 창 클라이언트 영역의 사각형이다. 창의 기준점(`anchor`)에서 `position` 픽셀 떨어진 곳에 사각형의 피벗(`pivot`)을 두므로, 창 크기가 바뀌어도 그 기준점에 대한 자리를 지킨다. 축은 `Sprites::ScreenSprite`와 같다(x 오른쪽, y 아래). `order`가 큰 것이 위에 그려지고, 같으면 나중 게임오브젝트가 위다. 한 게임오브젝트에서는 버튼 위에 텍스트가 그려진다.
+- `UI::Text`는 사각형 안의 UTF-8 텍스트다. 글꼴(에셋 경로), 크기(em 픽셀), 색, 정렬, 줄바꿈이 있다. 배치는 `UI\TextLayout.h`가 정본이다. 픽셀 셰이더는 화면 미분으로 SDF 경계를 약 1픽셀에 걸쳐 섞으므로 크기에 상관없이 경계가 같다.
+- `UI::Button`은 사각형 안의 버튼이다. 상태(Normal·Hover·Pressed)의 색으로 사각형을 칠하거나, 스프라이트 시트의 프레임에 그 색을 곱해 늘려 그린다. 클릭은 같은 게임오브젝트의 `UI::ButtonListener` 컴포넌트(§4의 `ContactListener`처럼 함께 상속한다)가 받는다. 어떤 버튼이 포인터 아래인지, 누름·떼기·취소의 규칙은 `UI\UIModule.h`가 정본이다.
+- 포인터는 입력 모듈의 `GetPointer`가 준다(창 클라이언트 픽셀, 왼쪽 버튼만). 커서가 창 밖이거나, 오른쪽 버튼으로 둘러보는 중이거나, 앱이 비활성이거나, 창이 최소화됐으면 없다. 포인터가 없어지면 누름은 클릭 없이 끝난다. 키보드·게임패드로 버튼을 고르는 기능과 DPI 배율은 없다.
+- 앱의 UI 데모는 `Content\UIDemo.cpp`가 만든다. 초당 프레임 수와 프레임 시간, 한글 조작 안내, 배경음 음소거 버튼(M 키와 같은 상태를 쓴다), 물리 데모 상자를 다시 떨어뜨리는 버튼이다. 글꼴은 Noto Sans KR Regular(SIL OFL 1.1)이고, 출처는 `CustomEngine\Assets\Fonts\README.md`에 있다.
+
 ## 4. 리플렉션
 
 Unreal의 UHT처럼 코드 생성기가 헤더를 읽어 등록 코드를 만든다. 생성기는 C++로 만든다.
@@ -201,7 +212,7 @@ Unreal의 UHT처럼 코드 생성기가 헤더를 읽어 등록 코드를 만든
 
 ## 5. 지금 코드와의 관계
 
-GameObject·Component·Transform·Level·World·LevelFile은 `Scene\`에 있고 `SceneTests`가 시험한다. 물리 모듈과 물리 컴포넌트는 `Physics\`에 있고 `PhysicsTests`가 시험한다. 오디오 모듈과 `AudioSource`·`AudioListener`는 `Audio\`에 있고 `AudioTests`가 시험한다. 애니메이션 모듈과 `Animator`는 `Animation\`에 있고 `AnimationTests`가 시험한다. 스프라이트 컴포넌트·시트·PNG 읽기·스프라이트 트랙은 `Sprites\`에 있고 `SpriteTests`가 시험한다(스프라이트 트랙은 `AnimationTests`도). 메시 파일 읽기·쓰기와 뼈대는 `Meshes\`, glTF 변환 도구는 `MeshConverter\`에 있고 둘 다 `MeshTests`가 시험한다. 조명 컴포넌트와 `CollectLights`는 `Scene\LightComponents`에 있고 `SceneTests`가 시험한다. 캐스케이드와 스포트·점 그림자 행렬 계산은 `Scene\ShadowCascades.h`·`Scene\SpotPointShadows.h`에 있고 `MathTests`가 시험한다. 빌보드 행렬과 그림자 빌보드 회전은 `Sprites\Billboard.h`에 있고 `SpriteTests`가 시험한다. 환경 컴포넌트와 `FindEnvironment`는 `Scene\EnvironmentComponent`에 있고 `SceneTests`가 시험한다. `.hdr` 읽기·큐브 필터링·BRDF 표·환경 파일은 `Environments\`, 변환 도구는 `EnvironmentConverter\`에 있고 `EnvironmentTests`가 시험한다. 에셋 경로 검사는 `Scene\AssetPath`에 있다. 앱의 장면은 `App.cpp`의 `CreateScene`이 만든다.
+GameObject·Component·Transform·Level·World·LevelFile은 `Scene\`에 있고 `SceneTests`가 시험한다. 물리 모듈과 물리 컴포넌트는 `Physics\`에 있고 `PhysicsTests`가 시험한다. 오디오 모듈과 `AudioSource`·`AudioListener`는 `Audio\`에 있고 `AudioTests`가 시험한다. UI 모듈과 `ScreenRect`·`Text`·`Button`·텍스트 배치는 `UI\`, 글꼴 파일 읽기·쓰기는 `Fonts\`, 글꼴 변환 도구는 `FontConverter\`에 있고 모두 `UITests`가 시험한다. 애니메이션 모듈과 `Animator`는 `Animation\`에 있고 `AnimationTests`가 시험한다. 스프라이트 컴포넌트·시트·PNG 읽기·스프라이트 트랙은 `Sprites\`에 있고 `SpriteTests`가 시험한다(스프라이트 트랙은 `AnimationTests`도). 메시 파일 읽기·쓰기와 뼈대는 `Meshes\`, glTF 변환 도구는 `MeshConverter\`에 있고 둘 다 `MeshTests`가 시험한다. 조명 컴포넌트와 `CollectLights`는 `Scene\LightComponents`에 있고 `SceneTests`가 시험한다. 캐스케이드와 스포트·점 그림자 행렬 계산은 `Scene\ShadowCascades.h`·`Scene\SpotPointShadows.h`에 있고 `MathTests`가 시험한다. 빌보드 행렬과 그림자 빌보드 회전은 `Sprites\Billboard.h`에 있고 `SpriteTests`가 시험한다. 환경 컴포넌트와 `FindEnvironment`는 `Scene\EnvironmentComponent`에 있고 `SceneTests`가 시험한다. `.hdr` 읽기·큐브 필터링·BRDF 표·환경 파일은 `Environments\`, 변환 도구는 `EnvironmentConverter\`에 있고 `EnvironmentTests`가 시험한다. 에셋 경로 검사는 `Scene\AssetPath`에 있다. 앱의 장면은 `App.cpp`의 `CreateScene`이 만든다.
 
 | 지금 코드 | 이 구조에서 |
 |---|---|

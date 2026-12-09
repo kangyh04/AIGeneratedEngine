@@ -3,6 +3,7 @@
 #include "EnvironmentPass.h"
 #include "MeshPass.h"
 #include "SpritePass.h"
+#include "UIPass.h"
 
 #include "Scene\LightComponents.h"
 #include "Scene\ShadowCascades.h"
@@ -15,12 +16,12 @@ namespace CustomEngine
 	// Draws the active game objects of a world as the camera of the first active game object with a CameraComponent sees them:
 	// first the background of the environment of the world (EnvironmentPass), then what is opaque, the cube, which consists of one
 	// meshlet, for every MeshRenderer without a mesh file, the meshes of the others (MeshPass) and the opaque world sprites, then the
-	// translucent world sprites, then the screen sprites over everything. The cube and the meshes are lit by the light components
-	// of the world (Scene::CollectLights, which throws for lights that it rejects) and by its environment; sprites are not. Before
-	// all that, if a directional light casts shadows, the cubes, the meshes and the opaque world sprites are drawn into the
-	// cascades of its shadow map (Scene::ComputeShadowCascades), which then darkens the direct light of that light on the cubes and
-	// the meshes, and so for a spot light and a point light that cast shadows into the slice and the six faces of theirs
-	// (Scene\SpotPointShadows.h). Without such a camera it draws only the screen sprites.
+	// translucent world sprites, then the screen sprites, then the UI over everything (UIPass). The cube and the meshes are lit
+	// by the light components of the world (Scene::CollectLights, which throws for lights that it rejects) and by its environment;
+	// sprites are not. Before all that, if a directional light casts shadows, the cubes, the meshes and the opaque world sprites
+	// are drawn into the cascades of its shadow map (Scene::ComputeShadowCascades), which then darkens the direct light of that
+	// light on the cubes and the meshes, and so for a spot light and a point light that cast shadows into the slice and the six
+	// faces of theirs (Scene\SpotPointShadows.h). Without such a camera it draws only the screen sprites and the UI.
 	class WorldRenderer
 	{
 	public:
@@ -116,6 +117,7 @@ namespace CustomEngine
 		std::unique_ptr<RHI::Texture> m_depthBuffer;
 		MeshPass m_meshes;
 		SpritePass m_sprites;
+		UIPass m_ui;
 		EnvironmentPass m_environment;
 
 		uint32_t m_width = 0;

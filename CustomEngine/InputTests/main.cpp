@@ -1,5 +1,5 @@
-// Tests the keyboard and mouse state, the gamepad dead zone and polling, how input maps to camera controls, and how the camera
-// turns and moves and finds its angles from a rotation. Prints every failed check and returns 1 if there is one.
+// Tests the keyboard and mouse state, the pointer for UI, the gamepad dead zone and polling, how input maps to camera controls,
+// and how the camera turns and moves and finds its angles from a rotation. Prints every failed check and returns 1 if there is one.
 
 #include "pch.h"
 
@@ -13,6 +13,7 @@
 #include <array>
 #include <cstdio>
 #include <initializer_list>
+#include <optional>
 #include <random>
 
 namespace
@@ -246,6 +247,85 @@ namespace
 		Check(input.GetWheelDelta() == WHEEL_DELTA, "wheel rotation adds up in both directions");
 		input.EndFrame();
 		Check(input.GetWheelDelta() == 0, "a new frame starts without wheel rotation");
+	}
+
+	bool PointerIs(const std::optional<Input::Pointer>& pointer, float x, float y, bool down, bool pressed, bool released)
+	{
+		return pointer && pointer->position.x == x && pointer->position.y == y && pointer->windowWidth == 800 &&
+			pointer->windowHeight == 600 && pointer->down == down && pointer->pressed == pressed && pointer->released == released;
+	}
+
+	void TestPointer()
+	{
+		Input::InputState input;
+		Check(!input.GetPointer(800, 600), "there is no pointer before the cursor moves over the client area");
+		input.OnMouseMove({ 10, 20 }, 0);
+		Check(!input.GetPointer(800, 600), "there is no pointer while the app is inactive");
+		input.OnMessage(WM_ACTIVATEAPP, TRUE);
+		Check(PointerIs(input.GetPointer(800, 600), 10.5f, 20.5f, false, false, false),
+			"the pointer is at the center of the pixel of the cursor, with the size of the client area");
+		Check(!input.GetPointer(0, 600) && !input.GetPointer(800, 0), "there is no pointer in an empty client area");
+
+		input.OnMessage(WM_LBUTTONDOWN, MK_LBUTTON);
+		Check(PointerIs(input.GetPointer(800, 600), 10.5f, 20.5f, true, true, false), "the left button goes down in the pointer");
+		input.EndFrame();
+		input.OnMouseMove({ 30, 40 }, MK_LBUTTON);
+		Check(PointerIs(input.GetPointer(800, 600), 30.5f, 40.5f, true, false, false), "it stays down in the next frame while moving");
+		input.OnMessage(WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON);
+		input.OnMessage(WM_LBUTTONUP, MK_RBUTTON);
+		Check(PointerIs(input.GetPointer(800, 600), 30.5f, 40.5f, false, false, true), "the left button goes up in the pointer");
+		input.EndFrame();
+		input.OnMessage(WM_LBUTTONDOWN, MK_LBUTTON | MK_RBUTTON);
+		input.OnMessage(WM_LBUTTONUP, MK_RBUTTON);
+		Check(PointerIs(input.GetPointer(800, 600), 30.5f, 40.5f, false, true, true), "a press and a release in one frame both show");
+
+		input.OnMessage(WM_MOUSELEAVE, 0);
+		Check(!input.GetPointer(800, 600), "there is no pointer after the cursor leaves the client area");
+		input.OnMouseMove({ -3, 7 }, MK_RBUTTON);
+		Check(PointerIs(input.GetPointer(800, 600), -2.5f, 7.5f, false, true, true) && input.IsDown(VK_RBUTTON),
+			"it comes back with the next move, which keeps the buttons that its flags report down");
+		input.OnMessage(WM_ACTIVATEAPP, FALSE);
+		Check(!input.GetPointer(800, 600), "there is no pointer once another app is active");
+	}
+
+	void TestMouseButtonsLostOutside()
+	{
+		struct Button
+		{
+			const char* name;
+			UINT down;
+			WPARAM wParam;
+			int key;
+			WPARAM flag;
+		};
+		const Button buttons[] =
+		{
+			{ "the left button", WM_LBUTTONDOWN, MK_LBUTTON, VK_LBUTTON, MK_LBUTTON },
+			{ "the right button", WM_RBUTTONDOWN, MK_RBUTTON, VK_RBUTTON, MK_RBUTTON },
+			{ "the middle button", WM_MBUTTONDOWN, MK_MBUTTON, VK_MBUTTON, MK_MBUTTON },
+			{ "X button 1", WM_XBUTTONDOWN, MAKEWPARAM(MK_XBUTTON1, XBUTTON1), VK_XBUTTON1, MK_XBUTTON1 },
+			{ "X button 2", WM_XBUTTONDOWN, MAKEWPARAM(MK_XBUTTON2, XBUTTON2), VK_XBUTTON2, MK_XBUTTON2 },
+		};
+		for (const Button& button : buttons)
+		{
+			Input::InputState input;
+			input.OnMessage(button.down, button.wParam);
+			input.EndFrame();
+			input.OnMouseMove({ 1, 1 }, button.flag);
+			Check(input.IsDown(button.key) && !input.WasReleased(button.key), std::string(button.name) + " stays down while a move reports it");
+			input.OnMouseMove({ 2, 2 }, 0);
+			Check(!input.IsDown(button.key) && input.WasReleased(button.key),
+				std::string(button.name) + " goes up when a move reports it up, as after a release outside the window");
+			input.EndFrame();
+			input.OnMessage(button.down, button.wParam);
+			Check(input.WasPressed(button.key), std::string(button.name) + " can be pressed again");
+		}
+
+		Input::InputState input;
+		input.OnMouseMove({ 1, 1 }, MK_LBUTTON);
+		input.OnMessage(WM_LBUTTONUP, 0);
+		Check(!input.IsDown(VK_LBUTTON) && !input.WasPressed(VK_LBUTTON) && !input.WasReleased(VK_LBUTTON),
+			"a button that went down outside the window neither goes down nor up here");
 	}
 
 	// ---------------------------------------------------------------------------------------- Gamepad
@@ -773,6 +853,8 @@ int main([[maybe_unused]] int argumentCount, [[maybe_unused]] char** arguments)
 		TestFocusLoss();
 		TestActivation();
 		TestMouseMovement();
+		TestPointer();
+		TestMouseButtonsLostOutside();
 		TestDeadZone();
 		TestReadGamepad();
 		TestGamepadPoller();

@@ -40,13 +40,14 @@ namespace RHI
 
 	// Shaders read and write linear values in every format. The Srgb formats store red, green and blue with the sRGB transfer
 	// function (IEC 61966-2-1) and alpha as it is. The Float formats store 16-bit floats (IEEE 754 binary16); sampling one without
-	// blue and alpha reads them as 0 and 1.
+	// blue and alpha reads them as 0 and 1. Sampling R8Unorm, which has only red, reads green and blue as 0 and alpha as 1.
 	enum class Format
 	{
 		B8G8R8A8Unorm,
 		B8G8R8A8Srgb,
 		R8G8B8A8Unorm,
 		R8G8B8A8Srgb,
+		R8Unorm,
 		R16G16B16A16Float,
 		R16G16Float,
 		D32Float,

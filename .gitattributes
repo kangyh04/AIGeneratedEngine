@@ -11,3 +11,5 @@
 *.bin binary
 *.hdr binary
 *.ogg binary
+*.ttf binary
+*.otf binary

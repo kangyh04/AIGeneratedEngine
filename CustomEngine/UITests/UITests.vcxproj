@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{7d5682b0-2066-4251-9eab-fe613ef5a728}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>UITests</RootNamespace>
+    <MinimumVisualStudioVersion>14.0</MinimumVisualStudioVersion>
+    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+    <Import Project="..\Reflection\Reflection.props" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Link>
+      <SubSystem>Console</SubSystem>
+    </Link>
+    <ClCompile>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalOptions>/bigobj /utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Link>
+      <SubSystem>Console</SubSystem>
+    </Link>
+    <ClCompile>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalOptions>/bigobj /utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="..\..\ThirdParty\stb_truetype\stb_truetype.h" />
+    <ClInclude Include="..\FontConverter\FontConversion.h" />
+    <ClInclude Include="..\Fonts\FontFile.h" />
+    <ClInclude Include="..\Input\InputModule.h" />
+    <ClInclude Include="..\Input\Pointer.h" />
+    <ClInclude Include="..\Json\Json.h" />
+    <ClInclude Include="..\Scene\AssetPath.h" />
+    <ClInclude Include="..\Scene\Component.h" />
+    <ClInclude Include="..\Scene\GameObject.h" />
+    <ClInclude Include="..\Scene\Level.h" />
+    <ClInclude Include="..\Scene\LevelFile.h" />
+    <ClInclude Include="..\Scene\Module.h" />
+    <ClInclude Include="..\Scene\Transform.h" />
+    <ClInclude Include="..\Scene\World.h" />
+    <ClInclude Include="..\UI\Button.h" />
+    <ClInclude Include="..\UI\ButtonListener.h" />
+    <ClInclude Include="..\UI\ScreenRect.h" />
+    <ClInclude Include="..\UI\Text.h" />
+    <ClInclude Include="..\UI\TextLayout.h" />
+    <ClInclude Include="..\UI\UIModule.h" />
+    <ClInclude Include="TestListener.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\FontConverter\FontConversion.cpp" />
+    <ClCompile Include="..\Fonts\FontFile.cpp" />
+    <ClCompile Include="..\Json\Json.cpp" />
+    <ClCompile Include="..\Scene\AssetPath.cpp" />
+    <ClCompile Include="..\Scene\Component.cpp" />
+    <ClCompile Include="..\Scene\GameObject.cpp" />
+    <ClCompile Include="..\Scene\Level.cpp" />
+    <ClCompile Include="..\Scene\LevelFile.cpp" />
+    <ClCompile Include="..\Scene\Transform.cpp" />
+    <ClCompile Include="..\Scene\World.cpp" />
+    <ClCompile Include="..\UI\Button.cpp" />
+    <ClCompile Include="..\UI\ScreenRect.cpp" />
+    <ClCompile Include="..\UI\Text.cpp" />
+    <ClCompile Include="..\UI\TextLayout.cpp" />
+    <ClCompile Include="..\UI\UIModule.cpp" />
+    <ClCompile Include="main.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

@@ -331,7 +331,7 @@ namespace
 	void TestTextureFormats(RHI::Device& device)
 	{
 		const std::vector<std::byte> pixels = Pixels(1, 1);
-		constexpr int c_unknown = 7;
+		constexpr int c_unknown = static_cast<int>(RHI::Format::D32Float) + 1;	// D32Float is the last format.
 		for (const RHI::Format format : { RHI::Format::B8G8R8A8Unorm, RHI::Format::B8G8R8A8Srgb, RHI::Format::D32Float, static_cast<RHI::Format>(c_unknown) })
 		{
 			CheckThrows<std::invalid_argument>([&] { device.CreateTexture(1, 1, format, pixels, "Test"); },
@@ -725,6 +725,36 @@ namespace
 		CheckSamples(device, *texture, false, texels, "an R16G16Float texture reads red and green, 0 for blue and 1 for alpha");
 	}
 
+	// A row of an R8Unorm texture is one byte per texel, which the upload pads to D3D12_TEXTURE_DATA_PITCH_ALIGNMENT when the width
+	// is not a multiple of it.
+	void TestR8Texture(RHI::Device& device)
+	{
+		constexpr uint32_t c_width = 300;
+		constexpr uint32_t c_height = 3;
+		static_assert(c_width % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT != 0);
+		std::vector<std::byte> pixels(size_t{ c_width } * c_height);
+		for (size_t i = 0; i < pixels.size(); i++)
+		{
+			pixels[i] = static_cast<std::byte>(i * 7 + 1);
+		}
+		CheckThrows<std::invalid_argument>([&] { device.CreateTexture(c_width, c_height, RHI::Format::R8Unorm, std::span(pixels).first(pixels.size() - 1), "Test"); },
+			"an R8Unorm texture needs 1 byte for each texel");
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTexture(c_width, c_height, RHI::Format::R8Unorm, pixels, "Test R8 texture");
+		ID3D12Resource& resource = static_cast<RHI::D3D12SampledTexture&>(*texture).GetResource();
+		Check(resource.GetDesc().Format == DXGI_FORMAT_R8_UNORM, "an R8Unorm texture is R8_UNORM");
+		Check(ReadTexture(static_cast<RHI::D3D12Device&>(device), resource) == pixels, "an R8Unorm texture holds the pixels row by row");
+
+		constexpr uint32_t c_point = RHI::c_pointClampSampler;
+		constexpr std::array<uint8_t, 2> c_reds = { 64, 191 };
+		const std::unique_ptr<RHI::SampledTexture> pair = device.CreateTexture(2, 1, RHI::Format::R8Unorm, std::as_bytes(std::span(c_reds)), "Test R8 pair");
+		const Sample texels[] =
+		{
+			{ { 0.25f, 0.5f, 0.0f }, 0.0f, c_point, { c_reds[0], c_byteZero, c_byteZero, c_byteOne } },
+			{ { 0.75f, 0.5f, 0.0f }, 0.0f, c_point, { c_reds[1], c_byteZero, c_byteZero, c_byteOne } },
+		};
+		CheckSamples(device, *pair, false, texels, "an R8Unorm texture reads red, 0 for green and blue and 1 for alpha");
+	}
+
 	void TestDepthTextureArguments(RHI::Device& device)
 	{
 		constexpr uint32_t c_max = RHI::c_maxTextureSize;
@@ -971,6 +1001,7 @@ int main()
 		TestCubeTextureArguments(*device);
 		TestCubeTextureContents(*device);
 		TestCubeSampling(*device);
+		TestR8Texture(*device);
 		TestDepthTextureArguments(*device);
 		TestDepthTexture(*device);
 		TestPipelines(*device);

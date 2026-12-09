@@ -12,11 +12,13 @@
 #include "Content\PhysicsDemo.h"
 #include "Content\Rotator.h"
 #include "Content\SpriteDemo.h"
+#include "Content\UIDemo.h"
 #include "Modules\AppModule.h"
 #include "Physics\PhysicsModule.h"
 #include "Scene\CameraComponent.h"
 #include "Scene\MeshRenderer.h"
 #include "Sprites\SpriteTrack.h"
+#include "UI\UIModule.h"
 
 #include <shellapi.h>
 
@@ -56,6 +58,7 @@ namespace
 		CreateSpriteDemo(level);
 		CreateMeshDemo(level);
 		CreateAudioDemo(level);
+		CreateUIDemo(level);
 	}
 
 	// COM on the thread for the lifetime of the object. WIC, which decodes the images of sprites, needs it.
@@ -284,6 +287,8 @@ App::App(HINSTANCE instance, int showCommand)
 
 	const std::filesystem::path assetRoot = GetExecutableDirectory() / "Assets";
 	m_world.AddModule(CreateWin32InputModule(m_window.get()));
+	// Before the physics module, so that what a click moves takes part in the steps of the same frame.
+	m_world.AddModule(UI::CreateUIModule(m_world));
 	m_world.AddModule(createGraphicsModule(m_window.get(), assetRoot));
 	m_world.AddModule(createPhysicsModule(broadPhase));
 	m_world.AddModule(Animation::CreateKeyframeAnimationModule(assetRoot));

@@ -1,0 +1,154 @@
+#include "pch.h"
+#include "UIDemo.h"
+
+#include "PhysicsDemo.h"
+
+#include "..\Audio\AudioModule.h"
+#include "..\Scene\World.h"
+#include "..\UI\Button.h"
+#include "..\UI\ScreenRect.h"
+#include "..\UI\Text.h"
+
+namespace CustomEngine
+{
+	namespace
+	{
+		constexpr char c_font[] = "Fonts/NotoSansKR-Regular.font";
+		constexpr char c_buttonSheet[] = "Sprites/Hud.json";
+		constexpr char c_buttonFrame[] = "panel";
+
+		constexpr Math::Vector2 c_topLeft = { 0.0f, 0.0f };
+		constexpr Math::Vector2 c_topRight = { 1.0f, 0.0f };
+		constexpr Math::Vector2 c_bottomLeft = { 0.0f, 1.0f };
+		constexpr Math::Vector2 c_center = { 0.5f, 0.5f };
+
+		// In pixels of the window. The stats sit below the panel of the sprite demo, which ends 120 pixels from the top.
+		constexpr Math::Vector2 c_statsOffset = { 24.0f, 132.0f };
+		constexpr Math::Vector2 c_statsBox = { 320.0f, 28.0f };
+		constexpr float c_statsSize = 20.0f;
+		constexpr Math::Vector2 c_guideOffset = { 16.0f, -16.0f };
+		constexpr Math::Vector2 c_guideBox = { 640.0f, 200.0f };
+		constexpr float c_guideSize = 16.0f;
+		constexpr Math::Vector2 c_muteOffset = { -16.0f, 16.0f };
+		constexpr Math::Vector2 c_dropOffset = { -16.0f, 72.0f };
+		constexpr Math::Vector2 c_buttonBox = { 240.0f, 48.0f };
+		constexpr float c_labelSize = 20.0f;
+
+		// Linear colors. The stats are sRGB (0.08, 0.1, 0.2), dark over the sky, and the guide (1, 0.9, 0.6), light below the floor.
+		constexpr Math::Vector4 c_statsColor = { 0.00719440929f, 0.0100228256f, 0.0331047666f, 1.0f };
+		constexpr Math::Vector4 c_guideColor = { 1.0f, 0.787412289f, 0.318546778f, 1.0f };
+		constexpr Math::Vector4 c_labelColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+		// The mute button is a dark rectangle that lightens under the pointer; the drop button tints the panel frame.
+		constexpr Math::Vector4 c_muteNormal = { 0.02f, 0.02f, 0.05f, 0.9f };
+		constexpr Math::Vector4 c_muteHover = { 0.05f, 0.1f, 0.3f, 0.95f };
+		constexpr Math::Vector4 c_mutePressed = { 0.0f, 0.0f, 0.01f, 1.0f };
+		constexpr Math::Vector4 c_dropNormal = { 0.8f, 0.8f, 0.8f, 1.0f };
+		constexpr Math::Vector4 c_dropHover = { 1.0f, 1.0f, 1.0f, 1.0f };
+		constexpr Math::Vector4 c_dropPressed = { 0.5f, 0.5f, 0.5f, 1.0f };
+
+		// What a click of the mute button does.
+		constexpr char c_muteLabel[] = "배경음 끄기";
+		constexpr char c_unmuteLabel[] = "배경음 켜기";
+		constexpr char c_dropLabel[] = "상자 다시 떨어뜨리기";
+
+		// The controls of Input\CameraControls.h, the key of MusicMuteToggle (AudioDemo.h) and the buttons.
+		constexpr char c_guide[] =
+			"조작\n"
+			"이동: W A S D, 왼쪽 스틱\n"
+			"위로/아래로: E/Q, RB/LB\n"
+			"둘러보기: 마우스 오른쪽 버튼을 누른 채 움직이기, 오른쪽 스틱\n"
+			"빠르게: Shift, 왼쪽 스틱 누르기\n"
+			"키보드와 게임패드를 함께 쓸 수 있고, 게임패드는 창이 활성일 때만 듣는다\n"
+			"배경음 끄기/켜기: M 또는 오른쪽 위 버튼\n"
+			"오른쪽 위 버튼: 마우스 왼쪽 버튼으로 누른다";
+
+		constexpr char c_statsStart[] = "FPS --";
+		constexpr float c_statsPeriodSeconds = 0.5f;
+		constexpr float c_millisecondsPerSecond = 1000.0f;
+
+		// A game object with a ScreenRect whose pivot is the corner of the window that it keeps its place to.
+		Scene::GameObject& AddPlaced(Scene::Level& level, const char* name, const Math::Vector2& corner, const Math::Vector2& offset,
+			const Math::Vector2& box)
+		{
+			Scene::GameObject& gameObject = *level.CreateGameObject(name);
+			UI::ScreenRect* const rect = gameObject.AddComponent<UI::ScreenRect>();
+			rect->anchor = corner;
+			rect->pivot = corner;
+			rect->position = offset;
+			rect->size = box;
+			return gameObject;
+		}
+
+		UI::Text& AddText(Scene::GameObject& gameObject, const char* text, float size, const Math::Vector4& color, const Math::Vector2& alignment)
+		{
+			UI::Text* const label = gameObject.AddComponent<UI::Text>();
+			label->font = c_font;
+			label->text = text;
+			label->size = size;
+			label->color = color;
+			label->alignment = alignment;
+			return *label;
+		}
+
+		UI::Button& AddButton(Scene::GameObject& gameObject, const Math::Vector4& normal, const Math::Vector4& hover, const Math::Vector4& pressed)
+		{
+			UI::Button* const button = gameObject.AddComponent<UI::Button>();
+			button->normalColor = normal;
+			button->hoverColor = hover;
+			button->pressedColor = pressed;
+			return *button;
+		}
+	}
+
+	void CreateUIDemo(Scene::Level& level)
+	{
+		Scene::GameObject& stats = AddPlaced(level, "Frame stats", c_topLeft, c_statsOffset, c_statsBox);
+		AddText(stats, c_statsStart, c_statsSize, c_statsColor, c_topLeft);
+		stats.AddComponent<FrameStats>();
+
+		AddText(AddPlaced(level, "Controls guide", c_bottomLeft, c_guideOffset, c_guideBox), c_guide, c_guideSize, c_guideColor, c_bottomLeft);
+
+		Scene::GameObject& mute = AddPlaced(level, "Music button", c_topRight, c_muteOffset, c_buttonBox);
+		AddButton(mute, c_muteNormal, c_muteHover, c_mutePressed);
+		AddText(mute, c_muteLabel, c_labelSize, c_labelColor, c_center);
+		mute.AddComponent<MusicMuteButton>();
+
+		Scene::GameObject& drop = AddPlaced(level, "Drop button", c_topRight, c_dropOffset, c_buttonBox);
+		UI::Button& dropButton = AddButton(drop, c_dropNormal, c_dropHover, c_dropPressed);
+		dropButton.sheet = c_buttonSheet;
+		dropButton.frame = c_buttonFrame;
+		AddText(drop, c_dropLabel, c_labelSize, c_labelColor, c_center);
+		drop.AddComponent<BoxDropButton>();
+	}
+
+	void FrameStats::Update(float deltaSeconds)
+	{
+		m_seconds += deltaSeconds;
+		m_frames++;
+		if (m_seconds >= c_statsPeriodSeconds)
+		{
+			const float frames = static_cast<float>(m_frames);
+			GetGameObject().GetComponent<UI::Text>()->text =
+				std::format("FPS {:.0f}  {:.2f} ms", frames / m_seconds, c_millisecondsPerSecond * m_seconds / frames);
+			m_seconds = 0.0f;
+			m_frames = 0;
+		}
+	}
+
+	void MusicMuteButton::Update(float)
+	{
+		const bool muted = GetGameObject().GetLevel().GetWorld().GetModule<Audio::AudioModule>().IsGroupMuted(Audio::AudioGroup::Music);
+		GetGameObject().GetComponent<UI::Text>()->text = muted ? c_unmuteLabel : c_muteLabel;
+	}
+
+	void MusicMuteButton::OnButtonClicked(UI::Button&)
+	{
+		Audio::AudioModule& audio = GetGameObject().GetLevel().GetWorld().GetModule<Audio::AudioModule>();
+		audio.SetGroupMuted(Audio::AudioGroup::Music, !audio.IsGroupMuted(Audio::AudioGroup::Music));
+	}
+
+	void BoxDropButton::OnButtonClicked(UI::Button&)
+	{
+		DropFallingBoxes(GetGameObject().GetLevel());
+	}
+}

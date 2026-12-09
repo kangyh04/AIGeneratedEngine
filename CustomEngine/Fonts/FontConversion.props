@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Font conversion for the app project: builds FontConverter first and converts each FontSource item, a TrueType or OpenType font
+  below Assets\, into a .font file at the same path below $(OutDir)Assets\, where the app reads it.
+  Import it in the ExtensionSettings group of the project.
+  A conversion reads only its font and writes only its .font file, so they are the inputs and outputs of the incremental build and
+  go into the read and write .tlog files, which the up-to-date check of Visual Studio reads
+  (https://learn.microsoft.com/en-us/visualstudio/extensibility/visual-cpp-project-extensibility, "Incremental builds and
+  up-to-date checks").
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <FontConverterProject>$(MSBuildThisFileDirectory)..\FontConverter\FontConverter.vcxproj</FontConverterProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AvailableItemName Include="FontSource" />
+    <ProjectReference Include="$(FontConverterProject)">
+      <Project>{ad7d5804-7d5b-44e7-9f9a-4358487f6491}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+
+  <Target Name="FontConverterPath">
+    <MSBuild Projects="$(FontConverterProject)" Targets="GetTargetPath" Properties="Configuration=$(Configuration);Platform=$(Platform)">
+      <Output TaskParameter="TargetOutputs" PropertyName="FontConverter" />
+    </MSBuild>
+  </Target>
+
+  <!-- Converts each font that is newer than its .font file, or every one when the converter or the project file is newer. -->
+  <Target Name="FontConvert" AfterTargets="Build" DependsOnTargets="FontConverterPath" Condition="'@(FontSource)' != ''"
+          Inputs="%(FontSource.Identity);$(FontConverter);$(MSBuildProjectFullPath)"
+          Outputs="$(OutDir)%(FontSource.RelativeDir)%(FontSource.Filename).font">
+    <Exec Command="&quot;$(FontConverter)&quot; &quot;%(FontSource.FullPath)&quot; &quot;$(OutDir)%(FontSource.RelativeDir)%(FontSource.Filename).font&quot;" />
+  </Target>
+
+  <!-- The read and write .tlog lines of each font. -->
+  <Target Name="FontTlogLines" Outputs="%(FontSource.Identity)" Condition="'@(FontSource)' != ''">
+    <PropertyGroup>
+      <_FontFile>$([System.IO.Path]::GetFullPath('$(OutDir)%(FontSource.RelativeDir)%(FontSource.Filename).font'))</_FontFile>
+    </PropertyGroup>
+    <ItemGroup>
+      <_FontReadTlog Include="^%(FontSource.FullPath);$(FontConverter)" />
+      <_FontWriteTlog Include="^%(FontSource.FullPath);$(_FontFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- In the format of masm.targets (_WriteMasmTlogs): full paths in capitals, each source after '^' followed by its files. -->
+  <Target Name="FontTlogs" AfterTargets="FontConvert" DependsOnTargets="FontTlogLines" Condition="'@(FontSource)' != ''">
+    <WriteLinesToFile File="$(TLogLocation)FontConvert.read.1u.tlog" Lines="@(_FontReadTlog->MetaData('Identity')->ToUpperInvariant())"
+                      Overwrite="true" Encoding="Unicode" />
+    <WriteLinesToFile File="$(TLogLocation)FontConvert.write.1u.tlog" Lines="@(_FontWriteTlog->MetaData('Identity')->ToUpperInvariant())"
+                      Overwrite="true" Encoding="Unicode" />
+  </Target>
+
+  <!-- Deletes the font files, also when a failed build left no .tlog files. -->
+  <Target Name="FontClean" AfterTargets="Clean" Condition="'@(FontSource)' != ''">
+    <Delete Files="@(FontSource->'$(OutDir)%(RelativeDir)%(Filename).font')" />
+  </Target>
+</Project>

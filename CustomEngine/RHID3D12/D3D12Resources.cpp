@@ -13,6 +13,8 @@ namespace RHI
 		{
 			switch (format)
 			{
+			case Format::R8Unorm:
+				return 1;
 			case Format::R8G8B8A8Unorm:
 			case Format::R8G8B8A8Srgb:
 			case Format::R16G16Float:
@@ -20,7 +22,7 @@ namespace RHI
 			case Format::R16G16B16A16Float:
 				return 8;
 			default:
-				throw std::invalid_argument("A texture must be R8G8B8A8Srgb, R8G8B8A8Unorm, R16G16B16A16Float or R16G16Float.");
+				throw std::invalid_argument("A texture must be R8G8B8A8Srgb, R8G8B8A8Unorm, R8Unorm, R16G16B16A16Float or R16G16Float.");
 			}
 		}
 
@@ -149,6 +151,7 @@ namespace RHI
 		case Format::B8G8R8A8Srgb:	return DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 		case Format::R8G8B8A8Unorm:	return DXGI_FORMAT_R8G8B8A8_UNORM;
 		case Format::R8G8B8A8Srgb:	return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+		case Format::R8Unorm:		return DXGI_FORMAT_R8_UNORM;
 		case Format::R16G16B16A16Float:	return DXGI_FORMAT_R16G16B16A16_FLOAT;
 		case Format::R16G16Float:	return DXGI_FORMAT_R16G16_FLOAT;
 		case Format::D32Float:		return DXGI_FORMAT_D32_FLOAT;

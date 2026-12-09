@@ -16,6 +16,9 @@
     <Filter Include="Content">
       <UniqueIdentifier>daa99012-3a43-46de-8402-367a970421f7</UniqueIdentifier>
     </Filter>
+    <Filter Include="Fonts">
+      <UniqueIdentifier>0c6f2e8a-4b19-4d73-9e25-8a1d6b3f7c40</UniqueIdentifier>
+    </Filter>
     <Filter Include="Environments">
       <UniqueIdentifier>67a149c5-1974-4b99-ae2c-fda3afcfc0eb</UniqueIdentifier>
     </Filter>
@@ -39,6 +42,9 @@
     </Filter>
     <Filter Include="Sprites">
       <UniqueIdentifier>6b1d9e3a-2f47-4c85-a0b6-d84e17f3c592</UniqueIdentifier>
+    </Filter>
+    <Filter Include="UI">
+      <UniqueIdentifier>a83d5f16-7c2e-4b91-8f40-e6b2d9c1a57e</UniqueIdentifier>
     </Filter>
     <Filter Include="Scene">
       <UniqueIdentifier>c41e7b52-9a3d-4f68-8e15-2b7d0c93a6f4</UniqueIdentifier>
@@ -85,8 +91,35 @@
     <ClInclude Include="Content\SpriteDemo.h">
       <Filter>Content</Filter>
     </ClInclude>
+    <ClInclude Include="Content\UIDemo.h">
+      <Filter>Content</Filter>
+    </ClInclude>
     <ClInclude Include="Content\SpritePass.h">
       <Filter>Content</Filter>
+    </ClInclude>
+    <ClInclude Include="Content\UIPass.h">
+      <Filter>Content</Filter>
+    </ClInclude>
+    <ClInclude Include="Fonts\FontFile.h">
+      <Filter>Fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="UI\Button.h">
+      <Filter>UI</Filter>
+    </ClInclude>
+    <ClInclude Include="UI\ButtonListener.h">
+      <Filter>UI</Filter>
+    </ClInclude>
+    <ClInclude Include="UI\ScreenRect.h">
+      <Filter>UI</Filter>
+    </ClInclude>
+    <ClInclude Include="UI\UIModule.h">
+      <Filter>UI</Filter>
+    </ClInclude>
+    <ClInclude Include="UI\Text.h">
+      <Filter>UI</Filter>
+    </ClInclude>
+    <ClInclude Include="UI\TextLayout.h">
+      <Filter>UI</Filter>
     </ClInclude>
     <ClInclude Include="Content\WorldRenderer.h">
       <Filter>Content</Filter>
@@ -167,6 +200,9 @@
       <Filter>Input</Filter>
     </ClInclude>
     <ClInclude Include="Input\InputModule.h">
+      <Filter>Input</Filter>
+    </ClInclude>
+    <ClInclude Include="Input\Pointer.h">
       <Filter>Input</Filter>
     </ClInclude>
     <ClInclude Include="Input\InputState.h">
@@ -292,8 +328,32 @@
     <ClCompile Include="Content\SpriteDemo.cpp">
       <Filter>Content</Filter>
     </ClCompile>
+    <ClCompile Include="Content\UIDemo.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
     <ClCompile Include="Content\SpritePass.cpp">
       <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Content\UIPass.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
+    <ClCompile Include="Fonts\FontFile.cpp">
+      <Filter>Fonts</Filter>
+    </ClCompile>
+    <ClCompile Include="UI\Button.cpp">
+      <Filter>UI</Filter>
+    </ClCompile>
+    <ClCompile Include="UI\ScreenRect.cpp">
+      <Filter>UI</Filter>
+    </ClCompile>
+    <ClCompile Include="UI\UIModule.cpp">
+      <Filter>UI</Filter>
+    </ClCompile>
+    <ClCompile Include="UI\Text.cpp">
+      <Filter>UI</Filter>
+    </ClCompile>
+    <ClCompile Include="UI\TextLayout.cpp">
+      <Filter>UI</Filter>
     </ClCompile>
     <ClCompile Include="Content\WorldRenderer.cpp">
       <Filter>Content</Filter>
@@ -445,6 +505,12 @@
     <FxCompile Include="Content\SpriteMeshShader.hlsl">
       <Filter>Content</Filter>
     </FxCompile>
+    <FxCompile Include="Content\UIMeshShader.hlsl">
+      <Filter>Content</Filter>
+    </FxCompile>
+    <FxCompile Include="Content\UIPixelShader.hlsl">
+      <Filter>Content</Filter>
+    </FxCompile>
     <FxCompile Include="Content\SpritePixelShader.hlsl">
       <Filter>Content</Filter>
     </FxCompile>
@@ -461,6 +527,9 @@
       <Filter>Content</Filter>
     </None>
     <None Include="Content\Sprite.hlsli">
+      <Filter>Content</Filter>
+    </None>
+    <None Include="Content\UI.hlsli">
       <Filter>Content</Filter>
     </None>
     <None Include="Content\DrawConstants.hlsli">
@@ -604,6 +673,15 @@
       <Filter>Assets</Filter>
     </None>
     <None Include="Assets\Meshes\Fox\README.md">
+      <Filter>Assets</Filter>
+    </None>
+    <FontSource Include="Assets\Fonts\NotoSansKR-Regular.otf">
+      <Filter>Assets</Filter>
+    </FontSource>
+    <None Include="Assets\Fonts\OFL.txt">
+      <Filter>Assets</Filter>
+    </None>
+    <None Include="Assets\Fonts\README.md">
       <Filter>Assets</Filter>
     </None>
   </ItemGroup>

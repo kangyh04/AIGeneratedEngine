@@ -11,7 +11,9 @@ namespace CustomEngine
 		class Win32Input final : public Input::InputModule, public AppModule
 		{
 		public:
-			explicit Win32Input(HWND window)
+			// The window must outlive the module.
+			explicit Win32Input(HWND window) :
+				m_window(window)
 			{
 				Input::RegisterRawMouse(window);
 			}
@@ -26,6 +28,11 @@ namespace CustomEngine
 				return m_input.WasKeyPressed(key);
 			}
 
+			std::optional<Input::Pointer> GetPointer() const override
+			{
+				return m_input.GetPointer(m_window);
+			}
+
 			// The components have read the presses and the movement of this frame.
 			void EndUpdate() override
 			{
@@ -38,6 +45,7 @@ namespace CustomEngine
 			}
 
 		private:
+			HWND m_window;
 			// Its destructor frees the cursor. The ReleaseCapture in it sends a message that no longer reaches this module, because
 			// the world takes a module out of its list before destroying it.
 			Input::InputSystem m_input;

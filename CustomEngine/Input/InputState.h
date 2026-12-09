@@ -1,6 +1,9 @@
 #pragma once
 
+#include "Pointer.h"
+
 #include <bitset>
+#include <optional>
 
 namespace Input
 {
@@ -9,8 +12,13 @@ namespace Input
 	class InputState
 	{
 	public:
-		// Takes key, mouse button, wheel, focus and activation messages and ignores the others.
+		// Takes key, mouse button, wheel, WM_MOUSELEAVE, focus and activation messages and ignores the others.
 		void OnMessage(UINT message, WPARAM wParam);
+
+		// Takes the cursor position of a WM_MOUSEMOVE, in the client area, and its MK_ flags. A mouse button that the flags report up
+		// is released, because one that went up outside the window sent its WM_*BUTTONUP there; one that they report down without a
+		// press here stays up.
+		void OnMouseMove(POINT clientPosition, WPARAM keys);
 
 		// Adds the movement of a Raw Input mouse event. Absolute positions, which pens and remote desktops send, are ignored.
 		void OnRawMouse(const RAWMOUSE& mouse);
@@ -28,6 +36,10 @@ namespace Input
 		// From WM_ACTIVATEAPP: false until a window of the app is activated, and while another app is active.
 		bool IsActive() const;
 
+		// The cursor of the last WM_MOUSEMOVE and the left button in a client area of this size, or nothing while the app is
+		// inactive, from WM_MOUSELEAVE to the next WM_MOUSEMOVE, and while the client area is empty.
+		std::optional<Pointer> GetPointer(uint32_t windowWidth, uint32_t windowHeight) const;
+
 		// Starts a new frame. Keys that are down stay down.
 		void EndFrame();
 
@@ -44,5 +56,7 @@ namespace Input
 		POINT m_mouseDelta = {};
 		int m_wheelDelta = 0;
 		bool m_active = false;
+		POINT m_cursor = {};		// In the client area.
+		bool m_hasCursor = false;	// Whether the cursor is over the client area.
 	};
 }

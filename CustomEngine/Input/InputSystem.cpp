@@ -4,6 +4,7 @@
 #include "..\Common\Win32Helper.h"
 
 #include <hidusage.h>
+#include <windowsx.h>
 
 #include <utility>
 
@@ -50,6 +51,25 @@ namespace Input
 			break;
 		}
 
+		case WM_MOUSEMOVE:
+			// GET_X_LPARAM keeps the sign, which positions outside the client area during a capture have.
+			m_state.OnMouseMove({ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) }, wParam);
+			if (!m_trackingLeave)
+			{
+				TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, window, 0 };
+				if (!TrackMouseEvent(&track))
+				{
+					CustomEngine::ThrowLastError();
+				}
+				m_trackingLeave = true;
+			}
+			break;
+
+		// It ends the tracking, which the next WM_MOUSEMOVE asks for again.
+		case WM_MOUSELEAVE:
+			m_trackingLeave = false;
+			break;
+
 		case WM_RBUTTONDOWN:
 			LockCursor(window);
 			break;
@@ -71,6 +91,20 @@ namespace Input
 	bool InputSystem::WasKeyPressed(int key) const
 	{
 		return m_state.WasPressed(key);
+	}
+
+	std::optional<Pointer> InputSystem::GetPointer(HWND window) const
+	{
+		if (m_cursorWindow != nullptr)
+		{
+			return std::nullopt;
+		}
+		RECT client = {};
+		if (!GetClientRect(window, &client))
+		{
+			CustomEngine::ThrowLastError();
+		}
+		return m_state.GetPointer(static_cast<uint32_t>(client.right), static_cast<uint32_t>(client.bottom));
 	}
 
 	void InputSystem::EndFrame()

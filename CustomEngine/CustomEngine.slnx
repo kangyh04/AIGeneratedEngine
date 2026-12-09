@@ -7,6 +7,7 @@
   <Project Path="AudioTests/AudioTests.vcxproj" />
   <Project Path="EnvironmentConverter/EnvironmentConverter.vcxproj" />
   <Project Path="EnvironmentTests/EnvironmentTests.vcxproj" />
+  <Project Path="FontConverter/FontConverter.vcxproj" />
   <Project Path="InputTests/InputTests.vcxproj" />
   <Project Path="JsonTests/JsonTests.vcxproj" />
   <Project Path="MathTests/MathTests.vcxproj" />
@@ -20,6 +21,7 @@
   <Project Path="ReflectionTests/ReflectionTests.vcxproj" />
   <Project Path="SceneTests/SceneTests.vcxproj" />
   <Project Path="SpriteTests/SpriteTests.vcxproj" />
+  <Project Path="UITests/UITests.vcxproj" />
   <Project Path="../ThirdParty/meshoptimizer/meshoptimizer.vcxproj" />
   <Project Path="../ThirdParty/mikktspace/mikktspace.vcxproj" />
   <Project Path="../ThirdParty/miniaudio/miniaudio.vcxproj" />

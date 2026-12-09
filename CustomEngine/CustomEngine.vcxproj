@@ -36,6 +36,7 @@
     <Import Project="Reflection\Reflection.props" />
     <Import Project="Meshes\MeshConversion.props" />
     <Import Project="Environments\EnvironmentConversion.props" />
+    <Import Project="Fonts\FontConversion.props" />
   </ImportGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
@@ -112,7 +113,9 @@
     <ClInclude Include="Common\StepTimer.h" />
     <ClInclude Include="Common\Win32Helper.h" />
     <ClInclude Include="Content\SpriteDemo.h" />
+    <ClInclude Include="Content\UIDemo.h" />
     <ClInclude Include="Content\SpritePass.h" />
+    <ClInclude Include="Content\UIPass.h" />
     <ClInclude Include="Content\WorldRenderer.h" />
     <ClInclude Include="Content\AnimationDemo.h" />
     <ClInclude Include="Content\AudioDemo.h" />
@@ -125,6 +128,7 @@
     <ClInclude Include="Input\CameraControls.h" />
     <ClInclude Include="Input\Gamepad.h" />
     <ClInclude Include="Input\InputModule.h" />
+    <ClInclude Include="Input\Pointer.h" />
     <ClInclude Include="Input\InputState.h" />
     <ClInclude Include="Input\InputSystem.h" />
     <ClInclude Include="Json\Json.h" />
@@ -135,6 +139,7 @@
     <ClInclude Include="Environments\EnvironmentFile.h" />
     <ClInclude Include="Environments\Ggx.h" />
     <ClInclude Include="Environments\Half.h" />
+    <ClInclude Include="Fonts\FontFile.h" />
     <ClInclude Include="Meshes\MeshFile.h" />
     <ClInclude Include="Meshes\Skeleton.h" />
     <ClInclude Include="Modules\AppModule.h" />
@@ -170,11 +175,19 @@
     <ClInclude Include="Sprites\SpriteOrder.h" />
     <ClInclude Include="Sprites\SpriteSheet.h" />
     <ClInclude Include="Sprites\SpriteTrack.h" />
+    <ClInclude Include="UI\Button.h" />
+    <ClInclude Include="UI\ButtonListener.h" />
+    <ClInclude Include="UI\ScreenRect.h" />
+    <ClInclude Include="UI\Text.h" />
+    <ClInclude Include="UI\TextLayout.h" />
+    <ClInclude Include="UI\UIModule.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="App.cpp" />
     <ClCompile Include="Content\SpriteDemo.cpp" />
+    <ClCompile Include="Content\UIDemo.cpp" />
     <ClCompile Include="Content\SpritePass.cpp" />
+    <ClCompile Include="Content\UIPass.cpp" />
     <ClCompile Include="Content\WorldRenderer.cpp" />
     <ClCompile Include="Content\AnimationDemo.cpp" />
     <ClCompile Include="Content\AudioDemo.cpp" />
@@ -240,6 +253,9 @@
     <ClCompile Include="Environments\EnvironmentFile.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Fonts\FontFile.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Meshes\MeshFile.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -300,6 +316,21 @@
     <ClCompile Include="Sprites\SpriteTrack.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="UI\Button.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="UI\ScreenRect.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="UI\Text.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="UI\TextLayout.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="UI\UIModule.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <Manifest Include="CustomEngine.manifest" />
@@ -335,11 +366,18 @@
     <FxCompile Include="Content\StaticMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
+    <FxCompile Include="Content\UIMeshShader.hlsl">
+      <ShaderType>Mesh</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Content\UIPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
     <None Include="Content\Background.hlsli" />
     <None Include="Content\Cube.hlsli" />
     <None Include="Content\Mesh.hlsli" />
     <None Include="Content\MeshShader.hlsli" />
     <None Include="Content\Sprite.hlsli" />
+    <None Include="Content\UI.hlsli" />
     <None Include="Content\DrawConstants.hlsli" />
     <None Include="Content\Frame.hlsli" />
     <None Include="Content\Lighting.hlsli" />
@@ -438,6 +476,12 @@
   <ItemGroup>
     <EnvironmentSource Include="Assets\Environments\aarfontein_dirt_road_1k.hdr" />
     <None Include="Assets\Environments\README.md" />
+  </ItemGroup>
+  <!-- Fonts that the build converts into font files in $(OutDir)Assets\ (Fonts\FontConversion.props). -->
+  <ItemGroup>
+    <FontSource Include="Assets\Fonts\NotoSansKR-Regular.otf" />
+    <None Include="Assets\Fonts\OFL.txt" />
+    <None Include="Assets\Fonts\README.md" />
   </ItemGroup>
   <ItemGroup>
     <!-- RHI has headers only, so there is no library to link. -->

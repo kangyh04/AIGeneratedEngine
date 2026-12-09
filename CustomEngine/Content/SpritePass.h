@@ -18,9 +18,9 @@ namespace Sprites
 namespace CustomEngine
 {
 	// Draws the Sprites::SpriteRenderer and Sprites::ScreenSprite components of the active game objects of a world, each with one
-	// mesh shader group. Loads each sheet and each image once, on the first draw that needs it, so a new device needs a new pass.
-	// Throws std::runtime_error for a sheet or an image that cannot be loaded, a frame that the sheet lacks, and a pixelsPerUnit
-	// that is not finite and more than 0.
+	// mesh shader group. Loads each sheet and each image once, on the first draw or GetSheet that needs it, so a new device needs a
+	// new pass. Throws std::runtime_error for a sheet or an image that cannot be loaded, a frame that the sheet lacks, and a
+	// pixelsPerUnit that is not finite and more than 0.
 	class SpritePass
 	{
 	public:
@@ -43,7 +43,6 @@ namespace CustomEngine
 		// render target.
 		void DrawScreen(RHI::CommandList& commandList, const Scene::World& world, uint32_t windowWidth, uint32_t windowHeight);
 
-	private:
 		struct LoadedImage
 		{
 			std::unique_ptr<RHI::SampledTexture> texture;
@@ -57,6 +56,11 @@ namespace CustomEngine
 			const LoadedImage* image;
 		};
 
+		// The sheet at the asset path with its image, loaded on the first call and kept with the pass, which UIPass draws buttons
+		// from too.
+		const LoadedSheet& GetSheet(const std::string& path);
+
+	private:
 		struct WorldDraw
 		{
 			const Sprites::SpriteRenderer* sprite;
@@ -71,8 +75,6 @@ namespace CustomEngine
 			int32_t order;
 			uint32_t sequence;
 		};
-
-		const LoadedSheet& GetSheet(const std::string& path);
 
 		// Sets the draw constants and draws. `quadToClip` takes a corner of the frame, x to the right and y down from 0 to 1.
 		void Draw(RHI::CommandList& commandList, const Sprites::Sprite& sprite, const Math::Matrix4x4& quadToClip,
