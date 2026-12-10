@@ -1,0 +1,51 @@
+#pragma once
+
+#include "Particle.hlsli"
+
+// Matches ParticleDrawConstants in ParticleSimulation.cpp.
+struct ParticleDrawConstants
+{
+	float4x4 viewProjection;
+	float3 cameraRight;		// In world space.
+	uint particles;			// StructuredBuffer<Particle>, the ring.
+	float3 cameraUp;
+	uint sortList;			// StructuredBuffer<SortEntry>, far to near, or c_unsorted to draw the ring in its order.
+	uint lifetimeSamples;	// StructuredBuffer<LifetimeSample>.
+	uint settings;			// StructuredBuffer<ParticleSettings> of one element.
+	uint texture;			// Premultiplied alpha.
+	uint textureSampler;
+	uint depthBuffer;		// Texture2D<float> of the depths of the scene behind the particles, or c_noDepthFade.
+	float nearZ;			// Of the perspective projection of the view, which drew the depth buffer.
+	float farZ;
+	float fadeDistance;		// Meters before the scene at which the particles start to fade.
+};
+
+DRAW_CONSTANTS(ParticleDrawConstants, g_draw);
+
+// Matches GpuSettings in ParticleSimulation.cpp: what the effect fixes about drawing.
+struct ParticleSettings
+{
+	uint additive;				// Nonzero: the particles add their light instead of covering what is behind.
+	uint sheetColumns;
+	uint sheetRows;
+	uint animation;				// Particles::SheetAnimation.
+	float framesPerSecond;
+	float shadowAlphaCutoff;	// The alpha below which a pixel casts no shadow.
+};
+
+ParticleSettings GetSettings()
+{
+	StructuredBuffer<ParticleSettings> settings = ResourceDescriptorHeap[g_draw.settings];
+	return settings[0];
+}
+
+static const uint c_unsorted = 0xFFFFFFFFu;
+static const uint c_noDepthFade = 0xFFFFFFFFu;
+
+struct ParticleVertex
+{
+	float4 pos : SV_Position;
+	float2 uv : TEXCOORD0;
+	float4 color : COLOR0;		// Linear, alpha not premultiplied.
+	float viewDepth : TEXCOORD1;	// Distance along the view, the w of the clip position.
+};

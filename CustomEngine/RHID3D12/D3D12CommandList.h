@@ -11,10 +11,16 @@ namespace RHI
 		explicit D3D12CommandList(ID3D12Device10& device);
 
 		ID3D12GraphicsCommandList7& GetNative() const { return *m_list.Get(); }
+		// Starts recording a frame with no state of the previous one.
+		HRESULT Reset(ID3D12CommandAllocator& allocator);
+		bool IsRendering() const { return m_rendering; }	// Between BeginRendering and EndRendering.
 
 		void TextureBarrier(Texture& texture, TextureState before, TextureState after) override;
+		void TextureBarrier(DepthBuffer& depthBuffer, TextureState before, TextureState after) override;
 		void TextureBarrier(DepthTexture& texture, TextureState before, TextureState after) override;
-		void BeginRendering(Texture& renderTarget, const Color& clearColor, Texture& depthBuffer) override;
+		void BufferBarrier(WritableBuffer& buffer, BufferState before, BufferState after) override;
+		void BeginRendering(Texture& renderTarget, const Color& clearColor, DepthBuffer& depthBuffer) override;
+		void BeginRendering(Texture& renderTarget, DepthBuffer& depthBuffer) override;
 		void BeginRendering(DepthTexture& depthTexture, uint32_t slice) override;
 		void EndRendering() override;
 		void SetViewport(const Viewport& viewport) override;
@@ -22,12 +28,17 @@ namespace RHI
 		void SetPipeline(const GraphicsPipeline& pipeline) override;
 		void SetDrawConstants(std::span<const std::byte> data) override;
 		void DispatchMesh(uint32_t groupCount) override;
+		void SetPipeline(const ComputePipeline& pipeline) override;
+		void SetComputeConstants(std::span<const std::byte> data) override;
+		void Dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) override;
 		void BeginEvent(const char* name) override;
 		void EndEvent() override;
 
 	private:
 		void Barrier(ID3D12Resource& resource, TextureState before, TextureState after);
+		void RequireOutsideRendering() const;
 
 		ComPtr<ID3D12GraphicsCommandList7> m_list;
+		bool m_rendering = false;	// Between BeginRendering and EndRendering.
 	};
 }

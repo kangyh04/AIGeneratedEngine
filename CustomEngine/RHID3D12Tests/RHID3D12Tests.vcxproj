@@ -76,9 +76,10 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="..\Content\ParticleSimulation.cpp" />
     <ClCompile Include="main.cpp" />
   </ItemGroup>
-  <!-- The sprite shaders of the app and shaders that sample textures, as arrays in headers, for pipelines in the tests. -->
+  <!-- The sprite and particle shaders of the app and shaders of the tests, as arrays in headers, for pipelines in the tests. -->
   <ItemGroup>
     <FxCompile Include="..\Content\SpriteMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
@@ -86,10 +87,43 @@
     <FxCompile Include="..\Content\SpritePixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
+    <FxCompile Include="..\Content\ParticleMeshShader.hlsl">
+      <ShaderType>Mesh</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Content\ParticlePixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Content\ParticleShadowPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Content\ParticleSimulateComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Content\ParticleSortKeysComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Content\ParticleSortStepComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Content\ParticleSpawnComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="BufferQuadMeshShader.hlsl">
+      <ShaderType>Mesh</ShaderType>
+    </FxCompile>
+    <FxCompile Include="DepthReadPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="ReverseAddComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
     <FxCompile Include="SampleDepthPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
     <FxCompile Include="SampleTexturePixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="VertexColorPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
   </ItemGroup>

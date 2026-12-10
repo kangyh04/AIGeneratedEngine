@@ -3,6 +3,7 @@
 
 #include "AudioDemo.h"
 
+#include "..\Particles\ParticleSystem.h"
 #include "..\Physics\Collider.h"
 #include "..\Physics\Rigidbody.h"
 #include "..\Scene\MeshRenderer.h"
@@ -33,6 +34,8 @@ namespace CustomEngine
 			{ "Falling box 4", { 1.35f, 1.3f, 0.15f }, { 0.25f, 0.25f, 0.25f }, { 1.0f, 1.0f, 0.0f }, 0.9f },
 		};
 
+		constexpr char c_debrisEffect[] = "Particles/Debris.json";
+
 		Math::Quaternion StartRotation(const FallingBox& falling)
 		{
 			return Math::QuaternionFromAxisAngle(falling.axis, falling.angle);
@@ -59,6 +62,10 @@ namespace CustomEngine
 			box->transform.rotation = StartRotation(falling);
 			box->AddComponent<Physics::Rigidbody>();
 			AddHitSound(*box);
+			Particles::ParticleSystem* const debris = box->AddComponent<Particles::ParticleSystem>();
+			debris->effect = c_debrisEffect;
+			debris->playOnStart = false;
+			box->AddComponent<DebrisBurst>();
 		}
 	}
 
@@ -82,5 +89,10 @@ namespace CustomEngine
 			body.linearVelocity = { 0.0f, 0.0f, 0.0f };
 			body.angularVelocity = { 0.0f, 0.0f, 0.0f };
 		}
+	}
+
+	void DebrisBurst::OnCollisionEnter(Physics::Collider&)
+	{
+		GetGameObject().GetComponent<Particles::ParticleSystem>()->Play();
 	}
 }

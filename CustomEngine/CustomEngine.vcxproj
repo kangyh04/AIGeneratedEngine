@@ -132,6 +132,14 @@
     <ClInclude Include="Content\MeshPass.h" />
     <ClInclude Include="Content\PhysicsDemo.h" />
     <ClInclude Include="Content\Rotator.h" />
+    <ClInclude Include="Content\ParticleDemo.h" />
+    <ClInclude Include="Content\ParticlePass.h" />
+    <ClInclude Include="Content\ParticleSimulation.h" />
+    <ClInclude Include="Particles\Emitter.h" />
+    <ClInclude Include="Particles\ParticleColliders.h" />
+    <ClInclude Include="Particles\ParticleEffect.h" />
+    <ClInclude Include="Particles\ParticleModule.h" />
+    <ClInclude Include="Particles\ParticleSystem.h" />
     <ClInclude Include="Input\CameraControls.h" />
     <ClInclude Include="Input\Gamepad.h" />
     <ClInclude Include="Input\InputModule.h" />
@@ -206,6 +214,8 @@
     <ClCompile Include="Content\EnvironmentPass.cpp" />
     <ClCompile Include="Content\MeshPass.cpp" />
     <ClCompile Include="Content\PhysicsDemo.cpp" />
+    <ClCompile Include="Content\ParticleDemo.cpp" />
+    <ClCompile Include="Content\ParticlePass.cpp" />
     <ClCompile Include="Input\CameraControls.cpp" />
     <ClCompile Include="Input\Gamepad.cpp" />
     <ClCompile Include="Input\InputState.cpp" />
@@ -299,6 +309,24 @@
     <ClCompile Include="Network\NullNetwork.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Content\ParticleSimulation.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Particles\Emitter.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Particles\ParticleColliders.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Particles\ParticleEffect.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Particles\ParticleModule.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Particles\ParticleSystem.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Physics\BroadPhase.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -388,6 +416,27 @@
     <FxCompile Include="Content\MeshPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
+    <FxCompile Include="Content\ParticleMeshShader.hlsl">
+      <ShaderType>Mesh</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Content\ParticlePixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Content\ParticleShadowPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Content\ParticleSimulateComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Content\ParticleSortKeysComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Content\ParticleSortStepComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Content\ParticleSpawnComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
     <FxCompile Include="Content\SkinnedMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
@@ -418,6 +467,8 @@
     <None Include="Content\DrawConstants.hlsli" />
     <None Include="Content\Frame.hlsli" />
     <None Include="Content\Lighting.hlsli" />
+    <None Include="Content\Particle.hlsli" />
+    <None Include="Content\ParticleDraw.hlsli" />
     <None Include="..\ThirdParty\PBR_Neutral\PbrNeutral.hlsli" />
   </ItemGroup>
   <!-- Assets\ goes to $(OutDir)Assets\ with its folders, where the app reads it. -->
@@ -450,6 +501,33 @@
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Animations\SwayWide.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Levels\Campfire.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Particles\Debris.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Particles\Debris.png">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Particles\Ember.png">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Particles\Embers.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Particles\Flame.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Particles\Flame.png">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Particles\Smoke.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\Particles\Smoke.png">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Sprites\Bubbles.json">

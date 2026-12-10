@@ -28,13 +28,17 @@ namespace RHI
 		// The format of a swap chain is that of its images as render targets. The display takes their values as sRGB, so with
 		// B8G8R8A8Srgb shaders write linear color.
 		virtual std::unique_ptr<SwapChain> CreateSwapChain(HWND__* window, uint32_t width, uint32_t height, Format format) = 0;
-		virtual std::unique_ptr<Texture> CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name) = 0;
+		// The format is D32Float.
+		virtual std::unique_ptr<DepthBuffer> CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name) = 0;
 		// A DepthTexture of `slices` slices, from 1 to c_maxTextureSlices, each width x height texels with the limits of CreateTexture.
 		// The format is D32Float.
 		virtual std::unique_ptr<DepthTexture> CreateDepthTexture(uint32_t width, uint32_t height, uint32_t slices, Format format,
 			const char* name) = 0;
 		// A pipeline with a render target needs a pixel shader.
 		virtual std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc, const char* name) = 0;
+		// DXIL for the Direct3D 12 backend, SPIR-V with the entry point named "main" for the Vulkan backend. Groups have at most 128
+		// threads and 16 KiB of groupshared memory, what Vulkan 1.3 guarantees.
+		virtual std::unique_ptr<ComputePipeline> CreateComputePipeline(std::span<const std::byte> computeShader, const char* name) = 0;
 
 		// The data is copied before the call returns. Frames submitted after the call can read the buffer without a barrier.
 		// The stride is sizeof(T) of the StructuredBuffer<T> in shaders, a multiple of 4 and at most c_maxBufferStride.
@@ -43,6 +47,12 @@ namespace RHI
 		// Shaders read it as StructuredBuffer<T> with `count` elements, at least 1. The stride is sizeof(T) with the limits of
 		// CreateBuffer, and stride * count is at most c_maxPerFrameBufferSize.
 		virtual std::unique_ptr<PerFrameBuffer> CreatePerFrameBuffer(uint32_t stride, uint32_t count, const char* name) = 0;
+
+		// `count` elements, at least 1, of `stride` bytes with the limits of CreateBuffer, stride * count at most
+		// c_maxWritableBufferSize. They start as the data, stride * count bytes, or as zeros if the data is empty, copied like the
+		// data of CreateBuffer.
+		virtual std::unique_ptr<WritableBuffer> CreateWritableBuffer(uint32_t stride, uint32_t count, std::span<const std::byte> data,
+			const char* name) = 0;
 
 		// The format is R8G8B8A8Srgb for colors or R8G8B8A8Unorm for other data, 4 bytes per texel, R8Unorm (1 byte) for one channel
 		// of data, or R16G16B16A16Float (8 bytes) or R16G16Float (4 bytes) for values beyond 0 to 1. The pixels are in that format,
@@ -61,6 +71,7 @@ namespace RHI
 
 		// Waits until fewer than c_frameCount frames are in progress and starts recording the next one.
 		virtual CommandList& BeginFrame() = 0;
+		// Throws between BeginRendering and EndRendering without submitting, so that EndRendering and SubmitFrame can follow.
 		virtual void SubmitFrame() = 0;
 
 		// Waits until the GPU finished every submitted frame and releases the objects kept for them.

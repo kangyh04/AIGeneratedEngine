@@ -16,12 +16,15 @@ namespace RHI
 		~D3D12Device() override;
 
 		std::unique_ptr<SwapChain> CreateSwapChain(HWND window, uint32_t width, uint32_t height, Format format) override;
-		std::unique_ptr<Texture> CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name) override;
+		std::unique_ptr<DepthBuffer> CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name) override;
 		std::unique_ptr<DepthTexture> CreateDepthTexture(uint32_t width, uint32_t height, uint32_t slices, Format format,
 			const char* name) override;
 		std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc, const char* name) override;
+		std::unique_ptr<ComputePipeline> CreateComputePipeline(std::span<const std::byte> computeShader, const char* name) override;
 		std::unique_ptr<Buffer> CreateBuffer(std::span<const std::byte> data, uint32_t stride, const char* name) override;
 		std::unique_ptr<PerFrameBuffer> CreatePerFrameBuffer(uint32_t stride, uint32_t count, const char* name) override;
+		std::unique_ptr<WritableBuffer> CreateWritableBuffer(uint32_t stride, uint32_t count, std::span<const std::byte> data,
+			const char* name) override;
 		std::unique_ptr<SampledTexture> CreateTexture(uint32_t width, uint32_t height, Format format, std::span<const std::byte> pixels,
 			const char* name) override;
 		std::unique_ptr<SampledTexture> CreateCubeTexture(uint32_t size, uint32_t mipCount, Format format, std::span<const std::byte> texels,
@@ -49,7 +52,7 @@ namespace RHI
 		// Returns false if the call failed because the device is lost. Throws for every other failure.
 		bool Succeeded(HRESULT hr, const std::source_location& location = std::source_location::current());
 
-		ComPtr<ID3D12Resource> CreateBufferResource(D3D12_HEAP_TYPE heapType, uint64_t size, const char* name);
+		ComPtr<ID3D12Resource> CreateBufferResource(D3D12_HEAP_TYPE heapType, uint64_t size, D3D12_RESOURCE_FLAGS flags, const char* name);
 
 		// Copies the data on the GPU. The copy is finished before any frame submitted later starts.
 		void Upload(ID3D12Resource& destination, std::span<const std::byte> data);
@@ -62,6 +65,8 @@ namespace RHI
 		uint32_t CreateTextureView(ID3D12Resource& resource, const D3D12_RESOURCE_DESC1& desc);
 		// Any other shader view, with its bindless index.
 		uint32_t CreateView(ID3D12Resource& resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& desc);
+		// Creates a view for RWStructuredBuffer<T> without a counter over the whole buffer and returns its bindless index.
+		uint32_t CreateWritableStructuredView(ID3D12Resource& resource, uint32_t elementCount, uint32_t stride);
 
 		// Keeps the object or the index until the GPU finished every frame that can use it.
 		void ReleaseAfterGpu(ComPtr<ID3D12Object> object);

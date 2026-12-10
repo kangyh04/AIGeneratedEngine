@@ -1,0 +1,25 @@
+{
+  "format": "CustomEngine.ParticleEffect",
+  "version": 1,
+  "maxParticles": 64,
+  "emitter": { "shape": "sphere", "radius": 0.05 },
+  "rate": 0,
+  "bursts": [{ "time": 0, "count": 20 }],
+  "duration": 0.1,
+  "loop": false,
+  "lifetime": [1.6, 2.4],
+  "speed": [0.8, 1.6],
+  "gravity": 1,
+  "colorOverLife": {
+    "interpolation": "linear",
+    "times": [0, 0.75, 1],
+    "values": [[0.62, 0.56, 0.5, 1], [0.62, 0.56, 0.5, 1], [0.62, 0.56, 0.5, 0]]
+  },
+  "sizeOverLife": { "interpolation": "linear", "times": [0, 1], "values": [0.04, 0.035] },
+  "blend": "translucent",
+  "texture": "Particles/Debris.png",
+  "sheet": { "columns": 1, "rows": 1, "animation": "off" },
+  "collision": { "enabled": true, "restitution": 0.35, "friction": 0.6 },
+  "depthFade": { "enabled": false },
+  "castShadows": true
+}

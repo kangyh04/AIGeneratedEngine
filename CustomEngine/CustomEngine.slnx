@@ -16,6 +16,7 @@
   <Project Path="MeshTests/MeshTests.vcxproj" />
   <Project Path="NavigationTests/NavigationTests.vcxproj" />
   <Project Path="NetworkTests/NetworkTests.vcxproj" />
+  <Project Path="ParticleTests/ParticleTests.vcxproj" />
   <Project Path="PhysicsTests/PhysicsTests.vcxproj" />
   <Project Path="RHI/RHI.vcxproj" />
   <Project Path="RHID3D12/RHID3D12.vcxproj" />

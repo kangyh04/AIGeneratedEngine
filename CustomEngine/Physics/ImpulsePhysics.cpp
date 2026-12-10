@@ -259,6 +259,73 @@ namespace Physics
 			return (layerMask >> layer & 1u) != 0;
 		}
 
+		// Rejects a collider of a type that physics does not know.
+		ShapeType GetShapeType(const Collider& collider)
+		{
+			if (dynamic_cast<const BoxCollider*>(&collider) != nullptr)
+			{
+				return ShapeType::Box;
+			}
+			if (dynamic_cast<const SphereCollider*>(&collider) != nullptr)
+			{
+				return ShapeType::Sphere;
+			}
+			throw std::logic_error(std::format("The game object \"{}\" has a collider of the type {}, which physics does not know.",
+				collider.GetGameObject().name, collider.GetType().name));
+		}
+
+		// Puts the center and the axes of the shape where the transform of a root game object is.
+		void ReadTransform(const Scene::GameObject& gameObject, Shape& shape)
+		{
+			// A level file or code can hold any value; NaN would pass every separating axis and reach uninitialized contact data.
+			const Scene::Transform& transform = gameObject.transform;
+			if (!IsFinite(transform.position))
+			{
+				ThrowInvalid(gameObject, std::format("a Rigidbody or a collider at the position ({}, {}, {}), which is not finite",
+					transform.position.x, transform.position.y, transform.position.z));
+			}
+			if (!IsUnit(transform.rotation))
+			{
+				ThrowInvalid(gameObject, std::format("a Rigidbody or a collider with the rotation ({}, {}, {}, {}), which is not of length 1",
+					transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w));
+			}
+			const Math::Matrix4x4 rotationMatrix = Math::ToMatrix(transform.rotation);
+			shape.center = transform.position;
+			for (int axis = 0; axis < 3; axis++)
+			{
+				shape.axes[axis] = { rotationMatrix.m[axis][0], rotationMatrix.m[axis][1], rotationMatrix.m[axis][2] };
+			}
+		}
+
+		// The size of the collider of the type times the scale of its game object.
+		void ReadShape(const Collider& collider, ShapeType type, Shape& shape)
+		{
+			const Scene::GameObject& gameObject = collider.GetGameObject();
+			const Math::Vector3& scale = gameObject.transform.scale;
+			shape.type = type;
+
+			const Math::Vector3 absoluteScale = { std::abs(scale.x), std::abs(scale.y), std::abs(scale.z) };
+			if (type == ShapeType::Box)
+			{
+				const Math::Vector3& size = static_cast<const BoxCollider&>(collider).size;
+				shape.halfExtents = { 0.5f * size.x * absoluteScale.x, 0.5f * size.y * absoluteScale.y, 0.5f * size.z * absoluteScale.z };
+				if (!IsPositive(shape.halfExtents[0]) || !IsPositive(shape.halfExtents[1]) || !IsPositive(shape.halfExtents[2]))
+				{
+					ThrowInvalid(gameObject, std::format("a BoxCollider whose size ({}, {}, {}) times the scale is not more than 0 on each axis",
+						size.x, size.y, size.z));
+				}
+			}
+			else
+			{
+				const float radius = static_cast<const SphereCollider&>(collider).radius;
+				shape.radius = radius * std::max({ absoluteScale.x, absoluteScale.y, absoluteScale.z });
+				if (!IsPositive(shape.radius))
+				{
+					ThrowInvalid(gameObject, std::format("a SphereCollider whose radius {} times the scale is not more than 0", radius));
+				}
+			}
+		}
+
 		// The axis-aligned box around the shape, widened by c_boundsMargin.
 		Bounds ShapeBounds(const Shape& shape)
 		{
@@ -374,9 +441,7 @@ namespace Physics
 					{
 						continue;
 					}
-					Shape shape = {};
-					ReadTransform(*body.gameObject, shape);
-					ReadShape(body, shape);
+					const Shape shape = GetWorldShape(*body.collider);
 					RayHit hit;
 					// Each hit shortens the ray, so the last hit is the nearest; of two equally near, the body added later.
 					if (CastRay(shape, origin, direction, nearest ? nearest->distance : maxDistance, hit))
@@ -413,20 +478,7 @@ namespace Physics
 			void AddCollider(Collider& collider) override
 			{
 				const Scene::GameObject& gameObject = collider.GetGameObject();
-				ShapeType shapeType;
-				if (dynamic_cast<BoxCollider*>(&collider) != nullptr)
-				{
-					shapeType = ShapeType::Box;
-				}
-				else if (dynamic_cast<SphereCollider*>(&collider) != nullptr)
-				{
-					shapeType = ShapeType::Sphere;
-				}
-				else
-				{
-					throw std::logic_error(std::format("The game object \"{}\" has a collider of the type {}, which physics does not know.",
-						gameObject.name, collider.GetType().name));
-				}
+				const ShapeType shapeType = GetShapeType(collider);
 
 				Body& body = FindOrAddBody(collider.GetGameObject());
 				if (body.collider != nullptr)
@@ -583,29 +635,6 @@ namespace Physics
 				}
 			}
 
-			// Puts the center and the axes of the shape where the transform of a root game object is.
-			static void ReadTransform(const Scene::GameObject& gameObject, Shape& shape)
-			{
-				// A level file or code can hold any value; NaN would pass every separating axis and reach uninitialized contact data.
-				const Scene::Transform& transform = gameObject.transform;
-				if (!IsFinite(transform.position))
-				{
-					ThrowInvalid(gameObject, std::format("a Rigidbody or a collider at the position ({}, {}, {}), which is not finite",
-						transform.position.x, transform.position.y, transform.position.z));
-				}
-				if (!IsUnit(transform.rotation))
-				{
-					ThrowInvalid(gameObject, std::format("a Rigidbody or a collider with the rotation ({}, {}, {}, {}), which is not of length 1",
-						transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w));
-				}
-				const Math::Matrix4x4 rotationMatrix = Math::ToMatrix(transform.rotation);
-				shape.center = transform.position;
-				for (int axis = 0; axis < 3; axis++)
-				{
-					shape.axes[axis] = { rotationMatrix.m[axis][0], rotationMatrix.m[axis][1], rotationMatrix.m[axis][2] };
-				}
-			}
-
 			static void ReadCollider(const Body& body, StepBody& step)
 			{
 				const Collider& collider = *body.collider;
@@ -621,7 +650,7 @@ namespace Physics
 				step.restitution = collider.restitution;
 				step.trigger = collider.trigger;
 				step.layer = ReadLayer(body);
-				ReadShape(body, step.shape);
+				ReadShape(*body.collider, body.shapeType, step.shape);
 			}
 
 			static int32_t ReadLayer(const Body& body)
@@ -632,35 +661,6 @@ namespace Physics
 					ThrowInvalid(*body.gameObject, std::format("a collider on the layer {} instead of 0 to {}", layer, c_layerCount - 1));
 				}
 				return layer;
-			}
-
-			// The size of the collider times the scale of its game object.
-			static void ReadShape(const Body& body, Shape& shape)
-			{
-				const Scene::GameObject& gameObject = *body.gameObject;
-				const Math::Vector3& scale = gameObject.transform.scale;
-				shape.type = body.shapeType;
-
-				const Math::Vector3 absoluteScale = { std::abs(scale.x), std::abs(scale.y), std::abs(scale.z) };
-				if (body.shapeType == ShapeType::Box)
-				{
-					const Math::Vector3& size = static_cast<const BoxCollider&>(*body.collider).size;
-					shape.halfExtents = { 0.5f * size.x * absoluteScale.x, 0.5f * size.y * absoluteScale.y, 0.5f * size.z * absoluteScale.z };
-					if (!IsPositive(shape.halfExtents[0]) || !IsPositive(shape.halfExtents[1]) || !IsPositive(shape.halfExtents[2]))
-					{
-						ThrowInvalid(gameObject, std::format("a BoxCollider whose size ({}, {}, {}) times the scale is not more than 0 on each axis",
-							size.x, size.y, size.z));
-					}
-				}
-				else
-				{
-					const float radius = static_cast<const SphereCollider&>(*body.collider).radius;
-					shape.radius = radius * std::max({ absoluteScale.x, absoluteScale.y, absoluteScale.z });
-					if (!IsPositive(shape.radius))
-					{
-						ThrowInvalid(gameObject, std::format("a SphereCollider whose radius {} times the scale is not more than 0", radius));
-					}
-				}
 			}
 
 			// The inertia is the one of a solid shape of the mass. Without a collider nothing turns the body.
@@ -1240,6 +1240,14 @@ namespace Physics
 			std::vector<Point> m_impactPoints;
 			std::vector<Pair> m_impacts;		// The pairs whose impacts SolveImpacts solved, until FindEvents.
 		};
+	}
+
+	Shape GetWorldShape(const Collider& collider)
+	{
+		Shape shape = {};
+		ReadTransform(collider.GetGameObject(), shape);
+		ReadShape(collider, GetShapeType(collider), shape);
+		return shape;
 	}
 
 	std::unique_ptr<PhysicsModule> CreateImpulsePhysicsModule(BroadPhaseKind broadPhase)

@@ -33,6 +33,7 @@
 | `NavigationTests` | 콘솔 실행 파일 | 평면·장애물·경사·계단·낮은 장애물·낮은 천장·층·회전·구·다리·funnel 모서리·무작위 장면의 내비 메시와 길찾기, 메시 밖, 잘못된 입력, 한도, 결정성 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `AITests` | 콘솔 실행 파일 | 행동 트리 노드·선점·halt 순서·블랙보드·JSON 오류·한도·등록, AI 모듈·`NavAgent`·`Sight`·잎·내비 메시 입력·Level 저장, 데모 트리 시나리오 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `NetworkTests` | 콘솔 실행 파일 | Null 네트워크 모듈을 World에 넣고 찾기·프레임 갱신·소멸 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
+| `ParticleTests` | 콘솔 실행 파일 | 파티클 효과 JSON(모든 멤버, 수명 표, 거부되는 파일)·이미터·충돌 대상 모으기와 가까운 순 고르기·모듈·`ParticleSystem`·Level 저장·데모 에셋 시험(GPU 없이, [internals/particles.md](internals/particles.md)) | 없음 |
 
 의존 방향: `CustomEngine` → `RHI` ← `RHID3D12`, `RHIVulkan`.
 
@@ -65,9 +66,13 @@
 | `Buffer`, `Texture` | `ID3D12Resource` | `VkBuffer`, `VkImage` + 메모리 |
 | `SampledTexture` | `ID3D12Resource` + SRV | `VkImage` + `VkImageView` + 메모리 |
 | `DepthTexture` | 형식 없는(typeless) `ID3D12Resource` + 슬라이스마다 DSV + 배열 SRV | `VkImage` + 슬라이스마다 뷰 + 배열 뷰 + 메모리 |
+| `DepthBuffer` | 형식 없는 `ID3D12Resource` + 쓰기 DSV + 읽기 전용 DSV + SRV | `VkImage` + 뷰 + 메모리 |
+| `WritableBuffer` | 기본 힙 `ID3D12Resource`(UAV 허용) + 구조체 SRV + 구조체 UAV | storage buffer `VkBuffer` + 메모리 |
 | 고정 샘플러 | 셰이더에서 보이는 샘플러 힙의 디스크립터 | 바인딩 1의 `VkSampler` |
 | `GraphicsPipeline` | 증폭·메시·픽셀 셰이더 PSO(파이프라인 상태 스트림) | 태스크·메시·프래그먼트 `VkPipeline` |
+| `ComputePipeline` | 컴퓨트 PSO | 컴퓨트 `VkPipeline` |
 | 메시 그리기 | `DispatchMesh` | `vkCmdDrawMeshTasksEXT` |
+| 컴퓨트 디스패치 | `Dispatch` | `vkCmdDispatch` |
 | 제출 번호 | 펜스 값 | timeline semaphore 값 |
 | 렌더 타깃 시작·끝 | `OMSetRenderTargets` + Clear | `vkCmdBeginRendering`·`vkCmdEndRendering` |
 | 배리어 | `Barrier`(Enhanced Barriers) | `vkCmdPipelineBarrier2` |
@@ -85,6 +90,11 @@
 - 태스크 셰이더는 없어도 된다. 메시 셰이더는 항상 있다. 픽셀 셰이더는 렌더 타깃이 없는 파이프라인(깊이만 쓰는 그림자 패스)에서만 빠질 수 있다.
 - 두 API에서 모두 되는 한도 안에서 쓴다: 그룹당 스레드 128개, 메시 셰이더 그룹당 출력 정점 256개·삼각형 256개, 태스크에서 메시로 넘기는 페이로드 16KB.
 
+**컴퓨트.** 컴퓨트 셰이더는 `ComputePipeline`(`CreateComputePipeline`)이고, `SetPipeline` → `SetComputeConstants` → `Dispatch`로 돌린다.
+- 그룹은 스레드 128개, groupshared 16 KiB까지(Vulkan 1.3 보장). `Dispatch`는 차원마다 `c_maxComputeGroupCount`까지다. 상수 크기 규칙은 드로우별 상수와 같다.
+- 컴퓨트가 쓰는 버퍼는 `WritableBuffer`(`CreateWritableBuffer`)다. 번호가 둘이다: 컴퓨트가 `RWStructuredBuffer<T>`로 쓰는 쓰기 번호, 모든 셰이더가 `StructuredBuffer<T>`로 읽는 바인드리스 번호. 크기는 `c_maxWritableBufferSize`까지이고, 데이터를 주지 않으면 0으로 시작한다(커밋된 자원의 0 초기화는 보장되지 않아 0을 업로드한다). 숨은 카운터(`Append`·`Consume` 등)는 쓰지 않는다.
+- 그리기와 디스패치를 오가면 다른 쪽의 파이프라인과 상수를 잃는다. 바꾼 뒤 첫 그리기·디스패치 전에 다시 설정한다.
+
 **자원 해제.** GPU가 다 쓴 자원만 해제한다. 이 책임은 RHI 안에 있다.
 - 자원 객체가 소멸하면 백엔드는 네이티브 객체를 바로 놓지 않고, 해제 대기 목록에 넣는다. 함께 적는 번호는 기록 중인 프레임이 있으면 그 프레임의 제출 번호, 없으면 마지막 제출 번호다. 그 번호를 GPU가 끝낸 뒤에 해제한다. 목록의 번호도 이때 재사용할 수 있게 된다.
 - `Device`가 소멸할 때는 GPU를 기다린 다음 대기 목록을 비운다. 이 대기는 예외를 던지지 않는다.
@@ -95,11 +105,15 @@
 
 **깊이 텍스처.** 깊이를 쓴 뒤 셰이더가 읽는 텍스처(그림자 맵)는 `DepthTexture`(`CreateDepthTexture`)다. 슬라이스 배열이고(슬라이스 수 상한 `c_maxTextureSlices`), `BeginRendering`이 슬라이스 하나를 지우고 깊이 대상으로 묶는다. 셰이더는 바인드리스 번호로 `Texture2DArray<float>`를 받아 깊이 비교 샘플러로 읽는다. 상태는 `Undefined`·`DepthWrite`·`PixelShaderRead`만 쓰고, 배리어는 모든 슬라이스에 한 번에 건다. 화면용 깊이 버퍼(`CreateDepthBuffer`)와는 다른 클래스다.
 
+**깊이 버퍼.** 화면 그리기의 깊이는 `DepthBuffer`(`CreateDepthBuffer`, `D32Float`)다. 상태는 `Undefined`·`DepthWrite`·`DepthRead`다. `DepthWrite`에서는 `BeginRendering(rt, 지우기 색, depth)`가 지우고 시험·쓰기를 한다. `DepthRead`에서는 `BeginRendering(rt, depth)`가 지우지 않고 묶으며, 그리기는 깊이를 시험만 하고(`TestOnly`·`Off`) 픽셀 셰이더가 같은 깊이를 바인드리스 번호로 `Texture2D<float>`로 읽는다(깊이 페이드).
+
 **색 공간.** 셰이더는 선형 값으로 계산한다. 스왑체인 형식은 이미지를 렌더 타깃으로 쓸 때의 형식이고, 파이프라인 `RenderTargetFormat`에도 같은 값을 넣는다. 백 버퍼 `B8G8R8A8Srgb`는 셰이더 출력과 지우기 색을 sRGB로 인코딩해 저장하고, 섞기는 선형에서 한다. 엔진의 색 값(컴포넌트 속성, 코드 상수, 메시 파일 기본색)은 선형이고, sRGB로 저장되는 것은 이미지와 백 버퍼뿐이다.
 
 **파이프라인 상태.** 섞기(`None`·`PremultipliedAlpha`), 깊이(`TestAndWrite`·`TestOnly`·`Off`, 비교는 less), 컬링(`Back`·`None`), 깊이 바이어스(상수·기울기 배율·clamp, 쓰지 않으면 0)는 desc에 기본값 없이 적는다. 렌더 타깃 형식은 비울 수 있고(깊이만 쓰는 파이프라인), 렌더 타깃이 있으면 픽셀 셰이더가 있어야 한다. 렌더 타깃이 없는 파이프라인의 픽셀 셰이더는 픽셀을 버리기만 하고 색을 내지 않는다(`SV_Target`을 내면 Direct3D 12 디버그 레이어가 경고한다. [rhi-mapping.md](rhi-mapping.md)). 채우기, 앞면 방향, 깊이 비교는 고정이다.
 
-**상태와 배리어.** 텍스처 상태는 RHI의 열거형(`RenderTarget`, `DepthWrite`, `Present` 등)으로 표현하고 호출하는 쪽이 전·후 상태를 적는다. 백엔드는 열거형 하나를 자기 API의 동기화 단계·접근·레이아웃으로 바꾸는 표를 하나 가진다. 자동 상태 추적은 하지 않는다.
+**상태와 배리어.** 텍스처 상태(`TextureState`: `RenderTarget`, `DepthWrite`, `Present` 등)와 쓰기 버퍼 상태(`BufferState`: `ComputeReadWrite`, `ShaderRead`)는 RHI의 열거형으로 표현하고 호출하는 쪽이 전·후 상태를 적는다. 백엔드는 열거형 하나를 자기 API의 동기화 단계·접근·레이아웃으로 바꾸는 표를 하나 가진다. 자동 상태 추적은 하지 않는다.
+- 같은 쓰기 버퍼를 잇는 디스패치 사이에는 `ComputeReadWrite → ComputeReadWrite` 배리어로 앞 쓰기를 보이게 한다. 프레임마다 처음 쓰는 버퍼에는 배리어가 필요 없다.
+- 렌더링 구간(`BeginRendering`~`EndRendering`) 안에서는 배리어, `Dispatch`, 또 다른 `BeginRendering`을 부를 수 없다(Vulkan 동적 렌더링의 규칙). 짝 없는 `EndRendering`과 렌더링 구간을 연 채의 `SubmitFrame`도 마찬가지다. 백엔드는 이때 예외를 던진다.
 
 **스왑체인.** "다음 이미지 얻기 → 그리기 → 제출 → 표시" 순서를 공통으로 쓴다. Vulkan에 필요한 이미지 획득·표시 세마포어는 백엔드 안에 숨긴다. 창 크기가 바뀌면 렌더러가 크기 변경을 부르고, Vulkan이 알려 주는 "스왑체인이 낡음"은 다음 이미지를 얻지 못하는 것으로 나타나고, 같은 크기 변경 경로로 처리한다. 이미지가 창보다 작으면 늘려서 보여 준다. Vulkan은 이 기능을 지원하지 않는 GPU가 있으므로, 백엔드가 따로 그린 이미지를 표시 직전에 늘려 복사하는 경로를 가진다.
 

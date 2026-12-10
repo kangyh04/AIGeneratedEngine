@@ -231,7 +231,7 @@ namespace RHI
 		return std::make_unique<D3D12SwapChain>(*this, window, width, height, format);
 	}
 
-	std::unique_ptr<Texture> D3D12Device::CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name)
+	std::unique_ptr<DepthBuffer> D3D12Device::CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name)
 	{
 		return std::make_unique<D3D12DepthBuffer>(*this, width, height, format, name);
 	}
@@ -250,6 +250,11 @@ namespace RHI
 		return std::make_unique<D3D12GraphicsPipeline>(*this, desc, name);
 	}
 
+	std::unique_ptr<ComputePipeline> D3D12Device::CreateComputePipeline(std::span<const std::byte> computeShader, const char* name)
+	{
+		return std::make_unique<D3D12ComputePipeline>(*this, computeShader, name);
+	}
+
 	std::unique_ptr<Buffer> D3D12Device::CreateBuffer(std::span<const std::byte> data, uint32_t stride, const char* name)
 	{
 		return std::make_unique<D3D12Buffer>(*this, data, stride, name);
@@ -258,6 +263,12 @@ namespace RHI
 	std::unique_ptr<PerFrameBuffer> D3D12Device::CreatePerFrameBuffer(uint32_t stride, uint32_t count, const char* name)
 	{
 		return std::make_unique<D3D12PerFrameBuffer>(*this, stride, count, name);
+	}
+
+	std::unique_ptr<WritableBuffer> D3D12Device::CreateWritableBuffer(uint32_t stride, uint32_t count, std::span<const std::byte> data,
+		const char* name)
+	{
+		return std::make_unique<D3D12WritableBuffer>(*this, stride, count, data, name);
 	}
 
 	std::unique_ptr<SampledTexture> D3D12Device::CreateTexture(uint32_t width, uint32_t height, Format format,
@@ -285,18 +296,21 @@ namespace RHI
 
 		ID3D12GraphicsCommandList7& list = m_commandList->GetNative();
 		Succeeded(frame.Allocator->Reset());
-		Succeeded(list.Reset(frame.Allocator.Get(), nullptr));
+		Succeeded(m_commandList->Reset(*frame.Allocator.Get()));
 		m_recording = true;
 
-		// Direct heap indexing requires the heaps to be set before the root signature.
+		// Direct heap indexing requires the heaps to be set before the root signatures.
 		ID3D12DescriptorHeap* const heaps[] = { m_bindlessHeap.Get(), m_samplerHeap.Get() };
 		list.SetDescriptorHeaps(static_cast<UINT>(std::size(heaps)), heaps);
 		list.SetGraphicsRootSignature(m_rootSignature.Get());
+		list.SetComputeRootSignature(m_rootSignature.Get());
 		return *m_commandList;
 	}
 
 	void D3D12Device::SubmitFrame()
 	{
+		// Before Close, so that the frame can still end its rendering and be submitted. Vulkan: VUID-vkEndCommandBuffer-commandBuffer-00060.
+		Require(!m_commandList->IsRendering(), "SubmitFrame is not allowed between BeginRendering and EndRendering.");
 		ID3D12GraphicsCommandList7& list = m_commandList->GetNative();
 		if (Succeeded(list.Close()) && Execute(list))
 		{
@@ -396,7 +410,8 @@ namespace RHI
 		ThrowHResult(hr, location);
 	}
 
-	ComPtr<ID3D12Resource> D3D12Device::CreateBufferResource(D3D12_HEAP_TYPE heapType, uint64_t size, const char* name)
+	ComPtr<ID3D12Resource> D3D12Device::CreateBufferResource(D3D12_HEAP_TYPE heapType, uint64_t size, D3D12_RESOURCE_FLAGS flags,
+		const char* name)
 	{
 		D3D12_HEAP_PROPERTIES heap = {};
 		heap.Type = heapType;
@@ -409,6 +424,7 @@ namespace RHI
 		desc.MipLevels = 1;
 		desc.SampleDesc.Count = 1;
 		desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		desc.Flags = flags;
 
 		ComPtr<ID3D12Resource> resource;
 		ThrowIfFailed(m_device->CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED,
@@ -423,7 +439,7 @@ namespace RHI
 		// Loading many resources between two frames must not pile up the memory of finished uploads.
 		ReleaseFinished();
 
-		const ComPtr<ID3D12Resource> source = CreateBufferResource(D3D12_HEAP_TYPE_UPLOAD, size, "Upload buffer");
+		const ComPtr<ID3D12Resource> source = CreateBufferResource(D3D12_HEAP_TYPE_UPLOAD, size, D3D12_RESOURCE_FLAG_NONE, "Upload buffer");
 		void* mapped = nullptr;
 		const D3D12_RANGE noRead = {};
 		ThrowIfFailed(source->Map(0, &noRead, &mapped));
@@ -528,6 +544,20 @@ namespace RHI
 		D3D12_CPU_DESCRIPTOR_HANDLE descriptor = m_bindlessHeap->GetCPUDescriptorHandleForHeapStart();
 		descriptor.ptr += SIZE_T{ index } * m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 		m_device->CreateShaderResourceView(&resource, &desc, descriptor);
+		return index;
+	}
+
+	uint32_t D3D12Device::CreateWritableStructuredView(ID3D12Resource& resource, uint32_t elementCount, uint32_t stride)
+	{
+		D3D12_UNORDERED_ACCESS_VIEW_DESC desc = {};
+		desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+		desc.Buffer.NumElements = elementCount;
+		desc.Buffer.StructureByteStride = stride;
+
+		const uint32_t index = m_bindlessIndices.Allocate();
+		D3D12_CPU_DESCRIPTOR_HANDLE descriptor = m_bindlessHeap->GetCPUDescriptorHandleForHeapStart();
+		descriptor.ptr += SIZE_T{ index } * m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+		m_device->CreateUnorderedAccessView(&resource, nullptr, &desc, descriptor);
 		return index;
 	}
 

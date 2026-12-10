@@ -1,0 +1,25 @@
+{
+  "format": "CustomEngine.ParticleEffect",
+  "version": 1,
+  "maxParticles": 32,
+  "emitter": { "shape": "cone", "radius": 0.05, "angle": 12 },
+  "rate": 10,
+  "bursts": [],
+  "duration": 1,
+  "loop": true,
+  "lifetime": [1.6, 2.2],
+  "speed": [0.08, 0.14],
+  "gravity": -0.005,
+  "colorOverLife": {
+    "interpolation": "linear",
+    "times": [0, 0.2, 1],
+    "values": [[0.3, 0.28, 0.26, 0], [0.32, 0.31, 0.3, 0.55], [0.55, 0.55, 0.55, 0]]
+  },
+  "sizeOverLife": { "interpolation": "linear", "times": [0, 1], "values": [0.1, 0.3] },
+  "blend": "translucent",
+  "texture": "Particles/Smoke.png",
+  "sheet": { "columns": 1, "rows": 1, "animation": "off" },
+  "collision": { "enabled": false },
+  "depthFade": { "enabled": true, "distance": 0.1 },
+  "castShadows": false
+}

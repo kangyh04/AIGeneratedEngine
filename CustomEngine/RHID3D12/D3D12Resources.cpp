@@ -175,7 +175,7 @@ namespace RHI
 		RequireStride(stride);
 		Require(!data.empty() && data.size() % stride == 0, "The data of a buffer must be one or more elements of the stride.");
 
-		m_resource = device.CreateBufferResource(D3D12_HEAP_TYPE_DEFAULT, data.size(), name);
+		m_resource = device.CreateBufferResource(D3D12_HEAP_TYPE_DEFAULT, data.size(), D3D12_RESOURCE_FLAG_NONE, name);
 		m_bindlessIndex = device.CreateStructuredView(*m_resource.Get(), 0, static_cast<uint32_t>(data.size() / stride), stride);
 
 		// Last, because an exception after it would release the resource while the GPU writes to it.
@@ -196,7 +196,7 @@ namespace RHI
 			"A per-frame buffer must have at least one element and at most c_maxPerFrameBufferSize bytes.");
 		m_size = stride * count;
 
-		m_resource = device.CreateBufferResource(D3D12_HEAP_TYPE_UPLOAD, uint64_t{ m_size } * c_frameCount, name);
+		m_resource = device.CreateBufferResource(D3D12_HEAP_TYPE_UPLOAD, uint64_t{ m_size } * c_frameCount, D3D12_RESOURCE_FLAG_NONE, name);
 		const D3D12_RANGE noRead = {};
 		ThrowIfFailed(m_resource->Map(0, &noRead, reinterpret_cast<void**>(&m_mapped)));
 		for (uint32_t frame = 0; frame < c_frameCount; frame++)
@@ -220,6 +220,39 @@ namespace RHI
 		const uint32_t frame = m_device.GetFrameIndex();
 		std::memcpy(m_mapped + size_t{ frame } * m_size, data.data(), data.size());
 		return m_bindlessIndices[frame];
+	}
+
+	D3D12WritableBuffer::D3D12WritableBuffer(D3D12Device& device, uint32_t stride, uint32_t count, std::span<const std::byte> data,
+		const char* name) :
+		m_device(device)
+	{
+		RequireStride(stride);
+		const uint64_t size = uint64_t{ stride } * count;
+		Require(count >= 1 && size <= c_maxWritableBufferSize,
+			"A writable buffer must have at least one element and at most c_maxWritableBufferSize bytes.");
+		Require(data.empty() || data.size() == size, "The data of a writable buffer must be empty or the stride times the count.");
+
+		m_resource = device.CreateBufferResource(D3D12_HEAP_TYPE_DEFAULT, size, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, name);
+		m_bindlessIndex = device.CreateStructuredView(*m_resource.Get(), 0, count, stride);
+		m_writableIndex = device.CreateWritableStructuredView(*m_resource.Get(), count, stride);
+
+		// Last, because an exception after it would release the resource while the GPU writes to it. Zeros are copied too, because
+		// a new resource is not guaranteed to hold zeros.
+		if (data.empty())
+		{
+			device.Upload(*m_resource.Get(), std::vector<std::byte>(static_cast<size_t>(size)));
+		}
+		else
+		{
+			device.Upload(*m_resource.Get(), data);
+		}
+	}
+
+	D3D12WritableBuffer::~D3D12WritableBuffer()
+	{
+		m_device.ReleaseAfterGpu(std::move(m_resource));
+		m_device.ReleaseAfterGpu(m_bindlessIndex);
+		m_device.ReleaseAfterGpu(m_writableIndex);
 	}
 
 	D3D12SampledTexture::D3D12SampledTexture(D3D12Device& device, uint32_t width, uint32_t height, uint32_t arraySize, uint32_t mipCount,
@@ -266,18 +299,46 @@ namespace RHI
 	}
 
 	D3D12DepthBuffer::D3D12DepthBuffer(D3D12Device& device, uint32_t width, uint32_t height, Format format, const char* name) :
-		D3D12Texture(CreateDepthResource(device.GetNative(), width, height, 1, ToNative(format), ToNative(format)), {}),
-		m_device(device),
-		m_viewHeap(CreateViewHeap(device.GetNative(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1))
+		m_device(device)
 	{
+		Require(format == Format::D32Float, "A depth buffer must be D32Float.");
+		m_resource = CreateDepthResource(device.GetNative(), width, height, 1, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_D32_FLOAT);
 		SetName(*m_resource.Get(), name);
-		m_view = m_viewHeap->GetCPUDescriptorHandleForHeapStart();
-		device.GetNative().CreateDepthStencilView(m_resource.Get(), nullptr, m_view);
+
+		constexpr uint32_t c_viewCount = 2;
+		m_viewHeap = CreateViewHeap(device.GetNative(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, c_viewCount);
+		m_viewIncrement = device.GetNative().GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+		D3D12_DEPTH_STENCIL_VIEW_DESC view = {};
+		view.Format = DXGI_FORMAT_D32_FLOAT;
+		view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+		device.GetNative().CreateDepthStencilView(m_resource.Get(), &view, GetView());
+		view.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
+		device.GetNative().CreateDepthStencilView(m_resource.Get(), &view, GetReadOnlyView());
+
+		D3D12_SHADER_RESOURCE_VIEW_DESC shaderView = {};
+		shaderView.Format = DXGI_FORMAT_R32_FLOAT;
+		shaderView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+		shaderView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		shaderView.Texture2D.MipLevels = 1;
+		m_bindlessIndex = device.CreateView(*m_resource.Get(), shaderView);
 	}
 
 	D3D12DepthBuffer::~D3D12DepthBuffer()
 	{
 		m_device.ReleaseAfterGpu(std::move(m_resource));
+		m_device.ReleaseAfterGpu(m_bindlessIndex);
+	}
+
+	D3D12_CPU_DESCRIPTOR_HANDLE D3D12DepthBuffer::GetView() const
+	{
+		return m_viewHeap->GetCPUDescriptorHandleForHeapStart();
+	}
+
+	D3D12_CPU_DESCRIPTOR_HANDLE D3D12DepthBuffer::GetReadOnlyView() const
+	{
+		D3D12_CPU_DESCRIPTOR_HANDLE view = GetView();
+		view.ptr += m_viewIncrement;
+		return view;
 	}
 
 	D3D12DepthTexture::D3D12DepthTexture(D3D12Device& device, uint32_t width, uint32_t height, uint32_t slices, Format format,
@@ -355,6 +416,22 @@ namespace RHI
 	}
 
 	D3D12GraphicsPipeline::~D3D12GraphicsPipeline()
+	{
+		m_device.ReleaseAfterGpu(std::move(m_pipeline));
+	}
+
+	D3D12ComputePipeline::D3D12ComputePipeline(D3D12Device& device, std::span<const std::byte> computeShader, const char* name) :
+		m_device(device)
+	{
+		Require(!computeShader.empty(), "A compute pipeline needs a compute shader.");
+		D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {};
+		desc.pRootSignature = &device.GetRootSignature();
+		desc.CS = ToNative(computeShader);
+		ThrowIfFailed(device.GetNative().CreateComputePipelineState(&desc, IID_PPV_ARGS(&m_pipeline)));
+		SetName(*m_pipeline.Get(), name);
+	}
+
+	D3D12ComputePipeline::~D3D12ComputePipeline()
 	{
 		m_device.ReleaseAfterGpu(std::move(m_pipeline));
 	}

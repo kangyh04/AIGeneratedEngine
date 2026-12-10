@@ -23,11 +23,16 @@
 | `~Device` | 위와 같되 예외를 던지지 않는다. `GetCompletedValue`는 디바이스가 제거되면 `UINT64_MAX`를 돌려준다 | 위와 같다. 자식 객체를 모두 없앤 뒤에만 `VkDevice`를 없앨 수 있다 | L/api/d3d12/nf-d3d12-id3d12fence-getcompletedvalue, V/devsandqueues.html |
 | `CreateSwapChain` | `CreateSwapChainForHwnd`, `FLIP_DISCARD`, `SCALING_STRETCH`. 형식이 `B8G8R8A8Srgb`면 버퍼는 `B8G8R8A8_UNORM`, RTV는 `B8G8R8A8_UNORM_SRGB`(플립 모델은 UNORM만 받고, UNORM 백 버퍼의 SRGB RTV는 허용된 예외다) | `vkCreateWin32SurfaceKHR`, `vkCreateSwapchainKHR`(FIFO). `imageFormat` `VK_FORMAT_B8G8R8A8_SRGB`, `colorSpace` `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR`. 그 쌍이 `vkGetPhysicalDeviceSurfaceFormatsKHR`에 있는지 확인한다 | L/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforhwnd, L/direct3ddxgi/converting-data-color-space, L/direct3ddxgi/dxgi-flip-model, V/VK_KHR_surface/wsi.html, R/VkColorSpaceKHR.html |
 | `CreateDepthBuffer` | `CreateCommittedResource3`, 첫 레이아웃 `UNDEFINED`, 최적 지우기 값은 `c_clearDepth` | `vkCreateImage`. `initialLayout`은 `UNDEFINED`나 `PREINITIALIZED`만 된다 | L/api/d3d12/nf-d3d12-id3d12device10-createcommittedresource3, R/VkImageCreateInfo.html |
+| ↳ 뷰 | `R32_TYPELESS`, 쓰기 DSV `D32_FLOAT`, 읽기 전용 DSV(`D3D12_DSV_FLAG_READ_ONLY_DEPTH`), SRV `R32_FLOAT` | `VK_FORMAT_D32_SFLOAT`, 깊이 첨부·샘플링 용도. 샘플링 디스크립터의 `imageLayout`은 `DEPTH_READ_ONLY_OPTIMAL`(셰이더가 읽을 때의 레이아웃과 같아야 한다) | L/api/d3d12/ne-d3d12-d3d12_dsv_flags, R/vkCmdDraw.html(VUID-None-09600) |
 | `CreateDepthTexture` | `R32_TYPELESS` 텍스처 배열(`ALLOW_DEPTH_STENCIL`), 지우기 값은 뷰 형식 `D32_FLOAT`. 쓰기는 슬라이스마다 DSV(`TEXTURE2DARRAY`, `ArraySize` 1, CPU 전용 힙), 읽기는 SRV `R32_FLOAT` `TEXTURE2DARRAY`(모든 슬라이스) | `VK_FORMAT_D32_SFLOAT` 이미지(`arrayLayers` = 슬라이스 수, 깊이 첨부·샘플링 용도). 쓰기는 슬라이스마다 뷰, 읽기는 `VK_IMAGE_VIEW_TYPE_2D_ARRAY`. 이 형식의 깊이 첨부·샘플링은 필수 지원이다(formats 표) | L/api/d3d12/ns-d3d12-d3d12_tex2d_array_dsv, L/api/d3d12/ns-d3d12-d3d12_tex2d_array_srv, L/api/d3d12/ns-d3d12-d3d12_clear_value, V/formats.html, R/VkImageViewCreateInfo.html |
 | `CreateBuffer` | 기본 힙의 버퍼, 업로드 힙에서 복사, 구조체 SRV | 디바이스 로컬 `VkBuffer`, 스테이징 버퍼에서 복사, storage buffer 디스크립터 | L/api/d3d12/ns-d3d12-d3d12_buffer_srv, R/VkDescriptorBufferInfo.html |
 | ↳ 뒤의 프레임이 배리어 없이 읽는 것 | `ExecuteCommandLists`가 끝나면 전체 동기화와 캐시 비우기가 일어나고, 다음 호출에서 버퍼는 배리어 없이 쓸 수 있다 | 업로드 커맨드 끝에 복사에서 태스크·메시·프래그먼트 셰이더 읽기로 가는 배리어를 넣는다 **[추론]** | EB(Barrier-Free Access) |
 | ↳ `stride` | 필요하다. `StructureByteStride`가 셰이더 구조체의 크기와 같아야 한다 | 쓰지 않는다. 원소 간격은 SPIR-V의 `ArrayStride`에 들어 있다 | 위와 같음 |
 | `CreatePerFrameBuffer` | 업로드 힙 하나에 진행 중인 프레임 수만큼 사본(원소 `count`개씩)을 이어 두고 계속 매핑해 둔다. 사본마다 `FirstElement` = 프레임 × `count`, `NumElements` = `count`인 SRV가 있다 | host visible·coherent 메모리에 같은 구조로 둔다. 사본의 시작은 `minStorageBufferOffsetAlignment`(최대 256)에 맞추고, 사본마다 범위가 원소 크기 × `count`인 storage buffer 디스크립터를 둔다 | V/limits.html |
+| `CreateWritableBuffer` | 기본 힙 버퍼(`ALLOW_UNORDERED_ACCESS`), 구조체 SRV, 카운터 없는 구조체 UAV(`pCounterResource` null, `CounterOffsetInBytes` 0). 데이터가 없으면 0을 업로드한다(커밋된 자원의 0 초기화는 보장되지 않는다) | 디바이스 로컬 `VkBuffer`(storage buffer·transfer dst 용도). 두 번호 모두 storage buffer 디스크립터. 스테이징 버퍼에서 복사(`CreateBuffer`와 같다) | L/api/d3d12/nf-d3d12-id3d12device-createunorderedaccessview, L/api/d3d12/ne-d3d12-d3d12_heap_flags(`CREATE_NOT_ZEROED`) |
+| ↳ 크기 | `c_maxWritableBufferSize` 2^27(리소스 하나 128MB 보장 안) | `maxStorageBufferRange` 최소 2^27 | V/limits.html |
+| `CreateComputePipeline` | `CreateComputePipelineState`(`NodeMask` 0, `CachedPSO` 없음). 루트 시그니처는 그래픽과 같은 것 | `vkCreateComputePipelines`. 파이프라인 레이아웃은 그래픽과 같은 것(푸시 상수 범위의 단계에 컴퓨트 추가) | L/api/d3d12/ns-d3d12-d3d12_compute_pipeline_state_desc, R/vkCmdPushConstants.html(VUID 01795, 01796) |
+| ↳ 그룹 한도 | RHI는 Vulkan 최소 보장을 따른다 | `maxComputeWorkGroupInvocations` 128, `maxComputeSharedMemorySize` 16384 | V/limits.html(Required Limits) |
 | `CreateGraphicsPipeline` | `ID3D12Device2::CreatePipelineState`. 스트림에 증폭·메시·픽셀 셰이더를 넣는다. 입력 조립과 스트림 출력은 쓸 수 없고 정점·지오메트리·헐·도메인 셰이더를 함께 넣을 수 없다 | `vkCreateGraphicsPipelines`(태스크·메시·프래그먼트 단계). 메시 단계가 있으면 `pVertexInputState`와 `pInputAssemblyState`는 무시된다 | MS(CreatePipelineState), L/api/d3d12/ns-d3d12-d3d12_pipeline_state_stream_desc, R/VkGraphicsPipelineCreateInfo.html |
 | ↳ 고정 상태 | 채우기 `SOLID`, `FrontCounterClockwise = FALSE`, 깊이 비교 `LESS` | `VK_POLYGON_MODE_FILL`, `VK_FRONT_FACE_CLOCKWISE`, `VK_COMPARE_OP_LESS`. 음수 높이 뷰포트를 쓰면 앞면 방향이 DirectX 12와 같다 **[추론]** | V/vertexpostproc.html |
 | ↳ `Blend` | `None`: `BlendEnable = FALSE`. `PremultipliedAlpha`: 색·알파 모두 `ONE`, `INV_SRC_ALPHA`, `ADD`. sRGB 렌더 타깃은 대상 값을 선형으로 풀어 섞고 다시 인코딩한다 | `blendEnable = VK_FALSE` / `VK_BLEND_FACTOR_ONE`, `VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA`, `VK_BLEND_OP_ADD`. sRGB 첨부도 같다 | L/api/d3d12/ns-d3d12-d3d12_render_target_blend_desc, R/VkPipelineColorBlendAttachmentState.html, V/framebuffer.html(Blending), D3D11.3 기능 명세 §17.4·§5.6.6 |
@@ -77,16 +82,24 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 
 | RHI | DirectX 12 | Vulkan | 근거 |
 |---|---|---|---|
-| `TextureBarrier` | `ID3D12GraphicsCommandList7::Barrier` | `vkCmdPipelineBarrier2`. 렌더링 구간 안에서는 부를 수 없으므로 공통 규칙으로 한다 | EB, R/vkCmdPipelineBarrier2.html |
+| `TextureBarrier` | `ID3D12GraphicsCommandList7::Barrier` | `vkCmdPipelineBarrier2`. 렌더링 구간 안에서는 `dynamicRenderingLocalRead` 없이 부를 수 없으므로 공통 규칙으로 한다: 렌더링 구간 안의 배리어·`Dispatch`·`BeginRendering`, 짝 없는 `EndRendering`, 구간을 연 채의 `SubmitFrame`은 예외를 던진다 | EB, R/vkCmdPipelineBarrier2.html(VUID 09553, 09554), R/vkCmdBeginRendering.html, R/vkEndCommandBuffer.html(VUID-vkEndCommandBuffer-commandBuffer-00060) |
 | ↳ `DepthTexture` | 모든 서브리소스(`IndexOrFirstMipLevel` = `D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES`). 상태는 `Undefined`·`DepthWrite`·`PixelShaderRead`만 된다 | `subresourceRange.layerCount` = `VK_REMAINING_ARRAY_LAYERS` | EB |
+| ↳ `DepthBuffer` | 상태는 `Undefined`·`DepthWrite`·`DepthRead`만 된다 | 같다 | EB |
+| `BufferBarrier` | `Barrier`에 `D3D12_BUFFER_BARRIER`(`Offset` 0, `Size` `UINT64_MAX`). 버퍼에는 레이아웃이 없다 | `vkCmdPipelineBarrier2`에 `VkBufferMemoryBarrier2`(`offset` 0, `size` `VK_WHOLE_SIZE`) | EB(D3D12_BUFFER_BARRIER), R/VkBufferMemoryBarrier2.html |
+| ↳ 프레임 첫 사용에 배리어 없음 | 프레임마다 다른 `ExecuteCommandLists`. 끝나면 캐시가 비워지고, 다음 호출에서 버퍼는 배리어 없이 쓸 수 있다 | `BeginFrame`에서 전역 `VkMemoryBarrier2`(전: `COMPUTE_SHADER`·`SHADER_STORAGE_WRITE`, 후: 컴퓨트·태스크·메시·프래그먼트, `SHADER_STORAGE_READ`·`WRITE`). 첫 범위는 같은 큐에 앞서 제출된 명령을 포함한다 **[추론]**(배리어 하나로 충분하다는 판단) | EB(Barrier-Free Access), V/synchronization.html(Implicit Synchronization Guarantees, Pipeline Barriers) |
 | `BeginRendering` | `ClearRenderTargetView`, `ClearDepthStencilView`, `OMSetRenderTargets`. 지우기 색은 선형 값이고 sRGB 뷰면 인코딩한다 | `vkCmdBeginRendering`(`VK_ATTACHMENT_LOAD_OP_CLEAR`). `VkClearColorValue.float32`는 sRGB 이미지면 선형으로 본다 | R/vkCmdBeginRendering.html, V/clears.html(Clear Values), D3D11.3 기능 명세 §5.2.3.1 |
 | ↳ `DepthTexture`, 슬라이스 | 그 슬라이스의 DSV에 `ClearDepthStencilView`(`c_clearDepth`) 뒤 `OMSetRenderTargets(0, nullptr, FALSE, &dsv)` | `vkCmdBeginRendering`. 색 첨부 0개, 깊이 첨부는 그 슬라이스의 뷰(`LOAD_OP_CLEAR`, `STORE_OP_STORE`, `DEPTH_ATTACHMENT_OPTIMAL`) | L/api/d3d12/nf-d3d12-id3d12graphicscommandlist-omsetrendertargets, R/VkRenderingInfo.html |
+| `BeginRendering(rt, depth)` | 지우지 않고 `OMSetRenderTargets(1, &rtv, FALSE, &읽기 전용 DSV)` | `vkCmdBeginRendering`. 색 `LOAD_OP_LOAD`·`STORE_OP_STORE`. 깊이 `imageLayout` `DEPTH_READ_ONLY_OPTIMAL`(1.2 코어), `LOAD_OP_LOAD`, `STORE_OP_NONE`(1.3 코어) | L/api/d3d12/ne-d3d12-d3d12_dsv_flags, V/renderpass.html(Load/Store Operations), R/VkRenderingAttachmentInfo.html(VUID 06135), R/VkAttachmentStoreOp.html, R/VkImageLayout.html |
+| ↳ 같은 렌더링에서 셰이더가 깊이를 읽기 | `DIRECT_QUEUE_GENERIC_READ` 레이아웃이 `DEPTH_STENCIL_READ`와 `SHADER_RESOURCE` 접근을 함께 허용한다(`DEPTH_STENCIL_READ` 레이아웃은 셰이더 접근을 허용하지 않는다) | 피드백 루프 없이 된다. load·store와 앞선 명령이 깊이 첨부를 쓰지 않고(`LOAD`는 읽기, `STORE_OP_NONE`은 쓰지 않으면 접근 없음) 깊이 쓰기가 꺼져 있으면 된다. 비규범 절이 이 조합을 권한다. "유효하다"를 한 문장으로 말한 곳은 없고, VUID를 맞춰 본 해석이다 | EB(Layout Access Compatibility), V/renderpass.html(Sampling From a Read-Only Attachment), R/vkCmdDraw.html(VUID-None-10796, 12339, 06886) |
 | `EndRendering` | 할 일이 없다 | `vkCmdEndRendering` | R/vkCmdBeginRendering.html |
 | `SetViewport` | `RSSetViewports` | `vkCmdSetViewport`. `y`에 아래쪽 끝, `height`에 음수를 넣어 Y를 뒤집는다 | R/VkViewport.html, V/vertexpostproc.html |
 | `SetScissorRect` | `RSSetScissorRects` | `vkCmdSetScissor` | — |
 | `SetPipeline` | `SetPipelineState` | `vkCmdBindPipeline` | — |
 | `SetDrawConstants` | `SetGraphicsRoot32BitConstants`. 루트 파라미터의 가시성은 `D3D12_SHADER_VISIBILITY_ALL` | `vkCmdPushConstants`. 범위와 호출의 단계를 모두 태스크·메시·프래그먼트로 한다. 호출은 겹치는 범위의 단계를 빠짐없이 적어야 한다 | L/api/d3d12/ne-d3d12-d3d12_shader_visibility, R/vkCmdPushConstants.html(VUID 01795, 01796) |
 | `DispatchMesh(n)` | `DispatchMesh(n, 1, 1)` | `vkCmdDrawMeshTasksEXT(n, 1, 1)` | MS(DispatchMesh API), R/vkCmdDrawMeshTasksEXT.html |
+| `SetPipeline(ComputePipeline)` | `SetPipelineState`(컴퓨트 PSO). 그래픽 PSO를 바꾸는지는 문서에 없어, 그리기와 디스패치를 오갈 때 다시 설정하는 규칙을 둔다 **[추론]** | `vkCmdBindPipeline`(`VK_PIPELINE_BIND_POINT_COMPUTE`) | L/api/d3d12/nf-d3d12-id3d12graphicscommandlist-setpipelinestate |
+| `SetComputeConstants` | `SetComputeRoot32BitConstants(0, …)`. 컴퓨트 루트 시그니처는 `BeginFrame`에서 `SetDescriptorHeaps` 뒤에 설정한다(그래픽·컴퓨트 루트 시그니처는 따로 설정된다) | `vkCmdPushConstants`. 범위 하나에 태스크·메시·프래그먼트·컴퓨트를 넣고, 그리기·컴퓨트 상수 모두 네 단계를 적는다. 값은 바인드 포인트별로 맞춰야 한다 | SM66(SetDescriptorHeaps and Set*RootSignature), L/direct3d12/using-a-root-signature, R/vkCmdPushConstants.html(VUID 01795, 01796), R/vkCmdDispatch.html(VUID-None-08601) |
+| `Dispatch(x, y, z)` | `Dispatch`. 차원마다 65535 이하 | `vkCmdDispatch`. `maxComputeWorkGroupCount`(최소 65535) 이하, 렌더 패스 밖 | L/api/d3d12/nf-d3d12-id3d12graphicscommandlist-dispatch, R/vkCmdDispatch.html(VUID 00386–00388, 10672), V/limits.html |
 | `BeginEvent`, `EndEvent` | `PIXBeginEvent`, `PIXEndEvent` | `vkCmdBeginDebugUtilsLabelEXT`, `vkCmdEndDebugUtilsLabelEXT` | L/api/d3d12/nf-d3d12-id3d12graphicscommandlist-beginevent, R/vkCmdBeginDebugUtilsLabelEXT.html |
 
 ## 4. TextureState
@@ -97,9 +110,19 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 | `RenderTarget` | `SYNC_RENDER_TARGET`, `RENDER_TARGET`, `RENDER_TARGET` | `COLOR_ATTACHMENT_OUTPUT`, `COLOR_ATTACHMENT_READ`·`WRITE`, `COLOR_ATTACHMENT_OPTIMAL` |
 | `DepthWrite` | `SYNC_DEPTH_STENCIL`, `DEPTH_STENCIL_WRITE`, `DEPTH_STENCIL_WRITE` | `EARLY_FRAGMENT_TESTS`·`LATE_FRAGMENT_TESTS`, `DEPTH_STENCIL_ATTACHMENT_READ`·`WRITE`, `DEPTH_ATTACHMENT_OPTIMAL` |
 | `PixelShaderRead`(`DepthTexture`만) | `SYNC_PIXEL_SHADING`, `SHADER_RESOURCE`, `DIRECT_QUEUE_SHADER_RESOURCE` | `FRAGMENT_SHADER`, `SHADER_SAMPLED_READ`, `DEPTH_READ_ONLY_OPTIMAL`(aspect 깊이) |
+| `DepthRead`(`DepthBuffer`만) | `SYNC_DEPTH_STENCIL`·`SYNC_PIXEL_SHADING`, `DEPTH_STENCIL_READ`·`SHADER_RESOURCE`, `DIRECT_QUEUE_GENERIC_READ` | `EARLY_FRAGMENT_TESTS`·`LATE_FRAGMENT_TESTS`·`FRAGMENT_SHADER`, `DEPTH_STENCIL_ATTACHMENT_READ`·`SHADER_SAMPLED_READ`, `DEPTH_READ_ONLY_OPTIMAL` |
 | `Present` | `SYNC_NONE`, `NO_ACCESS`, `PRESENT` | `NONE`, `NONE`, `PRESENT_SRC_KHR` |
 
-근거: EB, V/synchronization.html
+근거: EB, V/synchronization.html, R/VkImageLayout.html(`DEPTH_READ_ONLY_OPTIMAL`은 깊이 첨부 읽기와 셰이더 샘플링을 함께 허용한다)
+
+`BufferState`(쓰기 버퍼):
+
+| RHI | DirectX 12(동기화, 접근) | Vulkan(단계, 접근) |
+|---|---|---|
+| `ComputeReadWrite` | `SYNC_COMPUTE_SHADING`, `UNORDERED_ACCESS` | `COMPUTE_SHADER`, `SHADER_STORAGE_READ`·`SHADER_STORAGE_WRITE` |
+| `ShaderRead` | `SYNC_ALL_SHADING`, `SHADER_RESOURCE` | `COMPUTE_SHADER`·`TASK_SHADER_EXT`·`MESH_SHADER_EXT`·`FRAGMENT_SHADER`, `SHADER_STORAGE_READ` |
+
+근거: EB(`D3D12_BARRIER_SYNC_ALL_SHADING`은 모든 셰이더 실행을 덮는다, 접근·동기화 호환 표), V/synchronization.html(Access Types 표 2)
 
 `Undefined`는 내용만 버리고 앞선 GPU 작업은 끝나기를 기다린다.
 
@@ -121,7 +144,7 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 
 ## 6. 바인드리스 번호
 
-`Buffer::GetBindlessIndex`, `SampledTexture::GetBindlessIndex`, `DepthTexture::GetBindlessIndex`, `PerFrameBuffer::Write`가 돌려주는 번호가 셰이더의 `ResourceDescriptorHeap[번호]`다. 고정 샘플러는 `SamplerDescriptorHeap[번호]`로 읽고, 번호는 `RHI\Types.h`의 상수다. DirectX 12는 샘플러 힙의 번호, Vulkan은 셋 0 바인딩 1 배열의 번호다.
+`Buffer::GetBindlessIndex`, `SampledTexture::GetBindlessIndex`, `DepthTexture::GetBindlessIndex`, `DepthBuffer::GetBindlessIndex`, `WritableBuffer::GetBindlessIndex`·`GetWritableIndex`, `PerFrameBuffer::Write`가 돌려주는 번호가 셰이더의 `ResourceDescriptorHeap[번호]`다. 고정 샘플러는 `SamplerDescriptorHeap[번호]`로 읽고, 번호는 `RHI\Types.h`의 상수다. DirectX 12는 샘플러 힙의 번호, Vulkan은 셋 0 바인딩 1 배열의 번호다.
 
 | DirectX 12 | Vulkan | 근거 |
 |---|---|---|
@@ -139,6 +162,9 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 | 드로우별 상수 | 루트 시그니처 전체 64 DWORD(256바이트) | 1.3은 128바이트, 1.4는 256바이트 | `c_maxDrawConstantsSize` |
 | 버퍼 원소 크기 | 2048바이트(`D3D12_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES`) | 따로 없음 | `c_maxBufferStride`, 4의 배수 |
 | 버퍼 전체 크기(뷰) | 원소 수로 정해짐 | `maxStorageBufferRange` 2^27바이트 | — |
+| 쓰기 버퍼 크기 | 리소스 하나 128MB 보장 | `maxStorageBufferRange` 2^27바이트 | `c_maxWritableBufferSize` |
+| 차원당 컴퓨트 그룹 수 | 65535(`D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION`) | `maxComputeWorkGroupCount` 65535 | `c_maxComputeGroupCount` |
+| 컴퓨트 groupshared | — | `maxComputeSharedMemorySize` 16384바이트 | 셰이더가 지킨다 |
 | 프레임별 버퍼 크기(사본 하나) | 리소스 하나 128MB 보장(`D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM`)에 사본 `c_frameCount`개 | `maxStorageBufferRange` 2^27바이트 | `c_maxPerFrameBufferSize` |
 | 텍스처 너비·높이 | 16384(`D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION`) | `maxImageDimension2D` 4096 | `c_maxTextureSize` |
 | 큐브 텍스처 면 크기 | 16384(`D3D12_REQ_TEXTURECUBE_DIMENSION`) | `maxImageDimensionCube` 4096 | `c_maxTextureSize` |

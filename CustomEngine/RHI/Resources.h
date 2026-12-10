@@ -37,9 +37,30 @@ namespace RHI
 		virtual uint32_t Write(std::span<const std::byte> data) = 0;
 	};
 
-	// A depth buffer or an image of a swap chain.
+	// Elements that compute shaders write and any shader reads, set at creation (Device::CreateWritableBuffer). Compute shaders write
+	// it as RWStructuredBuffer<T> through the writable index, and compute, task, mesh and pixel shaders read it as StructuredBuffer<T>
+	// through the bindless index. Shaders do not use the hidden counter (IncrementCounter, DecrementCounter, Append, Consume). Uses
+	// within a frame are separated by barriers (CommandList::BufferBarrier).
+	class WritableBuffer : public Resource
+	{
+	public:
+		// Indices for ResourceDescriptorHeap in shaders, fixed for the lifetime of the buffer.
+		virtual uint32_t GetBindlessIndex() const = 0;
+		virtual uint32_t GetWritableIndex() const = 0;
+	};
+
+	// An image of a swap chain.
 	class Texture : public Resource
 	{
+	};
+
+	// The depth of what draws render into a Texture, D32Float. Draws test and write it in TextureState::DepthWrite, or test it while
+	// pixel shaders read it as Texture2D<float> in TextureState::DepthRead. Its states are Undefined, DepthWrite and DepthRead.
+	class DepthBuffer : public Resource
+	{
+	public:
+		// Index for ResourceDescriptorHeap in shaders, read only in TextureState::DepthRead, fixed for the lifetime of the buffer.
+		virtual uint32_t GetBindlessIndex() const = 0;
 	};
 
 	// A 2D image without mipmaps that shaders read as Texture2D<float4>, or a cube with mipmaps that they read as TextureCube<float4>,
@@ -110,6 +131,11 @@ namespace RHI
 	// Shaders with the state of the description and what every draw uses: the mesh shader outputs triangles, solid fill,
 	// clockwise triangles are front faces.
 	class GraphicsPipeline : public Resource
+	{
+	};
+
+	// A compute shader (Device::CreateComputePipeline).
+	class ComputePipeline : public Resource
 	{
 	};
 }

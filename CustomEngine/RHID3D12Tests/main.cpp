@@ -1,4 +1,4 @@
-// Tests the Direct3D 12 backend without a window. Needs a GPU that the backend supports.
+// Tests the Direct3D 12 backend without a window, and the particle simulation on it. Needs a GPU that the backend supports.
 // Prints every failed check and returns 1 if there is one.
 
 #include "..\RHID3D12\BindlessIndexAllocator.h"
@@ -6,19 +6,35 @@
 #include "..\RHID3D12\D3D12Device.h"
 #include "..\RHID3D12\D3D12Resources.h"
 
+#include "..\Content\ParticleSimulation.h"
 #include "..\Environments\Half.h"
 
+#include "BufferQuadMeshShader.h"
+#include "DepthReadPixelShader.h"
+#include "ParticleMeshShader.h"
+#include "ParticlePixelShader.h"
+#include "ParticleShadowPixelShader.h"
+#include "ParticleSimulateComputeShader.h"
+#include "ParticleSortKeysComputeShader.h"
+#include "ParticleSortStepComputeShader.h"
+#include "ParticleSpawnComputeShader.h"
+#include "ReverseAddComputeShader.h"
 #include "SampleDepthPixelShader.h"
 #include "SampleTexturePixelShader.h"
 #include "SpriteMeshShader.h"
 #include "SpritePixelShader.h"
+#include "VertexColorPixelShader.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <limits>
+#include <memory>
+#include <numbers>
 #include <optional>
 #include <set>
 #include <source_location>
@@ -159,7 +175,8 @@ namespace
 
 		// The copies as the GPU sees them, through a readback buffer.
 		constexpr uint64_t c_copiesSize = uint64_t{ c_size } * RHI::c_frameCount;
-		const RHI::ComPtr<ID3D12Resource> readback = native.CreateBufferResource(D3D12_HEAP_TYPE_READBACK, c_copiesSize, "Test readback buffer");
+		const RHI::ComPtr<ID3D12Resource> readback = native.CreateBufferResource(D3D12_HEAP_TYPE_READBACK, c_copiesSize, D3D12_RESOURCE_FLAG_NONE,
+			"Test readback buffer");
 		RHI::ComPtr<ID3D12CommandAllocator> allocator;
 		RHI::ThrowIfFailed(native.GetNative().CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
 		RHI::ComPtr<ID3D12GraphicsCommandList> list;
@@ -294,7 +311,8 @@ namespace
 		UINT64 totalSize = 0;
 		native.GetNative().GetCopyableFootprints1(&desc, 0, 1, 0, &footprint, &rowCount, &rowSize, &totalSize);
 		Check(footprint.Footprint.RowPitch > rowSize, "the rows of the copy are padded");
-		const RHI::ComPtr<ID3D12Resource> readback = native.CreateBufferResource(D3D12_HEAP_TYPE_READBACK, totalSize, "Test readback buffer");
+		const RHI::ComPtr<ID3D12Resource> readback = native.CreateBufferResource(D3D12_HEAP_TYPE_READBACK, totalSize, D3D12_RESOURCE_FLAG_NONE,
+			"Test readback buffer");
 
 		RHI::ComPtr<ID3D12CommandAllocator> allocator;
 		RHI::ThrowIfFailed(native.GetNative().CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
@@ -363,7 +381,8 @@ namespace
 		UINT64 rowSize = 0;
 		UINT64 totalSize = 0;
 		device.GetNative().GetCopyableFootprints1(&desc, subresource, 1, 0, &footprint, &rowCount, &rowSize, &totalSize);
-		const RHI::ComPtr<ID3D12Resource> readback = device.CreateBufferResource(D3D12_HEAP_TYPE_READBACK, totalSize, "Test readback buffer");
+		const RHI::ComPtr<ID3D12Resource> readback = device.CreateBufferResource(D3D12_HEAP_TYPE_READBACK, totalSize, D3D12_RESOURCE_FLAG_NONE,
+			"Test readback buffer");
 
 		RHI::ComPtr<ID3D12CommandAllocator> allocator;
 		RHI::ThrowIfFailed(device.GetNative().CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
@@ -453,7 +472,7 @@ namespace
 		native.GetNative().CreateRenderTargetView(resource.Get(), nullptr, view);
 		RHI::D3D12Texture target(resource, view);
 
-		const std::unique_ptr<RHI::Texture> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, "Test depth buffer");
 		const std::unique_ptr<RHI::GraphicsPipeline> pipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
 			std::as_bytes(std::span(g_SpritePixelShader)), targetFormat, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::Off,
 			RHI::CullMode::None }, "Test texel pipeline");
@@ -632,7 +651,7 @@ namespace
 		native.GetNative().CreateRenderTargetView(resource.Get(), nullptr, view);
 		RHI::D3D12Texture target(resource, view);
 
-		const std::unique_ptr<RHI::Texture> depthBuffer = device.CreateDepthBuffer(width, c_height, RHI::Format::D32Float, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(width, c_height, RHI::Format::D32Float, "Test depth buffer");
 		const std::unique_ptr<RHI::GraphicsPipeline> pipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
 			std::as_bytes(std::span(g_SampleTexturePixelShader)), c_targetFormat, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::Off,
 			RHI::CullMode::None }, "Test sample pipeline");
@@ -778,7 +797,7 @@ namespace
 			"a pipeline with a render target and without a pixel shader throws");
 
 		const std::unique_ptr<RHI::DepthTexture> depthTexture = device.CreateDepthTexture(1, 1, 2, c_format, "Test depth texture");
-		const std::unique_ptr<RHI::Texture> depthBuffer = device.CreateDepthBuffer(1, 1, c_format, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(1, 1, c_format, "Test depth buffer");
 		RHI::CommandList& commandList = device.BeginFrame();
 		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*depthTexture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget); },
 			"a depth texture that becomes a render target throws");
@@ -865,7 +884,7 @@ namespace
 			"Test depth texture");
 		const std::unique_ptr<RHI::GraphicsPipeline> depthPipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
 			{}, std::nullopt, c_depthFormat, RHI::BlendMode::None, RHI::DepthMode::TestAndWrite, RHI::CullMode::None }, "Test depth pipeline");
-		const std::unique_ptr<RHI::Texture> depthBuffer = device.CreateDepthBuffer(width, c_height, c_depthFormat, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(width, c_height, c_depthFormat, "Test depth buffer");
 		const std::unique_ptr<RHI::GraphicsPipeline> samplePipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
 			std::as_bytes(std::span(g_SampleDepthPixelShader)), c_targetFormat, c_depthFormat, RHI::BlendMode::None, RHI::DepthMode::Off,
 			RHI::CullMode::None }, "Test depth sample pipeline");
@@ -929,6 +948,461 @@ namespace
 			"them with a depth, blended between texels");
 	}
 
+	// An R8G8B8A8Unorm render target outside of the RHI, which a frame leaves in TextureState::Present for ReadTexture.
+	struct TestRenderTarget
+	{
+		RHI::ComPtr<ID3D12Resource> Resource;
+		RHI::ComPtr<ID3D12DescriptorHeap> ViewHeap;
+		std::unique_ptr<RHI::D3D12Texture> Texture;
+	};
+
+	constexpr RHI::Format c_testTargetFormat = RHI::Format::R8G8B8A8Unorm;
+
+	TestRenderTarget CreateRenderTarget(RHI::D3D12Device& device, uint32_t width, uint32_t height, const RHI::Color& clearColor)
+	{
+		D3D12_HEAP_PROPERTIES heap = {};
+		heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+		D3D12_RESOURCE_DESC1 desc = {};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+		desc.Width = width;
+		desc.Height = height;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.Format = RHI::ToNative(c_testTargetFormat);
+		desc.SampleDesc.Count = 1;
+		desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+		D3D12_CLEAR_VALUE clearValue = { desc.Format, { clearColor.Red, clearColor.Green, clearColor.Blue, clearColor.Alpha } };
+
+		TestRenderTarget target;
+		RHI::ThrowIfFailed(device.GetNative().CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED,
+			&clearValue, nullptr, 0, nullptr, IID_PPV_ARGS(&target.Resource)));
+		target.ViewHeap = RHI::CreateViewHeap(device.GetNative(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
+		const D3D12_CPU_DESCRIPTOR_HANDLE view = target.ViewHeap->GetCPUDescriptorHandleForHeapStart();
+		device.GetNative().CreateRenderTargetView(target.Resource.Get(), nullptr, view);
+		target.Texture = std::make_unique<RHI::D3D12Texture>(target.Resource, view);
+		return target;
+	}
+
+	// Copies a buffer back to the CPU, outside of the RHI, in an ExecuteCommandLists call after the frames that wrote it.
+	std::vector<uint32_t> ReadBuffer(RHI::D3D12Device& device, ID3D12Resource& resource)
+	{
+		const uint64_t size = resource.GetDesc().Width;
+		const RHI::ComPtr<ID3D12Resource> readback = device.CreateBufferResource(D3D12_HEAP_TYPE_READBACK, size, D3D12_RESOURCE_FLAG_NONE,
+			"Test readback buffer");
+		RHI::ComPtr<ID3D12CommandAllocator> allocator;
+		RHI::ThrowIfFailed(device.GetNative().CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+		RHI::ComPtr<ID3D12GraphicsCommandList> list;
+		RHI::ThrowIfFailed(device.GetNative().CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)));
+		list->CopyBufferRegion(readback.Get(), 0, &resource, 0, size);
+		RHI::ThrowIfFailed(list->Close());
+		ID3D12CommandList* const lists[] = { list.Get() };
+		device.GetQueue().ExecuteCommandLists(1, lists);
+		device.WaitForGpu();
+
+		void* mapped = nullptr;
+		const D3D12_RANGE readRange = { 0, static_cast<SIZE_T>(size) };
+		RHI::ThrowIfFailed(readback->Map(0, &readRange, &mapped));
+		std::vector<uint32_t> elements(static_cast<size_t>(size / sizeof(uint32_t)));
+		std::memcpy(elements.data(), mapped, elements.size() * sizeof(uint32_t));
+		const D3D12_RANGE noWrite = {};
+		readback->Unmap(0, &noWrite);
+		return elements;
+	}
+
+	ID3D12Resource& NativeResource(RHI::WritableBuffer& buffer)
+	{
+		return static_cast<RHI::D3D12WritableBuffer&>(buffer).GetResource();
+	}
+
+	// Matches ReverseAddConstants and c_groupSize in ReverseAddComputeShader.hlsl.
+	struct ReverseAddConstants
+	{
+		uint32_t source;
+		uint32_t sourceWritable;
+		uint32_t destination;
+		uint32_t count;
+		uint32_t add;
+	};
+	constexpr uint32_t c_reverseAddGroupSize = 64;
+
+	std::unique_ptr<RHI::ComputePipeline> CreateReverseAddPipeline(RHI::Device& device)
+	{
+		return device.CreateComputePipeline(std::as_bytes(std::span(g_ReverseAddComputeShader)), "Test reverse add pipeline");
+	}
+
+	// Element i of the first `count` elements of the destination becomes element count - 1 - i of the source plus `add`.
+	void ReverseAdd(RHI::CommandList& commandList, uint32_t source, bool sourceWritable, uint32_t destination, uint32_t count, uint32_t add)
+	{
+		const ReverseAddConstants constants = { source, sourceWritable ? 1u : 0u, destination, count, add };
+		commandList.SetComputeConstants(std::as_bytes(std::span(&constants, 1)));
+		commandList.Dispatch((count + c_reverseAddGroupSize - 1) / c_reverseAddGroupSize, 1, 1);
+	}
+
+	void TestComputeArguments(RHI::Device& device)
+	{
+		constexpr uint32_t c_stride = sizeof(uint32_t);
+		const std::array<std::byte, 64> data = {};
+		const std::span<const std::byte> bytes(data);
+		CheckThrows<std::invalid_argument>([&] { device.CreateWritableBuffer(0, 1, {}, "Test"); }, "a writable buffer with a stride of 0 throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateWritableBuffer(6, 1, {}, "Test"); },
+			"a writable buffer with a stride that is no multiple of 4 throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateWritableBuffer(RHI::c_maxBufferStride + 4, 1, {}, "Test"); },
+			"a writable buffer with a stride above the limit throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateWritableBuffer(c_stride, 0, {}, "Test"); }, "a writable buffer without elements throws");
+		constexpr uint32_t c_largestCount = RHI::c_maxWritableBufferSize / RHI::c_maxBufferStride;
+		CheckThrows<std::invalid_argument>([&] { device.CreateWritableBuffer(RHI::c_maxBufferStride, c_largestCount + 1, {}, "Test"); },
+			"a writable buffer above the size limit throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateWritableBuffer(c_stride, UINT32_MAX, {}, "Test"); },
+			"a writable buffer of a size beyond 32 bits throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateWritableBuffer(c_stride, 4, bytes.first(12), "Test"); },
+			"a writable buffer with too little data throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateWritableBuffer(c_stride, 4, bytes.first(20), "Test"); },
+			"a writable buffer with too much data throws");
+		Check(device.CreateWritableBuffer(RHI::c_maxBufferStride, c_largestCount, {}, "Test") != nullptr, "the largest writable buffer works");
+		CheckThrows<std::invalid_argument>([&] { device.CreateComputePipeline({}, "Test"); }, "a compute pipeline without a shader throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateDepthBuffer(1, 1, RHI::Format::R8G8B8A8Unorm, "Test"); },
+			"a depth buffer of a color format throws");
+
+		const std::unique_ptr<RHI::WritableBuffer> buffer = device.CreateWritableBuffer(c_stride, 1, {}, "Test writable buffer");
+		Check(buffer->GetWritableIndex() != buffer->GetBindlessIndex(), "the writable index and the bindless index of a buffer differ");
+		const std::unique_ptr<RHI::ComputePipeline> pipeline = CreateReverseAddPipeline(device);
+		RHI::CommandList& commandList = device.BeginFrame();
+		CheckThrows<std::invalid_argument>([&] { commandList.SetComputeConstants(bytes.first(6)); }, "compute constants that are no multiple of 4 throw");
+		CheckThrows<std::invalid_argument>([&] { std::array<std::byte, RHI::c_maxDrawConstantsSize + 4> tooMany = {};
+			commandList.SetComputeConstants(tooMany); }, "compute constants above the limit throw");
+		constexpr uint32_t c_tooMany = RHI::c_maxComputeGroupCount + 1;
+		CheckThrows<std::invalid_argument>([&] { commandList.Dispatch(c_tooMany, 1, 1); }, "a dispatch of too many groups in x throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.Dispatch(1, c_tooMany, 1); }, "a dispatch of too many groups in y throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.Dispatch(1, 1, c_tooMany); }, "a dispatch of too many groups in z throws");
+		constexpr int c_unknown = 7;
+		CheckThrows<std::invalid_argument>([&] { commandList.BufferBarrier(*buffer, static_cast<RHI::BufferState>(c_unknown), RHI::BufferState::ShaderRead); },
+			"an unknown buffer state throws");
+		commandList.SetPipeline(*pipeline);
+		ReverseAdd(commandList, buffer->GetWritableIndex(), true, buffer->GetWritableIndex(), 1, 1);
+		device.SubmitFrame();
+	}
+
+	// A compute shader reads one buffer through its bindless index and writes another through its writable index, both used for the
+	// first time in the frame, without barriers.
+	void TestComputeWrite(RHI::Device& device)
+	{
+		constexpr uint32_t c_count = 1000;	// Not a multiple of the group size, so the last group has threads past the end.
+		constexpr uint32_t c_written = c_count / 2;
+		constexpr uint32_t c_add = 7;
+		std::vector<uint32_t> source(c_count);
+		for (uint32_t i = 0; i < c_count; i++)
+		{
+			source[i] = i * 3 + 1;
+		}
+		const std::unique_ptr<RHI::WritableBuffer> sourceBuffer = device.CreateWritableBuffer(sizeof(uint32_t), c_count,
+			std::as_bytes(std::span(source)), "Test source buffer");
+		const std::unique_ptr<RHI::WritableBuffer> destination = device.CreateWritableBuffer(sizeof(uint32_t), c_count, {}, "Test destination buffer");
+		const std::unique_ptr<RHI::ComputePipeline> pipeline = CreateReverseAddPipeline(device);
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		commandList.SetPipeline(*pipeline);
+		ReverseAdd(commandList, sourceBuffer->GetBindlessIndex(), false, destination->GetWritableIndex(), c_written, c_add);
+		device.SubmitFrame();
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		Check(ReadBuffer(native, NativeResource(*sourceBuffer)) == source, "a writable buffer starts as its data");
+		std::vector<uint32_t> expected(c_count);
+		for (uint32_t i = 0; i < c_written; i++)
+		{
+			expected[i] = source[c_written - 1 - i] + c_add;
+		}
+		Check(ReadBuffer(native, NativeResource(*destination)) == expected,
+			"a compute shader writes what it read through the bindless index, and the rest of a buffer without data stays zero");
+	}
+
+	// Dispatches that each read what the one before wrote in other groups, through writable indices, with barriers between them. Then
+	// dispatches of one thread that each add to the same element, which lose additions if they overlap.
+	void TestDispatchBarriers(RHI::Device& device)
+	{
+		constexpr uint32_t c_count = 1u << 20;
+		constexpr uint32_t c_steps = 8;	// Even, so the last step writes the first buffer.
+		constexpr uint32_t c_additions = 64;
+		std::vector<uint32_t> initial(c_count);
+		for (uint32_t i = 0; i < c_count; i++)
+		{
+			initial[i] = i;
+		}
+		const std::unique_ptr<RHI::WritableBuffer> first = device.CreateWritableBuffer(sizeof(uint32_t), c_count,
+			std::as_bytes(std::span(initial)), "Test first buffer");
+		const std::unique_ptr<RHI::WritableBuffer> second = device.CreateWritableBuffer(sizeof(uint32_t), c_count, {}, "Test second buffer");
+		const std::unique_ptr<RHI::WritableBuffer> counter = device.CreateWritableBuffer(sizeof(uint32_t), 1, {}, "Test counter");
+		const std::unique_ptr<RHI::ComputePipeline> pipeline = CreateReverseAddPipeline(device);
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		commandList.SetPipeline(*pipeline);
+		for (uint32_t step = 0; step < c_steps; step++)
+		{
+			if (step > 0)
+			{
+				commandList.BufferBarrier(*first, RHI::BufferState::ComputeReadWrite, RHI::BufferState::ComputeReadWrite);
+				commandList.BufferBarrier(*second, RHI::BufferState::ComputeReadWrite, RHI::BufferState::ComputeReadWrite);
+			}
+			const RHI::WritableBuffer& source = step % 2 == 0 ? *first : *second;
+			const RHI::WritableBuffer& destination = step % 2 == 0 ? *second : *first;
+			ReverseAdd(commandList, source.GetWritableIndex(), true, destination.GetWritableIndex(), c_count, 1);
+		}
+		for (uint32_t addition = 0; addition < c_additions; addition++)
+		{
+			if (addition > 0)
+			{
+				commandList.BufferBarrier(*counter, RHI::BufferState::ComputeReadWrite, RHI::BufferState::ComputeReadWrite);
+			}
+			ReverseAdd(commandList, counter->GetWritableIndex(), true, counter->GetWritableIndex(), 1, 1);
+		}
+		device.SubmitFrame();
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const std::vector<uint32_t> result = ReadBuffer(native, NativeResource(*first));
+		bool same = true;
+		for (uint32_t i = 0; i < c_count; i++)
+		{
+			same = same && result[i] == initial[i] + c_steps;
+		}
+		Check(same, "a barrier from compute read and write to itself makes the writes of a dispatch visible to the next");
+		Check(ReadBuffer(native, NativeResource(*counter))[0] == c_additions, "a barrier from compute read and write to itself orders dispatches");
+	}
+
+	// Matches BufferQuadConstants in BufferQuadMeshShader.hlsl.
+	struct BufferQuadConstants
+	{
+		uint32_t colors;
+		uint32_t columns;
+	};
+
+	// The bytes of an RGBA8 color with red in the lowest byte, as BufferQuadMeshShader reads it.
+	std::array<uint8_t, c_bytesPerPixel> ColorBytes(uint32_t color)
+	{
+		return { static_cast<uint8_t>(color), static_cast<uint8_t>(color >> 8), static_cast<uint8_t>(color >> 16), static_cast<uint8_t>(color >> 24) };
+	}
+
+	// A compute shader writes colors that a mesh shader reads to draw the first row, then writes them again for the second row,
+	// which a second rendering draws over the first while the depth buffer is read only.
+	void TestComputeToMesh(RHI::Device& device)
+	{
+		constexpr uint32_t c_columns = 4;
+		constexpr uint32_t c_rows = 2;
+		constexpr std::array<uint32_t, c_columns> c_source = { 0xFF102030, 0xFF405060, 0xFF708090, 0xFFA0B0C0 };
+		constexpr uint32_t c_secondAdd = 0x00040404;	// Adds 4 to red, green and blue, without a carry.
+		const std::unique_ptr<RHI::WritableBuffer> source = device.CreateWritableBuffer(sizeof(uint32_t), c_columns,
+			std::as_bytes(std::span(c_source)), "Test source colors");
+		const std::unique_ptr<RHI::WritableBuffer> colors = device.CreateWritableBuffer(sizeof(uint32_t), c_columns, {}, "Test colors");
+		const std::unique_ptr<RHI::ComputePipeline> computePipeline = CreateReverseAddPipeline(device);
+		const std::unique_ptr<RHI::GraphicsPipeline> drawPipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_BufferQuadMeshShader)),
+			std::as_bytes(std::span(g_VertexColorPixelShader)), c_testTargetFormat, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::Off,
+			RHI::CullMode::None }, "Test buffer quad pipeline");
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const TestRenderTarget target = CreateRenderTarget(native, c_columns, c_rows, clearColor);
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_columns, c_rows, RHI::Format::D32Float, "Test depth buffer");
+		const BufferQuadConstants drawConstants = { colors->GetBindlessIndex(), c_columns };
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		for (uint32_t row = 0; row < c_rows; row++)
+		{
+			if (row > 0)
+			{
+				commandList.BufferBarrier(*colors, RHI::BufferState::ShaderRead, RHI::BufferState::ComputeReadWrite);
+			}
+			commandList.SetPipeline(*computePipeline);
+			ReverseAdd(commandList, source->GetBindlessIndex(), false, colors->GetWritableIndex(), c_columns, row == 0 ? 0 : c_secondAdd);
+			commandList.BufferBarrier(*colors, RHI::BufferState::ComputeReadWrite, RHI::BufferState::ShaderRead);
+			if (row == 0)
+			{
+				commandList.BeginRendering(*target.Texture, clearColor, *depthBuffer);
+			}
+			else
+			{
+				commandList.TextureBarrier(*depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead);
+				commandList.BeginRendering(*target.Texture, *depthBuffer);
+			}
+			commandList.SetViewport({ 0.0f, static_cast<float>(row), static_cast<float>(c_columns), 1.0f });
+			commandList.SetScissorRect({ 0, 0, c_columns, c_rows });
+			commandList.SetPipeline(*drawPipeline);
+			commandList.SetDrawConstants(std::as_bytes(std::span(&drawConstants, 1)));
+			commandList.DispatchMesh(c_columns);
+			commandList.EndRendering();
+		}
+		// The layout PRESENT is COMMON, which a later ExecuteCommandLists call can copy from without a barrier.
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+
+		std::vector<uint8_t> expected;
+		for (uint32_t row = 0; row < c_rows; row++)
+		{
+			for (uint32_t column = 0; column < c_columns; column++)
+			{
+				const std::array<uint8_t, c_bytesPerPixel> color = ColorBytes(c_source[c_columns - 1 - column] + (row == 0 ? 0 : c_secondAdd));
+				expected.insert(expected.end(), color.begin(), color.end());
+			}
+		}
+		Check(PixelsAre(ReadTexture(native, *target.Resource.Get()), expected),
+			"a mesh shader reads what a compute shader wrote, and the next write waits for the reads");
+	}
+
+	// Matches DepthReadDrawConstants in DepthReadPixelShader.hlsl.
+	struct DepthReadDrawConstants
+	{
+		float transform[4][4];	// Transposed, because shaders read matrices column by column.
+		float uvRect[4];
+		uint32_t depthBuffer;
+	};
+
+	// Draws depths into a depth buffer, then draws one quad that tests against them without writing while its pixel shader reads
+	// them, over what the first draws left in the render target.
+	void TestDepthRead(RHI::Device& device)
+	{
+		constexpr uint32_t c_width = 4;
+		constexpr uint32_t c_height = 1;
+		constexpr std::array<float, c_width> c_sceneDepths = { 0.25f, 0.75f, 0.375f, 0.875f };
+		constexpr float c_drawDepth = 0.5f;
+		constexpr std::array<uint8_t, c_bytesPerPixel> c_opaque = { 0, 0, 255, 255 };	// The blue of the first draws.
+		constexpr uint8_t c_drawDepthByte = 128;
+		constexpr std::array<uint8_t, c_width> c_sceneDepthBytes = { 64, 191, 96, 223 };
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, clearColor);
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, "Test depth buffer");
+		const std::array<std::byte, c_bytesPerPixel> white = { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTexture(1, 1, RHI::Format::R8G8B8A8Unorm, white, "Test white texture");
+		const std::unique_ptr<RHI::GraphicsPipeline> opaquePipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
+			std::as_bytes(std::span(g_SpritePixelShader)), c_testTargetFormat, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::TestAndWrite,
+			RHI::CullMode::None }, "Test opaque pipeline");
+		const std::unique_ptr<RHI::GraphicsPipeline> readPipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
+			std::as_bytes(std::span(g_DepthReadPixelShader)), c_testTargetFormat, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::TestOnly,
+			RHI::CullMode::None }, "Test depth read pipeline");
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::DepthRead); },
+			"a texture that becomes a depth read target throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite); },
+			"a texture that becomes a depth write target throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget); },
+			"a depth buffer that becomes a render target throws");
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(*target.Texture, clearColor, *depthBuffer);
+		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(c_width), static_cast<float>(c_height) });
+		commandList.SetPipeline(*opaquePipeline);
+		for (uint32_t pixel = 0; pixel < c_width; pixel++)
+		{
+			// The quad covers the viewport at the depth of the pixel, and the scissor rectangle keeps the pixel.
+			const SpriteDrawConstants constants =
+			{
+				.transform = { { 2.0f, 0.0f, 0.0f, -1.0f }, { 0.0f, -2.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, c_sceneDepths[pixel] }, { 0.0f, 0.0f, 0.0f, 1.0f } },
+				.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+				.color = { 0.0f, 0.0f, 1.0f, 1.0f },
+				.texture = texture->GetBindlessIndex(),
+				.textureSampler = RHI::c_pointClampSampler,
+			};
+			commandList.SetScissorRect({ pixel, 0, 1, c_height });
+			commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+			commandList.DispatchMesh(1);
+		}
+		commandList.EndRendering();
+
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead);
+		commandList.BeginRendering(*target.Texture, *depthBuffer);
+		commandList.SetScissorRect({ 0, 0, c_width, c_height });
+		commandList.SetPipeline(*readPipeline);
+		const DepthReadDrawConstants constants =
+		{
+			.transform = { { 2.0f, 0.0f, 0.0f, -1.0f }, { 0.0f, -2.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, c_drawDepth }, { 0.0f, 0.0f, 0.0f, 1.0f } },
+			.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+			.depthBuffer = depthBuffer->GetBindlessIndex(),
+		};
+		commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+		commandList.DispatchMesh(1);
+		commandList.EndRendering();
+		// The debug layer checks that the depth buffer is in the layout of DepthRead when it leaves it.
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::DepthRead, RHI::TextureState::DepthWrite);
+		// The layout PRESENT is COMMON, which a later ExecuteCommandLists call can copy from without a barrier.
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+
+		std::vector<uint8_t> expected;
+		for (uint32_t pixel = 0; pixel < c_width; pixel++)
+		{
+			const std::array<uint8_t, c_bytesPerPixel> color = c_drawDepth < c_sceneDepths[pixel] ?
+				std::array<uint8_t, c_bytesPerPixel>{ c_sceneDepthBytes[pixel], c_drawDepthByte, 0, 255 } : c_opaque;
+			expected.insert(expected.end(), color.begin(), color.end());
+		}
+		Check(PixelsAre(ReadTexture(native, *target.Resource.Get()), expected),
+			"draws test a read only depth buffer while their pixel shader reads it, and keep what the render target held");
+	}
+
+	// Barriers, dispatches and BeginRendering throw between BeginRendering and EndRendering and work outside, and the frame still
+	// finishes. A frame that ends between them leaves nothing to the next frame.
+	void TestRenderingScope(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 4;
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const TestRenderTarget target = CreateRenderTarget(native, c_size, c_size, clearColor);
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_size, c_size, RHI::Format::D32Float, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthTexture> depthTexture = device.CreateDepthTexture(c_size, c_size, 1, RHI::Format::D32Float,
+			"Test depth texture");
+		const std::unique_ptr<RHI::WritableBuffer> buffer = device.CreateWritableBuffer(sizeof(uint32_t), 1, {}, "Test writable buffer");
+		const std::unique_ptr<RHI::ComputePipeline> pipeline = CreateReverseAddPipeline(device);
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		CheckThrows<std::invalid_argument>([&] { commandList.EndRendering(); }, "an EndRendering without a BeginRendering throws");
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.TextureBarrier(*depthTexture, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(*target.Texture, clearColor, *depthBuffer);
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present); },
+			"a texture barrier between BeginRendering and EndRendering throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead); },
+			"a depth buffer barrier between BeginRendering and EndRendering throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*depthTexture, RHI::TextureState::DepthWrite,
+			RHI::TextureState::PixelShaderRead); }, "a depth texture barrier between BeginRendering and EndRendering throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.BufferBarrier(*buffer, RHI::BufferState::ComputeReadWrite, RHI::BufferState::ShaderRead); },
+			"a buffer barrier between BeginRendering and EndRendering throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.Dispatch(1, 1, 1); }, "a dispatch between BeginRendering and EndRendering throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.BeginRendering(*target.Texture, clearColor, *depthBuffer); },
+			"a clearing BeginRendering between BeginRendering and EndRendering throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.BeginRendering(*target.Texture, *depthBuffer); },
+			"a read only BeginRendering between BeginRendering and EndRendering throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.BeginRendering(*depthTexture, 0); },
+			"a depth texture BeginRendering between BeginRendering and EndRendering throws");
+		commandList.EndRendering();
+		CheckThrows<std::invalid_argument>([&] { commandList.EndRendering(); }, "a second EndRendering throws");
+
+		commandList.SetPipeline(*pipeline);
+		ReverseAdd(commandList, buffer->GetWritableIndex(), true, buffer->GetWritableIndex(), 1, 1);
+		commandList.BufferBarrier(*buffer, RHI::BufferState::ComputeReadWrite, RHI::BufferState::ShaderRead);
+		commandList.BeginRendering(*depthTexture, 0);
+		commandList.EndRendering();
+		commandList.TextureBarrier(*depthTexture, RHI::TextureState::DepthWrite, RHI::TextureState::PixelShaderRead);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead);
+		commandList.BeginRendering(*target.Texture, *depthBuffer);
+		commandList.EndRendering();
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::DepthRead, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(*target.Texture, clearColor, *depthBuffer);
+		CheckThrows<std::invalid_argument>([&] { device.SubmitFrame(); }, "SubmitFrame between BeginRendering and EndRendering throws");
+		// The debug layer reports a list that the failed SubmitFrame closed and this one closes again.
+		commandList.EndRendering();
+		device.SubmitFrame();
+		Check(!device.IsLost(), "a frame submits after the SubmitFrame that threw between BeginRendering and EndRendering");
+
+		RHI::CommandList& nextList = device.BeginFrame();
+		nextList.BeginRendering(*target.Texture, clearColor, *depthBuffer);
+		nextList.EndRendering();
+		nextList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+		// The test render target is released at once, not after the GPU.
+		device.WaitForGpu();
+	}
+
 	void TestPipelines(RHI::Device& device)
 	{
 		const RHI::GraphicsPipelineDesc base = { {}, std::as_bytes(std::span(g_SpriteMeshShader)), std::as_bytes(std::span(g_SpritePixelShader)),
@@ -979,6 +1453,749 @@ namespace
 		// One per frame in progress, plus the buffer created above.
 		Check(highest <= start + RHI::c_frameCount + 1, "creating and destroying a buffer in every frame reuses indices");
 	}
+
+	// A particle and an entry of a sort list as the particle shaders keep them (Particle.hlsli).
+	struct GpuParticle
+	{
+		float position[3];
+		float age;
+		float velocity[3];
+		float lifetime;
+	};
+
+	struct GpuSortEntry
+	{
+		float depth;
+		uint32_t particle;
+	};
+
+	template <typename T>
+	std::vector<T> ReadElements(RHI::D3D12Device& device, RHI::WritableBuffer& buffer)
+	{
+		const std::vector<uint32_t> words = ReadBuffer(device, NativeResource(buffer));
+		std::vector<T> elements(words.size() * sizeof(uint32_t) / sizeof(T));
+		std::memcpy(elements.data(), words.data(), elements.size() * sizeof(T));
+		return elements;
+	}
+
+	// Without a depth bias, the shadow depths of the tests are those of the quads.
+	CustomEngine::ParticlePipelines CreateParticlePipelines(RHI::Device& device)
+	{
+		constexpr RHI::DepthBias c_noBias = {};
+		return CustomEngine::ParticlePipelines(device, { std::as_bytes(std::span(g_ParticleSpawnComputeShader)),
+			std::as_bytes(std::span(g_ParticleSimulateComputeShader)), std::as_bytes(std::span(g_ParticleSortKeysComputeShader)),
+			std::as_bytes(std::span(g_ParticleSortStepComputeShader)), std::as_bytes(std::span(g_ParticleMeshShader)),
+			std::as_bytes(std::span(g_ParticlePixelShader)), std::as_bytes(std::span(g_ParticleShadowPixelShader)) }, c_testTargetFormat,
+			RHI::Format::D32Float, RHI::Format::D32Float, c_noBias);
+	}
+
+	// Particles that spawn at the emitter and do not move or fall, which the tests change.
+	std::shared_ptr<Particles::ParticleEffect> TestEffect(uint32_t maxParticles, Particles::Blend blend)
+	{
+		auto effect = std::make_shared<Particles::ParticleEffect>();
+		effect->maxParticles = maxParticles;
+		effect->shape = Particles::EmitterShape::Box;
+		effect->boxSize = { 0.0f, 0.0f, 0.0f };
+		effect->duration = 1.0f;
+		effect->lifetime = { 1.0f, 1.0f };
+		effect->speed = { 0.0f, 0.0f };
+		effect->gravity = 0.0f;
+		effect->blend = blend;
+		effect->sheetColumns = 1;
+		effect->sheetRows = 1;
+		effect->animation = Particles::SheetAnimation::Off;
+		return effect;
+	}
+
+	constexpr uint32_t c_particleSeed = 12345;
+	const Math::Matrix4x4 c_noTransform = Math::Translation({ 0.0f, 0.0f, 0.0f });
+	constexpr Math::Vector3 c_cameraPosition = { 0.0f, 0.0f, 0.0f };
+	constexpr Math::Vector3 c_cameraForward = { 0.0f, 0.0f, -1.0f };
+
+	// Moves the particles of the instance in a frame of its own.
+	void UpdateParticles(RHI::Device& device, CustomEngine::ParticleInstance& instance, const CustomEngine::ParticlePipelines& pipelines,
+		const RHI::Buffer& lifetimeSamples, const Particles::SpawnStep& spawn, float deltaSeconds, const Math::Matrix4x4& emitter,
+		uint32_t seed = c_particleSeed)
+	{
+		RHI::CommandList& commandList = device.BeginFrame();
+		instance.Update(commandList, pipelines, { spawn, deltaSeconds, seed, emitter, c_cameraPosition, c_cameraForward }, lifetimeSamples);
+		device.SubmitFrame();
+	}
+
+	std::unique_ptr<RHI::Buffer> TestLifetimeSamples(RHI::Device& device, const Particles::ParticleEffect& effect)
+	{
+		return CustomEngine::CreateLifetimeBuffer(device, effect, "Test lifetime samples");
+	}
+
+	bool Near(float actual, float expected)
+	{
+		constexpr float c_tolerance = 1e-4f;
+		return std::abs(actual - expected) <= c_tolerance;
+	}
+
+	// Spawns and moves particles over frames, the last of which overwrites the oldest slots of the full ring, and compares them with
+	// the same steps on the CPU: the emitter turns and moves where they spawn, gravity bends their way, and dead ones keep still.
+	void TestParticleSimulation(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines)
+	{
+		constexpr uint32_t c_capacity = 8;
+		const std::shared_ptr<Particles::ParticleEffect> effect = TestEffect(c_capacity, Particles::Blend::Additive);
+		effect->speed = { 2.0f, 2.0f };
+		effect->gravity = 0.5f;
+		CustomEngine::ParticleInstance instance(device, effect, "Test particles");
+		const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
+
+		// Turns +y to -x, at (1, 2, 3).
+		const Math::Matrix4x4 emitter = { {
+			{ 0.0f, 1.0f, 0.0f, 0.0f },
+			{ -1.0f, 0.0f, 0.0f, 0.0f },
+			{ 0.0f, 0.0f, 1.0f, 0.0f },
+			{ 1.0f, 2.0f, 3.0f, 1.0f } } };
+		const GpuParticle spawned = { { 1.0f, 2.0f, 3.0f }, 0.0f, { -2.0f, 0.0f, 0.0f }, 1.0f };
+		struct Step
+		{
+			Particles::SpawnStep spawn;
+			float seconds;
+		};
+		constexpr Step c_steps[] = { { { 0, 3, 0 }, 0.25f }, { { 3, 2, 3 }, 0.5f }, { { 5, 0, 5 }, 0.25f }, { { 5, 5, 5 }, 0.25f } };
+		const float gravity = effect->gravity * Particles::c_standardGravity;
+		std::array<GpuParticle, c_capacity> expected = {};
+		for (const Step& step : c_steps)
+		{
+			UpdateParticles(device, instance, pipelines, *samples, step.spawn, step.seconds, emitter);
+			for (uint32_t i = 0; i < step.spawn.count; i++)
+			{
+				expected[(step.spawn.first + i) % c_capacity] = spawned;
+			}
+			for (GpuParticle& particle : expected)
+			{
+				if (particle.age < particle.lifetime)
+				{
+					particle.velocity[1] += gravity * step.seconds;
+					for (int axis = 0; axis < 3; axis++)
+					{
+						particle.position[axis] += particle.velocity[axis] * step.seconds;
+					}
+					particle.age += step.seconds;
+				}
+			}
+		}
+
+		const std::vector<GpuParticle> particles = ReadElements<GpuParticle>(static_cast<RHI::D3D12Device&>(device), instance.GetParticles());
+		bool same = particles.size() == c_capacity;
+		for (uint32_t slot = 0; same && slot < c_capacity; slot++)
+		{
+			const GpuParticle& actual = particles[slot];
+			const GpuParticle& wanted = expected[slot];
+			same = Near(actual.age, wanted.age) && Near(actual.lifetime, wanted.lifetime);
+			for (int axis = 0; axis < 3; axis++)
+			{
+				same = same && Near(actual.position[axis], wanted.position[axis]) && Near(actual.velocity[axis], wanted.velocity[axis]);
+			}
+		}
+		Check(same, "the particles on the GPU match the CPU after frames of spawning, moving and gravity");
+		Check(particles.size() == c_capacity && particles[0].age == 0.25f && particles[1].age == 0.25f && particles[2].age == 1.0f,
+			"a spawn past the last slot overwrites the oldest particles, and a dead particle keeps its age");
+	}
+
+	float Length(const float vector[3])
+	{
+		return std::sqrt(vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]);
+	}
+
+	// Spawns many particles of each shape with random lifetimes and speeds, which stay in their ranges and spread over them, and
+	// the same slots, sequence numbers and seed give the same particles.
+	void TestParticleRandomRanges(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines)
+	{
+		constexpr uint32_t c_count = 1000;	// More than a group of threads.
+		constexpr float c_lifetimeMin = 1.0f;
+		constexpr float c_lifetimeMax = 3.0f;
+		constexpr float c_speedMin = 0.5f;
+		constexpr float c_speedMax = 2.0f;
+		constexpr float c_radius = 2.0f;
+		constexpr float c_coneDegrees = 30.0f;
+		constexpr float c_spread = 0.1f;	// 1000 even values leave no tenth of a range empty.
+		constexpr float c_tolerance = 1e-5f;
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+
+		const Particles::EmitterShape shapes[] = { Particles::EmitterShape::Point, Particles::EmitterShape::Sphere, Particles::EmitterShape::Cone,
+			Particles::EmitterShape::Box };
+		const Math::Vector3 boxSize = { 1.0f, 2.0f, 3.0f };
+		const float coneCos = std::cos(c_coneDegrees * std::numbers::pi_v<float> / 180.0f);
+		for (const Particles::EmitterShape shape : shapes)
+		{
+			const std::shared_ptr<Particles::ParticleEffect> effect = TestEffect(c_count, Particles::Blend::Additive);
+			effect->shape = shape;
+			effect->radius = shape == Particles::EmitterShape::Point ? 0.0f : c_radius;
+			effect->coneAngle = c_coneDegrees * std::numbers::pi_v<float> / 180.0f;
+			effect->boxSize = boxSize;
+			effect->lifetime = { c_lifetimeMin, c_lifetimeMax };
+			effect->speed = { c_speedMin, c_speedMax };
+			CustomEngine::ParticleInstance instance(device, effect, "Test random particles");
+			const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
+			UpdateParticles(device, instance, pipelines, *samples, { 0, c_count, 0 }, 0.0f, c_noTransform);
+			const std::vector<GpuParticle> particles = ReadElements<GpuParticle>(native, instance.GetParticles());
+
+			bool ranges = particles.size() == c_count;
+			bool where = ranges;
+			float leastLifetime = c_lifetimeMax;
+			float mostLifetime = c_lifetimeMin;
+			float leastSpeed = c_speedMax;
+			float mostSpeed = c_speedMin;
+			for (const GpuParticle& particle : particles)
+			{
+				const float speed = Length(particle.velocity);
+				ranges = ranges && particle.lifetime >= c_lifetimeMin && particle.lifetime <= c_lifetimeMax && speed >= c_speedMin - c_tolerance &&
+					speed <= c_speedMax + c_tolerance;
+				leastLifetime = std::min(leastLifetime, particle.lifetime);
+				mostLifetime = std::max(mostLifetime, particle.lifetime);
+				leastSpeed = std::min(leastSpeed, speed);
+				mostSpeed = std::max(mostSpeed, speed);
+				const float* const p = particle.position;
+				switch (shape)
+				{
+				case Particles::EmitterShape::Point:
+					where = where && Length(p) == 0.0f;
+					break;
+				case Particles::EmitterShape::Sphere:
+					where = where && Length(p) <= c_radius + c_tolerance;
+					break;
+				case Particles::EmitterShape::Cone:
+					where = where && p[1] == 0.0f && std::sqrt(p[0] * p[0] + p[2] * p[2]) <= c_radius + c_tolerance &&
+						particle.velocity[1] / speed >= coneCos - c_tolerance;
+					break;
+				case Particles::EmitterShape::Box:
+					where = where && std::abs(p[0]) <= boxSize.x / 2 && std::abs(p[1]) <= boxSize.y / 2 && std::abs(p[2]) <= boxSize.z / 2 &&
+						particle.velocity[0] == 0.0f && particle.velocity[2] == 0.0f && particle.velocity[1] > 0.0f;
+					break;
+				}
+			}
+			Check(ranges, "random lifetimes and speeds stay in their ranges");
+			Check(leastLifetime < c_lifetimeMin + c_spread * (c_lifetimeMax - c_lifetimeMin) &&
+				mostLifetime > c_lifetimeMax - c_spread * (c_lifetimeMax - c_lifetimeMin) && leastSpeed < c_speedMin + c_spread * (c_speedMax - c_speedMin) &&
+				mostSpeed > c_speedMax - c_spread * (c_speedMax - c_speedMin), "random lifetimes and speeds spread over their ranges");
+			Check(where, "particles spawn in the shape of the emitter, a cone and a box sending them within the cone and up");
+
+			if (shape == Particles::EmitterShape::Sphere)
+			{
+				CustomEngine::ParticleInstance same(device, effect, "Test same random particles");
+				CustomEngine::ParticleInstance other(device, effect, "Test other random particles");
+				UpdateParticles(device, same, pipelines, *samples, { 0, c_count, 0 }, 0.0f, c_noTransform);
+				UpdateParticles(device, other, pipelines, *samples, { 0, c_count, 0 }, 0.0f, c_noTransform, c_particleSeed + 1);
+				const std::vector<uint32_t> first = ReadBuffer(native, NativeResource(instance.GetParticles()));
+				Check(ReadBuffer(native, NativeResource(same.GetParticles())) == first, "the same seed gives the same particles");
+				Check(ReadBuffer(native, NativeResource(other.GetParticles())) != first, "another seed gives other particles");
+			}
+		}
+	}
+
+	// Sorts a few particles at known depths, and many random ones that move in the frame, far to near with the dead ones and the
+	// entries past the ring last.
+	void TestParticleSort(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines)
+	{
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		constexpr float c_lifetime = 10.0f;
+		constexpr float c_deadDepth = -std::numeric_limits<float>::max();
+		{
+			constexpr uint32_t c_capacity = 6;	// Sorted in a list of 8.
+			constexpr std::array<float, 5> c_depths = { 3.0f, 1.0f, 5.0f, 2.0f, 4.0f };
+			constexpr std::array<uint32_t, 5> c_farToNear = { 2, 4, 0, 3, 1 };
+			const std::shared_ptr<Particles::ParticleEffect> effect = TestEffect(c_capacity, Particles::Blend::Translucent);
+			effect->lifetime = { c_lifetime, c_lifetime };
+			CustomEngine::ParticleInstance instance(device, effect, "Test sorted particles");
+			const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
+			Check(instance.GetSortList() != nullptr, "a translucent effect has a sort list");
+			for (uint32_t i = 0; i < c_depths.size(); i++)
+			{
+				UpdateParticles(device, instance, pipelines, *samples, { i, 1, i }, 0.0f, Math::Translation({ 0.5f * i, 0.0f, -c_depths[i] }));
+			}
+			const std::vector<GpuSortEntry> entries = ReadElements<GpuSortEntry>(native, *instance.GetSortList());
+			bool sorted = entries.size() == 8;
+			for (size_t i = 0; sorted && i < c_farToNear.size(); i++)
+			{
+				sorted = entries[i].particle == c_farToNear[i] && entries[i].depth == c_depths[c_farToNear[i]];
+			}
+			std::set<uint32_t> last;
+			for (size_t i = c_farToNear.size(); sorted && i < entries.size(); i++)
+			{
+				sorted = entries[i].depth == c_deadDepth;
+				last.insert(entries[i].particle);
+			}
+			Check(sorted && last == std::set<uint32_t>{ 5, 6, 7 }, "particles sort far to near, then the dead slot and the entries past the ring");
+		}
+		{
+			// Enough moving particles that sort keys taken while the simulation still writes would show.
+			constexpr uint32_t c_capacity = 60000;	// Sorted in a list of 65536.
+			constexpr uint32_t c_living = 50000;
+			constexpr uint32_t c_sortSize = 65536;
+			const std::shared_ptr<Particles::ParticleEffect> effect = TestEffect(c_capacity, Particles::Blend::Translucent);
+			effect->shape = Particles::EmitterShape::Sphere;
+			effect->radius = 10.0f;
+			effect->speed = { 1.0f, 2.0f };
+			effect->lifetime = { c_lifetime, c_lifetime };
+			CustomEngine::ParticleInstance instance(device, effect, "Test many sorted particles");
+			const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
+			UpdateParticles(device, instance, pipelines, *samples, { 0, c_living, 0 }, 1.0f, c_noTransform);
+			const std::vector<GpuSortEntry> entries = ReadElements<GpuSortEntry>(native, *instance.GetSortList());
+			const std::vector<GpuParticle> particles = ReadElements<GpuParticle>(native, instance.GetParticles());
+			bool sorted = entries.size() == c_sortSize;
+			std::vector<bool> seen(entries.size(), false);
+			for (size_t i = 0; sorted && i < entries.size(); i++)
+			{
+				const GpuSortEntry& entry = entries[i];
+				sorted = entry.particle < entries.size() && !seen[entry.particle] && (i == 0 || entries[i - 1].depth >= entry.depth);
+				if (sorted)
+				{
+					seen[entry.particle] = true;
+					// The camera looks along -z from the origin.
+					sorted = i < c_living ? entry.particle < c_living && entry.depth == -particles[entry.particle].position[2] : entry.depth == c_deadDepth;
+				}
+			}
+			Check(sorted, "many particles sort far to near by the depths to which they moved, each once, with the dead ones last");
+		}
+	}
+
+	// Draws a translucent particle, sorted, in the first pixel and an additive one in the last, each a third into its life: the frame
+	// of the sheet over the life and at a number of frames per second, times the color of the sample at that fraction of the life.
+	// The dead particles of the rings draw nothing.
+	void TestParticleDraw(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines)
+	{
+		constexpr uint32_t c_width = 4;
+		constexpr uint32_t c_height = 1;
+		constexpr uint32_t c_columns = 4;
+		constexpr uint32_t c_rows = 2;
+		constexpr std::array<uint32_t, c_columns * c_rows> c_frameColors = { 0xFF0000FF, 0xFF00FF00, 0xFFFF0000, 0xFF00FFFF, 0xFFFF00FF,
+			0xFFFFFF00, 0xFFFFFFFF, 0xFF000000 };	// Red in the lowest byte.
+		constexpr float c_lifetime = 3.0f;
+		constexpr float c_age = 1.0f;			// A third of the life: sample 21 of 64, frame 2 of 8 over the life.
+		constexpr float c_framesPerSecond = 13.0f;	// Frame 13 % 8 = 5 at the age, in the second row.
+		constexpr uint32_t c_lifeFrame = 2;
+		constexpr uint32_t c_timeFrame = 5;
+		constexpr float c_dimAlpha = 0.25f;		// Of the even samples; the odd ones have 1.
+		constexpr float c_size = 0.5f;			// A quarter of the width of the clip space, which covers one pixel.
+
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTexture(c_columns, c_rows, RHI::Format::R8G8B8A8Unorm,
+			std::as_bytes(std::span(c_frameColors)), "Test particle sheet");
+		const std::shared_ptr<Particles::ParticleEffect> overLife = TestEffect(4, Particles::Blend::Translucent);
+		const std::shared_ptr<Particles::ParticleEffect> perSecond = TestEffect(4, Particles::Blend::Additive);
+		for (Particles::ParticleEffect* effect : { overLife.get(), perSecond.get() })
+		{
+			effect->lifetime = { c_lifetime, c_lifetime };
+			effect->sheetColumns = c_columns;
+			effect->sheetRows = c_rows;
+			for (uint32_t i = 0; i < Particles::c_lifetimeSamples; i++)
+			{
+				effect->lifetimeSamples[i] = { { 1.0f, 1.0f, 1.0f, i % 2 == 1 ? 1.0f : c_dimAlpha }, c_size };
+			}
+		}
+		overLife->animation = Particles::SheetAnimation::OverLifetime;
+		perSecond->animation = Particles::SheetAnimation::FramesPerSecond;
+		perSecond->framesPerSecond = c_framesPerSecond;
+		CustomEngine::ParticleInstance first(device, overLife, "Test particles over the life");
+		CustomEngine::ParticleInstance last(device, perSecond, "Test particles per second");
+		const std::unique_ptr<RHI::Buffer> overLifeSamples = CustomEngine::CreateLifetimeBuffer(device, *overLife, "Test lifetime samples");
+		const std::unique_ptr<RHI::Buffer> perSecondSamples = CustomEngine::CreateLifetimeBuffer(device, *perSecond, "Test lifetime samples");
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, clearColor);
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, "Test depth buffer");
+		// The clip space is the world: x from -1 to 1 across the pixels, depth 0.5.
+		const CustomEngine::ParticleView view = { c_noTransform, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, nullptr, 0.0f, 0.0f };
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		first.Update(commandList, pipelines, { { 0, 1, 0 }, c_age, c_particleSeed, Math::Translation({ -0.75f, 0.0f, 0.5f }), c_cameraPosition,
+			c_cameraForward }, *overLifeSamples);
+		last.Update(commandList, pipelines, { { 2, 1, 0 }, c_age, c_particleSeed, Math::Translation({ 0.75f, 0.0f, 0.5f }), c_cameraPosition,
+			c_cameraForward }, *perSecondSamples);
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(*target.Texture, clearColor, *depthBuffer);
+		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(c_width), static_cast<float>(c_height) });
+		commandList.SetScissorRect({ 0, 0, c_width, c_height });
+		first.Draw(commandList, pipelines, view, *overLifeSamples, *texture);
+		last.Draw(commandList, pipelines, view, *perSecondSamples, *texture);
+		commandList.EndRendering();
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+
+		const std::array<uint8_t, c_bytesPerPixel> lifeColor = ColorBytes(c_frameColors[c_lifeFrame]);
+		const std::array<uint8_t, c_bytesPerPixel> timeColor = ColorBytes(c_frameColors[c_timeFrame]);
+		const std::vector<uint8_t> expected = {
+			lifeColor[0], lifeColor[1], lifeColor[2], lifeColor[3],
+			0, 0, 0, 0,
+			0, 0, 0, 0,
+			timeColor[0], timeColor[1], timeColor[2], 0 };	// An additive particle leaves the alpha of what is behind.
+		Check(PixelsAre(ReadTexture(native, *target.Resource.Get()), expected),
+			"particles draw the frame of the sheet over the life and per second times the color of their fraction of the life");
+	}
+
+	// A box of the colliders that particles bounce off, its axes those of the world turned by the angle about z.
+	Physics::Shape TestBox(const Math::Vector3& center, const std::array<float, 3>& halfExtents, float angleZ)
+	{
+		return { Physics::ShapeType::Box, center, { Math::Vector3{ std::cos(angleZ), std::sin(angleZ), 0.0f },
+			Math::Vector3{ -std::sin(angleZ), std::cos(angleZ), 0.0f }, Math::Vector3{ 0.0f, 0.0f, 1.0f } }, halfExtents, 0.0f };
+	}
+
+	Physics::Shape TestSphere(const Math::Vector3& center, float radius)
+	{
+		return { Physics::ShapeType::Sphere, center, { Math::Vector3{ 1.0f, 0.0f, 0.0f }, Math::Vector3{ 0.0f, 1.0f, 0.0f },
+			Math::Vector3{ 0.0f, 0.0f, 1.0f } }, {}, radius };
+	}
+
+	// The distance from the point to the surface of the shape, negative inside it.
+	float SurfaceDistance(const Physics::Shape& shape, const float (&point)[3])
+	{
+		const float offset[3] = { point[0] - shape.center.x, point[1] - shape.center.y, point[2] - shape.center.z };
+		if (shape.type == Physics::ShapeType::Sphere)
+		{
+			return std::sqrt(offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]) - shape.radius;
+		}
+		float outsideSquared = 0.0f;
+		float deepest = -std::numeric_limits<float>::max();
+		for (size_t axis = 0; axis < shape.axes.size(); axis++)
+		{
+			const Math::Vector3& direction = shape.axes[axis];
+			const float outside = std::abs(offset[0] * direction.x + offset[1] * direction.y + offset[2] * direction.z) - shape.halfExtents[axis];
+			outsideSquared += std::max(outside, 0.0f) * std::max(outside, 0.0f);
+			deepest = std::max(deepest, outside);
+		}
+		return deepest > 0.0f ? std::sqrt(outsideSquared) : deepest;
+	}
+
+	constexpr float c_fallSeconds = 1.0f / 60.0f;
+	constexpr uint32_t c_fallFrames = 90;
+	constexpr float c_fallRadius = 0.05f;	// Half the size of the falling particle.
+	// Of positions and speeds after a bounce; the GPU leaves a particle at rest with a speed of about 1e-8 m/s.
+	constexpr float c_fallTolerance = 1e-4f;
+
+	// One particle that spawns at rest at the start, falls under standard gravity and bounces off the colliders over frames of
+	// c_fallSeconds; returns the particle after each frame.
+	std::vector<GpuParticle> Fall(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines, const Math::Vector3& start,
+		std::span<const Physics::Shape> colliders, float restitution, float friction)
+	{
+		constexpr float c_lifetime = 100.0f;
+		const std::shared_ptr<Particles::ParticleEffect> effect = TestEffect(1, Particles::Blend::Additive);
+		effect->lifetime = { c_lifetime, c_lifetime };
+		effect->gravity = 1.0f;
+		effect->collision = true;
+		effect->restitution = restitution;
+		effect->friction = friction;
+		for (Particles::LifetimeSample& sample : effect->lifetimeSamples)
+		{
+			sample = { { 1.0f, 1.0f, 1.0f, 1.0f }, 2.0f * c_fallRadius };
+		}
+		CustomEngine::ParticleInstance instance(device, effect, "Test falling particle");
+		const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		std::vector<GpuParticle> path;
+		for (uint32_t frame = 0; frame < c_fallFrames; frame++)
+		{
+			const Particles::SpawnStep spawn = frame == 0 ? Particles::SpawnStep{ 0, 1, 0 } : Particles::SpawnStep{};
+			RHI::CommandList& commandList = device.BeginFrame();
+			instance.Update(commandList, pipelines, { spawn, c_fallSeconds, c_particleSeed, Math::Translation(start), c_cameraPosition,
+				c_cameraForward, colliders }, *samples);
+			device.SubmitFrame();
+			path.push_back(ReadElements<GpuParticle>(native, instance.GetParticles()).at(0));
+		}
+		return path;
+	}
+
+	bool StaysOutside(const std::vector<GpuParticle>& path, const Physics::Shape& shape)
+	{
+		return std::ranges::all_of(path, [&](const GpuParticle& particle) { return SurfaceDistance(shape, particle.position) >= c_fallRadius - c_fallTolerance; });
+	}
+
+	bool AtRest(const GpuParticle& particle)
+	{
+		return std::ranges::all_of(particle.velocity, [](float speed) { return std::abs(speed) < c_fallTolerance; });
+	}
+
+	// The first frame after which the particle moves up, or none.
+	std::optional<size_t> FirstBounce(const std::vector<GpuParticle>& path)
+	{
+		const auto found = std::ranges::find_if(path, [](const GpuParticle& particle) { return particle.velocity[1] > c_fallTolerance; });
+		return found == path.end() ? std::nullopt : std::optional<size_t>(static_cast<size_t>(found - path.begin()));
+	}
+
+	// A particle falls onto a box, a turned box and a sphere and bounces off each without going into it: straight up from the flat
+	// top with the restitution of its speed into it, down the slope of the turned box and away from the top of the sphere beside
+	// which it lands. A restitution of 0 lands it to rest, friction stops it on a slope down which it slides off the box without, a
+	// particle inside a box leaves by the nearest face, the last of the most colliders counts, and more throw.
+	void TestParticleCollision(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines)
+	{
+		constexpr float c_restitution = 0.5f;
+		constexpr float c_friction = 0.5f;
+		constexpr float c_slope = std::numbers::pi_v<float> / 6.0f;
+		constexpr float c_tolerance = c_fallTolerance;
+		constexpr size_t c_endFrames = 30;			// At the end of each fall, long after the particle lands.
+		constexpr float c_slideDistance = 0.1f;		// Along x, which a particle that goes down the slope or off the sphere passes.
+		const Physics::Shape flat = TestBox({ 0.0f, 0.0f, 0.0f }, { 1.0f, 0.5f, 1.0f }, 0.0f);
+		const Physics::Shape slope = TestBox({ 0.0f, 0.0f, 0.0f }, { 1.0f, 0.5f, 1.0f }, c_slope);
+		const Physics::Shape ball = TestSphere({ 0.0f, 0.0f, 0.0f }, 0.5f);
+		const float top = flat.halfExtents[1] + c_fallRadius;	// The height of the particle on the flat box.
+		const Math::Vector3 above = { 0.0f, 1.0f, 0.0f };
+
+		{
+			const std::vector<GpuParticle> path = Fall(device, pipelines, above, std::span(&flat, 1), c_restitution, c_friction);
+			const std::optional<size_t> bounce = FirstBounce(path);
+			Check(StaysOutside(path, flat), "a particle that falls onto a box stays out of it");
+			Check(bounce.has_value() && *bounce > 0 && std::abs(path[*bounce].position[1] - top) < c_tolerance &&
+				Near(path[*bounce].velocity[1], -c_restitution * (path[*bounce - 1].velocity[1] + Particles::c_standardGravity * c_fallSeconds)),
+				"it lands on the top of the box and bounces up with the restitution of its speed into it");
+			Check(std::ranges::all_of(path, [](const GpuParticle& particle) { return particle.position[0] == 0.0f && particle.position[2] == 0.0f; }),
+				"it bounces straight up from a flat top");
+		}
+		{
+			const std::vector<GpuParticle> path = Fall(device, pipelines, above, std::span(&slope, 1), c_restitution, c_friction);
+			const std::optional<size_t> bounce = FirstBounce(path);
+			Check(StaysOutside(path, slope), "a particle that falls onto a turned box stays out of it");
+			Check(bounce.has_value() && path[*bounce].velocity[0] < -c_tolerance && path.back().position[0] < -c_slideDistance,
+				"it bounces off the turned top toward the low side, down the slope");
+		}
+		{
+			const std::vector<GpuParticle> path = Fall(device, pipelines, { 0.1f, 1.2f, 0.0f }, std::span(&ball, 1), c_restitution, c_friction);
+			const std::optional<size_t> bounce = FirstBounce(path);
+			Check(StaysOutside(path, ball), "a particle that falls onto a sphere stays out of it");
+			Check(bounce.has_value() && path[*bounce].velocity[0] > c_tolerance && path.back().position[0] > 2.0f * c_slideDistance,
+				"it bounces off the sphere away from its top, to the side where it lands");
+		}
+		{
+			const std::vector<GpuParticle> path = Fall(device, pipelines, above, std::span(&flat, 1), 0.0f, 0.0f);
+			const bool resting = std::all_of(path.end() - c_endFrames, path.end(), [&](const GpuParticle& particle)
+			{
+				return AtRest(particle) && std::abs(particle.position[1] - top) < c_tolerance;
+			});
+			Check(!FirstBounce(path).has_value() && resting, "with a restitution of 0 a particle lands on the box and rests on it");
+		}
+		{
+			const std::vector<GpuParticle> slippery = Fall(device, pipelines, above, std::span(&slope, 1), 0.0f, 0.0f);
+			const std::vector<GpuParticle> rough = Fall(device, pipelines, above, std::span(&slope, 1), 0.0f, 1.0f);
+			constexpr float c_fallenOff = 1.0f;	// Below the box, past its low edge.
+			Check(StaysOutside(slippery, slope) && StaysOutside(rough, slope), "particles that land on a slope stay out of the box");
+			Check(SurfaceDistance(slope, slippery.back().position) > c_fallenOff, "without friction a particle slides down the slope and off the box");
+			Check(AtRest(rough.back()) && std::abs(SurfaceDistance(slope, rough.back().position) - c_fallRadius) < c_tolerance,
+				"with a friction of 1 a particle stops on a slope of 30 degrees");
+		}
+		{
+			const std::vector<GpuParticle> fromTop = Fall(device, pipelines, { 0.0f, 0.3f, 0.0f }, std::span(&flat, 1), c_restitution, c_friction);
+			const std::vector<GpuParticle> fromBottom = Fall(device, pipelines, { 0.0f, -0.3f, 0.0f }, std::span(&flat, 1), c_restitution, c_friction);
+			Check(std::abs(fromTop[0].position[1] - top) < c_tolerance && std::abs(fromBottom[0].position[1] + top) < c_tolerance,
+				"a particle inside a box leaves it in the first frame by the nearest face, the top or the bottom");
+		}
+		{
+			std::vector<Physics::Shape> most(Particles::c_maxColliders - 1, TestSphere({ 100.0f, 0.0f, 0.0f }, 0.5f));
+			most.push_back(flat);
+			const std::vector<GpuParticle> path = Fall(device, pipelines, above, most, c_restitution, c_friction);
+			Check(StaysOutside(path, flat) && FirstBounce(path).has_value(), "the last of the most colliders that an instance takes counts");
+
+			const std::vector<Physics::Shape> tooMany(Particles::c_maxColliders + 1, flat);
+			const std::shared_ptr<Particles::ParticleEffect> effect = TestEffect(1, Particles::Blend::Additive);
+			effect->collision = true;
+			CustomEngine::ParticleInstance instance(device, effect, "Test particles with too many colliders");
+			const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
+			RHI::CommandList& commandList = device.BeginFrame();
+			CheckThrows<std::invalid_argument>([&]
+			{
+				instance.Update(commandList, pipelines, { {}, c_fallSeconds, c_particleSeed, c_noTransform, c_cameraPosition, c_cameraForward, tooMany },
+					*samples);
+			}, "more colliders than an instance takes throw");
+			device.SubmitFrame();
+		}
+	}
+
+	// The depth that Math::PerspectiveFovRH gives a point at the distance in front of the camera.
+	float PerspectiveDepth(float distance, float nearZ, float farZ)
+	{
+		return farZ * (distance - nearZ) / (distance * (farZ - nearZ));
+	}
+
+	// Draws black surfaces at three distances into a depth buffer, then an additive white particle in front of a perspective camera
+	// across the three pixels: it fades where the surface is a quarter of the fade distance behind it, keeps its color where the
+	// surface is farther than the fade distance, and the depth test hides it where the surface is in front of it.
+	void TestParticleDepthFade(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines)
+	{
+		constexpr uint32_t c_width = 3;
+		constexpr uint32_t c_height = 1;
+		constexpr float c_nearZ = 0.1f;
+		constexpr float c_farZ = 100.0f;
+		constexpr float c_fieldOfView = std::numbers::pi_v<float> / 2.0f;
+		constexpr float c_particleDistance = 2.0f;
+		constexpr float c_fadeDistance = 0.1f;
+		constexpr float c_size = 20.0f;	// Wider than the view at the distance of the particle.
+		constexpr float c_lifetime = 10.0f;
+		constexpr std::array<float, c_width> c_surfaceDistances = { c_particleDistance + 0.25f * c_fadeDistance,
+			c_particleDistance + 2.0f * c_fadeDistance, c_particleDistance - c_fadeDistance };
+		constexpr std::array<uint8_t, c_width> c_expectedColors = { 64, 255, 0 };	// A quarter, all and none of the white.
+		constexpr uint8_t c_opaque = 255;
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const std::array<std::byte, c_bytesPerPixel> white = { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTexture(1, 1, RHI::Format::R8G8B8A8Unorm, white, "Test white texture");
+		const std::unique_ptr<RHI::GraphicsPipeline> surfacePipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
+			std::as_bytes(std::span(g_SpritePixelShader)), c_testTargetFormat, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::TestAndWrite,
+			RHI::CullMode::None }, "Test surface pipeline");
+		const std::shared_ptr<Particles::ParticleEffect> effect = TestEffect(1, Particles::Blend::Additive);
+		effect->lifetime = { c_lifetime, c_lifetime };
+		effect->depthFade = true;
+		effect->depthFadeDistance = c_fadeDistance;
+		for (Particles::LifetimeSample& sample : effect->lifetimeSamples)
+		{
+			sample = { { 1.0f, 1.0f, 1.0f, 1.0f }, c_size };
+		}
+		CustomEngine::ParticleInstance instance(device, effect, "Test fading particle");
+		const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
+
+		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, clearColor);
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, "Test depth buffer");
+		// The camera is at the origin and looks along -z, so the projection is the view projection.
+		const CustomEngine::ParticleView view = { Math::PerspectiveFovRH(c_fieldOfView, static_cast<float>(c_width) / c_height, c_nearZ, c_farZ),
+			{ 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, depthBuffer.get(), c_nearZ, c_farZ };
+		const RHI::Viewport viewport = { 0.0f, 0.0f, static_cast<float>(c_width), static_cast<float>(c_height) };
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		instance.Update(commandList, pipelines, { { 0, 1, 0 }, 0.0f, c_particleSeed, Math::Translation({ 0.0f, 0.0f, -c_particleDistance }),
+			c_cameraPosition, c_cameraForward }, *samples);
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(*target.Texture, clearColor, *depthBuffer);
+		commandList.SetViewport(viewport);
+		commandList.SetPipeline(*surfacePipeline);
+		for (uint32_t pixel = 0; pixel < c_width; pixel++)
+		{
+			// The quad covers the viewport at the depth of the surface, and the scissor rectangle keeps the pixel.
+			const SpriteDrawConstants constants =
+			{
+				.transform = { { 2.0f, 0.0f, 0.0f, -1.0f }, { 0.0f, -2.0f, 0.0f, 1.0f },
+					{ 0.0f, 0.0f, 0.0f, PerspectiveDepth(c_surfaceDistances[pixel], c_nearZ, c_farZ) }, { 0.0f, 0.0f, 0.0f, 1.0f } },
+				.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+				.color = { 0.0f, 0.0f, 0.0f, 1.0f },
+				.texture = texture->GetBindlessIndex(),
+				.textureSampler = RHI::c_pointClampSampler,
+			};
+			commandList.SetScissorRect({ pixel, 0, 1, c_height });
+			commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+			commandList.DispatchMesh(1);
+		}
+		commandList.EndRendering();
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead);
+		commandList.BeginRendering(*target.Texture, *depthBuffer);
+		commandList.SetViewport(viewport);
+		commandList.SetScissorRect({ 0, 0, c_width, c_height });
+		instance.Draw(commandList, pipelines, view, *samples, *texture);
+		commandList.EndRendering();
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::DepthRead, RHI::TextureState::DepthWrite);
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+
+		std::vector<uint8_t> expected;
+		for (const uint8_t color : c_expectedColors)
+		{
+			expected.insert(expected.end(), { color, color, color, c_opaque });
+		}
+		Check(PixelsAre(ReadTexture(native, *target.Resource.Get()), expected),
+			"a particle with depth fade fades by its distance to the surface behind it over the fade distance");
+	}
+
+	// Draws the shadow depth of a particle whose texture and color are opaque into the first texel of a depth texture, and of one
+	// whose alpha is below the cutoff into the third, which keeps the depth that the pass cleared it to; the comparison sampler then
+	// compares the texels with depths around them.
+	void TestParticleShadow(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines)
+	{
+		constexpr uint32_t c_texels = 4;
+		constexpr uint32_t c_height = 1;
+		constexpr RHI::Format c_depthFormat = RHI::Format::D32Float;
+		constexpr float c_particleDepth = 0.5f;
+		constexpr float c_size = 0.5f;			// A quarter of the width of the clip space, which covers one texel.
+		constexpr float c_faintAlpha = 0.25f;
+		constexpr float c_lifetime = 10.0f;
+		constexpr uint8_t c_none = 0;
+		constexpr uint8_t c_all = 255;
+		const DepthSample depthSamples[] =
+		{
+			{ 0.125f, 0.0f, 0.45f, c_all },		// The opaque particle is at least as far as 0.45 in the first texel,
+			{ 0.125f, 0.0f, 0.55f, c_none },	// and nearer than 0.55.
+			{ 0.625f, 0.0f, 0.55f, c_all },		// The faint particle in the third texel left the depth of the clear.
+			{ 0.375f, 0.0f, 0.99f, c_all },		// No particle covers the second texel.
+		};
+		const uint32_t width = static_cast<uint32_t>(std::size(depthSamples));
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+
+		const std::array<std::byte, c_bytesPerPixel> white = { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTexture(1, 1, RHI::Format::R8G8B8A8Unorm, white, "Test white texture");
+		const std::shared_ptr<Particles::ParticleEffect> opaqueEffect = TestEffect(1, Particles::Blend::Translucent);
+		const std::shared_ptr<Particles::ParticleEffect> faintEffect = TestEffect(1, Particles::Blend::Additive);
+		for (Particles::ParticleEffect* effect : { opaqueEffect.get(), faintEffect.get() })
+		{
+			effect->lifetime = { c_lifetime, c_lifetime };
+			effect->castShadows = true;
+			for (Particles::LifetimeSample& sample : effect->lifetimeSamples)
+			{
+				sample = { { 1.0f, 1.0f, 1.0f, effect == faintEffect.get() ? c_faintAlpha : 1.0f }, c_size };
+			}
+		}
+		CustomEngine::ParticleInstance opaque(device, opaqueEffect, "Test particle shadow");
+		CustomEngine::ParticleInstance faint(device, faintEffect, "Test faint particle shadow");
+		const std::unique_ptr<RHI::Buffer> opaqueSamples = TestLifetimeSamples(device, *opaqueEffect);
+		const std::unique_ptr<RHI::Buffer> faintSamples = TestLifetimeSamples(device, *faintEffect);
+		const std::unique_ptr<RHI::DepthTexture> shadowMap = device.CreateDepthTexture(c_texels, c_height, 1, c_depthFormat, "Test particle shadow map");
+		// The clip space of the map is the world.
+		const CustomEngine::ParticleView view = { c_noTransform, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, nullptr, 0.0f, 0.0f };
+
+		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const TestRenderTarget target = CreateRenderTarget(native, width, c_height, clearColor);
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(width, c_height, c_depthFormat, "Test depth buffer");
+		const std::unique_ptr<RHI::GraphicsPipeline> samplePipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
+			std::as_bytes(std::span(g_SampleDepthPixelShader)), c_testTargetFormat, c_depthFormat, RHI::BlendMode::None, RHI::DepthMode::Off,
+			RHI::CullMode::None }, "Test depth sample pipeline");
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		opaque.Update(commandList, pipelines, { { 0, 1, 0 }, 0.0f, c_particleSeed, Math::Translation({ -0.75f, 0.0f, c_particleDepth }),
+			c_cameraPosition, c_cameraForward }, *opaqueSamples);
+		faint.Update(commandList, pipelines, { { 0, 1, 0 }, 0.0f, c_particleSeed, Math::Translation({ 0.25f, 0.0f, c_particleDepth }),
+			c_cameraPosition, c_cameraForward }, *faintSamples);
+		commandList.TextureBarrier(*shadowMap, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(*shadowMap, 0);
+		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(c_texels), static_cast<float>(c_height) });
+		commandList.SetScissorRect({ 0, 0, c_texels, c_height });
+		opaque.DrawShadow(commandList, pipelines, view, *opaqueSamples, *texture);
+		faint.DrawShadow(commandList, pipelines, view, *faintSamples, *texture);
+		commandList.EndRendering();
+		commandList.TextureBarrier(*shadowMap, RHI::TextureState::DepthWrite, RHI::TextureState::PixelShaderRead);
+
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(*target.Texture, clearColor, *depthBuffer);
+		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(c_height) });
+		commandList.SetPipeline(*samplePipeline);
+		for (uint32_t pixel = 0; pixel < width; pixel++)
+		{
+			const DepthSample& sample = depthSamples[pixel];
+			const DepthSampleDrawConstants constants =
+			{
+				.transform = { { 2.0f, 0.0f, 0.0f, -1.0f }, { 0.0f, -2.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } },
+				.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+				.coordinates = { sample.u, 0.5f, sample.slice, sample.depth },
+				.texture = shadowMap->GetBindlessIndex(),
+				.textureSampler = RHI::c_depthCompareSampler,
+			};
+			commandList.SetScissorRect({ pixel, 0, 1, c_height });
+			commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+			commandList.DispatchMesh(1);
+		}
+		commandList.EndRendering();
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+
+		std::vector<uint8_t> expected;
+		for (const DepthSample& sample : depthSamples)
+		{
+			expected.insert(expected.end(), { sample.expected, c_none, c_none, c_all });
+		}
+		Check(PixelsAre(ReadTexture(native, *target.Resource.Get()), expected),
+			"particles draw their depth into a shadow map, without the pixels whose alpha is below the cutoff");
+	}
 }
 
 int main()
@@ -1004,7 +2221,23 @@ int main()
 		TestR8Texture(*device);
 		TestDepthTextureArguments(*device);
 		TestDepthTexture(*device);
+		TestComputeArguments(*device);
+		TestComputeWrite(*device);
+		TestDispatchBarriers(*device);
+		TestComputeToMesh(*device);
+		TestDepthRead(*device);
+		TestRenderingScope(*device);
 		TestPipelines(*device);
+		{
+			const CustomEngine::ParticlePipelines particlePipelines = CreateParticlePipelines(*device);
+			TestParticleSimulation(*device, particlePipelines);
+			TestParticleRandomRanges(*device, particlePipelines);
+			TestParticleSort(*device, particlePipelines);
+			TestParticleDraw(*device, particlePipelines);
+			TestParticleCollision(*device, particlePipelines);
+			TestParticleDepthFade(*device, particlePipelines);
+			TestParticleShadow(*device, particlePipelines);
+		}
 
 		Check(!device->IsLost(), "the device is not lost");
 #if defined(_DEBUG)

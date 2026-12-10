@@ -2,6 +2,7 @@
 
 #include "EnvironmentPass.h"
 #include "MeshPass.h"
+#include "ParticlePass.h"
 #include "SpritePass.h"
 #include "UIPass.h"
 
@@ -16,12 +17,14 @@ namespace CustomEngine
 	// Draws the active game objects of a world as the camera of the first active game object with a CameraComponent sees them:
 	// first the background of the environment of the world (EnvironmentPass), then what is opaque, the cube, which consists of one
 	// meshlet, for every MeshRenderer without a mesh file, the meshes of the others (MeshPass) and the opaque world sprites, then the
-	// translucent world sprites, then the screen sprites, then the UI over everything (UIPass). The cube and the meshes are lit
-	// by the light components of the world (Scene::CollectLights, which throws for lights that it rejects) and by its environment;
-	// sprites are not. Before all that, if a directional light casts shadows, the cubes, the meshes and the opaque world sprites
-	// are drawn into the cascades of its shadow map (Scene::ComputeShadowCascades), which then darkens the direct light of that
-	// light on the cubes and the meshes, and so for a spot light and a point light that cast shadows into the slice and the six
-	// faces of theirs (Scene\SpotPointShadows.h). Without such a camera it draws only the screen sprites and the UI.
+	// translucent world sprites, then the particles (ParticlePass), then the screen sprites, then the UI over everything (UIPass).
+	// The cube and the meshes are lit by the light components of the world (Scene::CollectLights, which throws for lights that it
+	// rejects) and by its environment; sprites and particles are not. Before all that the particles move, and then, if a directional
+	// light casts shadows, the cubes, the meshes, the opaque world sprites and the particles of effects that cast shadows are drawn
+	// into the cascades of its shadow map (Scene::ComputeShadowCascades), which then darkens the direct light of that light on the
+	// cubes and the meshes, and so for a spot light and a point light that cast shadows into the slice and the six faces of theirs
+	// (Scene\SpotPointShadows.h). The particles and what follows them test the depth of the scene without writing it, and particles
+	// with depth fade read it. Without such a camera it draws only the screen sprites and the UI, and the particles do not move.
 	class WorldRenderer
 	{
 	public:
@@ -93,9 +96,9 @@ namespace CustomEngine
 		// members of the frame constants.
 		void DrawSpotPointShadows(RHI::CommandList& commandList, const Scene::World& world, FrameConstants& frameConstants);
 
-		// Draws the depth of the cubes, the meshes and the opaque world sprites of the world into the slice of the map through the
-		// view-projection matrix, with the frame constants of the pass. The light is a direction toward it with w 0 or its position
-		// with w 1, toward which billboards turn.
+		// Draws the depth of the cubes, the meshes, the opaque world sprites and the particles that cast shadows of the world into the
+		// slice of the map through the view-projection matrix, with the frame constants of the pass. The light is a direction toward
+		// it with w 0 or its position with w 1, toward which billboards turn.
 		void DrawShadowPass(RHI::CommandList& commandList, const Scene::World& world, RHI::DepthTexture& map, uint32_t slice, uint32_t mapSize,
 			const Math::Matrix4x4& viewProjection, const Math::Vector4& light, uint32_t pass);
 
@@ -114,9 +117,10 @@ namespace CustomEngine
 		std::unique_ptr<RHI::DepthTexture> m_spotPointShadowMap;	// The slice of the spot light, then the faces of the point light.
 		// The frame constants that each shadow pass draws with: its view and projection, and nothing else.
 		std::array<std::unique_ptr<RHI::PerFrameBuffer>, c_shadowPasses> m_shadowPassConstantsBuffers;
-		std::unique_ptr<RHI::Texture> m_depthBuffer;
+		std::unique_ptr<RHI::DepthBuffer> m_depthBuffer;
 		MeshPass m_meshes;
 		SpritePass m_sprites;
+		ParticlePass m_particles;
 		UIPass m_ui;
 		EnvironmentPass m_environment;
 

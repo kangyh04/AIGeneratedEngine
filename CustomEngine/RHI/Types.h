@@ -19,6 +19,12 @@ namespace RHI
 
 	// Largest group count per dimension that both APIs accept.
 	constexpr uint32_t c_maxMeshGroupCount = 65535;
+	// Of a dispatch: D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION, and maxComputeWorkGroupCount that Vulkan 1.3 guarantees.
+	constexpr uint32_t c_maxComputeGroupCount = 65535;
+
+	// Largest size of a WritableBuffer in bytes: one storage buffer view that Vulkan 1.3 guarantees (maxStorageBufferRange), which is
+	// also the 128 MiB of one resource that Direct3D 12 guarantees.
+	constexpr uint32_t c_maxWritableBufferSize = 1u << 27;
 
 	// Not a parameter of BeginRendering: Direct3D 12 wants the clear value when the depth buffer is created.
 	constexpr float c_clearDepth = 1.0f;
@@ -67,6 +73,19 @@ namespace RHI
 		Present,
 		// Read by pixel shaders. Only for a DepthTexture.
 		PixelShaderRead,
+		// Tested by draws that do not write it while pixel shaders read it. Only for a DepthBuffer.
+		DepthRead,
+	};
+
+	// What the GPU uses a WritableBuffer for. The caller names the state before and after in every barrier. Every frame starts with
+	// what earlier frames wrote visible, so the first use of a buffer in a frame needs no barrier.
+	enum class BufferState
+	{
+		// Read and written by compute shaders through the writable index. A barrier from this state to itself makes the writes of
+		// earlier dispatches visible to later ones.
+		ComputeReadWrite,
+		// Read by compute, task, mesh and pixel shaders through the bindless index.
+		ShaderRead,
 	};
 
 	struct Color

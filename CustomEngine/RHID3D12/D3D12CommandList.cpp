@@ -31,13 +31,46 @@ namespace RHI
 			case TextureState::PixelShaderRead:
 				// Some hardware can read compressed depth in the direct queue layout without decompressing it first.
 				return { D3D12_BARRIER_SYNC_PIXEL_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE, D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE };
+			case TextureState::DepthRead:
+				// The depth read layout allows no shader access; the generic read layout allows both on the direct queue.
+				return { D3D12_BARRIER_SYNC_DEPTH_STENCIL | D3D12_BARRIER_SYNC_PIXEL_SHADING,
+					D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ | D3D12_BARRIER_ACCESS_SHADER_RESOURCE, D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ };
 			}
 			throw std::invalid_argument("Unknown texture state.");
+		}
+
+		struct BufferBarrierState
+		{
+			D3D12_BARRIER_SYNC Sync;
+			D3D12_BARRIER_ACCESS Access;
+		};
+
+		BufferBarrierState ToBarrierState(BufferState state)
+		{
+			switch (state)
+			{
+			case BufferState::ComputeReadWrite:
+				return { D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS };
+			case BufferState::ShaderRead:
+				return { D3D12_BARRIER_SYNC_ALL_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE };
+			}
+			throw std::invalid_argument("Unknown buffer state.");
 		}
 
 		const D3D12Texture& ToNative(const Texture& texture)
 		{
 			return static_cast<const D3D12Texture&>(texture);
+		}
+
+		const D3D12DepthBuffer& ToNative(const DepthBuffer& depthBuffer)
+		{
+			return static_cast<const D3D12DepthBuffer&>(depthBuffer);
+		}
+
+		void RequireConstantsSize(std::span<const std::byte> data)
+		{
+			Require(data.size() % sizeof(uint32_t) == 0 && data.size() <= c_maxDrawConstantsSize,
+				"The size of draw and compute constants must be a multiple of 4 and at most c_maxDrawConstantsSize.");
 		}
 	}
 
@@ -47,11 +80,39 @@ namespace RHI
 		SetName(*m_list.Get(), "Frame command list");
 	}
 
+	HRESULT D3D12CommandList::Reset(ID3D12CommandAllocator& allocator)
+	{
+		m_rendering = false;
+		return m_list->Reset(&allocator, nullptr);
+	}
+
+	// Direct3D 12 allows these between OMSetRenderTargets calls, Vulkan not inside a render pass instance.
+	void D3D12CommandList::RequireOutsideRendering() const
+	{
+		Require(!m_rendering, "Barriers, dispatches and BeginRendering are not allowed between BeginRendering and EndRendering.");
+	}
+
 	void D3D12CommandList::TextureBarrier(Texture& texture, TextureState before, TextureState after)
 	{
-		Require(before != TextureState::PixelShaderRead && after != TextureState::PixelShaderRead,
-			"Only a depth texture can be in TextureState::PixelShaderRead.");
+		const auto isTextureState = [](TextureState state)
+		{
+			return state == TextureState::Undefined || state == TextureState::RenderTarget || state == TextureState::Present;
+		};
+		RequireOutsideRendering();
+		Require(isTextureState(before) && isTextureState(after), "A texture can only be in TextureState::Undefined, RenderTarget and Present.");
 		Barrier(ToNative(texture).GetResource(), before, after);
+	}
+
+	void D3D12CommandList::TextureBarrier(DepthBuffer& depthBuffer, TextureState before, TextureState after)
+	{
+		const auto isDepthBufferState = [](TextureState state)
+		{
+			return state == TextureState::Undefined || state == TextureState::DepthWrite || state == TextureState::DepthRead;
+		};
+		RequireOutsideRendering();
+		Require(isDepthBufferState(before) && isDepthBufferState(after),
+			"A depth buffer can only be in TextureState::Undefined, DepthWrite and DepthRead.");
+		Barrier(ToNative(depthBuffer).GetResource(), before, after);
 	}
 
 	void D3D12CommandList::TextureBarrier(DepthTexture& texture, TextureState before, TextureState after)
@@ -60,6 +121,7 @@ namespace RHI
 		{
 			return state == TextureState::Undefined || state == TextureState::DepthWrite || state == TextureState::PixelShaderRead;
 		};
+		RequireOutsideRendering();
 		Require(isDepthTextureState(before) && isDepthTextureState(after),
 			"A depth texture can only be in TextureState::Undefined, DepthWrite and PixelShaderRead.");
 		Barrier(static_cast<D3D12DepthTexture&>(texture).GetResource(), before, after);
@@ -87,27 +149,64 @@ namespace RHI
 		m_list->Barrier(1, &group);
 	}
 
-	void D3D12CommandList::BeginRendering(Texture& renderTarget, const Color& clearColor, Texture& depthBuffer)
+	void D3D12CommandList::BufferBarrier(WritableBuffer& buffer, BufferState before, BufferState after)
 	{
+		RequireOutsideRendering();
+		const BufferBarrierState stateBefore = ToBarrierState(before);
+		const BufferBarrierState stateAfter = ToBarrierState(after);
+
+		D3D12_BUFFER_BARRIER barrier = {};
+		barrier.SyncBefore = stateBefore.Sync;
+		barrier.SyncAfter = stateAfter.Sync;
+		barrier.AccessBefore = stateBefore.Access;
+		barrier.AccessAfter = stateAfter.Access;
+		barrier.pResource = &static_cast<D3D12WritableBuffer&>(buffer).GetResource();
+		barrier.Offset = 0;
+		barrier.Size = UINT64_MAX;	// The whole buffer.
+
+		D3D12_BARRIER_GROUP group = {};
+		group.Type = D3D12_BARRIER_TYPE_BUFFER;
+		group.NumBarriers = 1;
+		group.pBufferBarriers = &barrier;
+		m_list->Barrier(1, &group);
+	}
+
+	void D3D12CommandList::BeginRendering(Texture& renderTarget, const Color& clearColor, DepthBuffer& depthBuffer)
+	{
+		RequireOutsideRendering();
 		const D3D12_CPU_DESCRIPTOR_HANDLE renderTargetView = ToNative(renderTarget).GetView();
 		const D3D12_CPU_DESCRIPTOR_HANDLE depthView = ToNative(depthBuffer).GetView();
 		const float color[] = { clearColor.Red, clearColor.Green, clearColor.Blue, clearColor.Alpha };
 		m_list->ClearRenderTargetView(renderTargetView, color, 0, nullptr);
 		m_list->ClearDepthStencilView(depthView, D3D12_CLEAR_FLAG_DEPTH, c_clearDepth, 0, 0, nullptr);
 		m_list->OMSetRenderTargets(1, &renderTargetView, FALSE, &depthView);
+		m_rendering = true;
+	}
+
+	void D3D12CommandList::BeginRendering(Texture& renderTarget, DepthBuffer& depthBuffer)
+	{
+		RequireOutsideRendering();
+		const D3D12_CPU_DESCRIPTOR_HANDLE renderTargetView = ToNative(renderTarget).GetView();
+		const D3D12_CPU_DESCRIPTOR_HANDLE depthView = ToNative(depthBuffer).GetReadOnlyView();
+		m_list->OMSetRenderTargets(1, &renderTargetView, FALSE, &depthView);
+		m_rendering = true;
 	}
 
 	void D3D12CommandList::BeginRendering(DepthTexture& depthTexture, uint32_t slice)
 	{
+		RequireOutsideRendering();
 		const D3D12DepthTexture& native = static_cast<const D3D12DepthTexture&>(depthTexture);
 		Require(slice < native.GetSliceCount(), "The slice must be one of the depth texture.");
 		const D3D12_CPU_DESCRIPTOR_HANDLE depthView = native.GetView(slice);
 		m_list->ClearDepthStencilView(depthView, D3D12_CLEAR_FLAG_DEPTH, c_clearDepth, 0, 0, nullptr);
 		m_list->OMSetRenderTargets(0, nullptr, FALSE, &depthView);
+		m_rendering = true;
 	}
 
 	void D3D12CommandList::EndRendering()
 	{
+		Require(m_rendering, "EndRendering needs a BeginRendering before it.");
+		m_rendering = false;
 		// Render targets stay set until the next BeginRendering or the end of the frame.
 	}
 
@@ -131,8 +230,7 @@ namespace RHI
 
 	void D3D12CommandList::SetDrawConstants(std::span<const std::byte> data)
 	{
-		Require(data.size() % sizeof(uint32_t) == 0 && data.size() <= c_maxDrawConstantsSize,
-			"The size of draw constants must be a multiple of 4 and at most c_maxDrawConstantsSize.");
+		RequireConstantsSize(data);
 		m_list->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(data.size() / sizeof(uint32_t)), data.data(), 0);
 	}
 
@@ -140,6 +238,25 @@ namespace RHI
 	{
 		Require(groupCount <= c_maxMeshGroupCount, "The mesh group count must be at most c_maxMeshGroupCount.");
 		m_list->DispatchMesh(groupCount, 1, 1);
+	}
+
+	void D3D12CommandList::SetPipeline(const ComputePipeline& pipeline)
+	{
+		m_list->SetPipelineState(&static_cast<const D3D12ComputePipeline&>(pipeline).GetNative());
+	}
+
+	void D3D12CommandList::SetComputeConstants(std::span<const std::byte> data)
+	{
+		RequireConstantsSize(data);
+		m_list->SetComputeRoot32BitConstants(0, static_cast<UINT>(data.size() / sizeof(uint32_t)), data.data(), 0);
+	}
+
+	void D3D12CommandList::Dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ)
+	{
+		RequireOutsideRendering();
+		Require(groupCountX <= c_maxComputeGroupCount && groupCountY <= c_maxComputeGroupCount && groupCountZ <= c_maxComputeGroupCount,
+			"The group count of every dimension must be at most c_maxComputeGroupCount.");
+		m_list->Dispatch(groupCountX, groupCountY, groupCountZ);
 	}
 
 	void D3D12CommandList::BeginEvent(const char* name)

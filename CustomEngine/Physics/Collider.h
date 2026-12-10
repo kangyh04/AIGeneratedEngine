@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Collision.h"
+
 #include "..\Scene\GameObject.h"
 
 namespace Physics
@@ -48,4 +50,10 @@ namespace Physics
 	public:
 		PROPERTY() float radius = 0.5f;	// Meters, more than 0.
 	};
+
+	// The shape that the physics module collides for the collider, where the transform of its game object, a root, puts it now.
+	// Throws std::invalid_argument naming the game object for a position that is not finite, a rotation that is not of length 1
+	// or a size that the scale does not leave above 0, and std::logic_error for a collider that is neither a box nor a sphere.
+	// Defined with the physics module (ImpulsePhysics.cpp).
+	Shape GetWorldShape(const Collider& collider);
 }

@@ -170,6 +170,7 @@ namespace CustomEngine
 		m_spotLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::SpotLight), Scene::c_maxSpotLights, "Spot lights")),
 		m_meshes(device, renderTargetFormat, c_depthFormat, c_shadowFormat, c_shadowBias, assetRoot),
 		m_sprites(device, renderTargetFormat, c_depthFormat, c_shadowFormat, c_shadowBias, assetRoot),
+		m_particles(device, renderTargetFormat, c_depthFormat, c_shadowFormat, c_shadowBias, assetRoot),
 		m_ui(device, renderTargetFormat, c_depthFormat, assetRoot, m_sprites),
 		m_environment(device, renderTargetFormat, c_depthFormat, assetRoot)
 	{
@@ -263,6 +264,8 @@ namespace CustomEngine
 				.spotShadowLight = m_lights.spotShadowLight,
 				.pointShadowLight = m_lights.pointShadowLight,
 			};
+			// Before the shadow maps, which draw the particles of this frame too.
+			m_particles.Update(commandList, world, camera);
 			if (m_lights.shadowLight != Scene::c_noShadowLight)
 			{
 				DrawShadows(commandList, world, lens, aspectRatio, m_lights.directional[m_lights.shadowLight].direction, frameConstants);
@@ -275,17 +278,32 @@ namespace CustomEngine
 		}
 
 		commandList.TextureBarrier(renderTarget, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		// Undefined also takes the depth buffer from DepthRead, where the frame before left it.
 		commandList.TextureBarrier(*m_depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
 
+		// The scene and the world sprites write and test depth; the particles, the screen sprites and the UI after them only test
+		// it, as the particles fade by it.
+		const RHI::Viewport viewport = { 0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height) };
+		const RHI::ScissorRect scissorRect = { 0, 0, m_width, m_height };
 		commandList.BeginRendering(renderTarget, c_backgroundColor, *m_depthBuffer);
-		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height) });
-		commandList.SetScissorRect({ 0, 0, m_width, m_height });
+		commandList.SetViewport(viewport);
+		commandList.SetScissorRect(scissorRect);
 		if (cameraComponent != nullptr)
 		{
 			m_environment.DrawBackground(commandList, environment, frameConstantsIndex);
 			DrawCubes(commandList, world, *m_pipeline, frameConstantsIndex);
 			m_meshes.Draw(commandList, frameConstantsIndex);
 			m_sprites.DrawWorld(commandList, world, view, viewProjection, camera.rotation);
+		}
+		commandList.EndRendering();
+
+		commandList.TextureBarrier(*m_depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead);
+		commandList.BeginRendering(renderTarget, *m_depthBuffer);
+		commandList.SetViewport(viewport);
+		commandList.SetScissorRect(scissorRect);
+		if (cameraComponent != nullptr)
+		{
+			m_particles.Draw(commandList, viewProjection, camera, *m_depthBuffer);
 		}
 		m_sprites.DrawScreen(commandList, world, m_windowWidth, m_windowHeight);
 		m_ui.Draw(commandList, world, m_windowWidth, m_windowHeight);
@@ -395,6 +413,7 @@ namespace CustomEngine
 		DrawCubes(commandList, world, *m_shadowPipeline, passConstantsIndex);
 		m_meshes.DrawShadows(commandList, passConstantsIndex);
 		m_sprites.DrawShadows(commandList, world, light, viewProjection);
+		m_particles.DrawShadows(commandList, viewProjection);
 		commandList.EndRendering();
 	}
 }

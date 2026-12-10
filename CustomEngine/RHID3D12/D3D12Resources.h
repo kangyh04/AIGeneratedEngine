@@ -42,6 +42,24 @@ namespace RHI
 		std::array<uint32_t, c_frameCount> m_bindlessIndices;
 	};
 
+	// A default heap buffer with a structured shader view and a structured unordered access view without a counter.
+	class D3D12WritableBuffer final : public WritableBuffer
+	{
+	public:
+		D3D12WritableBuffer(D3D12Device& device, uint32_t stride, uint32_t count, std::span<const std::byte> data, const char* name);
+		~D3D12WritableBuffer() override;
+
+		uint32_t GetBindlessIndex() const override { return m_bindlessIndex; }
+		uint32_t GetWritableIndex() const override { return m_writableIndex; }
+		ID3D12Resource& GetResource() const { return *m_resource.Get(); }
+
+	private:
+		D3D12Device& m_device;
+		ComPtr<ID3D12Resource> m_resource;
+		uint32_t m_bindlessIndex;
+		uint32_t m_writableIndex;
+	};
+
 	class D3D12SampledTexture final : public SampledTexture
 	{
 	public:
@@ -59,8 +77,8 @@ namespace RHI
 		uint32_t m_bindlessIndex;
 	};
 
-	// A texture and its render target or depth view. The owner of the view keeps the descriptor heap.
-	class D3D12Texture : public Texture
+	// A texture and its render target view. The owner of the view keeps the descriptor heap.
+	class D3D12Texture final : public Texture
 	{
 	public:
 		D3D12Texture(ComPtr<ID3D12Resource> resource, D3D12_CPU_DESCRIPTOR_HANDLE view);
@@ -68,22 +86,33 @@ namespace RHI
 		ID3D12Resource& GetResource() const { return *m_resource.Get(); }
 		D3D12_CPU_DESCRIPTOR_HANDLE GetView() const { return m_view; }
 
-	protected:
+	private:
 		ComPtr<ID3D12Resource> m_resource;
 		D3D12_CPU_DESCRIPTOR_HANDLE m_view;
 	};
 
-	class D3D12DepthBuffer final : public D3D12Texture
+	// A typeless resource, so that depth views write D32_FLOAT and the shader view reads R32_FLOAT, with a depth view that writes and
+	// one that only reads.
+	class D3D12DepthBuffer final : public DepthBuffer
 	{
 	public:
+		// Checks the format.
 		D3D12DepthBuffer(D3D12Device& device, uint32_t width, uint32_t height, Format format, const char* name);
 		~D3D12DepthBuffer() override;
 
+		uint32_t GetBindlessIndex() const override { return m_bindlessIndex; }
+		ID3D12Resource& GetResource() const { return *m_resource.Get(); }
+		D3D12_CPU_DESCRIPTOR_HANDLE GetView() const;
+		D3D12_CPU_DESCRIPTOR_HANDLE GetReadOnlyView() const;
+
 	private:
 		D3D12Device& m_device;
+		ComPtr<ID3D12Resource> m_resource;
+		uint32_t m_bindlessIndex;
 
 		// Not kept for the GPU, which never reads it: recording a command copies the view.
 		ComPtr<ID3D12DescriptorHeap> m_viewHeap;
+		UINT m_viewIncrement;
 	};
 
 	// A typeless resource, so that depth views write D32_FLOAT and the shader view reads R32_FLOAT, with a depth view per slice.
@@ -115,6 +144,19 @@ namespace RHI
 	public:
 		D3D12GraphicsPipeline(D3D12Device& device, const GraphicsPipelineDesc& desc, const char* name);
 		~D3D12GraphicsPipeline() override;
+
+		ID3D12PipelineState& GetNative() const { return *m_pipeline.Get(); }
+
+	private:
+		D3D12Device& m_device;
+		ComPtr<ID3D12PipelineState> m_pipeline;
+	};
+
+	class D3D12ComputePipeline final : public ComputePipeline
+	{
+	public:
+		D3D12ComputePipeline(D3D12Device& device, std::span<const std::byte> computeShader, const char* name);
+		~D3D12ComputePipeline() override;
 
 		ID3D12PipelineState& GetNative() const { return *m_pipeline.Get(); }
 

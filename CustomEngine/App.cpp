@@ -12,12 +12,14 @@
 #include "Content\AudioDemo.h"
 #include "Content\FreeCameraController.h"
 #include "Content\MeshDemo.h"
+#include "Content\ParticleDemo.h"
 #include "Content\PhysicsDemo.h"
 #include "Content\Rotator.h"
 #include "Content\SpriteDemo.h"
 #include "Content\UIDemo.h"
 #include "Modules\AppModule.h"
 #include "Network\NetworkModule.h"
+#include "Particles\ParticleModule.h"
 #include "Physics\Collider.h"
 #include "Physics\PhysicsModule.h"
 #include "Scene\CameraComponent.h"
@@ -45,8 +47,8 @@ namespace
 	constexpr float c_cubeReach = 0.71f;
 
 	// A camera that the input moves, looking down at a rotating cube, the physics demo around the cube, the animation demo above
-	// it, the sprite demo around and over everything, the fox of the mesh demo moving by the AI demo, and music.
-	void CreateScene(Scene::World& world)
+	// it, the sprite demo around and over everything, the fox of the mesh demo moving by the AI demo, music, and a campfire.
+	void CreateScene(Scene::World& world, const std::filesystem::path& assetRoot)
 	{
 		Scene::Level& level = world.AddLevel();
 
@@ -68,6 +70,7 @@ namespace
 		CreateAIDemo(level, *camera, CreateMeshDemo(level));
 		CreateAudioDemo(level);
 		CreateUIDemo(level);
+		CreateParticleDemo(world, assetRoot);
 	}
 
 	// COM on the thread for the lifetime of the object. WIC, which decodes the images of sprites, needs it.
@@ -270,7 +273,8 @@ App::App(HINSTANCE instance, int showCommand)
 	const Physics::CreatePhysicsFunction createPhysicsModule = Choose(c_physicsOption, c_physicsModules, "physics module");
 	const Physics::BroadPhaseKind broadPhase = Choose(c_broadPhaseOption, c_broadPhases, "broad phase");
 	const Audio::CreateAudioFunction createAudioModule = Choose(c_audioOption, c_audioModules, "audio module");
-	CreateScene(m_world);
+	const std::filesystem::path assetRoot = GetExecutableDirectory() / "Assets";
+	CreateScene(m_world, assetRoot);
 
 	WNDCLASSEXW windowClass = {};
 	windowClass.cbSize = sizeof(windowClass);
@@ -294,7 +298,6 @@ App::App(HINSTANCE instance, int showCommand)
 		ThrowLastError();
 	}
 
-	const std::filesystem::path assetRoot = GetExecutableDirectory() / "Assets";
 	m_world.AddModule(CreateWin32InputModule(m_window.get()));
 	// Before the physics module, so that what a click moves takes part in the steps of the same frame.
 	m_world.AddModule(UI::CreateUIModule(m_world));
@@ -305,6 +308,7 @@ App::App(HINSTANCE instance, int showCommand)
 	m_world.AddModule(AI::CreateAIModule(m_world, assetRoot, c_foxNavMeshSettings, std::move(leafTypes)));
 	m_world.AddModule(createPhysicsModule(broadPhase));
 	m_world.AddModule(Animation::CreateKeyframeAnimationModule(assetRoot));
+	m_world.AddModule(Particles::CreateParticleModule(assetRoot));
 	m_world.AddModule(createAudioModule(assetRoot));
 	m_world.AddModule(Network::CreateNullNetworkModule());
 
