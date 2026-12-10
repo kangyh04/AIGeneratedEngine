@@ -27,9 +27,6 @@ namespace CustomEngine
 		constexpr float c_flybySpeed = 25.0f;
 		constexpr Math::Vector3 c_flybySize = { 0.2f, 0.2f, 0.2f };
 
-		constexpr char c_hitClip[] = "Sounds/impact.ogg";
-		constexpr float c_hitVolume = 0.5f;
-
 		constexpr char c_footstepClip[] = "Sounds/land.ogg";
 		constexpr char c_footstepEvent[] = "footstep";
 		constexpr float c_footstepVolume = 4.0f;	// The clip peaks at 0.1.
@@ -67,12 +64,6 @@ namespace CustomEngine
 		Flyby* const motion = flyby->AddComponent<Flyby>();
 		motion->halfPath = c_flybyHalfPath;
 		motion->speed = c_flybySpeed;
-	}
-
-	void AddHitSound(Scene::GameObject& gameObject)
-	{
-		AddSpatialSound(gameObject, c_hitClip, c_hitVolume);
-		gameObject.AddComponent<HitSound>();
 	}
 
 	void AddFootstepSound(Scene::GameObject& gameObject)

@@ -3,9 +3,11 @@
 
 #include "TestComponents.h"
 
+#include "..\Json\Json.h"
 #include "..\Scene\EnvironmentComponent.h"
 #include "..\Scene\LevelFile.h"
 #include "..\Scene\LightComponents.h"
+#include "..\Scene\PrefabModule.h"
 
 #include <process.h>
 
@@ -16,6 +18,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <new>
 #include <numbers>
@@ -1696,6 +1699,772 @@ namespace
 		CheckLog({ "A.Start", "A.Update" });
 	}
 
+	// ---------------------------------------------------------------------------------------------------------------- Prefabs
+
+	constexpr std::string_view c_turret = "Prefabs/Turret.json";
+	constexpr std::string_view c_testPrefab = "Prefabs/Test.json";
+
+	// The ids that SavePrefab gives the objects of FillTurret, numbered in the order of the level: each game object, its transform,
+	// then its components: the barrel is 0.
+	constexpr int c_barrelTransformId = 1;
+	constexpr int c_aimId = 2;
+	constexpr int c_turretId = 3;
+	constexpr int c_turretValuesId = 5;
+	constexpr int c_muzzleId = 6;
+
+	constexpr Math::Vector3 c_turretPosition = { 9.0f, 9.0f, 9.0f };
+	constexpr Math::Vector3 c_barrelPosition = { 0.0f, 0.5f, 0.0f };
+
+	bool Same(const Math::Vector3& a, const Math::Vector3& b)
+	{
+		return a.x == b.x && a.y == b.y && a.z == b.z;
+	}
+
+	std::string Utf8(const std::filesystem::path& path)
+	{
+		const std::u8string text = path.u8string();
+		return std::string(text.begin(), text.end());
+	}
+
+	void WriteTestFile(const std::filesystem::path& path, std::span<const std::byte> data)
+	{
+		std::filesystem::create_directories(path.parent_path());
+		std::ofstream file(path, std::ios::binary | std::ios::trunc);
+		file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+		if (!file)
+		{
+			throw std::runtime_error("Cannot write a test file.");
+		}
+	}
+
+	void WriteTestFile(const std::filesystem::path& path, std::string_view text)
+	{
+		WriteTestFile(path, std::as_bytes(std::span(text)));
+	}
+
+	std::vector<std::byte> ReadTestFile(const std::filesystem::path& path)
+	{
+		std::ifstream file(path, std::ios::binary);
+		const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+		return Bytes(text);
+	}
+
+	// A turret with a barrel, created before it, and a muzzle at the end of the barrel. The aim of the barrel points to the turret,
+	// to its own transform, to the values of the turret, to itself and to the child component of the muzzle.
+	GameObject& FillTurret(Level& level)
+	{
+		GameObject* const barrel = level.CreateGameObject("Barrel");
+		GameObject* const turret = level.CreateGameObject("Turret");
+		GameObject* const muzzle = level.CreateGameObject("Muzzle");
+		barrel->transform.SetParent(&turret->transform);
+		muzzle->transform.SetParent(&barrel->transform);
+		barrel->transform.position = c_barrelPosition;
+		turret->transform.position = c_turretPosition;
+		AllTypes* const aim = barrel->AddComponent<AllTypes>();
+		AllTypes* const values = turret->AddComponent<AllTypes>();
+		Child* const child = muzzle->AddComponent<Child>();
+		aim->label = "aim";
+		values->label = "turret";
+		child->shared = 30;
+		aim->gameObject = turret;
+		aim->transform = &barrel->transform;
+		aim->component = values;
+		aim->other = aim;
+		aim->parent = child;
+		return *turret;
+	}
+
+	// Saves FillTurret as the prefab c_turret under the asset root.
+	void SaveTurret(const std::filesystem::path& assetRoot)
+	{
+		World world;
+		std::filesystem::create_directories((assetRoot / c_turret).parent_path());
+		LevelFile::SavePrefabFile(FillTurret(world.AddLevel()), assetRoot / c_turret);
+	}
+
+	GameObject* FindChild(const GameObject& gameObject, std::string_view name)
+	{
+		for (Transform* const child : gameObject.transform.GetChildren())
+		{
+			if (child->GetGameObject().name == name)
+			{
+				return &child->GetGameObject();
+			}
+		}
+		return nullptr;
+	}
+
+	// The game object of the level with the name, after `skipped` others of that name; nullptr if there is none.
+	GameObject* FindNamed(const Level& level, std::string_view name, size_t skipped)
+	{
+		for (const std::unique_ptr<GameObject>& gameObject : level.GetGameObjects())
+		{
+			if (gameObject->name == name && skipped-- == 0)
+			{
+				return gameObject.get();
+			}
+		}
+		return nullptr;
+	}
+
+	// The parts of a copy of FillTurret by its root, nullptr where they are missing.
+	struct Turret
+	{
+		explicit Turret(GameObject* turret) :
+			root(turret),
+			barrel(turret != nullptr ? FindChild(*turret, "Barrel") : nullptr),
+			muzzle(barrel != nullptr ? FindChild(*barrel, "Muzzle") : nullptr),
+			values(turret != nullptr ? turret->GetComponent<AllTypes>() : nullptr),
+			aim(barrel != nullptr ? barrel->GetComponent<AllTypes>() : nullptr),
+			child(muzzle != nullptr ? muzzle->GetComponent<Child>() : nullptr)
+		{
+		}
+
+		bool Complete() const { return root != nullptr && barrel != nullptr && muzzle != nullptr && values != nullptr && aim != nullptr && child != nullptr; }
+
+		// The pointers of the aim go to the objects of this copy.
+		bool PointsIntoItself() const
+		{
+			return aim->gameObject == root && aim->transform == &barrel->transform && aim->component == values && aim->other == aim &&
+				aim->parent == child;
+		}
+
+		GameObject* root;
+		GameObject* barrel;
+		GameObject* muzzle;
+		AllTypes* values;
+		AllTypes* aim;
+		Child* child;
+	};
+
+	std::string PrefabText(std::string_view gameObjects, std::string_view version = "1")
+	{
+		return std::format(R"({{"format": "CustomEngine.Prefab", "version": {}, "gameObjects": [{}]}})", version, gameObjects);
+	}
+
+	// An AllTypes component with the id 2 and these properties, given as JSON members.
+	std::string AllTypesText(std::string_view properties)
+	{
+		return std::format(R"({{"id": 2, "type": "Testing::AllTypes", "properties": {{"Testing::AllTypes": {{{}}}}}}})", properties);
+	}
+
+	// A placement of the prefab with this id and parent, without properties.
+	std::string PlacementText(int id, std::string_view parent, std::string_view prefab = c_turret)
+	{
+		return std::format(R"({{"id": {}, "prefab": "{}", "parent": {}, "properties": {{}}, "transform": {{"properties": {{}}}}}})", id, prefab,
+			parent);
+	}
+
+	std::string PlacingLevelText(std::string_view gameObjects, std::string_view placements)
+	{
+		return std::format(R"({{"format": "CustomEngine.Level", "version": 1, "gameObjects": [{}], "prefabs": [{}]}})", gameObjects, placements);
+	}
+
+	void CheckInstantiateFails(const std::filesystem::path& assetRoot, std::string_view prefab, std::string_view reason, const std::string& expectation,
+		const std::source_location& location = std::source_location::current())
+	{
+		World world;
+		Level& level = world.AddLevel();
+		GameObject* const parent = level.CreateGameObject("Parent");
+		std::string message;
+		try
+		{
+			LevelFile::Instantiate(level, assetRoot, prefab, &parent->transform);
+		}
+		catch (const std::runtime_error& error)
+		{
+			message = error.what();
+		}
+		Check(message.find(reason) != std::string::npos,
+			std::format("instantiating {} throws an error about \"{}\", not \"{}\"", expectation, reason, message), location);
+		Check(level.GetGameObjects().size() == 1 && parent->transform.GetChildren().empty(),
+			std::format("instantiating {} leaves the level as it was", expectation), location);
+	}
+
+	// Writes the text as the prefab c_testPrefab and checks that instantiating it fails.
+	void CheckPrefabFails(const std::filesystem::path& assetRoot, std::string_view text, std::string_view reason, const std::string& expectation,
+		const std::source_location& location = std::source_location::current())
+	{
+		WriteTestFile(assetRoot / c_testPrefab, text);
+		CheckInstantiateFails(assetRoot, c_testPrefab, reason, expectation, location);
+	}
+
+	void CheckSavePrefabFails(const GameObject& root, std::string_view reason, const std::string& expectation,
+		const std::source_location& location = std::source_location::current())
+	{
+		std::string message;
+		try
+		{
+			LevelFile::SavePrefab(root);
+		}
+		catch (const std::runtime_error& error)
+		{
+			message = error.what();
+		}
+		Check(message.find(reason) != std::string::npos,
+			std::format("saving {} as a prefab throws an error about \"{}\", not \"{}\"", expectation, reason, message), location);
+	}
+
+	void CheckPlacingLoadFails(const std::filesystem::path& assetRoot, std::string_view text, std::string_view reason,
+		const std::string& expectation, const std::source_location& location = std::source_location::current())
+	{
+		World world;
+		world.AddLevel();
+		std::string message;
+		try
+		{
+			LevelFile::Load(world, std::as_bytes(std::span(text)), assetRoot);
+		}
+		catch (const std::runtime_error& error)
+		{
+			message = error.what();
+		}
+		Check(message.find(reason) != std::string::npos,
+			std::format("loading {} throws an error about \"{}\", not \"{}\"", expectation, reason, message), location);
+		Check(world.GetLevels().size() == 1, std::format("loading {} leaves the world as it was", expectation), location);
+	}
+
+	void TestInstantiate()
+	{
+		const TemporaryFolder folder;
+		std::vector<std::byte> saved;
+		{
+			World world;
+			saved = LevelFile::SavePrefab(FillTurret(world.AddLevel()));
+		}
+		SaveTurret(folder.path);
+		Check(ReadTestFile(folder.path / c_turret) == saved, "SavePrefabFile writes what SavePrefab returns");
+
+		World world;
+		Level& level = world.AddLevel();
+		GameObject* const holder = level.CreateGameObject("Holder");
+		GameObject& first = LevelFile::Instantiate(level, folder.path, c_turret, nullptr);
+		GameObject& second = LevelFile::Instantiate(level, folder.path, c_turret, &holder->transform);
+		Check(level.GetGameObjects().size() == 7, "each copy adds the three game objects of the prefab to the level");
+		Check(first.name == "Turret" && Same(first.transform.position, c_turretPosition) && first.transform.GetParent() == nullptr,
+			"Instantiate returns the root with the transform of the prefab, under no parent");
+		Check(second.transform.GetParent() == &holder->transform, "Instantiate puts the root under the parent");
+
+		const Turret a(&first);
+		const Turret b(&second);
+		Check(a.Complete() && b.Complete(), "each copy has the game objects and the components of the prefab");
+		if (!a.Complete() || !b.Complete())
+		{
+			return;
+		}
+		Check(Same(a.barrel->transform.position, c_barrelPosition) && a.aim->label == "aim" && a.values->label == "turret" && a.child->shared == 30,
+			"the properties of the prefab");
+		Check(a.barrel != b.barrel && a.aim != b.aim && a.child != b.child, "the copies are separate objects");
+		Check(a.PointsIntoItself(), "the pointers of the first copy point into it");
+		Check(b.PointsIntoItself(), "the pointers of the second copy point into it");
+		a.values->label = "changed";
+		a.barrel->transform.position.x = 5.0f;
+		Check(b.values->label == "turret" && b.barrel->transform.position.x == 0.0f, "changing one copy leaves the other as it was");
+	}
+
+	void TestInstantiateStartsNextFrame()
+	{
+		const TemporaryFolder folder;
+		WriteTestFile(folder.path / c_testPrefab,
+			PrefabText(GameObjectText(0, "null", 1, R"({"id": 2, "type": "Testing::Labeled", "properties": {"Testing::Labeled": {"label": "P"}}})")));
+		Calls calls;
+		World world;
+		Level& level = world.AddLevel();
+		bool instantiated = false;
+		AddProbe(level.CreateGameObject("Spawner"), calls)->onUpdate = [&]
+		{
+			if (!instantiated)
+			{
+				instantiated = true;
+				LevelFile::Instantiate(level, folder.path, c_testPrefab, nullptr);
+			}
+		};
+		world.Update(c_deltaSeconds);
+		CheckLog({});
+		Check(level.GetGameObjects().size() == 2, "a prefab instantiated during a frame is added to the level");
+		world.Update(c_deltaSeconds);
+		CheckLog({ "P.Start", "P.Update" });
+	}
+
+	void TestInstantiateErrors()
+	{
+		const TemporaryFolder folder;
+		const std::filesystem::path& root = folder.path;
+		CheckInstantiateFails(root, "Prefabs/Missing.json", "Cannot read the prefab file", "a prefab file that does not exist");
+		CheckInstantiateFails(root, "/Prefabs/Test.json", "starts with '/'", "a path that is not relative to the asset root");
+		CheckInstantiateFails(root, "Prefabs/../Test.json", "has the name \"..\"", "a path that leaves its folder");
+
+		CheckPrefabFails(root, "", "JSON line 1, column 1", "an empty file");
+		CheckPrefabFails(root, "[]", "the root: it is not an object", "an array instead of a prefab");
+		CheckPrefabFails(root, LevelText(GameObjectText(0, "null", 1)), "the format is not \"CustomEngine.Prefab\"", "a level as a prefab");
+		CheckPrefabFails(root, PrefabText(GameObjectText(0, "null", 1), "2"), "the version is 2 instead of 1", "another version");
+		CheckPrefabFails(root, R"({"format": "CustomEngine.Prefab", "version": 1})", "the root: \"gameObjects\" is missing", "no game objects");
+		CheckPrefabFails(root, PrefabText(""), "gameObjects: no game object is without a parent", "a prefab without game objects");
+		CheckPrefabFails(root, PrefabText(GameObjectText(0, "null", 1) + ", " + GameObjectText(2, "null", 3)),
+			"gameObjects[1]: the game object is a second one without a parent", "two roots");
+		CheckPrefabFails(root, PrefabText(GameObjectText(0, "null", 1) + ", " + GameObjectText(2, "4", 3) + ", " + GameObjectText(4, "2", 5)),
+			"own ancestor", "a cycle beside the root");
+		CheckPrefabFails(root, PrefabText(GameObjectText(0, "7", 1)), "gameObjects[0]: the parent is 7, which is not the id of a game object in the prefab",
+			"a parent that is not in the prefab");
+		CheckPrefabFails(root, PrefabText(GameObjectText(0, "[0, 0]", 1)), "the parent is [0, 0], and 0 is not the id of a placement",
+			"a parent in a placement");
+		CheckPrefabFails(root, PrefabText(GameObjectText(0, "null", 1, AllTypesText(R"("other": 7)"))), "the pointer is 7, which is not an id in the prefab",
+			"a pointer out of the prefab");
+		CheckPrefabFails(root, PrefabText(GameObjectText(0, "null", 1, AllTypesText(R"("other": [0, 2])"))),
+			"the pointer is [0, 2], and 0 is not the id of a placement", "a pointer into a placement");
+		CheckPrefabFails(root, PrefabText(GameObjectText(0, "null", 1, AllTypesText(R"("transform": 0)"))),
+			"the pointer is 0, the id of a Scene::GameObject, which is not a Scene::Transform", "a pointer to an object of another type");
+		CheckPrefabFails(root, PrefabText(GameObjectText(0, "null", 1, R"({"id": 2, "type": "Testing::Missing", "properties": {}})")),
+			"there is no type Testing::Missing", "a component type that does not exist");
+		CheckPrefabFails(root, PrefabText(GameObjectText(0, "null", 1) + ", " + GameObjectText(0, "null", 2)), "the id 0 is the id of an object before it",
+			"two game objects with the same id");
+
+		WriteTestFile(root / c_testPrefab, PrefabText(GameObjectText(0, "null", 1) + ", " + GameObjectText(2, "null", 3)));
+		std::string message;
+		try
+		{
+			World world;
+			LevelFile::Instantiate(world.AddLevel(), root, c_testPrefab, nullptr);
+		}
+		catch (const std::runtime_error& error)
+		{
+			message = error.what();
+		}
+		Check(message.starts_with(std::format("Prefab file {}, gameObjects[1]: ", Utf8(root / c_testPrefab))),
+			std::format("an error in a prefab names its file and the place in it: \"{}\"", message));
+
+		SaveTurret(root);
+		const std::vector<std::byte> data = ReadTestFile(root / c_turret);
+		size_t wrong = 0;
+		for (size_t size = 0; size < data.size(); size++)
+		{
+			WriteTestFile(root / c_testPrefab, std::span(data).first(size));
+			World world;
+			Level& level = world.AddLevel();
+			bool thrown = false;
+			try
+			{
+				LevelFile::Instantiate(level, root, c_testPrefab, nullptr);
+			}
+			catch (const std::runtime_error&)
+			{
+				thrown = true;
+			}
+			if (!thrown || !level.GetGameObjects().empty())
+			{
+				wrong++;
+			}
+		}
+		Check(wrong == 0, std::format("{} of the {} shortened prefabs instantiate or change the level", wrong, data.size()));
+	}
+
+	void TestSavePrefabErrors()
+	{
+		const TemporaryFolder folder;
+		SaveTurret(folder.path);
+		World world;
+		Level& level = world.AddLevel();
+		Level& otherLevel = world.AddLevel();
+		GameObject* const outside = level.CreateGameObject("Outside");
+		GameObject* const root = level.CreateGameObject("Root");
+		root->transform.SetParent(&outside->transform);
+		AllTypes* const values = root->AddComponent<AllTypes>();
+
+		values->gameObject = outside;
+		CheckSavePrefabFails(*root, "Cannot save the prefab: the property Testing::AllTypes::gameObject of the game object \"Root\" points to "
+			"something that is not in the prefab", "a pointer to the parent of the root");
+		values->gameObject = nullptr;
+		values->other = otherLevel.CreateGameObject("Elsewhere")->AddComponent<AllTypes>();
+		CheckSavePrefabFails(*root, "Testing::AllTypes::other of the game object \"Root\" points to something that is not in the prefab",
+			"a pointer to another level");
+		values->other = nullptr;
+		values->scalar = std::numeric_limits<float>::quiet_NaN();
+		CheckSavePrefabFails(*root, "Cannot save the prefab: the property Testing::AllTypes::scalar of the game object \"Root\" holds nan",
+			"a float that is NaN");
+		values->scalar = 0.0f;
+
+		Calls calls;
+		GameObject* const probed = level.CreateGameObject("Probed");
+		probed->transform.SetParent(&root->transform);
+		Probe* const probe = AddProbe(probed, calls);
+		CheckSavePrefabFails(*root, "Cannot save the prefab: the component Testing::Probe of the game object \"Probed\" has no public default constructor",
+			"a component without a default constructor");
+		probe->Destroy();
+
+		GameObject& turret = LevelFile::Instantiate(level, folder.path, c_turret, &root->transform);
+		CheckSavePrefabFails(*root, "belongs to an instance of the prefab Prefabs/Turret.json, and a prefab cannot hold prefab instances",
+			"a prefab instance under the root");
+		CheckSavePrefabFails(turret, "belongs to an instance of the prefab Prefabs/Turret.json", "a prefab instance as the root");
+		turret.Destroy();
+		Check(!LevelFile::SavePrefab(*root).empty(), "a destroyed prefab instance and a destroyed component are left out");
+
+		CheckThrows<std::runtime_error>([&] { LevelFile::SavePrefabFile(*root, folder.path / "missing folder" / "prefab.json"); },
+			"saving a prefab into a missing folder throws");
+		outside->Destroy();
+		CheckSavePrefabFails(*root, "Cannot save the prefab: the game object \"Root\" is destroyed", "a root with a destroyed parent");
+	}
+
+	void TestSavePrefabLeavesOutDestroyed()
+	{
+		const TemporaryFolder folder;
+		{
+			World world;
+			GameObject& turret = FillTurret(world.AddLevel());
+			const Turret parts(&turret);
+			parts.muzzle->Destroy();
+			parts.values->Destroy();
+			LevelFile::SavePrefabFile(turret, folder.path / "Turret.json");
+		}
+		World world;
+		Level& level = world.AddLevel();
+		GameObject& copy = LevelFile::Instantiate(level, folder.path, "Turret.json", nullptr);
+		const Turret parts(&copy);
+		Check(level.GetGameObjects().size() == 2 && parts.barrel != nullptr && parts.muzzle == nullptr && parts.values == nullptr,
+			"destroyed game objects and components are left out of a prefab");
+		Check(parts.aim != nullptr && parts.aim->gameObject == &copy && parts.aim->component == nullptr && parts.aim->parent == nullptr,
+			"pointers to destroyed objects are saved as null in a prefab");
+	}
+
+	void TestSaveAndLoadPlacements()
+	{
+		const TemporaryFolder folder;
+		SaveTurret(folder.path);
+		const Math::Quaternion turn = Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, 0.5f);
+
+		World world;
+		Level& level = world.AddLevel();
+		GameObject* const base = level.CreateGameObject("Base");
+		GameObject& left = LevelFile::Instantiate(level, folder.path, c_turret, &base->transform);
+		left.name = "Left";
+		left.active = false;
+		left.transform.position = { 1.0f, 2.0f, 3.0f };
+		left.transform.rotation = turn;
+		left.transform.scale = { 2.0f, 2.0f, 2.0f };
+		GameObject& right = LevelFile::Instantiate(level, folder.path, c_turret, nullptr);
+		right.name = "Right";
+		const Turret l(&left);
+		const Turret r(&right);
+		if (!l.Complete() || !r.Complete())
+		{
+			Check(false, "the turrets are complete");
+			return;
+		}
+		// The second turret on the muzzle of the first, and a game object of the level on the barrel of the first that points into both.
+		right.transform.SetParent(&l.muzzle->transform);
+		GameObject* const sight = level.CreateGameObject("Sight");
+		sight->transform.SetParent(&l.barrel->transform);
+		AllTypes* const pointing = sight->AddComponent<AllTypes>();
+		pointing->gameObject = r.muzzle;
+		pointing->transform = &left.transform;
+		pointing->component = r.aim;
+		pointing->other = l.values;
+		pointing->parent = l.child;
+
+		const std::vector<std::byte> data = LevelFile::Save(level);
+		const Json::Value file = Json::Parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), "the saved level");
+		const Json::Value* const gameObjects = file.Find("gameObjects");
+		const Json::Value* const prefabs = file.Find("prefabs");
+		Check(gameObjects != nullptr && gameObjects->AsArray() != nullptr && gameObjects->AsArray()->size() == 2 && prefabs != nullptr &&
+			prefabs->AsArray() != nullptr && prefabs->AsArray()->size() == 2, "the level saves its two game objects and two placements, not the instances");
+
+		World other;
+		Level& loaded = LevelFile::Load(other, data, folder.path);
+		const std::span<const std::unique_ptr<GameObject>> objects = loaded.GetGameObjects();
+		Check(objects.size() == 8, "the loaded level has its game objects and those of both instances");
+		if (objects.size() != 8)
+		{
+			return;
+		}
+		GameObject& loadedBase = *objects[0];
+		GameObject& loadedSight = *objects[1];
+		GameObject* const loadedLeft = FindChild(loadedBase, "Left");
+		const Turret ll(loadedLeft);
+		const Turret lr(ll.muzzle != nullptr ? FindChild(*ll.muzzle, "Right") : nullptr);
+		if (!ll.Complete() || !lr.Complete())
+		{
+			Check(false, "the loaded turrets are complete, and the second is on the muzzle of the first");
+			return;
+		}
+		Check(loadedBase.name == "Base" && loadedSight.name == "Sight", "the game objects of the level come first");
+		Check(!loadedLeft->active && lr.root->active, "the active flags of the placements");
+		Check(Same(loadedLeft->transform.position, { 1.0f, 2.0f, 3.0f }) && loadedLeft->transform.rotation.y == turn.y &&
+			loadedLeft->transform.rotation.w == turn.w && Same(loadedLeft->transform.scale, { 2.0f, 2.0f, 2.0f }) &&
+			Same(lr.root->transform.position, c_turretPosition), "the transforms of the roots of the placements");
+		Check(ll.PointsIntoItself() && lr.PointsIntoItself(), "the pointers in each instance point into it");
+		Check(loadedSight.transform.GetParent() == &ll.barrel->transform, "a game object of the level on a game object of an instance");
+		const AllTypes* const loadedPointing = loadedSight.GetComponent<AllTypes>();
+		Check(loadedPointing != nullptr && loadedPointing->gameObject == lr.muzzle && loadedPointing->transform == &loadedLeft->transform &&
+			loadedPointing->component == lr.aim && loadedPointing->other == ll.values && loadedPointing->parent == ll.child,
+			"pointers into instances, to game objects, transforms, components and through a parent class");
+		Check(LevelFile::Save(loaded) == data, "saving the loaded level gives the same text");
+
+		size_t wrong = 0;
+		for (size_t size = 0; size < data.size(); size++)
+		{
+			World shortened;
+			bool thrown = false;
+			try
+			{
+				LevelFile::Load(shortened, std::span(data).first(size), folder.path);
+			}
+			catch (const std::runtime_error&)
+			{
+				thrown = true;
+			}
+			if (!thrown || !shortened.GetLevels().empty())
+			{
+				wrong++;
+			}
+		}
+		Check(wrong == 0, std::format("{} of the {} shortened levels with placements load or change the world", wrong, data.size()));
+	}
+
+	void TestPlacementsFollowPrefab()
+	{
+		const TemporaryFolder folder;
+		SaveTurret(folder.path);
+		std::vector<std::byte> data;
+		{
+			World world;
+			Level& level = world.AddLevel();
+			LevelFile::Instantiate(level, folder.path, c_turret, nullptr).transform.position = { 1.0f, 2.0f, 3.0f };
+			data = LevelFile::Save(level);
+		}
+
+		// The prefab changes: the barrel moves, the aim is labeled anew, and the muzzle gets a second component after its last object.
+		{
+			World world;
+			GameObject& turret = FillTurret(world.AddLevel());
+			const Turret parts(&turret);
+			parts.barrel->transform.position = { 0.0f, 2.0f, 0.0f };
+			parts.aim->label = "edited";
+			parts.muzzle->AddComponent<AllTypes>()->label = "added";
+			LevelFile::SavePrefabFile(turret, folder.path / c_turret);
+		}
+
+		World world;
+		Level& loaded = LevelFile::Load(world, data, folder.path);
+		const Turret parts(FindNamed(loaded, "Turret", 0));
+		const AllTypes* const added = parts.muzzle != nullptr ? parts.muzzle->GetComponent<AllTypes>() : nullptr;
+		Check(parts.Complete() && parts.barrel->transform.position.y == 2.0f && parts.aim->label == "edited" && added != nullptr &&
+			added->label == "added", "loading the level again gives the prefab as it is now");
+		Check(Same(parts.root->transform.position, { 1.0f, 2.0f, 3.0f }), "the placement keeps its transform");
+		const Turret copy(&LevelFile::Instantiate(loaded, folder.path, c_turret, nullptr));
+		Check(copy.Complete() && copy.aim->label == "edited", "Instantiate reads the prefab as it is now");
+	}
+
+	void TestPlacementRuntimeChanges()
+	{
+		const TemporaryFolder folder;
+		SaveTurret(folder.path);
+		World world;
+		Level& level = world.AddLevel();
+		const Turret changed(&LevelFile::Instantiate(level, folder.path, c_turret, nullptr));
+		const Turret broken(&LevelFile::Instantiate(level, folder.path, c_turret, nullptr));
+		const Turret removed(&LevelFile::Instantiate(level, folder.path, c_turret, nullptr));
+		if (!changed.Complete() || !broken.Complete() || !removed.Complete())
+		{
+			Check(false, "the turrets are complete");
+			return;
+		}
+		changed.barrel->name = "Renamed";
+		changed.barrel->transform.position = { 7.0f, 7.0f, 7.0f };
+		changed.aim->label = "changed";
+		changed.child->Destroy();
+		AllTypes* const added = changed.barrel->AddComponent<AllTypes>();
+		broken.barrel->Destroy();
+		removed.root->Destroy();
+
+		// A game object of the level on the muzzle of the changed turret, pointing to what is kept, added and destroyed.
+		GameObject* const spawned = level.CreateGameObject("Spawned");
+		spawned->transform.SetParent(&changed.muzzle->transform);
+		AllTypes* const pointing = spawned->AddComponent<AllTypes>();
+		pointing->transform = &changed.muzzle->transform;
+		pointing->component = added;
+		pointing->parent = changed.child;
+		pointing->gameObject = broken.barrel;
+		pointing->other = removed.values;
+
+		World other;
+		Level& loaded = LevelFile::Load(other, LevelFile::Save(level), folder.path);
+		Check(loaded.GetGameObjects().size() == 7, "the level saves the game object that it added and the instances whose roots are not destroyed");
+		if (loaded.GetGameObjects().size() != 7)
+		{
+			return;
+		}
+		GameObject& loadedSpawned = *loaded.GetGameObjects()[0];
+		const Turret c(FindNamed(loaded, "Turret", 0));
+		const Turret b(FindNamed(loaded, "Turret", 1));
+		if (!c.Complete() || !b.Complete())
+		{
+			Check(false, "the loaded turrets are complete");
+			return;
+		}
+		Check(c.barrel->name == "Barrel" && Same(c.barrel->transform.position, c_barrelPosition) && c.aim->label == "aim",
+			"changed properties of an instance are not saved");
+		Check(c.barrel->GetComponents().size() == 1, "a component added to an instance is not saved");
+		Check(b.barrel != nullptr && c.child != nullptr, "destroyed game objects and components of an instance come back from the prefab");
+		Check(loadedSpawned.name == "Spawned" && loadedSpawned.transform.GetParent() == &c.muzzle->transform,
+			"a game object added under an instance is saved in the level with its parent in the instance");
+		const AllTypes* const loadedPointing = loadedSpawned.GetComponent<AllTypes>();
+		Check(loadedPointing != nullptr && loadedPointing->transform == &c.muzzle->transform, "a pointer into an instance");
+		Check(loadedPointing != nullptr && loadedPointing->component == nullptr && loadedPointing->parent == nullptr &&
+			loadedPointing->gameObject == nullptr && loadedPointing->other == nullptr,
+			"pointers to a component added to an instance, to destroyed objects of instances and into a destroyed instance are null");
+	}
+
+	void TestPlacementLoadErrors()
+	{
+		const TemporaryFolder folder;
+		const std::filesystem::path& root = folder.path;
+		SaveTurret(root);
+
+		const std::string placing = PlacingLevelText(GameObjectText(0, "null", 1), PlacementText(5, "0"));
+		{
+			World world;
+			const Turret parts(FindNamed(LevelFile::Load(world, Bytes(placing), root), "Turret", 0));
+			Check(parts.Complete() && parts.root->transform.GetParent() == &world.GetLevels()[0]->GetGameObjects()[0]->transform &&
+				Same(parts.root->transform.position, c_turretPosition), "a hand-written placement without properties keeps those of the prefab");
+		}
+		CheckLoadFails(placing, "Level data, prefabs: the level places prefabs, which loading needs an asset root for",
+			"a level that places prefabs without an asset root");
+		{
+			World world;
+			Check(LevelFile::Load(world, Bytes(PlacingLevelText("", ""))).GetGameObjects().empty(),
+				"a level without placements loads without an asset root");
+		}
+		{
+			std::string message;
+			World world;
+			WriteTestFile(root / "level.json", placing);
+			try
+			{
+				LevelFile::LoadFile(world, root / "level.json");
+			}
+			catch (const std::runtime_error& error)
+			{
+				message = error.what();
+			}
+			Check(message.find("prefabs: the level places prefabs") != std::string::npos && world.GetLevels().empty(),
+				"a level file that places prefabs needs an asset root");
+			Check(LevelFile::LoadFile(world, root / "level.json", root).GetGameObjects().size() == 4, "a level file loads with an asset root");
+		}
+
+		const auto aimOf = [](std::string_view pointer) { return GameObjectText(0, "null", 1, AllTypesText(pointer)); };
+		const std::string pointingTurret = std::format(R"("other": [5, {}], "component": [5, {}], "gameObject": [5, {}], "transform": [5, {}])",
+			c_aimId, c_turretValuesId, c_muzzleId, c_barrelTransformId);
+		{
+			World world;
+			Level& loaded = LevelFile::Load(world, Bytes(PlacingLevelText(aimOf(pointingTurret), PlacementText(5, "null"))), root);
+			const AllTypes* const values = loaded.GetGameObjects()[0]->GetComponent<AllTypes>();
+			const Turret parts(FindNamed(loaded, "Turret", 0));
+			Check(values != nullptr && parts.Complete() && values->other == parts.aim && values->component == parts.values &&
+				values->gameObject == parts.muzzle && values->transform == &parts.barrel->transform, "hand-written pointers by the ids in the prefab");
+		}
+
+		CheckPlacingLoadFails(root, R"({"format": "CustomEngine.Level", "version": 1, "gameObjects": [], "prefabs": {}})", "the root: \"prefabs\" is not an array",
+			"placements that are not an array");
+		CheckPlacingLoadFails(root, PlacingLevelText("", "1"), "prefabs[0]: it is not an object", "a placement that is not an object");
+		const std::string placement = PlacementText(5, "null");
+		const auto without = [&](std::string_view member)
+		{
+			std::string text = placement;
+			return PlacingLevelText("", text.replace(text.find(member), member.size(), ""));
+		};
+		CheckPlacingLoadFails(root, without(R"("id": 5, )"), "prefabs[0]: \"id\" is missing", "a placement without an id");
+		CheckPlacingLoadFails(root, without(R"("prefab": "Prefabs/Turret.json", )"), "prefabs[0]: \"prefab\" is missing", "a placement without a prefab");
+		CheckPlacingLoadFails(root, without(R"("parent": null, )"), "prefabs[0]: \"parent\" is missing", "a placement without a parent");
+		CheckPlacingLoadFails(root, without(R"("properties": {}, )"), "prefabs[0]: \"properties\" is missing", "a placement without properties");
+		CheckPlacingLoadFails(root, without(R"(, "transform": {"properties": {}})"), "prefabs[0]: \"transform\" is missing",
+			"a placement without a transform");
+		CheckPlacingLoadFails(root, PlacingLevelText("", PlacementText(5, "\"0\"")), "prefabs[0]: \"parent\" is not an id", "a parent that is a string");
+		CheckPlacingLoadFails(root, PlacingLevelText("", PlacementText(5, "[1, 2, 3]")), "prefabs[0]: \"parent\" is not an id",
+			"a parent of three ids");
+		CheckPlacingLoadFails(root, PlacingLevelText("", PlacementText(5, "null", "/Prefabs/Turret.json")),
+			"prefabs[0]: the prefab path \"/Prefabs/Turret.json\" starts with '/'", "a prefab path that is not an asset path");
+		CheckPlacingLoadFails(root, PlacingLevelText("", PlacementText(5, "null", "Prefabs/Missing.json")),
+			std::format("Level data, prefabs[0]: cannot read the prefab file {}", Utf8(root / "Prefabs/Missing.json")), "a prefab file that does not exist");
+		WriteTestFile(root / c_testPrefab, PrefabText(GameObjectText(0, "null", 1) + ", " + GameObjectText(2, "null", 3)));
+		CheckPlacingLoadFails(root, PlacingLevelText("", PlacementText(5, "null", c_testPrefab)),
+			std::format("Prefab file {}, gameObjects[1]: the game object is a second one", Utf8(root / c_testPrefab)), "a placed prefab with two roots");
+
+		CheckPlacingLoadFails(root, PlacingLevelText(GameObjectText(5, "null", 1), PlacementText(5, "null")),
+			"prefabs[0]: the id 5 is the id of an object or a placement before it", "a placement with the id of a game object");
+		CheckPlacingLoadFails(root, PlacingLevelText("", PlacementText(5, "null") + ", " + PlacementText(5, "null")),
+			"prefabs[1]: the id 5 is the id of an object or a placement before it", "two placements with the same id");
+
+		CheckPlacingLoadFails(root, PlacingLevelText(aimOf(R"("other": [9, 2])"), placement),
+			"gameObjects[0].components[0].properties[\"Testing::AllTypes\"].other: the pointer is [9, 2], and 9 is not the id of a placement",
+			"a pointer into a placement that does not exist");
+		CheckPlacingLoadFails(root, PlacingLevelText(aimOf(R"("other": [5, 99])"), placement),
+			"the pointer is [5, 99], and 99 is not an id in the prefab Prefabs/Turret.json", "a pointer to an id that the prefab lacks");
+		CheckPlacingLoadFails(root, PlacingLevelText(aimOf(std::format(R"("transform": [5, {}])", c_turretId)), placement),
+			std::format("the pointer is [5, {}], the id of a Scene::GameObject, which is not a Scene::Transform", c_turretId),
+			"a pointer into a placement to an object of another type");
+		CheckPlacingLoadFails(root, PlacingLevelText(aimOf(R"("gameObject": 5)"), placement),
+			"the pointer is 5, the id of a placement and not of an object", "a pointer to a placement");
+		CheckPlacingLoadFails(root, PlacingLevelText(GameObjectText(0, std::format("[5, {}]", c_barrelTransformId), 1), placement),
+			std::format("gameObjects[0]: the parent is [5, {}], and {} is not the id of a game object in the prefab Prefabs/Turret.json",
+				c_barrelTransformId, c_barrelTransformId), "a parent in a placement that is not a game object");
+		CheckPlacingLoadFails(root, PlacingLevelText(GameObjectText(0, "[9, 0]", 1), placement),
+			"gameObjects[0]: the parent is [9, 0], and 9 is not the id of a placement", "a parent in a placement that does not exist");
+		CheckPlacingLoadFails(root, PlacingLevelText(GameObjectText(0, "5", 1), placement),
+			"gameObjects[0]: the parent is 5, the id of a placement and not of an object", "a placement as a parent");
+		CheckPlacingLoadFails(root, PlacingLevelText("", PlacementText(5, std::format("[5, {}]", c_muzzleId))),
+			"prefabs[0]: the game object is its own ancestor", "a placement on a game object of its own instance");
+		CheckPlacingLoadFails(root, PlacingLevelText("", PlacementText(5, std::format("[6, {}]", c_muzzleId)) + ", " +
+			PlacementText(6, std::format("[5, {}]", c_muzzleId))), "own ancestor", "two placements on each other");
+	}
+
+	void TestPrefabModule()
+	{
+		const TemporaryFolder folder;
+		SaveTurret(folder.path);
+		World world;
+		world.AddModule(Scene::CreatePrefabModule(folder.path));
+		Level& level = world.AddLevel();
+		GameObject* const holder = level.CreateGameObject("Holder");
+		Scene::PrefabModule& prefabs = world.GetModule<Scene::PrefabModule>();
+		const Turret copy(&prefabs.Instantiate(level, c_turret, &holder->transform));
+		Check(copy.Complete() && copy.PointsIntoItself() && copy.root->transform.GetParent() == &holder->transform &&
+			Same(copy.root->transform.position, c_turretPosition), "the prefab module copies a prefab below its asset root under the parent");
+
+		std::string message;
+		try
+		{
+			prefabs.Instantiate(level, "/Prefabs/Turret.json", nullptr);
+		}
+		catch (const std::runtime_error& error)
+		{
+			message = error.what();
+		}
+		Check(message.find("starts with '/'") != std::string::npos && level.GetGameObjects().size() == 4,
+			std::format("the prefab module throws for a path that is not an asset path and leaves the level as it was: \"{}\"", message));
+	}
+
+	// A component that copies prefabs through the module keeps its default constructor, so a level that holds it saves and loads.
+	void TestSaveSpawner()
+	{
+		const TemporaryFolder folder;
+		SaveTurret(folder.path);
+		std::vector<std::byte> data;
+		{
+			World world;
+			Level& level = world.AddLevel();
+			level.CreateGameObject("Spawner")->AddComponent<Testing::Spawner>()->prefab = c_turret;
+			data = LevelFile::Save(level);
+		}
+		World world;
+		world.AddModule(Scene::CreatePrefabModule(folder.path));
+		Level& loaded = LevelFile::Load(world, data);
+		const Testing::Spawner* const spawner = loaded.GetGameObjects().size() == 1 ? loaded.GetGameObjects()[0]->GetComponent<Testing::Spawner>() : nullptr;
+		Check(spawner != nullptr && spawner->prefab == c_turret, "a level with a component that copies prefabs saves and loads");
+		world.Update(c_deltaSeconds);
+		const Turret copy(spawner != nullptr ? FindChild(spawner->GetGameObject(), "Turret") : nullptr);
+		Check(loaded.GetGameObjects().size() == 4 && copy.Complete() && copy.PointsIntoItself(),
+			"the loaded component copies its prefab through the prefab module at Start");
+	}
+
 	// ---------------------------------------------------------------------------------------------------------------- Invalid input
 
 	void CheckVector(const std::string& name, const Math::Vector3& actual, const Math::Vector3& expected,
@@ -2146,6 +2915,20 @@ namespace
 				world.AddModule(std::move(module));
 				world.Update(c_deltaSeconds);
 			} },
+		{ "Instantiating into a level of another world through the prefab module asserts", []
+			{
+				World first;
+				first.AddModule(Scene::CreatePrefabModule(std::filesystem::temp_directory_path()));
+				World second;
+				// Without the assert the missing file throws, which an uncaught exception would turn into the same abort.
+				try
+				{
+					first.GetModule<Scene::PrefabModule>().Instantiate(second.AddLevel(), c_turret, nullptr);
+				}
+				catch (const std::runtime_error&)
+				{
+				}
+			} },
 	};
 
 	// A failed assert ends the process, so every input gets its own one.
@@ -2210,6 +2993,17 @@ int main(int argumentCount, char* arguments[])
 		TestCorruptedData();
 		TestFile();
 		TestLoadedStartNextFrame();
+		TestInstantiate();
+		TestInstantiateStartsNextFrame();
+		TestInstantiateErrors();
+		TestSavePrefabErrors();
+		TestSavePrefabLeavesOutDestroyed();
+		TestSaveAndLoadPlacements();
+		TestPlacementsFollowPrefab();
+		TestPlacementRuntimeChanges();
+		TestPlacementLoadErrors();
+		TestPrefabModule();
+		TestSaveSpawner();
 		TestCollectLights();
 		TestLightErrors();
 		TestLoadLights();

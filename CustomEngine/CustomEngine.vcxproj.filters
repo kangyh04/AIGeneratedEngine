@@ -316,6 +316,9 @@
     <ClInclude Include="Scene\LevelFile.h">
       <Filter>Scene</Filter>
     </ClInclude>
+    <ClInclude Include="Scene\PrefabModule.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
     <ClInclude Include="Scene\Light.h">
       <Filter>Scene</Filter>
     </ClInclude>
@@ -533,6 +536,9 @@
       <Filter>Scene</Filter>
     </ClCompile>
     <ClCompile Include="Scene\LevelFile.cpp">
+      <Filter>Scene</Filter>
+    </ClCompile>
+    <ClCompile Include="Scene\PrefabModule.cpp">
       <Filter>Scene</Filter>
     </ClCompile>
     <ClCompile Include="Scene\EnvironmentComponent.cpp">

@@ -31,7 +31,7 @@ world.AddModule(Particles::CreateParticleModule(assetRoot));
 
 `Start` 전에 부른 `Play`·`Stop`은 `playOnStart` 대신 시작 때 재생할지를 정한다.
 
-코드로 붙이고 충돌 때 터뜨리는 예(`Content\PhysicsDemo.cpp`):
+코드로 붙이고 충돌 때 터뜨리는 예(데모의 떨어지는 상자는 같은 설정을 `Assets\Prefabs\FallingBox.json`에 두고, `DebrisBurst`는 `Content\PhysicsDemo.cpp`에 있다):
 
 ```cpp
 Particles::ParticleSystem* const debris = box->AddComponent<Particles::ParticleSystem>();
@@ -42,7 +42,7 @@ debris->playOnStart = false;
 GetGameObject().GetComponent<Particles::ParticleSystem>()->Play();
 ```
 
-Level 파일의 컴포넌트 항목(`Assets\Levels\Campfire.json`):
+Level·프리팹 파일의 컴포넌트 항목(`Assets\Prefabs\Campfire.json`):
 
 ```json
 { "id": 4, "type": "Particles::ParticleSystem",
@@ -122,8 +122,8 @@ Level 파일의 컴포넌트 항목(`Assets\Levels\Campfire.json`):
 
 ## 데모
 
-- 모닥불: `Content\ParticleDemo.cpp`가 `Assets\Levels\Campfire.json`을 읽는다. 시트 애니메이션 불꽃(가산, 깊이 페이드), 정렬되는 연기(반투명, 깊이 페이드), 버스트가 있는 불씨(가산)다.
-- 파편: 물리 데모의 떨어지는 상자가 부딪힐 때마다 터뜨린다(`DebrisBurst`, `Assets\Particles\Debris.json`: 반복 없는 버스트, 중력·충돌·그림자).
+- 모닥불: `Content\ParticleDemo.cpp`가 `Assets\Levels\Campfire.json`을 읽고, 그 Level이 모닥불 프리팹(`Assets\Prefabs\Campfire.json`)을 두 곳에 배치한다([usage/prefabs.md](prefabs.md)). 시트 애니메이션 불꽃(가산, 깊이 페이드), 정렬되는 연기(반투명, 깊이 페이드), 버스트가 있는 불씨(가산)다.
+- 파편: 물리 데모의 떨어지는 상자(`Assets\Prefabs\FallingBox.json`)가 부딪힐 때마다 터뜨린다(`DebrisBurst`, `Assets\Particles\Debris.json`: 반복 없는 버스트, 중력·충돌·그림자).
 
 ## 관련 소스와 시험
 
@@ -131,4 +131,4 @@ Level 파일의 컴포넌트 항목(`Assets\Levels\Campfire.json`):
 |---|---|---|
 | `Particles\` | 효과 파일(`ParticleEffect`), 이미터(`Emitter`), 모듈(`ParticleModule`), 컴포넌트(`ParticleSystem`), 충돌 대상 모으기(`ParticleColliders`) | `ParticleTests` |
 | `Content\ParticlePass`, `Content\ParticleSimulation`, `Content\Particle*.hlsl` | GPU 낳기·움직이기·충돌·정렬·그리기·깊이 페이드·그림자 | `RHID3D12Tests` |
-| `Assets\Particles\`, `Assets\Levels\Campfire.json` | 데모 효과와 이미지 | `ParticleTests`(데모 에셋 읽기) |
+| `Assets\Particles\`, `Assets\Prefabs\Campfire.json`, `Assets\Levels\Campfire.json` | 데모 효과와 이미지, 모닥불 프리팹과 배치 | `ParticleTests`(데모 에셋 읽기) |

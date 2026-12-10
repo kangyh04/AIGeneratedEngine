@@ -11,11 +11,8 @@ namespace CustomEngine
 
 	// Music that loops from the start, streamed in the music group, and M to mute and unmute that group; and a small cube with the
 	// spatial sound of a car engine that races back and forth past the start of the camera, rising in pitch as it nears and falling
-	// as it leaves. The falling boxes knock (AddHitSound) and the fox steps (AddFootstepSound) where they are. Sounds: Assets\Sounds.
+	// as it leaves. The falling boxes knock (HitSound) and the fox steps (AddFootstepSound) where they are. Sounds: Assets\Sounds.
 	void CreateAudioDemo(Scene::Level& level);
-
-	// Gives the game object a spatial knock in the effects group and a HitSound that plays it.
-	void AddHitSound(Scene::GameObject& gameObject);
 
 	// Gives the game object a spatial step in the effects group and a FootstepSound that plays it.
 	void AddFootstepSound(Scene::GameObject& gameObject);

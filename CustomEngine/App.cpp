@@ -24,6 +24,7 @@
 #include "Physics\PhysicsModule.h"
 #include "Scene\CameraComponent.h"
 #include "Scene\MeshRenderer.h"
+#include "Scene\PrefabModule.h"
 #include "Sprites\SpriteTrack.h"
 #include "UI\UIModule.h"
 
@@ -274,6 +275,8 @@ App::App(HINSTANCE instance, int showCommand)
 	const Physics::BroadPhaseKind broadPhase = Choose(c_broadPhaseOption, c_broadPhases, "broad phase");
 	const Audio::CreateAudioFunction createAudioModule = Choose(c_audioOption, c_audioModules, "audio module");
 	const std::filesystem::path assetRoot = GetExecutableDirectory() / "Assets";
+	// Before the scene, whose physics demo copies the falling boxes from prefabs.
+	m_world.AddModule(Scene::CreatePrefabModule(assetRoot));
 	CreateScene(m_world, assetRoot);
 
 	WNDCLASSEXW windowClass = {};

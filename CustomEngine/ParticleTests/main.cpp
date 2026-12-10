@@ -1,8 +1,8 @@
 // Tests the CPU side of particles: effect files (every member, the lifetime tables, the rejected ones with the source and the
 // position in the message), the emitter (rate, bursts, cycles, the end of an effect that does not loop, the ring and its limits),
 // the colliders that particles bounce off (which colliders, their shapes, the limit and the nearest first), and the module and the
-// ParticleSystem component through worlds (loading, sharing, Play and Stop, inactive systems, levels, the campfire level and the
-// debris effect of the assets). Prints every failed check and returns 1 if there is one.
+// ParticleSystem component through worlds (loading, sharing, Play and Stop, inactive systems, levels, the campfire prefab and level
+// and the debris effect of the assets). Prints every failed check and returns 1 if there is one.
 
 #include "..\Particles\Emitter.h"
 #include "..\Particles\ParticleColliders.h"
@@ -737,7 +737,7 @@ namespace
 	{
 		World world;
 		world.AddModule(Particles::CreateParticleModule(SourceAssets()));
-		Scene::LevelFile::LoadFile(world, Scene::AssetFilePath(SourceAssets(), "Levels/Campfire.json"));
+		Scene::LevelFile::LoadFile(world, Scene::AssetFilePath(SourceAssets(), "Levels/Campfire.json"), SourceAssets());
 		world.Update(c_frameSeconds);
 		uint32_t systems = 0;
 		bool started = true;
@@ -752,13 +752,69 @@ namespace
 				}
 			}
 		}
-		Check(systems == 3 && started, "the flame, the smoke and the embers of the campfire load and spawn");
+		Check(systems == 6 && started, "the flame, the smoke and the embers of both campfires load and spawn");
 
 		const std::shared_ptr<const ParticleEffect> flame = world.GetModule<Particles::ParticleModule>().LoadEffect("Particles/Flame.json");
 		const std::shared_ptr<const ParticleEffect> smoke = world.GetModule<Particles::ParticleModule>().LoadEffect("Particles/Smoke.json");
 		const std::shared_ptr<const ParticleEffect> embers = world.GetModule<Particles::ParticleModule>().LoadEffect("Particles/Embers.json");
 		Check(flame->depthFade && smoke->depthFade && !embers->depthFade, "the flame and the smoke fade by depth, the embers do not");
 		Check(!flame->castShadows && !smoke->castShadows && !embers->castShadows, "no part of the campfire casts shadows");
+	}
+
+	// The effects of the ParticleSystem components of the children of the game object, in order.
+	std::vector<std::string> ChildEffects(const Scene::GameObject& gameObject)
+	{
+		std::vector<std::string> effects;
+		for (const Scene::Transform* const child : gameObject.transform.GetChildren())
+		{
+			if (const ParticleSystem* const system = child->GetGameObject().GetComponent<ParticleSystem>())
+			{
+				effects.push_back(system->effect);
+			}
+		}
+		return effects;
+	}
+
+	const std::vector<std::string> c_campfireEffects = { "Particles/Flame.json", "Particles/Smoke.json", "Particles/Embers.json" };
+
+	void TestCampfirePrefab()
+	{
+		World world;
+		world.AddModule(Particles::CreateParticleModule(SourceAssets()));
+		Level& level = world.AddLevel();
+		const Scene::GameObject& campfire = Scene::LevelFile::Instantiate(level, SourceAssets(), "Prefabs/Campfire.json", nullptr);
+		Check(campfire.name == "Campfire" && level.GetGameObjects().size() == 4 && ChildEffects(campfire) == c_campfireEffects &&
+			Near(campfire.transform.position, { 0.0f, 0.0f, 0.0f }), "the campfire prefab is a root at the origin with the flame, the smoke and the embers");
+	}
+
+	// The level of the demo places the campfire prefab twice.
+	void TestCampfirePlacements()
+	{
+		World world;
+		world.AddModule(Particles::CreateParticleModule(SourceAssets()));
+		const Level& level = Scene::LevelFile::LoadFile(world, Scene::AssetFilePath(SourceAssets(), "Levels/Campfire.json"), SourceAssets());
+		world.Update(c_frameSeconds);
+		std::vector<const Scene::GameObject*> roots;
+		uint32_t systems = 0;
+		bool started = true;
+		for (const std::unique_ptr<Scene::GameObject>& gameObject : level.GetGameObjects())
+		{
+			if (gameObject->transform.GetParent() == nullptr)
+			{
+				roots.push_back(gameObject.get());
+			}
+			if (const ParticleSystem* const system = gameObject->GetComponent<ParticleSystem>())
+			{
+				systems++;
+				started = started && system->GetEffect() != nullptr && system->IsPlaying() && system->GetSpawn().count > 0;
+			}
+		}
+		Check(roots.size() == 2 && roots[0]->name == "Campfire" && Near(roots[0]->transform.position, { -0.5f, -0.51f, 0.7f }) &&
+			roots[1]->name == "Back campfire" && Near(roots[1]->transform.position, { -1.4f, -0.51f, -1.0f }),
+			"the two campfires of the level, by their names and positions");
+		Check(roots.size() == 2 && ChildEffects(*roots[0]) == c_campfireEffects && ChildEffects(*roots[1]) == c_campfireEffects,
+			"each campfire has the flame, the smoke and the embers of the prefab");
+		Check(systems == 6 && started, "the six particle systems of the two campfires load and spawn");
 	}
 
 	// The burst that the falling boxes of the demo throw when they land.
@@ -794,6 +850,8 @@ int main()
 		TestPlayBeforeStart(folder.path);
 		TestRejectedFiles(folder.path);
 		TestLevelRoundTrip();
+		TestCampfirePrefab();
+		TestCampfirePlacements();
 		TestCampfireLevel();
 		TestDebrisEffect();
 	}

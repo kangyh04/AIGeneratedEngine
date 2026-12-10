@@ -1,0 +1,20 @@
+{
+  "format": "CustomEngine.Prefab",
+  "version": 1,
+  "gameObjects": [
+    {
+      "id": 0, "parent": null,
+      "properties": { "Scene::GameObject": { "name": "Falling box", "active": true } },
+      "transform": { "id": 1, "properties": { "Scene::Transform": { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] } } },
+      "components": [
+        { "id": 2, "type": "Scene::MeshRenderer", "properties": { "Scene::MeshRenderer": { "mesh": "" } } },
+        { "id": 3, "type": "Physics::BoxCollider", "properties": { "Physics::BoxCollider": { "size": [1, 1, 1] } } },
+        { "id": 4, "type": "Physics::Rigidbody", "properties": { "Physics::Rigidbody": { "mass": 1, "kinematic": false } } },
+        { "id": 5, "type": "Audio::AudioSource", "properties": { "Audio::AudioSource": { "clip": "Sounds/impact.ogg", "volume": 0.5, "spatial": true } } },
+        { "id": 6, "type": "CustomEngine::HitSound", "properties": {} },
+        { "id": 7, "type": "Particles::ParticleSystem", "properties": { "Particles::ParticleSystem": { "effect": "Particles/Debris.json", "playOnStart": false } } },
+        { "id": 8, "type": "CustomEngine::DebrisBurst", "properties": {} }
+      ]
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 
 #include "Transform.h"
 
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
@@ -12,6 +13,7 @@
 namespace Scene
 {
 	class Level;
+	struct PrefabInstance;
 
 	// A name, a transform and the components that give it behavior. Created and owned by a Level.
 	CLASS()
@@ -80,6 +82,10 @@ namespace Scene
 
 		Level& m_level;
 		std::vector<std::unique_ptr<Component>> m_components;
+		// The prefab instance that this game object belongs to and its id in the prefab, which a level saves instead of the game
+		// object (LevelFile.h). Null for a game object of the level.
+		std::shared_ptr<const PrefabInstance> m_prefabInstance;
+		uint64_t m_prefabId = 0;
 		bool m_destroyRequested = false;
 		bool m_dying = false;	// Set by World while it deletes objects at the end of a frame.
 	};

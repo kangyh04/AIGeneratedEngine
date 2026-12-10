@@ -1,8 +1,10 @@
 // Reflected components for the tests: a probe that counts and logs its calls, parents and children, a component that asks for
-// its game object too early, components with properties to save and load, and one with interfaces.
+// its game object too early, components with properties to save and load, one with interfaces, and one that copies a prefab.
 #pragma once
 
 #include "..\Scene\GameObject.h"
+#include "..\Scene\PrefabModule.h"
+#include "..\Scene\World.h"
 
 #include <functional>
 #include <string>
@@ -186,5 +188,20 @@ namespace Testing
 		void Update(float) override { g_log.push_back(label + ".Update"); }
 
 		PROPERTY() std::string label;
+	};
+
+	// Copies its prefab under its game object at Start, through the prefab module of the world.
+	CLASS()
+	class Spawner : public Scene::Component
+	{
+		GENERATED_BODY()
+	public:
+		void Start() override
+		{
+			Scene::Level& level = GetGameObject().GetLevel();
+			level.GetWorld().GetModule<Scene::PrefabModule>().Instantiate(level, prefab, &GetGameObject().transform);
+		}
+
+		PROPERTY() std::string prefab;
 	};
 }

@@ -1,0 +1,36 @@
+{
+  "format": "CustomEngine.Prefab",
+  "version": 1,
+  "gameObjects": [
+    {
+      "id": 0, "parent": null,
+      "properties": { "Scene::GameObject": { "name": "Campfire", "active": true } },
+      "transform": { "id": 1, "properties": { "Scene::Transform": { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] } } },
+      "components": []
+    },
+    {
+      "id": 2, "parent": 0,
+      "properties": { "Scene::GameObject": { "name": "Flame", "active": true } },
+      "transform": { "id": 3, "properties": { "Scene::Transform": { "position": [0, 0.01, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] } } },
+      "components": [
+        { "id": 4, "type": "Particles::ParticleSystem", "properties": { "Particles::ParticleSystem": { "effect": "Particles/Flame.json", "playOnStart": true } } }
+      ]
+    },
+    {
+      "id": 5, "parent": 0,
+      "properties": { "Scene::GameObject": { "name": "Smoke", "active": true } },
+      "transform": { "id": 6, "properties": { "Scene::Transform": { "position": [0, 0.16, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] } } },
+      "components": [
+        { "id": 7, "type": "Particles::ParticleSystem", "properties": { "Particles::ParticleSystem": { "effect": "Particles/Smoke.json", "playOnStart": true } } }
+      ]
+    },
+    {
+      "id": 8, "parent": 0,
+      "properties": { "Scene::GameObject": { "name": "Embers", "active": true } },
+      "transform": { "id": 9, "properties": { "Scene::Transform": { "position": [0, 0.04, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] } } },
+      "components": [
+        { "id": 10, "type": "Particles::ParticleSystem", "properties": { "Particles::ParticleSystem": { "effect": "Particles/Embers.json", "playOnStart": true } } }
+      ]
+    }
+  ]
+}

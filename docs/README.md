@@ -17,3 +17,4 @@
 | 기능 | 사용법 | 엔진 내부 |
 |---|---|---|
 | 파티클 | [usage/particles.md](usage/particles.md) | [internals/particles.md](internals/particles.md) |
+| 프리팹 | [usage/prefabs.md](usage/prefabs.md) | [internals/prefabs.md](internals/prefabs.md) |

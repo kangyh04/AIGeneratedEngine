@@ -3,6 +3,8 @@
 #include "..\Reflection\Reflection.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 
 namespace Scene
 {
@@ -56,6 +58,8 @@ namespace Scene
 
 		GameObject* m_gameObject = nullptr;
 		const TickGroup m_tickGroup = TickGroup::DuringPhysics;
+		// The id in the prefab of a transform or component that a prefab instance got from its prefab. Nothing for one added later.
+		std::optional<uint64_t> m_prefabId;
 		bool m_started = false;
 		bool m_destroyRequested = false;
 		bool m_dying = false;	// Set by World while it deletes objects at the end of a frame.

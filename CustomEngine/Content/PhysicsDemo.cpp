@@ -1,12 +1,11 @@
 #include "pch.h"
 #include "PhysicsDemo.h"
 
-#include "AudioDemo.h"
-
 #include "..\Particles\ParticleSystem.h"
 #include "..\Physics\Collider.h"
-#include "..\Physics\Rigidbody.h"
 #include "..\Scene\MeshRenderer.h"
+#include "..\Scene\PrefabModule.h"
+#include "..\Scene\World.h"
 
 namespace CustomEngine
 {
@@ -16,7 +15,7 @@ namespace CustomEngine
 		{
 			const char* name;
 			Math::Vector3 position;
-			Math::Vector3 size;
+			Math::Vector3 size;	// The scale of the prefab, a unit cube.
 			Math::Vector3 axis;	// Of the rotation it starts with.
 			float angle;		// Radians.
 		};
@@ -34,11 +33,19 @@ namespace CustomEngine
 			{ "Falling box 4", { 1.35f, 1.3f, 0.15f }, { 0.25f, 0.25f, 0.25f }, { 1.0f, 1.0f, 0.0f }, 0.9f },
 		};
 
-		constexpr char c_debrisEffect[] = "Particles/Debris.json";
+		constexpr char c_fallingBoxPrefab[] = "Prefabs/FallingBox.json";
 
-		Math::Quaternion StartRotation(const FallingBox& falling)
+		void InstantiateFallingBoxes(Scene::Level& level)
 		{
-			return Math::QuaternionFromAxisAngle(falling.axis, falling.angle);
+			Scene::PrefabModule& prefabs = level.GetWorld().GetModule<Scene::PrefabModule>();
+			for (const FallingBox& falling : c_fallingBoxes)
+			{
+				Scene::GameObject& box = prefabs.Instantiate(level, c_fallingBoxPrefab, nullptr);
+				box.name = falling.name;
+				box.transform.position = falling.position;
+				box.transform.rotation = Math::QuaternionFromAxisAngle(falling.axis, falling.angle);
+				box.transform.scale = falling.size;
+			}
 		}
 	}
 
@@ -56,39 +63,19 @@ namespace CustomEngine
 	void CreatePhysicsDemo(Scene::Level& level)
 	{
 		AddBox(level, "Floor", c_floorPosition, c_floorSize);
-		for (const FallingBox& falling : c_fallingBoxes)
-		{
-			Scene::GameObject* const box = AddBox(level, falling.name, falling.position, falling.size);
-			box->transform.rotation = StartRotation(falling);
-			box->AddComponent<Physics::Rigidbody>();
-			AddHitSound(*box);
-			Particles::ParticleSystem* const debris = box->AddComponent<Particles::ParticleSystem>();
-			debris->effect = c_debrisEffect;
-			debris->playOnStart = false;
-			box->AddComponent<DebrisBurst>();
-		}
+		InstantiateFallingBoxes(level);
 	}
 
 	void DropFallingBoxes(Scene::Level& level)
 	{
-		const std::span<const std::unique_ptr<Scene::GameObject>> gameObjects = level.GetGameObjects();
-		for (const FallingBox& falling : c_fallingBoxes)
+		for (const std::unique_ptr<Scene::GameObject>& gameObject : level.GetGameObjects())
 		{
-			const auto found = std::ranges::find_if(gameObjects, [&](const std::unique_ptr<Scene::GameObject>& gameObject)
+			if (std::ranges::any_of(c_fallingBoxes, [&](const FallingBox& falling) { return gameObject->name == falling.name; }))
 			{
-				return gameObject->name == falling.name;
-			});
-			if (found == gameObjects.end())
-			{
-				throw std::logic_error(std::format("The level has no falling box \"{}\".", falling.name));
+				gameObject->Destroy();
 			}
-			Scene::GameObject& box = **found;
-			box.transform.position = falling.position;
-			box.transform.rotation = StartRotation(falling);
-			Physics::Rigidbody& body = *box.GetComponent<Physics::Rigidbody>();
-			body.linearVelocity = { 0.0f, 0.0f, 0.0f };
-			body.angularVelocity = { 0.0f, 0.0f, 0.0f };
 		}
+		InstantiateFallingBoxes(level);
 	}
 
 	void DebrisBurst::OnCollisionEnter(Physics::Collider&)
