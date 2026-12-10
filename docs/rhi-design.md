@@ -30,6 +30,8 @@
 | `AudioTests` | 콘솔 실행 파일 | 오디오 모듈·`AudioSource`·`AudioListener`·그룹·스트리밍·3D 감쇠·패닝·도플러·비활성·손상 파일·Level 저장 시험(장치 없이, [engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `FontConverter` | 콘솔 실행 파일 | 빌드 때 TrueType·OpenType 글꼴을 SDF 아틀라스 글꼴 파일로 바꾸는 변환 도구. `ThirdParty\stb_truetype`(public domain 또는 MIT)을 소스로 포함한다([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `UITests` | 콘솔 실행 파일 | SDF 계산·글꼴 변환·글꼴 파일·UTF-8·텍스트 배치·`ScreenRect`·`Text`·`Button`·클릭 규칙·리스너·Level 저장 시험(GPU 없이, [engine-architecture.md](engine-architecture.md) §3). Windows의 `arial.ttf`를 읽는다 | 없음 |
+| `NavigationTests` | 콘솔 실행 파일 | 평면·장애물·경사·계단·낮은 장애물·낮은 천장·층·회전·구·다리·funnel 모서리·무작위 장면의 내비 메시와 길찾기, 메시 밖, 잘못된 입력, 한도, 결정성 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
+| `AITests` | 콘솔 실행 파일 | 행동 트리 노드·선점·halt 순서·블랙보드·JSON 오류·한도·등록, AI 모듈·`NavAgent`·`Sight`·잎·내비 메시 입력·Level 저장, 데모 트리 시나리오 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 
 의존 방향: `CustomEngine` → `RHI` ← `RHID3D12`, `RHIVulkan`.
 

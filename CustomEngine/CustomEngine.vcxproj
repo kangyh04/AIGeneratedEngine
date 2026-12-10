@@ -94,6 +94,12 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="AI\AIModule.h" />
+    <ClInclude Include="AI\BehaviorTree.h" />
+    <ClInclude Include="AI\BehaviorTreeComponent.h" />
+    <ClInclude Include="AI\NavAgent.h" />
+    <ClInclude Include="AI\NavigationLeaves.h" />
+    <ClInclude Include="AI\Sight.h" />
     <ClInclude Include="Animation\AnimationEventListener.h" />
     <ClInclude Include="Animation\AnimationModule.h" />
     <ClInclude Include="Animation\Animator.h" />
@@ -117,6 +123,7 @@
     <ClInclude Include="Content\SpritePass.h" />
     <ClInclude Include="Content\UIPass.h" />
     <ClInclude Include="Content\WorldRenderer.h" />
+    <ClInclude Include="Content\AIDemo.h" />
     <ClInclude Include="Content\AnimationDemo.h" />
     <ClInclude Include="Content\AudioDemo.h" />
     <ClInclude Include="Content\FreeCameraController.h" />
@@ -143,6 +150,7 @@
     <ClInclude Include="Meshes\MeshFile.h" />
     <ClInclude Include="Meshes\Skeleton.h" />
     <ClInclude Include="Modules\AppModule.h" />
+    <ClInclude Include="Navigation\NavMesh.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="Physics\BroadPhase.h" />
     <ClInclude Include="Physics\Collider.h" />
@@ -189,6 +197,7 @@
     <ClCompile Include="Content\SpritePass.cpp" />
     <ClCompile Include="Content\UIPass.cpp" />
     <ClCompile Include="Content\WorldRenderer.cpp" />
+    <ClCompile Include="Content\AIDemo.cpp" />
     <ClCompile Include="Content\AnimationDemo.cpp" />
     <ClCompile Include="Content\AudioDemo.cpp" />
     <ClCompile Include="Content\FreeCameraController.cpp" />
@@ -208,6 +217,24 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
     <!-- The test projects and MeshConverter compile the same sources, which include what they use instead of pch.h. -->
+    <ClCompile Include="AI\AIModule.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="AI\BehaviorTree.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="AI\BehaviorTreeComponent.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="AI\NavAgent.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="AI\NavigationLeaves.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="AI\Sight.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Animation\Animator.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -260,6 +287,12 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Meshes\Skeleton.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Navigation\NavMesh.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Navigation\NavMeshQuery.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Physics\BroadPhase.cpp">
@@ -385,6 +418,9 @@
   </ItemGroup>
   <!-- Assets\ goes to $(OutDir)Assets\ with its folders, where the app reads it. -->
   <ItemGroup>
+    <CopyFileToFolders Include="Assets\AI\FoxTree.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Animations\DemoController.json">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>

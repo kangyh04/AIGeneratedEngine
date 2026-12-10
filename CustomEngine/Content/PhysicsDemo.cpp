@@ -33,21 +33,21 @@ namespace CustomEngine
 			{ "Falling box 4", { 1.35f, 1.3f, 0.15f }, { 0.25f, 0.25f, 0.25f }, { 1.0f, 1.0f, 0.0f }, 0.9f },
 		};
 
-		// The mesh and the collider are unit cubes, so the scale gives both the size.
-		Scene::GameObject* AddBox(Scene::Level& level, const char* name, const Math::Vector3& position, const Math::Vector3& size)
-		{
-			Scene::GameObject* const box = level.CreateGameObject(name);
-			box->transform.position = position;
-			box->transform.scale = size;
-			box->AddComponent<Scene::MeshRenderer>();
-			box->AddComponent<Physics::BoxCollider>();
-			return box;
-		}
-
 		Math::Quaternion StartRotation(const FallingBox& falling)
 		{
 			return Math::QuaternionFromAxisAngle(falling.axis, falling.angle);
 		}
+	}
+
+	// The mesh and the collider are unit cubes, so the scale gives both the size.
+	Scene::GameObject* AddBox(Scene::Level& level, std::string name, const Math::Vector3& position, const Math::Vector3& size)
+	{
+		Scene::GameObject* const box = level.CreateGameObject(std::move(name));
+		box->transform.position = position;
+		box->transform.scale = size;
+		box->AddComponent<Scene::MeshRenderer>();
+		box->AddComponent<Physics::BoxCollider>();
+		return box;
 	}
 
 	void CreatePhysicsDemo(Scene::Level& level)

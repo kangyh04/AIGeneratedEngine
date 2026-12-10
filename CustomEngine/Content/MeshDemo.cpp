@@ -4,6 +4,7 @@
 #include "AudioDemo.h"
 
 #include "..\Animation\Animator.h"
+#include "..\Physics\Collider.h"
 #include "..\Scene\CameraController.h"
 #include "..\Scene\EnvironmentComponent.h"
 #include "..\Scene\LightComponents.h"
@@ -18,6 +19,8 @@ namespace CustomEngine
 
 		// On the top of the floor near its front edge, left of the walking figure and in front of the falling boxes.
 		constexpr Math::Vector3 c_pedestalPosition = { -1.25f, -0.51f, 0.62f };
+		// Around its origin on the floor: as wide as its base and, above the floor, as high as the top of the crate (0.36 m).
+		constexpr Math::Vector3 c_pedestalColliderSize = { 0.3f, 0.72f, 0.3f };
 
 		constexpr char c_foxMesh[] = "Meshes/Fox/Fox.mesh";
 		constexpr char c_foxController[] = "Animations/FoxController.json";
@@ -29,9 +32,6 @@ namespace CustomEngine
 		constexpr float c_foxScale = 0.0035f;
 		constexpr float c_foxYawRadians = std::numbers::pi_v<float> / 2.0f;
 		constexpr Math::Vector3 c_upAxis = { 0.0f, 1.0f, 0.0f };
-
-		// "speed" goes from 0 to 1 and back over 2 pi / c_speedRadiansPerSecond seconds.
-		constexpr float c_speedRadiansPerSecond = 0.5f;
 
 		// Above the right of the floor, behind the falling boxes and above the sign and the bubbles.
 		constexpr char c_spheresMesh[] = "Meshes/MaterialSpheres.mesh";
@@ -49,6 +49,8 @@ namespace CustomEngine
 		constexpr Math::Vector3 c_lampColor = { 1.0f, 0.8f, 0.5f };
 		constexpr float c_lampIntensity = 0.3f;
 		constexpr float c_lampRange = 1.5f;
+		// The lamp is a cube of 0.1 m, low enough above the floor that the fox would walk into it.
+		constexpr Math::Vector3 c_lampColliderSize = { 0.1f, 0.1f, 0.1f };
 
 		// The sun that the build takes out of the environment below gives its light as this directional light, which shines from this
 		// point toward the origin, so that the light counts once: the values that EnvironmentConverter prints for the .hdr.
@@ -76,11 +78,12 @@ namespace CustomEngine
 		}
 	}
 
-	void CreateMeshDemo(Scene::Level& level)
+	Scene::GameObject& CreateMeshDemo(Scene::Level& level)
 	{
 		Scene::GameObject* const pedestal = level.CreateGameObject("Pedestal");
 		pedestal->transform.position = c_pedestalPosition;
 		pedestal->AddComponent<Scene::MeshRenderer>()->mesh = c_pedestalMesh;
+		pedestal->AddComponent<Physics::BoxCollider>()->size = c_pedestalColliderSize;
 
 		Scene::GameObject* const fox = level.CreateGameObject("Fox");
 		fox->transform.position = c_foxPosition;
@@ -88,7 +91,6 @@ namespace CustomEngine
 		fox->transform.scale = { c_foxScale, c_foxScale, c_foxScale };
 		fox->AddComponent<Scene::SkinnedMeshRenderer>()->mesh = c_foxMesh;
 		fox->AddComponent<Animation::Animator>()->controller = c_foxController;
-		fox->AddComponent<FoxDemoDriver>();
 		AddFootstepSound(*fox);
 
 		Scene::GameObject* const spheres = level.CreateGameObject("Material spheres");
@@ -103,6 +105,7 @@ namespace CustomEngine
 		Scene::GameObject* const lamp = level.CreateGameObject("Lamp");
 		lamp->transform.position = c_lampPosition;
 		lamp->AddComponent<Scene::MeshRenderer>()->mesh = c_lampMesh;
+		lamp->AddComponent<Physics::BoxCollider>()->size = c_lampColliderSize;
 		Scene::PointLightComponent* const lampLight = lamp->AddComponent<Scene::PointLightComponent>();
 		lampLight->color = c_lampColor;
 		lampLight->intensity = c_lampIntensity;
@@ -128,11 +131,6 @@ namespace CustomEngine
 		spotLight->castShadows = true;
 
 		level.CreateGameObject("Environment")->AddComponent<Scene::EnvironmentComponent>()->environment = c_environment;
-	}
-
-	void FoxDemoDriver::Update(float deltaSeconds)
-	{
-		m_seconds += deltaSeconds;
-		GetGameObject().GetComponent<Animation::Animator>()->SetFloat("speed", 0.5f - 0.5f * std::cos(m_seconds * c_speedRadiansPerSecond));
+		return *fox;
 	}
 }

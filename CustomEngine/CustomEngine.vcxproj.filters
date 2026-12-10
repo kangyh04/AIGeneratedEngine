@@ -1,6 +1,9 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="AI">
+      <UniqueIdentifier>22a50067-0d3b-4c70-afb6-971483bf1266</UniqueIdentifier>
+    </Filter>
     <Filter Include="Animation">
       <UniqueIdentifier>b7e2c9a4-61d3-4f58-9a0e-3c8d5f1b7e26</UniqueIdentifier>
     </Filter>
@@ -37,6 +40,9 @@
     <Filter Include="Modules">
       <UniqueIdentifier>5a8e3d17-b2c4-4f90-a6d1-93e7c0f4b2a8</UniqueIdentifier>
     </Filter>
+    <Filter Include="Navigation">
+      <UniqueIdentifier>9d4e9892-958b-4fd5-9ec2-4417170fe832</UniqueIdentifier>
+    </Filter>
     <Filter Include="Physics">
       <UniqueIdentifier>9d2f6b41-3e8a-4c75-b1d9-6a0e47c58f12</UniqueIdentifier>
     </Filter>
@@ -49,6 +55,24 @@
     <Filter Include="Scene">
       <UniqueIdentifier>c41e7b52-9a3d-4f68-8e15-2b7d0c93a6f4</UniqueIdentifier>
     </Filter>
+    <ClInclude Include="AI\AIModule.h">
+      <Filter>AI</Filter>
+    </ClInclude>
+    <ClInclude Include="AI\BehaviorTree.h">
+      <Filter>AI</Filter>
+    </ClInclude>
+    <ClInclude Include="AI\BehaviorTreeComponent.h">
+      <Filter>AI</Filter>
+    </ClInclude>
+    <ClInclude Include="AI\NavAgent.h">
+      <Filter>AI</Filter>
+    </ClInclude>
+    <ClInclude Include="AI\NavigationLeaves.h">
+      <Filter>AI</Filter>
+    </ClInclude>
+    <ClInclude Include="AI\Sight.h">
+      <Filter>AI</Filter>
+    </ClInclude>
     <ClInclude Include="Animation\AnimationEventListener.h">
       <Filter>Animation</Filter>
     </ClInclude>
@@ -151,6 +175,9 @@
     <ClInclude Include="Content\FreeCameraController.h">
       <Filter>Content</Filter>
     </ClInclude>
+    <ClInclude Include="Content\AIDemo.h">
+      <Filter>Content</Filter>
+    </ClInclude>
     <ClInclude Include="Content\MeshDemo.h">
       <Filter>Content</Filter>
     </ClInclude>
@@ -232,6 +259,9 @@
     <ClInclude Include="Modules\AppModule.h">
       <Filter>Modules</Filter>
     </ClInclude>
+    <ClInclude Include="Navigation\NavMesh.h">
+      <Filter>Navigation</Filter>
+    </ClInclude>
     <ClInclude Include="Physics\BroadPhase.h">
       <Filter>Physics</Filter>
     </ClInclude>
@@ -304,6 +334,24 @@
     <ClInclude Include="Scene\World.h">
       <Filter>Scene</Filter>
     </ClInclude>
+    <ClCompile Include="AI\AIModule.cpp">
+      <Filter>AI</Filter>
+    </ClCompile>
+    <ClCompile Include="AI\BehaviorTree.cpp">
+      <Filter>AI</Filter>
+    </ClCompile>
+    <ClCompile Include="AI\BehaviorTreeComponent.cpp">
+      <Filter>AI</Filter>
+    </ClCompile>
+    <ClCompile Include="AI\NavAgent.cpp">
+      <Filter>AI</Filter>
+    </ClCompile>
+    <ClCompile Include="AI\NavigationLeaves.cpp">
+      <Filter>AI</Filter>
+    </ClCompile>
+    <ClCompile Include="AI\Sight.cpp">
+      <Filter>AI</Filter>
+    </ClCompile>
     <ClCompile Include="Animation\Animator.cpp">
       <Filter>Animation</Filter>
     </ClCompile>
@@ -373,6 +421,9 @@
     <ClCompile Include="Content\FreeCameraController.cpp">
       <Filter>Content</Filter>
     </ClCompile>
+    <ClCompile Include="Content\AIDemo.cpp">
+      <Filter>Content</Filter>
+    </ClCompile>
     <ClCompile Include="Content\MeshDemo.cpp">
       <Filter>Content</Filter>
     </ClCompile>
@@ -420,6 +471,12 @@
     </ClCompile>
     <ClCompile Include="Modules\Win32Input.cpp">
       <Filter>Modules</Filter>
+    </ClCompile>
+    <ClCompile Include="Navigation\NavMesh.cpp">
+      <Filter>Navigation</Filter>
+    </ClCompile>
+    <ClCompile Include="Navigation\NavMeshQuery.cpp">
+      <Filter>Navigation</Filter>
     </ClCompile>
     <ClCompile Include="Physics\BroadPhase.cpp">
       <Filter>Physics</Filter>
@@ -550,6 +607,9 @@
   </ItemGroup>
   <ItemGroup>
     <CopyFileToFolders Include="Assets\Animations\DemoController.json">
+      <Filter>Assets</Filter>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\AI\FoxTree.json">
       <Filter>Assets</Filter>
     </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Animations\FoxController.json">

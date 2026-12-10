@@ -1,0 +1,28 @@
+{
+  "format": "CustomEngine.BehaviorTree",
+  "version": 1,
+  "keys": [
+    { "name": "lastSeen", "type": "vector3" }
+  ],
+  "root": {
+    "type": "reactiveSelector",
+    "children": [
+      {
+        "type": "reactiveSequence",
+        "children": [
+          { "type": "canSee", "seen": "lastSeen" },
+          { "type": "chase", "target": "lastSeen", "speed": 0.5 }
+        ]
+      },
+      {
+        "type": "sequence",
+        "children": [
+          { "type": "hasValue", "key": "lastSeen" },
+          { "type": "forceSuccess", "child": { "type": "moveTo", "destination": "lastSeen", "speed": 0.5 } },
+          { "type": "clearValue", "key": "lastSeen" }
+        ]
+      },
+      { "type": "patrol", "speed": 0.35 }
+    ]
+  }
+}

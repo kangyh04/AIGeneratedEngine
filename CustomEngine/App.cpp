@@ -1,10 +1,13 @@
 #include "pch.h"
 #include "App.h"
 
+#include "AI\AIModule.h"
+#include "AI\NavigationLeaves.h"
 #include "Animation\AnimationModule.h"
 #include "Audio\AudioListener.h"
 #include "Audio\AudioModule.h"
 #include "Common\Win32Helper.h"
+#include "Content\AIDemo.h"
 #include "Content\AnimationDemo.h"
 #include "Content\AudioDemo.h"
 #include "Content\FreeCameraController.h"
@@ -14,6 +17,7 @@
 #include "Content\SpriteDemo.h"
 #include "Content\UIDemo.h"
 #include "Modules\AppModule.h"
+#include "Physics\Collider.h"
 #include "Physics\PhysicsModule.h"
 #include "Scene\CameraComponent.h"
 #include "Scene\MeshRenderer.h"
@@ -36,8 +40,11 @@ namespace
 	constexpr Math::Vector3 c_cameraPosition = { 0.0f, 0.7f, 1.5f };
 	constexpr Math::Vector3 c_cameraTarget = { 0.0f, -0.1f, 0.0f };
 
+	// The corners of the turning cube of 1 m reach this far from its axis, so a sphere of this radius holds them as they turn.
+	constexpr float c_cubeReach = 0.71f;
+
 	// A camera that the input moves, looking down at a rotating cube, the physics demo around the cube, the animation demo above
-	// it, the sprite demo around and over everything, and music.
+	// it, the sprite demo around and over everything, the fox of the mesh demo moving by the AI demo, and music.
 	void CreateScene(Scene::World& world)
 	{
 		Scene::Level& level = world.AddLevel();
@@ -52,11 +59,12 @@ namespace
 		Scene::GameObject* const cube = level.CreateGameObject("Cube");
 		cube->AddComponent<Scene::MeshRenderer>();
 		cube->AddComponent<Rotator>();
+		cube->AddComponent<Physics::SphereCollider>()->radius = c_cubeReach;
 
 		CreatePhysicsDemo(level);
 		CreateAnimationDemo(level);
 		CreateSpriteDemo(level);
-		CreateMeshDemo(level);
+		CreateAIDemo(level, *camera, CreateMeshDemo(level));
 		CreateAudioDemo(level);
 		CreateUIDemo(level);
 	}
@@ -290,6 +298,10 @@ App::App(HINSTANCE instance, int showCommand)
 	// Before the physics module, so that what a click moves takes part in the steps of the same frame.
 	m_world.AddModule(UI::CreateUIModule(m_world));
 	m_world.AddModule(createGraphicsModule(m_window.get(), assetRoot));
+	// Also before the physics module, so that the agents that it moves take part in the steps of the same frame.
+	AI::GameObjectLeafTypes leafTypes;
+	AI::RegisterNavigationLeaves(leafTypes);
+	m_world.AddModule(AI::CreateAIModule(m_world, assetRoot, c_foxNavMeshSettings, std::move(leafTypes)));
 	m_world.AddModule(createPhysicsModule(broadPhase));
 	m_world.AddModule(Animation::CreateKeyframeAnimationModule(assetRoot));
 	m_world.AddModule(createAudioModule(assetRoot));

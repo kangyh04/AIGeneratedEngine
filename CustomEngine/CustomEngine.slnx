@@ -3,6 +3,7 @@
     <Platform Name="x64" />
   </Configurations>
   <Project Path="CustomEngine.vcxproj" />
+  <Project Path="AITests/AITests.vcxproj" />
   <Project Path="AnimationTests/AnimationTests.vcxproj" />
   <Project Path="AudioTests/AudioTests.vcxproj" />
   <Project Path="EnvironmentConverter/EnvironmentConverter.vcxproj" />
@@ -13,6 +14,7 @@
   <Project Path="MathTests/MathTests.vcxproj" />
   <Project Path="MeshConverter/MeshConverter.vcxproj" />
   <Project Path="MeshTests/MeshTests.vcxproj" />
+  <Project Path="NavigationTests/NavigationTests.vcxproj" />
   <Project Path="PhysicsTests/PhysicsTests.vcxproj" />
   <Project Path="RHI/RHI.vcxproj" />
   <Project Path="RHID3D12/RHID3D12.vcxproj" />

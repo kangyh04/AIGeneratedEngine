@@ -2,6 +2,7 @@
 #include "SpriteDemo.h"
 
 #include "..\Animation\Animator.h"
+#include "..\Physics\Collider.h"
 #include "..\Scene\GameObject.h"
 #include "..\Sprites\Sprite.h"
 
@@ -22,6 +23,10 @@ namespace CustomEngine
 		constexpr Math::Vector3 c_walkerPosition = { -0.7f, -0.51f, 0.45f };
 		constexpr Math::Vector3 c_signPosition = { 0.95f, -0.51f, 0.35f };
 		constexpr float c_signTurnRadians = -0.6f;
+		// Around their origins on the floor, as tall above the floor as they are: about as wide as the figure, and as wide as the sign
+		// and thin.
+		constexpr Math::Vector3 c_walkerColliderSize = { 0.3f, 1.0f, 0.3f };
+		constexpr Math::Vector3 c_signColliderSize = { 0.5f, 1.0f, 0.04f };
 
 		struct Bubble
 		{
@@ -71,6 +76,7 @@ namespace CustomEngine
 		walker->transform.position = c_walkerPosition;
 		AddWorldSprite(*walker, c_worldSheet, "walk0", c_worldPixelsPerUnit)->billboard = true;
 		walker->AddComponent<Animation::Animator>()->controller = c_controllerPath;
+		walker->AddComponent<Physics::BoxCollider>()->size = c_walkerColliderSize;
 
 		// Created before the panel and drawn over it, by its order.
 		Scene::GameObject* const heart = level.CreateGameObject("Heart");
@@ -82,6 +88,7 @@ namespace CustomEngine
 		sign->transform.position = c_signPosition;
 		sign->transform.rotation = Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, c_signTurnRadians);
 		AddWorldSprite(*sign, c_worldSheet, "sign", c_worldPixelsPerUnit);
+		sign->AddComponent<Physics::BoxCollider>()->size = c_signColliderSize;
 
 		for (const Bubble& bubble : c_bubbles)
 		{
