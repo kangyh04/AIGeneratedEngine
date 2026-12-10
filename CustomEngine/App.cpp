@@ -17,6 +17,7 @@
 #include "Content\SpriteDemo.h"
 #include "Content\UIDemo.h"
 #include "Modules\AppModule.h"
+#include "Network\NetworkModule.h"
 #include "Physics\Collider.h"
 #include "Physics\PhysicsModule.h"
 #include "Scene\CameraComponent.h"
@@ -305,6 +306,7 @@ App::App(HINSTANCE instance, int showCommand)
 	m_world.AddModule(createPhysicsModule(broadPhase));
 	m_world.AddModule(Animation::CreateKeyframeAnimationModule(assetRoot));
 	m_world.AddModule(createAudioModule(assetRoot));
+	m_world.AddModule(Network::CreateNullNetworkModule());
 
 	ShowWindow(m_window.get(), showCommand);
 }

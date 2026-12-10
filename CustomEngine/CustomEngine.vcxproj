@@ -151,6 +151,7 @@
     <ClInclude Include="Meshes\Skeleton.h" />
     <ClInclude Include="Modules\AppModule.h" />
     <ClInclude Include="Navigation\NavMesh.h" />
+    <ClInclude Include="Network\NetworkModule.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="Physics\BroadPhase.h" />
     <ClInclude Include="Physics\Collider.h" />
@@ -293,6 +294,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Navigation\NavMeshQuery.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Network\NullNetwork.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Physics\BroadPhase.cpp">

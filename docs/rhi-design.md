@@ -32,6 +32,7 @@
 | `UITests` | 콘솔 실행 파일 | SDF 계산·글꼴 변환·글꼴 파일·UTF-8·텍스트 배치·`ScreenRect`·`Text`·`Button`·클릭 규칙·리스너·Level 저장 시험(GPU 없이, [engine-architecture.md](engine-architecture.md) §3). Windows의 `arial.ttf`를 읽는다 | 없음 |
 | `NavigationTests` | 콘솔 실행 파일 | 평면·장애물·경사·계단·낮은 장애물·낮은 천장·층·회전·구·다리·funnel 모서리·무작위 장면의 내비 메시와 길찾기, 메시 밖, 잘못된 입력, 한도, 결정성 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `AITests` | 콘솔 실행 파일 | 행동 트리 노드·선점·halt 순서·블랙보드·JSON 오류·한도·등록, AI 모듈·`NavAgent`·`Sight`·잎·내비 메시 입력·Level 저장, 데모 트리 시나리오 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
+| `NetworkTests` | 콘솔 실행 파일 | Null 네트워크 모듈을 World에 넣고 찾기·프레임 갱신·소멸 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 
 의존 방향: `CustomEngine` → `RHI` ← `RHID3D12`, `RHIVulkan`.
 

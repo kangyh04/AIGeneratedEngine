@@ -43,6 +43,9 @@
     <Filter Include="Navigation">
       <UniqueIdentifier>9d4e9892-958b-4fd5-9ec2-4417170fe832</UniqueIdentifier>
     </Filter>
+    <Filter Include="Network">
+      <UniqueIdentifier>e6d0a287-6874-4cbd-8363-234b19b09c16</UniqueIdentifier>
+    </Filter>
     <Filter Include="Physics">
       <UniqueIdentifier>9d2f6b41-3e8a-4c75-b1d9-6a0e47c58f12</UniqueIdentifier>
     </Filter>
@@ -262,6 +265,9 @@
     <ClInclude Include="Navigation\NavMesh.h">
       <Filter>Navigation</Filter>
     </ClInclude>
+    <ClInclude Include="Network\NetworkModule.h">
+      <Filter>Network</Filter>
+    </ClInclude>
     <ClInclude Include="Physics\BroadPhase.h">
       <Filter>Physics</Filter>
     </ClInclude>
@@ -477,6 +483,9 @@
     </ClCompile>
     <ClCompile Include="Navigation\NavMeshQuery.cpp">
       <Filter>Navigation</Filter>
+    </ClCompile>
+    <ClCompile Include="Network\NullNetwork.cpp">
+      <Filter>Network</Filter>
     </ClCompile>
     <ClCompile Include="Physics\BroadPhase.cpp">
       <Filter>Physics</Filter>

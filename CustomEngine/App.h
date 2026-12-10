@@ -6,7 +6,8 @@
 namespace CustomEngine
 {
 	// Main entry point for our app. Owns the Win32 window and the world, and runs the message pump and the game loop. The modules of
-	// the world do the rest: input, animation, and the graphics and physics modules that the command line chooses.
+	// the world do the rest: input, UI, graphics, AI, physics, animation, audio and network, of which the command line chooses the
+	// graphics, physics and audio modules.
 	class App
 	{
 	public:
