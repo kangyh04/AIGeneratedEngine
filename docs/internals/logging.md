@@ -1,4 +1,4 @@
-# 로그와 콘솔 — 엔진 내부
+# 로그와 콘솔 (엔진 내부)
 
 사용법은 [usage/logging.md](../usage/logging.md).
 

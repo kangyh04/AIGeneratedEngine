@@ -1,6 +1,6 @@
 # IBL(이미지 기반 조명) 설계
 
-조명 중 주변광을 맡는 IBL의 개념, 엔진에서의 처리 흐름, 정한 것과 정하지 않은 것을 적는다. 직접광(방향·점·스포트 조명 컴포넌트)과 glTF PBR 재질은 같은 조명 기능의 다른 부분이다. 구현은 이 설계를 따르고, 구현된 동작의 정본은 코드와 [engine-architecture.md](engine-architecture.md)다.
+조명 중 주변광을 맡는 IBL의 개념, 엔진에서의 처리 흐름, 정한 것과 정하지 않은 것을 적는다. 직접광(방향·점·스포트 조명 컴포넌트)과 glTF PBR 재질은 같은 조명 기능의 다른 부분이다. 구현은 이 설계를 따르고, 구현된 동작의 정본은 코드와 기능 문서([usage/environment.md](usage/environment.md), [internals/environment.md](internals/environment.md), [internals/lighting.md](internals/lighting.md))다.
 
 ## 1. 개념
 
@@ -82,7 +82,7 @@
 | 주변광은 IBL(환경 맵)이다 | 사용자 결정 |
 | 환경 맵 원본은 Poly Haven HDRI(CC0)이고, 빌드 때 변환한다. Radiance `.hdr` 읽기를 직접 만든다 | 사용자 결정. Poly Haven 라이선스 페이지: "all licensed as CC0" |
 | 환경 맵을 배경(스카이박스)으로도 그린다 | 사용자 결정. 반사에 비치는 환경이 배경에도 보여야 어색하지 않다 |
-| 그림자 맵은 그림자를 드리우는 조명의 직접광만 가리고 IBL은 가리지 않는다. 그림자 설계는 [engine-architecture.md](engine-architecture.md)의 조명 절 | 사용자 결정(그림자 추가). 환경광 가림은 그림자 맵으로 표현하지 못한다 |
+| 그림자 맵은 그림자를 드리우는 조명의 직접광만 가리고 IBL은 가리지 않는다. 그림자 설계는 [internals/lighting.md](internals/lighting.md) | 사용자 결정(그림자 추가). 환경광 가림은 그림자 맵으로 표현하지 못한다 |
 | 정반사는 split-sum(미리 필터링한 큐브맵 밉 + 환경 BRDF LUT), 필터링은 GGX 중요도 샘플링 | Karis 2013 |
 | 조명 세기는 단위 없는 배율이다. 노출 상수 하나와 Khronos PBR Neutral(Apache-2.0) 톤 매핑으로 0~1에 넣는다. HDR 중간 타깃은 없다 | 포워드로 한 번 그려서 중간 타깃이 필요 없다. 물리 단위(lux·candela)는 노출 보정이 있어야 의미가 있다 |
 | 색 공간은 sRGB다(텍스처는 sRGB 뷰, 출력은 UNORM 스왑체인 위의 sRGB 렌더 타깃 뷰) | 사용자 결정. Microsoft "Converting data for the color space" |

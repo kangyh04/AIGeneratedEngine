@@ -1,4 +1,4 @@
-# 게임 프로젝트와 플러그인 — 사용법
+# 게임 프로젝트와 플러그인 (사용법)
 
 ## 하는 일
 
@@ -82,7 +82,7 @@ AI 예: `TechDemo\AIDemo.cpp`의 `CreateFoxAIModule`(설정 `c_foxNavMeshSetting
 
 아는 옵션에 모르는 값을 주거나 같은 옵션을 두 번 주면 오류로 끝난다. 모르는 옵션은 무시한다.
 
-## 한도·함정
+## 한도와 함정
 
 - `registerGlobals`는 프로세스에서 한 번만 불린다. 같은 서술자를 `plugins`에 두 번 넣으면 애니메이션 플러그인의 `RegisterTrackKind`가 `std::logic_error`("registered already")를 던져 시작하지 못한다.
 - 플러그인 모듈은 그래픽스 모듈 다음, 물리 모듈 앞에 `plugins` 순서로 들어간다. 같은 프레임 지점(`Simulate`·`Animate`·`EndUpdate` 등)의 모듈은 넣은 순서로 불리므로, 순서를 바꾸면 같은 지점 안의 실행 순서가 바뀐다.
@@ -106,7 +106,7 @@ AI 예: `TechDemo\AIDemo.cpp`의 `CreateFoxAIModule`(설정 `c_foxNavMeshSetting
    7. 물리·오디오 모듈을 넣는다.
 7. 렌더 패스는 렌더러를 만들 때마다(디바이스를 다시 만들 때도) 플러그인 순서로 새로 만든다.
 
-## 관련 소스·시험
+## 관련 소스와 시험
 
 - `App.h`·`App.cpp`(`Game`, `RunGame`, 모듈 순서), `Plugin.h`, `Renderer\WorldPass.h`, `Plugins\*\*Plugin.h`, `TechDemo\TechDemo.cpp`·`TechDemo.vcxproj`.
 - 시험 프로젝트는 필요한 엔진·플러그인 소스를 직접 컴파일하고 엔진 lib를 링크하지 않는다. 에셋을 읽는 시험은 `CustomEngine\TechDemo\Assets\`를 읽는다.

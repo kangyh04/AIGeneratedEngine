@@ -1,4 +1,4 @@
-# 로그와 콘솔 — 사용법
+# 로그와 콘솔 (사용법)
 
 ## 하는 일
 
@@ -36,7 +36,7 @@ CustomEngine::LogLine(text);								// 이미 만든 std::string_view
 | Debug, 디버그 레이어 메시지가 날 때 | `Validation layer: <심각도> #<ID>: <설명>`(`debug-layer.log`와 같은 형식) |
 | 최상위 오류 | `Error: <메시지>`, 같은 내용의 메시지 박스와 함께 |
 
-## 한도·함정
+## 한도와 함정
 
 - **콘솔을 열기 전의 오류:** CPU 검사 실패와 `-console` 두 번 오류는 콘솔에 나오지 않고 디버거 출력과 메시지 박스로만 나온다.
 - **시험 실행 파일:** 콘솔을 열지 않으므로 표준 출력의 시험 결과에 로그가 섞이지 않는다.
@@ -45,7 +45,7 @@ CustomEngine::LogLine(text);								// 이미 만든 std::string_view
 - **5초 한도:** 콘솔을 닫았을 때 정상 종료가 5초 안에 끝나지 않으면 Windows가 프로세스를 끝낸다(종료 코드 0xC000013A). 시작 오류 메시지 박스가 떠 있을 때 콘솔을 닫으면 5초 뒤 이렇게 끝난다. 그때 Ctrl+Break는 박스를 그대로 두고, 박스를 닫으면 종료 코드 1이다.
 - **Ctrl+C 무시 속성:** 부모 프로세스가 Ctrl+C를 무시하게 해 두었으면(그 속성은 자식에 상속된다) Ctrl+C가 게임에 오지 않는다. 그때도 Ctrl+Break는 온다.
 
-## 관련 소스·시험
+## 관련 소스와 시험
 
 - `Common\Log.h`·`Log.cpp`, `App.cpp`(`RunApp`의 콘솔·`-console`, `OnConsoleControl`).
 - `Modules\RhiGraphics.cpp`(검증 메시지·어댑터 줄), `Scene\LevelFile.cpp`(Level·프리팹 줄).

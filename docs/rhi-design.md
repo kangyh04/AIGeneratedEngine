@@ -17,24 +17,24 @@
 | `InputTests` | 콘솔 실행 파일 | 입력 상태, 마우스 포인터, 게임패드 데드존, 카메라 조작 시험 | 없음 |
 | `ReflectionGenerator` | 콘솔 실행 파일 | 리플렉션 코드 생성기([engine-architecture.md](engine-architecture.md) §4) | 없음 |
 | `ReflectionTests` | 콘솔 실행 파일 | 생성기 파서와 생성된 리플렉션 코드 시험 | 없음 |
-| `AnimationTests` | 콘솔 실행 파일 | 애니메이션 곡선·클립·Animator·이벤트·뼈대 클립 파일·뼈대 트랙 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
+| `AnimationTests` | 콘솔 실행 파일 | 애니메이션 곡선·클립·Animator·이벤트·뼈대 클립 파일·뼈대 트랙 시험([usage/animation.md](usage/animation.md)) | 없음 |
 | `JsonTests` | 콘솔 실행 파일 | JSON 읽기·쓰기 시험 | 없음 |
-| `MeshConverter` | 콘솔 실행 파일 | 빌드 때 glTF 2.0을 엔진 메시 파일로 바꾸는 변환 도구([engine-architecture.md](engine-architecture.md) §3) | 없음 |
+| `MeshConverter` | 콘솔 실행 파일 | 빌드 때 glTF 2.0을 엔진 메시 파일로 바꾸는 변환 도구([usage/meshes.md](usage/meshes.md)) | 없음 |
 | `MeshTests` | 콘솔 실행 파일 | 메시 파일(스키닝·법선·탄젠트·재질) 읽기·쓰기, 관절 행렬, glTF 변환(법선·MikkTSpace·재질·스킨·애니메이션, Fox) 시험 | 없음 |
 | `meshoptimizer` | 정적 라이브러리 | `ThirdParty\meshoptimizer`의 외부 소스(MIT). 변환 도구와 `MeshTests`만 링크한다 | 없음 |
 | `EnvironmentConverter` | 콘솔 실행 파일 | 빌드 때 Radiance `.hdr`를 엔진 환경 파일로 바꾸는 변환 도구([ibl-design.md](ibl-design.md)) | 없음 |
 | `EnvironmentTests` | 콘솔 실행 파일 | `.hdr` 읽기·큐브 변환·밉·GGX 필터링·irradiance·BRDF 표·환경 파일 시험(GPU 없이) | 없음 |
 | `mikktspace` | 정적 라이브러리 | `ThirdParty\mikktspace`의 외부 C 소스(zlib 형식 고지). 변환 도구와 `MeshTests`만 링크한다 | 없음 |
-| `SpriteTests` | 콘솔 실행 파일 | PNG 디코드·스프라이트 시트·화면 변환·그리기 순서·그림자 빌보드 회전·스프라이트 Level 저장 시험(GPU 없이, [engine-architecture.md](engine-architecture.md) §3) | 없음 |
+| `SpriteTests` | 콘솔 실행 파일 | PNG 디코드·스프라이트 시트·화면 변환·그리기 순서·그림자 빌보드 회전·스프라이트 Level 저장 시험(GPU 없이, [usage/sprites.md](usage/sprites.md)) | 없음 |
 | `SceneTests` | 콘솔 실행 파일 | 게임오브젝트·컴포넌트·World·Level 저장·불러오기·조명 모으기 시험([engine-architecture.md](engine-architecture.md)) | 없음 |
-| `PhysicsTests` | 콘솔 실행 파일 | 물리 모듈·컴포넌트·이벤트·레이캐스트·넓은 단계·충돌 레이어·CCD 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
+| `PhysicsTests` | 콘솔 실행 파일 | 물리 모듈·컴포넌트·이벤트·레이캐스트·넓은 단계·충돌 레이어·CCD 시험([usage/physics.md](usage/physics.md)) | 없음 |
 | `miniaudio` | 정적 라이브러리 | `ThirdParty\miniaudio`의 외부 소스(miniaudio는 public domain 또는 MIT No Attribution, 함께 든 stb_vorbis는 public domain 또는 MIT). 엔진과 `AudioTests`가 링크한다 | 없음 |
-| `AudioTests` | 콘솔 실행 파일 | 오디오 모듈·`AudioSource`·`AudioListener`·그룹·스트리밍·3D 감쇠·패닝·도플러·비활성·손상 파일·Level 저장 시험(장치 없이, [engine-architecture.md](engine-architecture.md) §3) | 없음 |
-| `FontConverter` | 콘솔 실행 파일 | 빌드 때 TrueType·OpenType 글꼴을 SDF 아틀라스 글꼴 파일로 바꾸는 변환 도구. `ThirdParty\stb_truetype`(public domain 또는 MIT)을 소스로 포함한다([engine-architecture.md](engine-architecture.md) §3) | 없음 |
-| `UITests` | 콘솔 실행 파일 | SDF 계산·글꼴 변환·글꼴 파일·UTF-8·텍스트 배치·`ScreenRect`·`Text`·`Button`·클릭 규칙·리스너·Level 저장 시험(GPU 없이, [engine-architecture.md](engine-architecture.md) §3). Windows의 `arial.ttf`를 읽는다 | 없음 |
-| `NavigationTests` | 콘솔 실행 파일 | 평면·장애물·경사·계단·낮은 장애물·낮은 천장·층·회전·구·다리·funnel 모서리·무작위 장면의 내비 메시와 길찾기, 메시 밖, 잘못된 입력, 한도, 결정성 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
-| `AITests` | 콘솔 실행 파일 | 행동 트리 노드·선점·halt 순서·블랙보드·JSON 오류·한도·등록, AI 모듈·`NavAgent`·`Sight`·잎·내비 메시 입력·Level 저장, 데모 트리 시나리오 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
-| `NetworkTests` | 콘솔 실행 파일 | Null 네트워크 모듈을 World에 넣고 찾기·프레임 갱신·소멸 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
+| `AudioTests` | 콘솔 실행 파일 | 오디오 모듈·`AudioSource`·`AudioListener`·그룹·스트리밍·3D 감쇠·패닝·도플러·비활성·손상 파일·Level 저장 시험(장치 없이, [usage/audio.md](usage/audio.md)) | 없음 |
+| `FontConverter` | 콘솔 실행 파일 | 빌드 때 TrueType·OpenType 글꼴을 SDF 아틀라스 글꼴 파일로 바꾸는 변환 도구. `ThirdParty\stb_truetype`(public domain 또는 MIT)을 소스로 포함한다([usage/ui.md](usage/ui.md)) | 없음 |
+| `UITests` | 콘솔 실행 파일 | SDF 계산·글꼴 변환·글꼴 파일·UTF-8·텍스트 배치·`ScreenRect`·`Text`·`Button`·클릭 규칙·리스너·Level 저장 시험(GPU 없이, [usage/ui.md](usage/ui.md)). Windows의 `arial.ttf`를 읽는다 | 없음 |
+| `NavigationTests` | 콘솔 실행 파일 | 평면·장애물·경사·계단·낮은 장애물·낮은 천장·층·회전·구·다리·funnel 모서리·무작위 장면의 내비 메시와 길찾기, 메시 밖, 잘못된 입력, 한도, 결정성 시험([usage/ai.md](usage/ai.md)) | 없음 |
+| `AITests` | 콘솔 실행 파일 | 행동 트리 노드·선점·halt 순서·블랙보드·JSON 오류·한도·등록, AI 모듈·`NavAgent`·`Sight`·잎·내비 메시 입력·Level 저장, 데모 트리 시나리오 시험([usage/ai.md](usage/ai.md)) | 없음 |
+| `NetworkTests` | 콘솔 실행 파일 | Null 네트워크 모듈을 World에 넣고 찾기·프레임 갱신·소멸 시험([usage/network.md](usage/network.md)) | 없음 |
 | `ParticleTests` | 콘솔 실행 파일 | 파티클 효과 JSON(모든 멤버, 수명 표, 거부되는 파일)·이미터·충돌 대상 모으기와 가까운 순 고르기·모듈·`ParticleSystem`·Level 저장·데모 에셋 시험(GPU 없이, [internals/particles.md](internals/particles.md)) | 없음 |
 
 의존 방향: `CustomEngine`·플러그인 → `RHI` ← `RHID3D12`, `RHIVulkan`.
@@ -42,7 +42,7 @@
 - 백엔드는 서로를 모른다. 공통 코드가 필요하면 `RHI`로 올린다.
 - `RHI` 인터페이스에는 `ID3D12*`, `DXGI_*`, `Vk*` 타입이 나오지 않는다. 창 핸들(`HWND`)은 스왑체인을 만들 때만 받는다.
 - `CustomEngine`이 백엔드에서 쓰는 것은 디바이스 생성 함수 하나씩뿐이다(`CreateD3D12Device`, `CreateVulkanDevice`). 나머지는 전부 `RHI` 인터페이스로 부른다.
-- 백엔드는 실행할 때 명령줄 옵션(`-dx12`, `-vulkan`)으로 고른다. 옵션이 없으면 DirectX 12다. 고른 백엔드를 만들 수 없으면 오류를 보여 주고 끝낸다. 다른 백엔드로 바꿔서 실행하지 않는다.
+- 그래픽스 모듈은 명령줄 `-graphics=<이름>`으로 고르고(`App.cpp`의 `c_graphicsModules`), RHI 그래픽스 모듈 안의 백엔드는 실행할 때 고른다. 백엔드는 DirectX 12 하나이고, 백엔드를 고르는 명령줄 옵션은 Vulkan 백엔드(아래 구현 순서 2)를 만들 때 정한다. 고른 백엔드를 만들 수 없으면 오류를 보여 주고 끝낸다. 다른 백엔드로 바꿔서 실행하지 않는다.
 
 ## 2. GPU 요구 사항
 
@@ -156,7 +156,7 @@ HLSL 원본 하나를 DXC로 두 번 컴파일한다.
    2단계를 시작하기 전에도 렌더링 기능은 DirectX 12로 계속 늘린다. 그동안 인터페이스에 넣는 기능은 [rhi-mapping.md](rhi-mapping.md)에 Vulkan 대응을 적고, 새 셰이더는 SPIR-V로도 컴파일되는지 확인한다.
 
 2. **Vulkan 백엔드**
-   - `RHIVulkan`을 만들고 `-vulkan` 옵션으로 같은 큐브를 그린다.
+   - `RHIVulkan`을 만들고, 명령줄로 Vulkan 백엔드를 골라 같은 큐브를 그린다.
    - 완료: 렌더러 코드를 API별로 나누지 않고 큐브가 나온다. 이 단계에서 인터페이스를 고쳐야 하면 고치고 DirectX 12 쪽도 함께 맞춘다.
 3. **양쪽 동등성 확인**
    - 같은 장면·같은 시각의 화면을 두 백엔드로 저장해 비교하는 시험을 만든다.

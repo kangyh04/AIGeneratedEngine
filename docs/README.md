@@ -12,11 +12,29 @@
 
 ## 기능 문서
 
-기능마다 사용법(`usage/`)과 엔진 내부(`internals/`)를 따로 둔다. 기능 문서가 없는 기능은 [engine-architecture.md](engine-architecture.md) §3의 기능 문단을 본다.
+기능마다 사용법(`usage/`)과 엔진 내부(`internals/`)를 따로 둔다.
 
 | 기능 | 사용법 | 엔진 내부 |
 |---|---|---|
 | 게임 프로젝트와 플러그인 | [usage/game-project.md](usage/game-project.md) | [internals/game-project.md](internals/game-project.md) |
 | 로그와 콘솔 | [usage/logging.md](usage/logging.md) | [internals/logging.md](internals/logging.md) |
+| 입력 | [usage/input.md](usage/input.md) | [internals/input.md](internals/input.md) |
+| 물리 | [usage/physics.md](usage/physics.md) | [internals/physics.md](internals/physics.md) |
+| 애니메이션 | [usage/animation.md](usage/animation.md) | [internals/animation.md](internals/animation.md) |
+| 스프라이트 | [usage/sprites.md](usage/sprites.md) | [internals/sprites.md](internals/sprites.md) |
+| 메시와 스켈레탈 | [usage/meshes.md](usage/meshes.md) | [internals/meshes.md](internals/meshes.md) |
+| 조명과 그림자 | [usage/lighting.md](usage/lighting.md) | [internals/lighting.md](internals/lighting.md) |
+| 환경 조명과 배경 | [usage/environment.md](usage/environment.md) | [internals/environment.md](internals/environment.md) |
+| 오디오 | [usage/audio.md](usage/audio.md) | [internals/audio.md](internals/audio.md) |
+| 게임 UI | [usage/ui.md](usage/ui.md) | [internals/ui.md](internals/ui.md) |
+| AI | [usage/ai.md](usage/ai.md) | [internals/ai.md](internals/ai.md) |
+| 네트워크 | [usage/network.md](usage/network.md) | 사용법 문서의 "엔진 내부" 절 |
 | 파티클 | [usage/particles.md](usage/particles.md) | [internals/particles.md](internals/particles.md) |
 | 프리팹 | [usage/prefabs.md](usage/prefabs.md) | [internals/prefabs.md](internals/prefabs.md) |
+
+## 리소스 제작
+
+| 문서 | 내용 |
+|---|---|
+| [usage/resources.md](usage/resources.md) | 리소스 종류마다 형식·제약·빌드 변환·출처와 라이선스 |
+| [usage/blender-assets.md](usage/blender-assets.md) | Blender로 3D 모델을 만들어 엔진에 넣는 절차(Claude + Blender MCP) |

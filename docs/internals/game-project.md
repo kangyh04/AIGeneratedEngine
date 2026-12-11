@@ -1,4 +1,4 @@
-# 게임 프로젝트와 플러그인 — 엔진 내부
+# 게임 프로젝트와 플러그인 (엔진 내부)
 
 사용법은 [usage/game-project.md](../usage/game-project.md).
 
