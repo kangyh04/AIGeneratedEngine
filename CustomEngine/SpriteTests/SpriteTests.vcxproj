@@ -76,8 +76,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\Json\Json.h" />
-    <ClInclude Include="..\Animation\Keys.h" />
-    <ClInclude Include="..\Animation\SkeletonClipFile.h" />
+    <ClInclude Include="..\Animation\JsonNode.h" />
     <ClInclude Include="..\Meshes\Skeleton.h" />
     <ClInclude Include="..\Scene\AssetPath.h" />
     <ClInclude Include="..\Scene\Component.h" />
@@ -96,6 +95,7 @@
     <ClInclude Include="..\Sprites\SpriteSheet.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\Common\Log.cpp" />
     <ClCompile Include="..\Json\Json.cpp" />
     <ClCompile Include="..\Meshes\Skeleton.cpp" />
     <ClCompile Include="..\Scene\AssetPath.cpp" />
@@ -105,11 +105,7 @@
     <ClCompile Include="..\Scene\LevelFile.cpp" />
     <ClCompile Include="..\Scene\Transform.cpp" />
     <ClCompile Include="..\Scene\World.cpp" />
-    <ClCompile Include="..\Animation\Clip.cpp" />
-    <ClCompile Include="..\Animation\Curve.cpp" />
-    <ClCompile Include="..\Animation\Pose.cpp" />
-    <ClCompile Include="..\Animation\SkeletonClipFile.cpp" />
-    <ClCompile Include="..\Animation\Tracks.cpp" />
+    <ClCompile Include="..\Animation\JsonNode.cpp" />
     <ClCompile Include="..\Sprites\Png.cpp" />
     <ClCompile Include="..\Sprites\SpriteSheet.cpp" />
     <ClCompile Include="main.cpp" />

@@ -16,5 +16,7 @@
 
 | 기능 | 사용법 | 엔진 내부 |
 |---|---|---|
+| 게임 프로젝트와 플러그인 | [usage/game-project.md](usage/game-project.md) | [internals/game-project.md](internals/game-project.md) |
+| 로그와 콘솔 | [usage/logging.md](usage/logging.md) | [internals/logging.md](internals/logging.md) |
 | 파티클 | [usage/particles.md](usage/particles.md) | [internals/particles.md](internals/particles.md) |
 | 프리팹 | [usage/prefabs.md](usage/prefabs.md) | [internals/prefabs.md](internals/prefabs.md) |

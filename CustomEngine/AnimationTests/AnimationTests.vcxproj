@@ -87,22 +87,24 @@
     <ClInclude Include="..\Scene\SkinnedMeshRenderer.h" />
     <ClInclude Include="..\Scene\Transform.h" />
     <ClInclude Include="..\Scene\World.h" />
-    <ClInclude Include="..\Animation\AnimationEventListener.h" />
-    <ClInclude Include="..\Animation\AnimationModule.h" />
-    <ClInclude Include="..\Animation\Animator.h" />
-    <ClInclude Include="..\Animation\Clip.h" />
-    <ClInclude Include="..\Animation\Controller.h" />
+    <ClInclude Include="..\Plugins\Animation\AnimationEventListener.h" />
+    <ClInclude Include="..\Plugins\Animation\AnimationModule.h" />
+    <ClInclude Include="..\Plugins\Animation\Animator.h" />
+    <ClInclude Include="..\Plugins\Animation\Clip.h" />
+    <ClInclude Include="..\Plugins\Animation\Controller.h" />
     <ClInclude Include="..\Animation\Curve.h" />
-    <ClInclude Include="..\Animation\Fade.h" />
+    <ClInclude Include="..\Plugins\Animation\Fade.h" />
+    <ClInclude Include="..\Animation\JsonNode.h" />
     <ClInclude Include="..\Animation\Keys.h" />
-    <ClInclude Include="..\Animation\Pose.h" />
+    <ClInclude Include="..\Plugins\Animation\Pose.h" />
     <ClInclude Include="..\Animation\SkeletonClipFile.h" />
-    <ClInclude Include="..\Animation\Tracks.h" />
+    <ClInclude Include="..\Plugins\Animation\Tracks.h" />
     <ClInclude Include="..\Sprites\Sprite.h" />
-    <ClInclude Include="..\Sprites\SpriteTrack.h" />
+    <ClInclude Include="..\Plugins\Animation\SpriteTrack.h" />
     <ClInclude Include="TestComponents.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\Common\Log.cpp" />
     <ClCompile Include="..\Json\Json.cpp" />
     <ClCompile Include="..\Meshes\MeshFile.cpp" />
     <ClCompile Include="..\Meshes\Skeleton.cpp" />
@@ -113,15 +115,16 @@
     <ClCompile Include="..\Scene\LevelFile.cpp" />
     <ClCompile Include="..\Scene\Transform.cpp" />
     <ClCompile Include="..\Scene\World.cpp" />
-    <ClCompile Include="..\Animation\Animator.cpp" />
-    <ClCompile Include="..\Animation\Clip.cpp" />
-    <ClCompile Include="..\Animation\Controller.cpp" />
+    <ClCompile Include="..\Plugins\Animation\Animator.cpp" />
+    <ClCompile Include="..\Plugins\Animation\Clip.cpp" />
+    <ClCompile Include="..\Plugins\Animation\Controller.cpp" />
     <ClCompile Include="..\Animation\Curve.cpp" />
-    <ClCompile Include="..\Animation\KeyframeAnimation.cpp" />
-    <ClCompile Include="..\Animation\Pose.cpp" />
+    <ClCompile Include="..\Animation\JsonNode.cpp" />
+    <ClCompile Include="..\Plugins\Animation\KeyframeAnimation.cpp" />
+    <ClCompile Include="..\Plugins\Animation\Pose.cpp" />
     <ClCompile Include="..\Animation\SkeletonClipFile.cpp" />
-    <ClCompile Include="..\Animation\Tracks.cpp" />
-    <ClCompile Include="..\Sprites\SpriteTrack.cpp" />
+    <ClCompile Include="..\Plugins\Animation\Tracks.cpp" />
+    <ClCompile Include="..\Plugins\Animation\SpriteTrack.cpp" />
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

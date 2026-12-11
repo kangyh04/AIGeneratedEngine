@@ -4,11 +4,11 @@
 // ParticleSystem component through worlds (loading, sharing, Play and Stop, inactive systems, levels, the campfire prefab and level
 // and the debris effect of the assets). Prints every failed check and returns 1 if there is one.
 
-#include "..\Particles\Emitter.h"
-#include "..\Particles\ParticleColliders.h"
-#include "..\Particles\ParticleEffect.h"
-#include "..\Particles\ParticleModule.h"
-#include "..\Particles\ParticleSystem.h"
+#include "..\Plugins\Particles\Emitter.h"
+#include "..\Plugins\Particles\ParticleColliders.h"
+#include "..\Plugins\Particles\ParticleEffect.h"
+#include "..\Plugins\Particles\ParticleModule.h"
+#include "..\Plugins\Particles\ParticleSystem.h"
 #include "..\Physics\Collider.h"
 #include "..\Scene\AssetPath.h"
 #include "..\Scene\LevelFile.h"
@@ -125,13 +125,13 @@ namespace
 		}
 	}
 
-	// The folder of the source assets, two folders above the test program in x64\<configuration>.
+	// The folder of the source assets, TechDemo\Assets two folders above the test program in x64\<configuration>.
 	std::filesystem::path SourceAssets()
 	{
 		std::wstring path(MAX_PATH, L'\0');
 		const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
 		path.resize(length);
-		return std::filesystem::path(path).parent_path().parent_path().parent_path() / "Assets";
+		return std::filesystem::path(path).parent_path().parent_path().parent_path() / "TechDemo" / "Assets";
 	}
 
 	constexpr std::string_view c_source = "Effect file test.json";

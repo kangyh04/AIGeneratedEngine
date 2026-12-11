@@ -2,6 +2,7 @@
 
 #include "AssetPath.h"
 
+#include "..\Common\Log.h"
 #include "..\Json\Json.h"
 
 #include <array>
@@ -12,11 +13,13 @@
 #include <initializer_list>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 // A type added to PropertyType then fails to build here until WriteValue and ReadValue take it.
@@ -102,6 +105,25 @@ namespace Scene
 		std::string PrefabSource(const std::filesystem::path& path)
 		{
 			return std::format("Prefab file {}", Utf8(path));
+		}
+
+		// Only the first read of each file in the process: every copy of a prefab reads its file again.
+		void LogPrefabRead(const std::filesystem::path& path)
+		{
+			static std::mutex mutex;
+			static std::unordered_set<std::string> logged;
+			std::string text = Utf8(path);
+			const std::scoped_lock lock(mutex);
+			if (!logged.contains(text))
+			{
+				CustomEngine::Log("First read of the prefab file {}", text);
+				logged.insert(std::move(text));
+			}
+		}
+
+		void LogLevelRead(const Level& level, const std::filesystem::path& path)
+		{
+			CustomEngine::Log("Read the level file {} with {} game objects", Utf8(path), level.GetGameObjects().size());
 		}
 
 		// ------------------------------------------------------------------------------------------------------------ Save
@@ -847,6 +869,7 @@ namespace Scene
 				{
 					node.Fail(std::format("cannot read the prefab file {}{}", Utf8(path), reason));
 				});
+				LogPrefabRead(path);
 				const std::string source = PrefabSource(path);
 				Reader reader(m_level, source, c_prefab);
 				const size_t root = reader.ReadPrefab(data, prefab);
@@ -1136,18 +1159,22 @@ namespace Scene
 
 	Level& LevelFile::LoadFile(World& world, const std::filesystem::path& path)
 	{
-		return Load(world, ReadFile(path, [&](std::string_view reason)
+		Level& level = Load(world, ReadFile(path, [&](std::string_view reason)
 		{
 			throw std::runtime_error(std::format("Cannot read the level file {}{}.", Utf8(path), reason));
 		}), std::format("Level file {}", Utf8(path)), nullptr);
+		LogLevelRead(level, path);
+		return level;
 	}
 
 	Level& LevelFile::LoadFile(World& world, const std::filesystem::path& path, const std::filesystem::path& assetRoot)
 	{
-		return Load(world, ReadFile(path, [&](std::string_view reason)
+		Level& level = Load(world, ReadFile(path, [&](std::string_view reason)
 		{
 			throw std::runtime_error(std::format("Cannot read the level file {}{}.", Utf8(path), reason));
 		}), std::format("Level file {}", Utf8(path)), &assetRoot);
+		LogLevelRead(level, path);
+		return level;
 	}
 
 	std::vector<std::byte> LevelFile::SavePrefab(const GameObject& root)
@@ -1203,6 +1230,7 @@ namespace Scene
 		{
 			throw std::runtime_error(std::format("Cannot read the prefab file {}{}.", Utf8(path), reason));
 		});
+		LogPrefabRead(path);
 		const std::string source = PrefabSource(path);
 
 		// Until the copy is complete, an exception removes the game objects that it added, which nothing else points to yet.

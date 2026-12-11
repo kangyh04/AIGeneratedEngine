@@ -4,7 +4,7 @@
 // start and end at its points, turn at distinct points and lie on the mesh. Prints every failed check and returns 1 if there is
 // one.
 
-#include "..\Navigation\NavMesh.h"
+#include "..\Plugins\AI\NavMesh.h"
 
 #include <algorithm>
 #include <cfloat>

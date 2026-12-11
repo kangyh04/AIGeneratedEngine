@@ -76,16 +76,15 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\Json\Json.h" />
-    <ClInclude Include="..\Animation\Clip.h" />
     <ClInclude Include="..\Animation\Curve.h" />
+    <ClInclude Include="..\Animation\JsonNode.h" />
     <ClInclude Include="..\Animation\Keys.h" />
-    <ClInclude Include="..\Animation\SkeletonClipFile.h" />
     <ClInclude Include="..\Meshes\Skeleton.h" />
-    <ClInclude Include="..\Particles\Emitter.h" />
-    <ClInclude Include="..\Particles\ParticleColliders.h" />
-    <ClInclude Include="..\Particles\ParticleEffect.h" />
-    <ClInclude Include="..\Particles\ParticleModule.h" />
-    <ClInclude Include="..\Particles\ParticleSystem.h" />
+    <ClInclude Include="..\Plugins\Particles\Emitter.h" />
+    <ClInclude Include="..\Plugins\Particles\ParticleColliders.h" />
+    <ClInclude Include="..\Plugins\Particles\ParticleEffect.h" />
+    <ClInclude Include="..\Plugins\Particles\ParticleModule.h" />
+    <ClInclude Include="..\Plugins\Particles\ParticleSystem.h" />
     <ClInclude Include="..\Physics\BroadPhase.h" />
     <ClInclude Include="..\Physics\Collider.h" />
     <ClInclude Include="..\Physics\Collision.h" />
@@ -102,6 +101,7 @@
     <ClInclude Include="..\Scene\World.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\Common\Log.cpp" />
     <ClCompile Include="..\Json\Json.cpp" />
     <ClCompile Include="..\Meshes\Skeleton.cpp" />
     <ClCompile Include="..\Scene\AssetPath.cpp" />
@@ -111,16 +111,13 @@
     <ClCompile Include="..\Scene\LevelFile.cpp" />
     <ClCompile Include="..\Scene\Transform.cpp" />
     <ClCompile Include="..\Scene\World.cpp" />
-    <ClCompile Include="..\Animation\Clip.cpp" />
     <ClCompile Include="..\Animation\Curve.cpp" />
-    <ClCompile Include="..\Animation\Pose.cpp" />
-    <ClCompile Include="..\Animation\SkeletonClipFile.cpp" />
-    <ClCompile Include="..\Animation\Tracks.cpp" />
-    <ClCompile Include="..\Particles\Emitter.cpp" />
-    <ClCompile Include="..\Particles\ParticleColliders.cpp" />
-    <ClCompile Include="..\Particles\ParticleEffect.cpp" />
-    <ClCompile Include="..\Particles\ParticleModule.cpp" />
-    <ClCompile Include="..\Particles\ParticleSystem.cpp" />
+    <ClCompile Include="..\Animation\JsonNode.cpp" />
+    <ClCompile Include="..\Plugins\Particles\Emitter.cpp" />
+    <ClCompile Include="..\Plugins\Particles\ParticleColliders.cpp" />
+    <ClCompile Include="..\Plugins\Particles\ParticleEffect.cpp" />
+    <ClCompile Include="..\Plugins\Particles\ParticleModule.cpp" />
+    <ClCompile Include="..\Plugins\Particles\ParticleSystem.cpp" />
     <ClCompile Include="..\Physics\BroadPhase.cpp" />
     <ClCompile Include="..\Physics\Collider.cpp" />
     <ClCompile Include="..\Physics\Collision.cpp" />

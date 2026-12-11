@@ -149,13 +149,13 @@ namespace
 		return std::vector<std::byte>(bytes.begin(), bytes.end());
 	}
 
-	// The folder of the source assets, two folders above the test program in x64\<configuration>.
+	// The folder of the source assets, TechDemo\Assets two folders above the test program in x64\<configuration>.
 	std::filesystem::path SourceAssets()
 	{
 		std::wstring path(MAX_PATH, L'\0');
 		const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
 		path.resize(length);
-		return std::filesystem::path(path).parent_path().parent_path().parent_path() / "Assets";
+		return std::filesystem::path(path).parent_path().parent_path().parent_path() / "TechDemo" / "Assets";
 	}
 
 	// ------------------------------------------------------------------------------------------------------------- WAV files

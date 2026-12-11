@@ -77,11 +77,11 @@
     <ClInclude Include="..\Math\Matrix4x4.h" />
     <ClInclude Include="..\Math\Quaternion.h" />
     <ClInclude Include="..\Math\Vector.h" />
-    <ClInclude Include="..\Navigation\NavMesh.h" />
+    <ClInclude Include="..\Plugins\AI\NavMesh.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\Navigation\NavMesh.cpp" />
-    <ClCompile Include="..\Navigation\NavMeshQuery.cpp" />
+    <ClCompile Include="..\Plugins\AI\NavMesh.cpp" />
+    <ClCompile Include="..\Plugins\AI\NavMeshQuery.cpp" />
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

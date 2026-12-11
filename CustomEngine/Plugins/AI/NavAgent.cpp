@@ -1,0 +1,228 @@
+#include "NavAgent.h"
+
+#include "AIModule.h"
+
+#include "..\..\Physics\Rigidbody.h"
+#include "..\..\Scene\Level.h"
+#include "..\..\Scene\World.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <numbers>
+#include <optional>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+namespace AI
+{
+	namespace
+	{
+		constexpr Math::Vector3 c_forward = { 0.0f, 0.0f, 1.0f };
+		constexpr Math::Vector3 c_up = { 0.0f, 1.0f, 0.0f };
+		constexpr float c_fullTurn = 2.0f * std::numbers::pi_v<float>;
+
+		float DistanceAlongGround(const Math::Vector3& from, const Math::Vector3& to)
+		{
+			return std::hypot(to.x - from.x, to.z - from.z);
+		}
+
+		bool IsPositive(float value)
+		{
+			return std::isfinite(value) && value > 0.0f;
+		}
+
+		[[noreturn]] void ThrowInvalid(const Scene::GameObject& gameObject, std::string_view property, float value)
+		{
+			throw std::invalid_argument(std::format("The game object \"{}\" has a NavAgent with the {} {}, which is not finite and more than 0.",
+				gameObject.name, property, value));
+		}
+	}
+
+	void NavAgent::Start()
+	{
+		AIModule& ai = GetGameObject().GetLevel().GetWorld().GetModule<AIModule>();
+		ai.AddAgent(*this);
+		m_ai = &ai;
+	}
+
+	// The world calls it also when Start threw before the agent was added.
+	void NavAgent::OnDestroy()
+	{
+		if (m_ai != nullptr)
+		{
+			m_ai->RemoveAgent(*this);
+			m_ai = nullptr;
+		}
+	}
+
+	uint64_t NavAgent::SetDestination(const Math::Vector3& destination, float speed)
+	{
+		if (!IsPositive(speed))
+		{
+			throw std::invalid_argument(std::format("A NavAgent cannot move at {} m/s, which is not finite and more than 0.", speed));
+		}
+		const Scene::GameObject& gameObject = GetGameObject();
+		if (m_ai == nullptr)
+		{
+			throw std::logic_error(std::format("The NavAgent of the game object \"{}\" was asked to move while it has not started.",
+				gameObject.name));
+		}
+
+		// Both throw std::invalid_argument for a point that is not finite, and FindNearestPoint for half extents out of their range.
+		const Navigation::NavMesh& navMesh = m_ai->GetNavMesh(gameObject.GetLevel());
+		std::optional<std::vector<Math::Vector3>> path;
+		if (const std::optional<Math::Vector3> end = navMesh.FindNearestPoint(destination, destinationSearch))
+		{
+			path = navMesh.FindPath(gameObject.transform.position, *end);
+		}
+
+		m_lastRequest++;
+		if (!path)
+		{
+			m_status = MoveStatus::NoPath;
+			m_maxSpeed = 0.0f;
+			return m_lastRequest;
+		}
+		// The path starts where the agent is, so it goes on to the next point.
+		m_maxSpeed = speed;
+		m_path = std::move(*path);
+		m_nextCorner = 1;
+		m_status = m_path.size() > m_nextCorner ? MoveStatus::Moving : MoveStatus::Arrived;
+		if (m_status == MoveStatus::Arrived)
+		{
+			m_path.clear();
+			m_speed = 0.0f;
+		}
+		return m_lastRequest;
+	}
+
+	MoveStatus NavAgent::GetStatus(uint64_t request) const
+	{
+		if (request == 0 || request > m_lastRequest)
+		{
+			throw std::invalid_argument(std::format("The NavAgent of the game object \"{}\" returned no request {}.", GetGameObject().name,
+				request));
+		}
+		return request == m_lastRequest ? m_status : MoveStatus::Canceled;
+	}
+
+	void NavAgent::Stop(uint64_t request) noexcept
+	{
+		if (request != m_lastRequest || m_status != MoveStatus::Moving)
+		{
+			return;
+		}
+		m_status = MoveStatus::Canceled;
+		m_maxSpeed = 0.0f;
+	}
+
+	void NavAgent::Move(float deltaSeconds)
+	{
+		Scene::GameObject& gameObject = GetGameObject();
+		Scene::Transform& transform = gameObject.transform;
+		if (transform.GetParent() != nullptr)
+		{
+			throw std::logic_error(std::format("The game object \"{}\" has a NavAgent but has a parent. A NavAgent moves only game objects "
+				"without a parent.", gameObject.name));
+		}
+		if (const Physics::Rigidbody* const body = gameObject.GetComponent<Physics::Rigidbody>(); body != nullptr && !body->kinematic)
+		{
+			throw std::logic_error(std::format("The game object \"{}\" has a NavAgent and a Rigidbody that is not kinematic, which physics "
+				"would move too.", gameObject.name));
+		}
+		if (!IsPositive(acceleration))
+		{
+			ThrowInvalid(gameObject, "acceleration", acceleration);
+		}
+		if (!IsPositive(angularSpeed))
+		{
+			ThrowInvalid(gameObject, "angular speed", angularSpeed);
+		}
+		if (m_path.empty())
+		{
+			return;
+		}
+
+		// Slows down to stop where the rest of the path ends, or as soon as it can while it follows no request.
+		float remaining = DistanceAlongGround(transform.position, m_path[m_nextCorner]);
+		for (size_t corner = m_nextCorner + 1; corner < m_path.size(); corner++)
+		{
+			remaining += DistanceAlongGround(m_path[corner - 1], m_path[corner]);
+		}
+		// Slowing down by speedChange in each frame from a speed v covers v * v / (2 * acceleration) + v * deltaSeconds / 2, which
+		// this speed makes the rest of the path, so that the agent arrives as slow as one frame of slowing down.
+		const float speedChange = acceleration * deltaSeconds;
+		const float halfChange = 0.5f * speedChange;
+		const float stoppingSpeed = std::sqrt(halfChange * halfChange + 2.0f * acceleration * remaining) - halfChange;
+		const float targetSpeed = std::min(m_maxSpeed, stoppingSpeed);
+		m_speed = m_speed < targetSpeed ? std::min(targetSpeed, m_speed + speedChange) : std::max(targetSpeed, m_speed - speedChange);
+		if (m_speed == 0.0f && m_maxSpeed == 0.0f)
+		{
+			m_path.clear();
+			return;
+		}
+
+		float x = transform.position.x;
+		float z = transform.position.z;
+		float step = m_speed * deltaSeconds;
+		float moved = 0.0f;
+		float headingX = 0.0f;
+		float headingZ = 0.0f;
+		while (m_nextCorner < m_path.size())
+		{
+			const Math::Vector3& corner = m_path[m_nextCorner];
+			const float distance = std::hypot(corner.x - x, corner.z - z);
+			if (distance > 0.0f)
+			{
+				headingX = corner.x - x;
+				headingZ = corner.z - z;
+			}
+			if (distance > step)
+			{
+				x += headingX * (step / distance);
+				z += headingZ * (step / distance);
+				moved += step;
+				break;
+			}
+			x = corner.x;
+			z = corner.z;
+			step -= distance;
+			moved += distance;
+			m_nextCorner++;
+		}
+
+		if (moved > 0.0f)
+		{
+			const Navigation::Settings& settings = m_ai->GetNavMeshSettings();
+			const Navigation::NavMesh& navMesh = m_ai->GetNavMesh(gameObject.GetLevel());
+			float y = transform.position.y;
+			// Where FindPath takes a point to be on the mesh.
+			const Math::Vector3 searchExtents = { settings.cellSize, settings.agentHeight, settings.cellSize };
+			if (const std::optional<Math::Vector3> ground = navMesh.FindNearestPoint({ x, y, z }, searchExtents))
+			{
+				// As steep as the nav mesh lets a walkable surface be: maxClimb between columns of the grid.
+				const float limit = std::min(settings.maxClimb, moved * settings.maxClimb / settings.cellSize);
+				y = std::clamp(ground->y, y - limit, y + limit);
+			}
+
+			const Math::Vector3 forward = Math::Rotate(c_forward, transform.rotation);
+			const float yaw = std::atan2(forward.x, forward.z);
+			const float maxTurn = angularSpeed * deltaSeconds;
+			const float turn = std::clamp(std::remainder(std::atan2(headingX, headingZ) - yaw, c_fullTurn), -maxTurn, maxTurn);
+			transform.rotation = Math::QuaternionFromAxisAngle(c_up, yaw + turn);
+			transform.position = { x, y, z };
+		}
+
+		if (m_nextCorner == m_path.size())
+		{
+			if (m_status == MoveStatus::Moving)
+			{
+				m_status = MoveStatus::Arrived;
+			}
+			m_path.clear();
+			m_speed = 0.0f;
+		}
+	}
+}

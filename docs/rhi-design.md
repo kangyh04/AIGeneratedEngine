@@ -6,7 +6,9 @@
 
 | 프로젝트 | 종류 | 역할 | 포함해도 되는 그래픽 헤더 |
 |---|---|---|---|
-| `CustomEngine` | 실행 파일 | 창, 메인 루프, 모듈(입력·그래픽스·물리), 렌더러, 백엔드 선택 | 없음 |
+| `CustomEngine` | 정적 라이브러리 | 앱 셸(창, 메인 루프), 모듈(입력·그래픽스·물리·오디오), 렌더러, 백엔드 선택 | 없음 |
+| `AIPlugin`, `AnimationPlugin`, `ParticlePlugin`, `NetworkPlugin` | 정적 라이브러리 | 게임이 골라 링크하는 플러그인([usage/game-project.md](usage/game-project.md)). 파티클은 렌더 패스로 RHI를 쓴다 | 없음 |
+| `TechDemo` | 실행 파일 | 데모 게임. 엔진과 플러그인을 링크한다 | 없음 |
 | `RHI` | 정적 라이브러리 | 인터페이스와 공통 타입 | 없음 |
 | `RHID3D12` | 정적 라이브러리 | RHI의 DirectX 12 구현 | `d3d12.h`, `dxgi*.h` |
 | `RHIVulkan` | 정적 라이브러리 | RHI의 Vulkan 구현 | `vulkan/*.h` |
@@ -35,7 +37,7 @@
 | `NetworkTests` | 콘솔 실행 파일 | Null 네트워크 모듈을 World에 넣고 찾기·프레임 갱신·소멸 시험([engine-architecture.md](engine-architecture.md) §3) | 없음 |
 | `ParticleTests` | 콘솔 실행 파일 | 파티클 효과 JSON(모든 멤버, 수명 표, 거부되는 파일)·이미터·충돌 대상 모으기와 가까운 순 고르기·모듈·`ParticleSystem`·Level 저장·데모 에셋 시험(GPU 없이, [internals/particles.md](internals/particles.md)) | 없음 |
 
-의존 방향: `CustomEngine` → `RHI` ← `RHID3D12`, `RHIVulkan`.
+의존 방향: `CustomEngine`·플러그인 → `RHI` ← `RHID3D12`, `RHIVulkan`.
 
 - 백엔드는 서로를 모른다. 공통 코드가 필요하면 `RHI`로 올린다.
 - `RHI` 인터페이스에는 `ID3D12*`, `DXGI_*`, `Vk*` 타입이 나오지 않는다. 창 핸들(`HWND`)은 스왑체인을 만들 때만 받는다.
@@ -117,7 +119,7 @@
 
 **스왑체인.** "다음 이미지 얻기 → 그리기 → 제출 → 표시" 순서를 공통으로 쓴다. Vulkan에 필요한 이미지 획득·표시 세마포어는 백엔드 안에 숨긴다. 창 크기가 바뀌면 렌더러가 크기 변경을 부르고, Vulkan이 알려 주는 "스왑체인이 낡음"은 다음 이미지를 얻지 못하는 것으로 나타나고, 같은 크기 변경 경로로 처리한다. 이미지가 창보다 작으면 늘려서 보여 준다. Vulkan은 이 기능을 지원하지 않는 GPU가 있으므로, 백엔드가 따로 그린 이미지를 표시 직전에 늘려 복사하는 경로를 가진다.
 
-**오류.** 실패한 `HRESULT`·`VkResult`는 값과 호출 위치를 담은 표준 예외로 던지고 `wWinMain`에서만 잡는다. 디바이스 제거(DirectX 12)와 디바이스 손실(Vulkan)은 예외가 아니라 `Device`의 상태로 알리고, 그래픽스 모듈이 디바이스와 렌더러를 통째로 다시 만든다. 자원을 만드는 함수는 돌려줄 객체가 없으므로 손실 중에도 예외를 던진다.
+**오류.** 실패한 `HRESULT`·`VkResult`는 값과 호출 위치를 담은 표준 예외로 던지고 앱의 `RunApp`에서만 잡는다. 디바이스 제거(DirectX 12)와 디바이스 손실(Vulkan)은 예외가 아니라 `Device`의 상태로 알리고, 그래픽스 모듈이 디바이스와 렌더러를 통째로 다시 만든다. 자원을 만드는 함수는 돌려줄 객체가 없으므로 손실 중에도 예외를 던진다.
 
 **Vulkan 로더와 메모리.** `vulkan-1.dll`은 링크하지 않고 Vulkan 백엔드를 고를 때 volk로 불러온다. 그래서 Vulkan이 없는 PC에서도 DirectX 12로 실행된다. 로더는 그래픽 드라이버가 Windows에 설치한 것을 쓰고 실행 파일과 함께 배포하지 않는다. 로더를 불러오지 못하면 이유를 적은 예외를 던진다. 메모리 할당은 VMA를 쓴다. 둘 다 Vulkan SDK(`$(VULKAN_SDK)`)에 들어 있는 것을 쓴다.
 

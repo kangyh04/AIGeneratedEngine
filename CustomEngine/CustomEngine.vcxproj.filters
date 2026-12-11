@@ -1,14 +1,8 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <Filter Include="AI">
-      <UniqueIdentifier>22a50067-0d3b-4c70-afb6-971483bf1266</UniqueIdentifier>
-    </Filter>
     <Filter Include="Animation">
       <UniqueIdentifier>b7e2c9a4-61d3-4f58-9a0e-3c8d5f1b7e26</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Assets">
-      <UniqueIdentifier>3e9c4b71-8d25-4a6f-b0e3-71c5a2d94f18</UniqueIdentifier>
     </Filter>
     <Filter Include="Audio">
       <UniqueIdentifier>f44b57a5-58be-4181-b4f0-1103d17c27cf</UniqueIdentifier>
@@ -16,7 +10,7 @@
     <Filter Include="Common">
       <UniqueIdentifier>4998b06d-f495-41e3-b0b5-767b7f4769fd</UniqueIdentifier>
     </Filter>
-    <Filter Include="Content">
+    <Filter Include="Renderer">
       <UniqueIdentifier>daa99012-3a43-46de-8402-367a970421f7</UniqueIdentifier>
     </Filter>
     <Filter Include="Fonts">
@@ -40,12 +34,6 @@
     <Filter Include="Modules">
       <UniqueIdentifier>5a8e3d17-b2c4-4f90-a6d1-93e7c0f4b2a8</UniqueIdentifier>
     </Filter>
-    <Filter Include="Navigation">
-      <UniqueIdentifier>9d4e9892-958b-4fd5-9ec2-4417170fe832</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Network">
-      <UniqueIdentifier>e6d0a287-6874-4cbd-8363-234b19b09c16</UniqueIdentifier>
-    </Filter>
     <Filter Include="Physics">
       <UniqueIdentifier>9d2f6b41-3e8a-4c75-b1d9-6a0e47c58f12</UniqueIdentifier>
     </Filter>
@@ -58,43 +46,10 @@
     <Filter Include="Scene">
       <UniqueIdentifier>c41e7b52-9a3d-4f68-8e15-2b7d0c93a6f4</UniqueIdentifier>
     </Filter>
-    <ClInclude Include="AI\AIModule.h">
-      <Filter>AI</Filter>
-    </ClInclude>
-    <ClInclude Include="AI\BehaviorTree.h">
-      <Filter>AI</Filter>
-    </ClInclude>
-    <ClInclude Include="AI\BehaviorTreeComponent.h">
-      <Filter>AI</Filter>
-    </ClInclude>
-    <ClInclude Include="AI\NavAgent.h">
-      <Filter>AI</Filter>
-    </ClInclude>
-    <ClInclude Include="AI\NavigationLeaves.h">
-      <Filter>AI</Filter>
-    </ClInclude>
-    <ClInclude Include="AI\Sight.h">
-      <Filter>AI</Filter>
-    </ClInclude>
-    <ClInclude Include="Animation\AnimationEventListener.h">
-      <Filter>Animation</Filter>
-    </ClInclude>
-    <ClInclude Include="Animation\AnimationModule.h">
-      <Filter>Animation</Filter>
-    </ClInclude>
-    <ClInclude Include="Animation\Animator.h">
-      <Filter>Animation</Filter>
-    </ClInclude>
-    <ClInclude Include="Animation\Clip.h">
-      <Filter>Animation</Filter>
-    </ClInclude>
-    <ClInclude Include="Animation\Controller.h">
-      <Filter>Animation</Filter>
-    </ClInclude>
     <ClInclude Include="Animation\Curve.h">
       <Filter>Animation</Filter>
     </ClInclude>
-    <ClInclude Include="Animation\Fade.h">
+    <ClInclude Include="Animation\JsonNode.h">
       <Filter>Animation</Filter>
     </ClInclude>
     <ClInclude Include="Animation\Keys.h">
@@ -103,11 +58,8 @@
     <ClInclude Include="Animation\SkeletonClipFile.h">
       <Filter>Animation</Filter>
     </ClInclude>
-    <ClInclude Include="Animation\Pose.h">
-      <Filter>Animation</Filter>
-    </ClInclude>
-    <ClInclude Include="Animation\Tracks.h">
-      <Filter>Animation</Filter>
+    <ClInclude Include="Common\Log.h">
+      <Filter>Common</Filter>
     </ClInclude>
     <ClInclude Include="Common\StepTimer.h">
       <Filter>Common</Filter>
@@ -115,17 +67,11 @@
     <ClInclude Include="Common\Win32Helper.h">
       <Filter>Common</Filter>
     </ClInclude>
-    <ClInclude Include="Content\SpriteDemo.h">
-      <Filter>Content</Filter>
+    <ClInclude Include="Renderer\SpritePass.h">
+      <Filter>Renderer</Filter>
     </ClInclude>
-    <ClInclude Include="Content\UIDemo.h">
-      <Filter>Content</Filter>
-    </ClInclude>
-    <ClInclude Include="Content\SpritePass.h">
-      <Filter>Content</Filter>
-    </ClInclude>
-    <ClInclude Include="Content\UIPass.h">
-      <Filter>Content</Filter>
+    <ClInclude Include="Renderer\UIPass.h">
+      <Filter>Renderer</Filter>
     </ClInclude>
     <ClInclude Include="Fonts\FontFile.h">
       <Filter>Fonts</Filter>
@@ -148,8 +94,11 @@
     <ClInclude Include="UI\TextLayout.h">
       <Filter>UI</Filter>
     </ClInclude>
-    <ClInclude Include="Content\WorldRenderer.h">
-      <Filter>Content</Filter>
+    <ClInclude Include="Renderer\WorldPass.h">
+      <Filter>Renderer</Filter>
+    </ClInclude>
+    <ClInclude Include="Renderer\WorldRenderer.h">
+      <Filter>Renderer</Filter>
     </ClInclude>
     <ClInclude Include="Sprites\Png.h">
       <Filter>Sprites</Filter>
@@ -169,23 +118,11 @@
     <ClInclude Include="Sprites\SpriteSheet.h">
       <Filter>Sprites</Filter>
     </ClInclude>
-    <ClInclude Include="Sprites\SpriteTrack.h">
-      <Filter>Sprites</Filter>
+    <ClInclude Include="Input\FreeCameraController.h">
+      <Filter>Input</Filter>
     </ClInclude>
-    <ClInclude Include="Content\AnimationDemo.h">
-      <Filter>Content</Filter>
-    </ClInclude>
-    <ClInclude Include="Content\FreeCameraController.h">
-      <Filter>Content</Filter>
-    </ClInclude>
-    <ClInclude Include="Content\AIDemo.h">
-      <Filter>Content</Filter>
-    </ClInclude>
-    <ClInclude Include="Content\MeshDemo.h">
-      <Filter>Content</Filter>
-    </ClInclude>
-    <ClInclude Include="Content\EnvironmentPass.h">
-      <Filter>Content</Filter>
+    <ClInclude Include="Renderer\EnvironmentPass.h">
+      <Filter>Renderer</Filter>
     </ClInclude>
     <ClInclude Include="Environments\EnvironmentBrdf.h">
       <Filter>Environments</Filter>
@@ -199,17 +136,8 @@
     <ClInclude Include="Environments\Half.h">
       <Filter>Environments</Filter>
     </ClInclude>
-    <ClInclude Include="Content\MeshPass.h">
-      <Filter>Content</Filter>
-    </ClInclude>
-    <ClInclude Include="Content\PhysicsDemo.h">
-      <Filter>Content</Filter>
-    </ClInclude>
-    <ClInclude Include="Content\Rotator.h">
-      <Filter>Content</Filter>
-    </ClInclude>
-    <ClInclude Include="Content\AudioDemo.h">
-      <Filter>Content</Filter>
+    <ClInclude Include="Renderer\MeshPass.h">
+      <Filter>Renderer</Filter>
     </ClInclude>
     <ClInclude Include="Audio\AudioListener.h">
       <Filter>Audio</Filter>
@@ -261,12 +189,6 @@
     </ClInclude>
     <ClInclude Include="Modules\AppModule.h">
       <Filter>Modules</Filter>
-    </ClInclude>
-    <ClInclude Include="Navigation\NavMesh.h">
-      <Filter>Navigation</Filter>
-    </ClInclude>
-    <ClInclude Include="Network\NetworkModule.h">
-      <Filter>Network</Filter>
     </ClInclude>
     <ClInclude Include="Physics\BroadPhase.h">
       <Filter>Physics</Filter>
@@ -343,56 +265,17 @@
     <ClInclude Include="Scene\World.h">
       <Filter>Scene</Filter>
     </ClInclude>
-    <ClCompile Include="AI\AIModule.cpp">
-      <Filter>AI</Filter>
-    </ClCompile>
-    <ClCompile Include="AI\BehaviorTree.cpp">
-      <Filter>AI</Filter>
-    </ClCompile>
-    <ClCompile Include="AI\BehaviorTreeComponent.cpp">
-      <Filter>AI</Filter>
-    </ClCompile>
-    <ClCompile Include="AI\NavAgent.cpp">
-      <Filter>AI</Filter>
-    </ClCompile>
-    <ClCompile Include="AI\NavigationLeaves.cpp">
-      <Filter>AI</Filter>
-    </ClCompile>
-    <ClCompile Include="AI\Sight.cpp">
-      <Filter>AI</Filter>
-    </ClCompile>
-    <ClCompile Include="Animation\Animator.cpp">
-      <Filter>Animation</Filter>
-    </ClCompile>
-    <ClCompile Include="Animation\Clip.cpp">
-      <Filter>Animation</Filter>
-    </ClCompile>
-    <ClCompile Include="Animation\Controller.cpp">
-      <Filter>Animation</Filter>
-    </ClCompile>
     <ClCompile Include="Animation\Curve.cpp">
       <Filter>Animation</Filter>
     </ClCompile>
-    <ClCompile Include="Animation\KeyframeAnimation.cpp">
+    <ClCompile Include="Animation\JsonNode.cpp">
       <Filter>Animation</Filter>
     </ClCompile>
-    <ClCompile Include="Animation\Pose.cpp">
-      <Filter>Animation</Filter>
+    <ClCompile Include="Renderer\SpritePass.cpp">
+      <Filter>Renderer</Filter>
     </ClCompile>
-    <ClCompile Include="Animation\Tracks.cpp">
-      <Filter>Animation</Filter>
-    </ClCompile>
-    <ClCompile Include="Content\SpriteDemo.cpp">
-      <Filter>Content</Filter>
-    </ClCompile>
-    <ClCompile Include="Content\UIDemo.cpp">
-      <Filter>Content</Filter>
-    </ClCompile>
-    <ClCompile Include="Content\SpritePass.cpp">
-      <Filter>Content</Filter>
-    </ClCompile>
-    <ClCompile Include="Content\UIPass.cpp">
-      <Filter>Content</Filter>
+    <ClCompile Include="Renderer\UIPass.cpp">
+      <Filter>Renderer</Filter>
     </ClCompile>
     <ClCompile Include="Fonts\FontFile.cpp">
       <Filter>Fonts</Filter>
@@ -412,8 +295,8 @@
     <ClCompile Include="UI\TextLayout.cpp">
       <Filter>UI</Filter>
     </ClCompile>
-    <ClCompile Include="Content\WorldRenderer.cpp">
-      <Filter>Content</Filter>
+    <ClCompile Include="Renderer\WorldRenderer.cpp">
+      <Filter>Renderer</Filter>
     </ClCompile>
     <ClCompile Include="Sprites\Png.cpp">
       <Filter>Sprites</Filter>
@@ -421,23 +304,11 @@
     <ClCompile Include="Sprites\SpriteSheet.cpp">
       <Filter>Sprites</Filter>
     </ClCompile>
-    <ClCompile Include="Sprites\SpriteTrack.cpp">
-      <Filter>Sprites</Filter>
+    <ClCompile Include="Input\FreeCameraController.cpp">
+      <Filter>Input</Filter>
     </ClCompile>
-    <ClCompile Include="Content\AnimationDemo.cpp">
-      <Filter>Content</Filter>
-    </ClCompile>
-    <ClCompile Include="Content\FreeCameraController.cpp">
-      <Filter>Content</Filter>
-    </ClCompile>
-    <ClCompile Include="Content\AIDemo.cpp">
-      <Filter>Content</Filter>
-    </ClCompile>
-    <ClCompile Include="Content\MeshDemo.cpp">
-      <Filter>Content</Filter>
-    </ClCompile>
-    <ClCompile Include="Content\EnvironmentPass.cpp">
-      <Filter>Content</Filter>
+    <ClCompile Include="Renderer\EnvironmentPass.cpp">
+      <Filter>Renderer</Filter>
     </ClCompile>
     <ClCompile Include="Environments\EnvironmentBrdf.cpp">
       <Filter>Environments</Filter>
@@ -445,11 +316,8 @@
     <ClCompile Include="Environments\EnvironmentFile.cpp">
       <Filter>Environments</Filter>
     </ClCompile>
-    <ClCompile Include="Content\MeshPass.cpp">
-      <Filter>Content</Filter>
-    </ClCompile>
-    <ClCompile Include="Content\PhysicsDemo.cpp">
-      <Filter>Content</Filter>
+    <ClCompile Include="Renderer\MeshPass.cpp">
+      <Filter>Renderer</Filter>
     </ClCompile>
     <ClCompile Include="Input\CameraControls.cpp">
       <Filter>Input</Filter>
@@ -481,15 +349,6 @@
     <ClCompile Include="Modules\Win32Input.cpp">
       <Filter>Modules</Filter>
     </ClCompile>
-    <ClCompile Include="Navigation\NavMesh.cpp">
-      <Filter>Navigation</Filter>
-    </ClCompile>
-    <ClCompile Include="Navigation\NavMeshQuery.cpp">
-      <Filter>Navigation</Filter>
-    </ClCompile>
-    <ClCompile Include="Network\NullNetwork.cpp">
-      <Filter>Network</Filter>
-    </ClCompile>
     <ClCompile Include="Physics\BroadPhase.cpp">
       <Filter>Physics</Filter>
     </ClCompile>
@@ -505,11 +364,11 @@
     <ClCompile Include="Physics\NullPhysics.cpp">
       <Filter>Physics</Filter>
     </ClCompile>
-    <ClCompile Include="Content\AudioDemo.cpp">
-      <Filter>Content</Filter>
-    </ClCompile>
     <ClCompile Include="Audio\AudioListener.cpp">
       <Filter>Audio</Filter>
+    </ClCompile>
+    <ClCompile Include="Common\Log.cpp">
+      <Filter>Common</Filter>
     </ClCompile>
     <ClCompile Include="Audio\AudioSource.cpp">
       <Filter>Audio</Filter>
@@ -553,211 +412,73 @@
     <ClCompile Include="Scene\World.cpp">
       <Filter>Scene</Filter>
     </ClCompile>
-    <FxCompile Include="Content\CubeMeshShader.hlsl">
-      <Filter>Content</Filter>
+    <FxCompile Include="Renderer\CubeMeshShader.hlsl">
+      <Filter>Renderer</Filter>
     </FxCompile>
-    <FxCompile Include="Content\CubePixelShader.hlsl">
-      <Filter>Content</Filter>
+    <FxCompile Include="Renderer\CubePixelShader.hlsl">
+      <Filter>Renderer</Filter>
     </FxCompile>
-    <FxCompile Include="Content\MeshPixelShader.hlsl">
-      <Filter>Content</Filter>
+    <FxCompile Include="Renderer\MeshPixelShader.hlsl">
+      <Filter>Renderer</Filter>
     </FxCompile>
-    <FxCompile Include="Content\BackgroundMeshShader.hlsl">
-      <Filter>Content</Filter>
+    <FxCompile Include="Renderer\BackgroundMeshShader.hlsl">
+      <Filter>Renderer</Filter>
     </FxCompile>
-    <FxCompile Include="Content\BackgroundPixelShader.hlsl">
-      <Filter>Content</Filter>
+    <FxCompile Include="Renderer\BackgroundPixelShader.hlsl">
+      <Filter>Renderer</Filter>
     </FxCompile>
-    <FxCompile Include="Content\StaticMeshShader.hlsl">
-      <Filter>Content</Filter>
+    <FxCompile Include="Renderer\StaticMeshShader.hlsl">
+      <Filter>Renderer</Filter>
     </FxCompile>
-    <FxCompile Include="Content\SkinnedMeshShader.hlsl">
-      <Filter>Content</Filter>
+    <FxCompile Include="Renderer\SkinnedMeshShader.hlsl">
+      <Filter>Renderer</Filter>
     </FxCompile>
-    <FxCompile Include="Content\SpriteMeshShader.hlsl">
-      <Filter>Content</Filter>
+    <FxCompile Include="Renderer\SpriteMeshShader.hlsl">
+      <Filter>Renderer</Filter>
     </FxCompile>
-    <FxCompile Include="Content\UIMeshShader.hlsl">
-      <Filter>Content</Filter>
+    <FxCompile Include="Renderer\UIMeshShader.hlsl">
+      <Filter>Renderer</Filter>
     </FxCompile>
-    <FxCompile Include="Content\UIPixelShader.hlsl">
-      <Filter>Content</Filter>
+    <FxCompile Include="Renderer\UIPixelShader.hlsl">
+      <Filter>Renderer</Filter>
     </FxCompile>
-    <FxCompile Include="Content\SpritePixelShader.hlsl">
-      <Filter>Content</Filter>
+    <FxCompile Include="Renderer\SpritePixelShader.hlsl">
+      <Filter>Renderer</Filter>
     </FxCompile>
-    <FxCompile Include="Content\SpriteShadowPixelShader.hlsl">
-      <Filter>Content</Filter>
+    <FxCompile Include="Renderer\SpriteShadowPixelShader.hlsl">
+      <Filter>Renderer</Filter>
     </FxCompile>
-    <None Include="Content\Cube.hlsli">
-      <Filter>Content</Filter>
+    <None Include="Renderer\Cube.hlsli">
+      <Filter>Renderer</Filter>
     </None>
-    <None Include="Content\Mesh.hlsli">
-      <Filter>Content</Filter>
+    <None Include="Renderer\Mesh.hlsli">
+      <Filter>Renderer</Filter>
     </None>
-    <None Include="Content\MeshShader.hlsli">
-      <Filter>Content</Filter>
+    <None Include="Renderer\MeshShader.hlsli">
+      <Filter>Renderer</Filter>
     </None>
-    <None Include="Content\Sprite.hlsli">
-      <Filter>Content</Filter>
+    <None Include="Renderer\Sprite.hlsli">
+      <Filter>Renderer</Filter>
     </None>
-    <None Include="Content\UI.hlsli">
-      <Filter>Content</Filter>
+    <None Include="Renderer\UI.hlsli">
+      <Filter>Renderer</Filter>
     </None>
-    <None Include="Content\DrawConstants.hlsli">
-      <Filter>Content</Filter>
+    <None Include="Renderer\DrawConstants.hlsli">
+      <Filter>Renderer</Filter>
     </None>
-    <None Include="Content\Frame.hlsli">
-      <Filter>Content</Filter>
+    <None Include="Renderer\Frame.hlsli">
+      <Filter>Renderer</Filter>
     </None>
-    <None Include="Content\Background.hlsli">
-      <Filter>Content</Filter>
+    <None Include="Renderer\Background.hlsli">
+      <Filter>Renderer</Filter>
     </None>
-    <None Include="Content\Lighting.hlsli">
-      <Filter>Content</Filter>
+    <None Include="Renderer\Lighting.hlsli">
+      <Filter>Renderer</Filter>
     </None>
     <None Include="..\ThirdParty\PBR_Neutral\PbrNeutral.hlsli">
-      <Filter>Content</Filter>
+      <Filter>Renderer</Filter>
     </None>
   </ItemGroup>
   <ItemGroup>
-    <CopyFileToFolders Include="Assets\Animations\DemoController.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\AI\FoxTree.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\FoxController.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\FoxRunSteps.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\FoxSurveySteps.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\FoxWalkSteps.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\Hop.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\Shake.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\Sway.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\SwayWide.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Bubbles.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Bubbles.png">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Hud.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Hud.png">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\SpriteDemoController.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Walk.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\WorldSprites.json">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\WorldSprites.png">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <MeshSource Include="Assets\Meshes\Pedestal.gltf">
-      <Filter>Assets</Filter>
-    </MeshSource>
-    <None Include="Assets\Meshes\Pedestal.bin">
-      <Filter>Assets</Filter>
-    </None>
-    <None Include="Assets\Meshes\Pedestal.png">
-      <Filter>Assets</Filter>
-    </None>
-    <MeshSource Include="Assets\Meshes\MaterialSpheres.gltf">
-      <Filter>Assets</Filter>
-    </MeshSource>
-    <None Include="Assets\Meshes\MaterialSpheres.bin">
-      <Filter>Assets</Filter>
-    </None>
-    <MeshSource Include="Assets\Meshes\NormalTile.gltf">
-      <Filter>Assets</Filter>
-    </MeshSource>
-    <None Include="Assets\Meshes\NormalTile.bin">
-      <Filter>Assets</Filter>
-    </None>
-    <None Include="Assets\Meshes\NormalTile.png">
-      <Filter>Assets</Filter>
-    </None>
-    <None Include="Assets\Meshes\NormalTileMetallicRoughness.png">
-      <Filter>Assets</Filter>
-    </None>
-    <None Include="Assets\Meshes\NormalTileNormal.png">
-      <Filter>Assets</Filter>
-    </None>
-    <MeshSource Include="Assets\Meshes\Lamp.gltf">
-      <Filter>Assets</Filter>
-    </MeshSource>
-    <None Include="Assets\Meshes\Lamp.bin">
-      <Filter>Assets</Filter>
-    </None>
-    <None Include="Assets\Meshes\LampEmissive.png">
-      <Filter>Assets</Filter>
-    </None>
-    <MeshSource Include="Assets\Meshes\Fox\Fox.gltf">
-      <Filter>Assets</Filter>
-    </MeshSource>
-    <None Include="Assets\Meshes\Fox\Fox.bin">
-      <Filter>Assets</Filter>
-    </None>
-    <None Include="Assets\Meshes\Fox\Texture.png">
-      <Filter>Assets</Filter>
-    </None>
-    <None Include="Assets\Meshes\Fox\LICENSE.md">
-      <Filter>Assets</Filter>
-    </None>
-    <EnvironmentSource Include="Assets\Environments\aarfontein_dirt_road_1k.hdr">
-      <Filter>Assets</Filter>
-    </EnvironmentSource>
-    <CopyFileToFolders Include="Assets\Sounds\A Brand New Wisdom.ogg">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sounds\engine.ogg">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sounds\impact.ogg">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sounds\land.ogg">
-      <Filter>Assets</Filter>
-    </CopyFileToFolders>
-    <None Include="Assets\Sounds\README.md">
-      <Filter>Assets</Filter>
-    </None>
-    <None Include="Assets\Environments\README.md">
-      <Filter>Assets</Filter>
-    </None>
-    <None Include="Assets\Meshes\Fox\README.md">
-      <Filter>Assets</Filter>
-    </None>
-    <FontSource Include="Assets\Fonts\NotoSansKR-Regular.otf">
-      <Filter>Assets</Filter>
-    </FontSource>
-    <None Include="Assets\Fonts\OFL.txt">
-      <Filter>Assets</Filter>
-    </None>
-    <None Include="Assets\Fonts\README.md">
-      <Filter>Assets</Filter>
-    </None>
   </ItemGroup>
 </Project>

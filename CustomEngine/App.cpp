@@ -1,78 +1,26 @@
 #include "pch.h"
 #include "App.h"
 
-#include "AI\AIModule.h"
-#include "AI\NavigationLeaves.h"
-#include "Animation\AnimationModule.h"
-#include "Audio\AudioListener.h"
 #include "Audio\AudioModule.h"
+#include "Common\Log.h"
 #include "Common\Win32Helper.h"
-#include "Content\AIDemo.h"
-#include "Content\AnimationDemo.h"
-#include "Content\AudioDemo.h"
-#include "Content\FreeCameraController.h"
-#include "Content\MeshDemo.h"
-#include "Content\ParticleDemo.h"
-#include "Content\PhysicsDemo.h"
-#include "Content\Rotator.h"
-#include "Content\SpriteDemo.h"
-#include "Content\UIDemo.h"
 #include "Modules\AppModule.h"
-#include "Network\NetworkModule.h"
-#include "Particles\ParticleModule.h"
-#include "Physics\Collider.h"
 #include "Physics\PhysicsModule.h"
-#include "Scene\CameraComponent.h"
-#include "Scene\MeshRenderer.h"
 #include "Scene\PrefabModule.h"
-#include "Sprites\SpriteTrack.h"
 #include "UI\UIModule.h"
 
 #include <shellapi.h>
 
+#include <atomic>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 using namespace CustomEngine;
 
 namespace
 {
 	constexpr wchar_t c_windowClassName[] = L"CustomEngineWindow";
-	constexpr wchar_t c_windowTitle[] = L"CustomEngine";
-
-	// The camera starts above the cube and looks down at it.
-	constexpr Math::Vector3 c_cameraPosition = { 0.0f, 0.7f, 1.5f };
-	constexpr Math::Vector3 c_cameraTarget = { 0.0f, -0.1f, 0.0f };
-
-	// The corners of the turning cube of 1 m reach this far from its axis, so a sphere of this radius holds them as they turn.
-	constexpr float c_cubeReach = 0.71f;
-
-	// A camera that the input moves, looking down at a rotating cube, the physics demo around the cube, the animation demo above
-	// it, the sprite demo around and over everything, the fox of the mesh demo moving by the AI demo, music, and a campfire.
-	void CreateScene(Scene::World& world, const std::filesystem::path& assetRoot)
-	{
-		Scene::Level& level = world.AddLevel();
-
-		Scene::GameObject* const camera = level.CreateGameObject("Camera");
-		camera->transform.position = c_cameraPosition;
-		camera->transform.rotation = Scene::CameraRotation(Scene::LookAtAngles(c_cameraPosition, c_cameraTarget));
-		camera->AddComponent<Scene::CameraComponent>();
-		camera->AddComponent<FreeCameraController>();
-		camera->AddComponent<Audio::AudioListener>();
-
-		Scene::GameObject* const cube = level.CreateGameObject("Cube");
-		cube->AddComponent<Scene::MeshRenderer>();
-		cube->AddComponent<Rotator>();
-		cube->AddComponent<Physics::SphereCollider>()->radius = c_cubeReach;
-
-		CreatePhysicsDemo(level);
-		CreateAnimationDemo(level);
-		CreateSpriteDemo(level);
-		CreateAIDemo(level, *camera, CreateMeshDemo(level));
-		CreateAudioDemo(level);
-		CreateUIDemo(level);
-		CreateParticleDemo(world, assetRoot);
-	}
 
 	// COM on the thread for the lifetime of the object. WIC, which decodes the images of sprites, needs it.
 	class ComInitialization
@@ -167,10 +115,45 @@ namespace
 		{ L"allpairs", Physics::BroadPhaseKind::AllPairs },
 	};
 
-	// The choice that `option` names on the command line, or the first without the option. Throws for a name it does not know,
-	// instead of running another choice. `kind` names a choice in the messages.
-	template <typename T, size_t choiceCount>
-	T Choose(std::wstring_view option, const Choice<T> (&choices)[choiceCount], std::string_view kind)
+	// -console opens the console in release builds. Debug builds always open it and accept the option.
+	constexpr std::wstring_view c_consoleOption = L"-console";
+#if defined(_DEBUG)
+	constexpr bool c_consoleWithoutOption = true;
+#else
+	constexpr bool c_consoleWithoutOption = false;
+#endif
+
+	// The game window while it exists. The console control handler reads it on a thread of its own.
+	std::atomic<HWND> g_consoleCloseWindow = nullptr;
+	// Also set while the app loads, before there is a window: the app closes the window as soon as it creates it.
+	std::atomic<bool> g_consoleCloseRequested = false;
+
+	// Ctrl+C, Ctrl+Break and closing the console close the window, so that the app shuts down as it does then. Other signals
+	// keep their default.
+	BOOL WINAPI OnConsoleControl(DWORD signal) noexcept
+	{
+		if (signal != CTRL_C_EVENT && signal != CTRL_BREAK_EVENT && signal != CTRL_CLOSE_EVENT)
+		{
+			return FALSE;
+		}
+		g_consoleCloseRequested = true;
+		if (const HWND window = g_consoleCloseWindow.load(); window != nullptr)
+		{
+			// Not checked: it fails only for a window that is going away, and then the app is ending already.
+			PostMessageW(window, WM_CLOSE, 0, 0);
+		}
+		if (signal == CTRL_CLOSE_EVENT)
+		{
+			// Windows ends the process when this returns. Waiting lets the main thread end it after the shutdown, or Windows
+			// after its time-out for this signal.
+			Sleep(INFINITE);
+		}
+		// Handled: for Ctrl+C and Ctrl+Break, the default handler, which ends the process, does not run.
+		return TRUE;
+	}
+
+	// The arguments of the command line after the program.
+	std::vector<std::wstring> GetArguments()
 	{
 		int count = 0;
 		const std::unique_ptr<LPWSTR[], LocalFreeDeleter> arguments(CommandLineToArgvW(GetCommandLineW(), &count));
@@ -178,24 +161,52 @@ namespace
 		{
 			ThrowLastError();
 		}
+		return std::vector<std::wstring>(arguments.get() + 1, arguments.get() + count);
+	}
 
-		// The first argument is the program.
-		std::optional<std::wstring_view> name;
-		for (int i = 1; i < count; i++)
+	[[noreturn]] void ThrowRepeatedOption(std::wstring_view option)
+	{
+		throw std::runtime_error(std::format("The command line has {} more than once.", WideToUtf8(option)));
+	}
+
+	// True if the command line has the option, which takes no value. Throws if it has it more than once.
+	bool HasFlag(std::wstring_view option)
+	{
+		bool found = false;
+		for (const std::wstring& argument : GetArguments())
 		{
-			const std::wstring_view argument = arguments[i];
+			if (argument == option)
+			{
+				if (found)
+				{
+					ThrowRepeatedOption(option);
+				}
+				found = true;
+			}
+		}
+		return found;
+	}
+
+	// The choice that `option` names on the command line, or the first without the option. Throws for a name it does not know,
+	// instead of running another choice. `kind` names a choice in the messages.
+	template <typename T, size_t choiceCount>
+	const Choice<T>& Choose(std::wstring_view option, const Choice<T> (&choices)[choiceCount], std::string_view kind)
+	{
+		std::optional<std::wstring> name;
+		for (const std::wstring& argument : GetArguments())
+		{
 			if (argument.starts_with(option))
 			{
 				if (name)
 				{
-					throw std::runtime_error(std::format("The command line has {} more than once.", WideToUtf8(option)));
+					ThrowRepeatedOption(option);
 				}
 				name = argument.substr(option.size());
 			}
 		}
 		if (!name)
 		{
-			return choices[0].value;
+			return choices[0];
 		}
 
 		std::string known;
@@ -203,7 +214,7 @@ namespace
 		{
 			if (choice.name == *name)
 			{
-				return choice.value;
+				return choice;
 			}
 			known += (known.empty() ? "" : ", ") + WideToUtf8(choice.name);
 		}
@@ -236,48 +247,68 @@ namespace
 	}
 
 	// The only place exceptions are caught: show the error and exit with a nonzero code.
-	// Not inlined, so that wWinMain contains no AVX instruction that would run before its check.
-	__declspec(noinline) int RunApp(HINSTANCE instance, int showCommand)
+	// Not inlined, so that RunGame contains no AVX instruction that would run before its check.
+	__declspec(noinline) int RunApp(HINSTANCE instance, int showCommand, const Game& game)
 	{
 		try
 		{
+			if (HasFlag(c_consoleOption) || c_consoleWithoutOption)
+			{
+				OpenLogConsole();
+				if (!SetConsoleCtrlHandler(OnConsoleControl, TRUE))
+				{
+					ThrowLastError();
+				}
+			}
 			// The window thread loads every asset.
 			const ComInitialization com;
-			Animation::RegisterTrackKind(std::string(Sprites::SpriteTrack::c_kind), &Sprites::SpriteTrack::Read);
-			App app(instance, showCommand);
+			for (const Plugin& plugin : game.plugins)
+			{
+				if (plugin.registerGlobals != nullptr)
+				{
+					plugin.registerGlobals();
+				}
+			}
+			App app(instance, showCommand, game);
 			return app.Run();
 		}
 		catch (const std::exception& exception)
 		{
-			MessageBoxW(nullptr, Utf8ToWide(exception.what()).c_str(), c_windowTitle, MB_OK | MB_ICONERROR);
+			LogLine(std::format("Error: {}", exception.what()));
+			MessageBoxW(nullptr, Utf8ToWide(exception.what()).c_str(), game.windowTitle, MB_OK | MB_ICONERROR);
 			return EXIT_FAILURE;
 		}
 	}
 }
 
-int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ LPWSTR, _In_ int showCommand)
+int CustomEngine::RunGame(HINSTANCE instance, int showCommand, const Game& game)
 {
 	// All code is compiled for AVX2, even std::wstring and exceptions, so this uses neither.
 	if (!SupportsAvx2AndFma())
 	{
-		MessageBoxW(nullptr, L"This program needs a CPU with AVX2 and FMA, and an operating system that supports them.", c_windowTitle,
+		// Only the debugger output: the console opens after this check, in code compiled for AVX2.
+		OutputDebugStringW(L"Error: This program needs a CPU with AVX2 and FMA, and an operating system that supports them.\n");
+		MessageBoxW(nullptr, L"This program needs a CPU with AVX2 and FMA, and an operating system that supports them.", game.windowTitle,
 			MB_OK | MB_ICONERROR);
 		return EXIT_FAILURE;
 	}
-	return RunApp(instance, showCommand);
+	return RunApp(instance, showCommand, game);
 }
 
-App::App(HINSTANCE instance, int showCommand)
+App::App(HINSTANCE instance, int showCommand, const Game& game)
 {
 	// Before the window, so that a wrong command line ends the app before anything shows.
-	const CreateModuleFunction createGraphicsModule = Choose(c_graphicsOption, c_graphicsModules, "graphics module");
-	const Physics::CreatePhysicsFunction createPhysicsModule = Choose(c_physicsOption, c_physicsModules, "physics module");
-	const Physics::BroadPhaseKind broadPhase = Choose(c_broadPhaseOption, c_broadPhases, "broad phase");
-	const Audio::CreateAudioFunction createAudioModule = Choose(c_audioOption, c_audioModules, "audio module");
+	const auto& graphics = Choose(c_graphicsOption, c_graphicsModules, "graphics module");
+	const auto& physics = Choose(c_physicsOption, c_physicsModules, "physics module");
+	const auto& broadPhase = Choose(c_broadPhaseOption, c_broadPhases, "broad phase");
+	const auto& audio = Choose(c_audioOption, c_audioModules, "audio module");
+	Log("Graphics module {}, physics module {} with broad phase {}, audio module {}", WideToUtf8(graphics.name),
+		WideToUtf8(physics.name), WideToUtf8(broadPhase.name), WideToUtf8(audio.name));
 	const std::filesystem::path assetRoot = GetExecutableDirectory() / "Assets";
-	// Before the scene, whose physics demo copies the falling boxes from prefabs.
+	Log("Asset root {}", WideToUtf8(assetRoot.native()));
+	// Before the scene, which can copy game objects from prefabs.
 	m_world.AddModule(Scene::CreatePrefabModule(assetRoot));
-	CreateScene(m_world, assetRoot);
+	game.createScene(m_world, assetRoot);
 
 	WNDCLASSEXW windowClass = {};
 	windowClass.cbSize = sizeof(windowClass);
@@ -294,9 +325,14 @@ App::App(HINSTANCE instance, int showCommand)
 		ThrowLastError();
 	}
 
-	m_window.reset(CreateWindowExW(0, c_windowClassName, c_windowTitle, WS_OVERLAPPEDWINDOW,
+	m_window.reset(CreateWindowExW(0, c_windowClassName, game.windowTitle, WS_OVERLAPPEDWINDOW,
 		CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, instance, this));
 	if (!m_window)
+	{
+		ThrowLastError();
+	}
+	g_consoleCloseWindow = m_window.get();
+	if (g_consoleCloseRequested && !PostMessageW(m_window.get(), WM_CLOSE, 0, 0))
 	{
 		ThrowLastError();
 	}
@@ -304,22 +340,38 @@ App::App(HINSTANCE instance, int showCommand)
 	m_world.AddModule(CreateWin32InputModule(m_window.get()));
 	// Before the physics module, so that what a click moves takes part in the steps of the same frame.
 	m_world.AddModule(UI::CreateUIModule(m_world));
-	m_world.AddModule(createGraphicsModule(m_window.get(), assetRoot));
-	// Also before the physics module, so that the agents that it moves take part in the steps of the same frame.
-	AI::GameObjectLeafTypes leafTypes;
-	AI::RegisterNavigationLeaves(leafTypes);
-	m_world.AddModule(AI::CreateAIModule(m_world, assetRoot, c_foxNavMeshSettings, std::move(leafTypes)));
-	m_world.AddModule(createPhysicsModule(broadPhase));
-	m_world.AddModule(Animation::CreateKeyframeAnimationModule(assetRoot));
-	m_world.AddModule(Particles::CreateParticleModule(assetRoot));
-	m_world.AddModule(createAudioModule(assetRoot));
-	m_world.AddModule(Network::CreateNullNetworkModule());
+	std::vector<CreateWorldPassFunction> worldPasses;
+	for (const Plugin& plugin : game.plugins)
+	{
+		if (plugin.createWorldPass != nullptr)
+		{
+			worldPasses.push_back(plugin.createWorldPass);
+		}
+	}
+	m_world.AddModule(graphics.value(m_window.get(), assetRoot, worldPasses));
+	// Also before the physics module, so that what the modules of the plugins move takes part in the steps of the same frame.
+	for (const Plugin& plugin : game.plugins)
+	{
+		if (plugin.createModule != nullptr)
+		{
+			m_world.AddModule(plugin.createModule(m_world, assetRoot));
+		}
+	}
+	m_world.AddModule(physics.value(broadPhase.value));
+	m_world.AddModule(audio.value(assetRoot));
 
 	ShowWindow(m_window.get(), showCommand);
+	RECT clientRect = {};
+	if (!GetClientRect(m_window.get(), &clientRect))
+	{
+		ThrowLastError();
+	}
+	Log("Window client area {} x {} pixels", clientRect.right, clientRect.bottom);
 }
 
 void App::WindowDeleter::operator()(HWND window) const noexcept
 {
+	g_consoleCloseWindow = nullptr;
 	// Detach App first so messages sent during destruction never reach a partly destroyed App.
 	SetWindowLongPtrW(window, GWLP_USERDATA, 0);
 	DestroyWindow(window);

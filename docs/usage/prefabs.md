@@ -23,7 +23,7 @@ box.transform.position = { -1.3f, 0.5f, 0.2f };
 
 - 반환값은 인스턴스의 루트다. 프리팹이 준 Transform·이름을 가지고 있으니 호출자가 바로 바꾼다.
 - 프리팹 안의 포인터 속성은 그 인스턴스 안의 객체로 다시 이어진다. 같은 프리팹을 두 번 만들면 서로 독립이다.
-- 앱은 실행 파일 폴더의 `Assets\`를 에셋 루트로 모듈을 만든다(`App.cpp`, `Scene::CreatePrefabModule`). 모듈이 없는 World에서 `GetModule`은 예외를 던진다.
+- 앱은 실행 파일 폴더의 `Assets\`를 에셋 루트로 모듈을 만든다(`App.cpp`, `Scene::CreatePrefabModule`, 게임의 `createScene`보다 먼저). 모듈이 없는 World에서 `GetModule`은 예외를 던진다.
 - 에셋 루트를 직접 넘기는 `Scene::LevelFile::Instantiate(level, assetRoot, prefab, parent)`도 있다. 모듈은 이것에 에셋 루트를 붙여 넘긴다.
 
 ### 프리팹 저장
@@ -99,8 +99,8 @@ Level 파일과 같은 `gameObjects` 배열이고, 형식이 `"CustomEngine.Pref
 
 ## 데모
 
-- 모닥불: `Assets\Prefabs\Campfire.json`(불꽃·연기·불씨)을 `Assets\Levels\Campfire.json`이 두 곳에 배치하고, `Content\ParticleDemo.cpp`가 그 Level을 읽는다.
-- 떨어지는 상자: `Content\PhysicsDemo.cpp`가 `Assets\Prefabs\FallingBox.json`(메시, 상자 콜라이더, 강체, 맞는 소리, 파편 파티클)을 네 번 만든다. '상자 다시 떨어뜨리기' 버튼은 있는 상자를 파괴하고 새로 만든다.
+- 모닥불: `Assets\Prefabs\Campfire.json`(불꽃·연기·불씨)을 `Assets\Levels\Campfire.json`이 두 곳에 배치하고, `TechDemo\ParticleDemo.cpp`가 그 Level을 읽는다.
+- 떨어지는 상자: `TechDemo\PhysicsDemo.cpp`가 `Assets\Prefabs\FallingBox.json`(메시, 상자 콜라이더, 강체, 맞는 소리, 파편 파티클)을 네 번 만든다. '상자 다시 떨어뜨리기' 버튼은 있는 상자를 파괴하고 새로 만든다.
 
 ## 관련 소스와 시험
 

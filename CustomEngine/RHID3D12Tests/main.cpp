@@ -6,7 +6,7 @@
 #include "..\RHID3D12\D3D12Device.h"
 #include "..\RHID3D12\D3D12Resources.h"
 
-#include "..\Content\ParticleSimulation.h"
+#include "..\Plugins\Particles\ParticleSimulation.h"
 #include "..\Environments\Half.h"
 
 #include "BufferQuadMeshShader.h"
@@ -34,6 +34,7 @@
 #include <exception>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <numbers>
 #include <optional>
 #include <set>
@@ -94,6 +95,65 @@ namespace
 		Check(allocator.Allocate() == 1, "a freed index is handed out again");
 		CheckThrows<std::runtime_error>([&] { allocator.Allocate(); }, "the list is full again");
 	}
+
+	void TestAdapterName(RHI::Device& device)
+	{
+		Check(!device.GetAdapterName().empty(), "the device names its GPU");
+	}
+
+#if defined(_DEBUG)
+	std::mutex g_reportedMutex;
+	std::vector<std::string> g_reportedMessages;
+
+	void RecordValidationMessage(std::string_view message) noexcept
+	{
+		const std::scoped_lock lock(g_reportedMutex);
+		g_reportedMessages.emplace_back(message);
+	}
+
+	size_t CountReportedMessages()
+	{
+		const std::scoped_lock lock(g_reportedMutex);
+		return g_reportedMessages.size();
+	}
+
+	// The debug layer warns about a buffer created in a state other than COMMON (CREATERESOURCE_STATE_IGNORED).
+	void MakeWarning(RHI::Device& device)
+	{
+		D3D12_HEAP_PROPERTIES heap = {};
+		heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+		D3D12_RESOURCE_DESC desc = {};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		desc.Width = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+		desc.Height = 1;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.SampleDesc.Count = 1;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		RHI::ComPtr<ID3D12Resource> buffer;
+		RHI::ThrowIfFailed(static_cast<RHI::D3D12Device&>(device).GetNative().CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+			D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&buffer)));
+	}
+
+	// Each device of its own, so that the warnings stay out of the device of the other tests.
+	void TestValidationMessageFunction()
+	{
+		{
+			const std::unique_ptr<RHI::Device> device = RHI::CreateD3D12Device(RecordValidationMessage);
+			MakeWarning(*device);
+			const std::vector<std::string> kept = device->GetValidationMessages();
+			const std::scoped_lock lock(g_reportedMutex);
+			Check(g_reportedMessages.size() == 1 && kept.size() == 1 && g_reportedMessages[0] == kept[0] &&
+				g_reportedMessages[0].starts_with("WARNING #"), "the function gets the warning as the device keeps it");
+		}
+		{
+			const std::unique_ptr<RHI::Device> device = RHI::CreateD3D12Device(nullptr);
+			MakeWarning(*device);
+			Check(device->GetValidationMessages().size() == 1 && CountReportedMessages() == 1,
+				"the function of a destroyed device gets no messages of a later device");
+		}
+	}
+#endif
 
 	void TestArguments(RHI::Device& device)
 	{
@@ -2203,8 +2263,12 @@ int main()
 	try
 	{
 		TestIndexAllocator();
+#if defined(_DEBUG)
+		TestValidationMessageFunction();
+#endif
 
-		const std::unique_ptr<RHI::Device> device = RHI::CreateD3D12Device();
+		const std::unique_ptr<RHI::Device> device = RHI::CreateD3D12Device(nullptr);
+		TestAdapterName(*device);
 		TestArguments(*device);
 		TestPerFrameBuffer(*device);
 		TestPerFrameBufferElements(*device);

@@ -100,6 +100,7 @@
   <ItemGroup>
     <ClCompile Include="..\FontConverter\FontConversion.cpp" />
     <ClCompile Include="..\Fonts\FontFile.cpp" />
+    <ClCompile Include="..\Common\Log.cpp" />
     <ClCompile Include="..\Json\Json.cpp" />
     <ClCompile Include="..\Scene\AssetPath.cpp" />
     <ClCompile Include="..\Scene\Component.cpp" />

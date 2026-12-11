@@ -1,17 +1,38 @@
 #pragma once
 
+#include "Plugin.h"
 #include "Common\StepTimer.h"
 #include "Scene\World.h"
 
+#include <span>
+
 namespace CustomEngine
 {
+	// Fills the world of a game with its levels, after the prefab module and before the window and the other modules. The assets of
+	// the game are below assetRoot, the folder Assets next to the executable.
+	using CreateSceneFunction = void (*)(Scene::World& world, const std::filesystem::path& assetRoot);
+
+	// What a game gives RunGame. The game makes it a constexpr variable at namespace scope, so that no code initializes it.
+	struct Game
+	{
+		const wchar_t* windowTitle;
+		CreateSceneFunction createScene;
+		std::span<const Plugin> plugins;	// In the order of their modules and passes.
+	};
+
+	// All of the wWinMain of a game: checks that the CPU and the operating system support AVX2 and FMA before any code compiled for
+	// them runs, then registers the globals of the plugins, runs the App with the game and returns the exit code. The only place
+	// exceptions are caught: shows the error and returns a nonzero code. wWinMain passes its arguments and the game by reference and
+	// nothing else, so that it contains no AVX instruction either.
+	int RunGame(HINSTANCE instance, int showCommand, const Game& game);
+
 	// Main entry point for our app. Owns the Win32 window and the world, and runs the message pump and the game loop. The modules of
-	// the world do the rest: input, UI, graphics, AI, physics, animation, audio and network, of which the command line chooses the
-	// graphics, physics and audio modules.
+	// the world do the rest: prefabs, input, UI, graphics, those of the plugins of the game, physics and audio, of which the command
+	// line chooses the graphics, physics and audio modules.
 	class App
 	{
 	public:
-		App(HINSTANCE instance, int showCommand);
+		App(HINSTANCE instance, int showCommand, const Game& game);
 		App(const App&) = delete;
 		App& operator=(const App&) = delete;
 

@@ -10,9 +10,9 @@
 namespace Scene
 {
 	// Draws a skinned mesh with the world matrix of its game object: the mesh file (Meshes\MeshFile.h) with a skeleton at the asset
-	// path `mesh`, nothing while the path is empty. Its joints are not game objects: skeleton tracks (Animation\Tracks.h) animate
-	// them by name, and a joint that no track animates in a frame has its bind pose. The graphics module throws std::runtime_error
-	// for a mesh file that cannot be loaded or has no skeleton.
+	// path `mesh`, nothing while the path is empty. Its joints are not game objects: skeleton tracks (Plugins\Animation\Tracks.h)
+	// animate them by name, and a joint that no track animates in a frame has its bind pose. The graphics module throws
+	// std::runtime_error for a mesh file that cannot be loaded or has no skeleton.
 	CLASS()
 	class SkinnedMeshRenderer : public Component
 	{

@@ -1,4 +1,4 @@
-#include "..\Content\DrawConstants.hlsli"
+#include "..\Renderer\DrawConstants.hlsli"
 
 // Matches ReverseAddConstants in main.cpp.
 struct ReverseAddConstants

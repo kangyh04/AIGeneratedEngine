@@ -45,6 +45,22 @@ namespace RHI
 		// Submission of objects released while a frame is recorded, until SubmitFrame gives the frame its number.
 		constexpr uint64_t c_recordingSubmission = UINT64_MAX;
 
+		std::string ToUtf8(const wchar_t* text)
+		{
+			const int length = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+			if (length == 0)
+			{
+				ThrowHResult(HRESULT_FROM_WIN32(GetLastError()), std::source_location::current());
+			}
+			std::string utf8(static_cast<size_t>(length), '\0');
+			if (WideCharToMultiByte(CP_UTF8, 0, text, -1, utf8.data(), length, nullptr, nullptr) == 0)
+			{
+				ThrowHResult(HRESULT_FROM_WIN32(GetLastError()), std::source_location::current());
+			}
+			utf8.pop_back();	// The terminating null, which the length counts.
+			return utf8;
+		}
+
 		LUID GetDefaultAdapterLuid(IDXGIFactory4& factory)
 		{
 			ComPtr<IDXGIAdapter1> adapter;
@@ -125,15 +141,28 @@ namespace RHI
 			}
 			throw std::logic_error("Unknown message severity.");
 		}
+
+		std::string FormatValidationMessage(D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, const char* description)
+		{
+			return std::format("{} #{}: {}", GetSeverityName(severity), static_cast<int>(id), description);
+		}
+
+		// The debug layer can call it on any thread, also its own, and exceptions must not unwind into the debug layer.
+		void CALLBACK OnValidationMessage(D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id,
+			LPCSTR description, void* context) noexcept
+		{
+			const auto function = reinterpret_cast<ValidationMessageFunction>(context);
+			function(FormatValidationMessage(severity, id, description));
+		}
 #endif
 	}
 
-	std::unique_ptr<Device> CreateD3D12Device()
+	std::unique_ptr<Device> CreateD3D12Device(ValidationMessageFunction onValidationMessage)
 	{
-		return std::make_unique<D3D12Device>();
+		return std::make_unique<D3D12Device>(onValidationMessage);
 	}
 
-	D3D12Device::D3D12Device() :
+	D3D12Device::D3D12Device([[maybe_unused]] ValidationMessageFunction onValidationMessage) :
 		m_bindlessIndices(c_bindlessCapacity)
 	{
 #if defined(_DEBUG)
@@ -148,6 +177,12 @@ namespace RHI
 		const ComPtr<ID3D12Device> device = CreateHardwareDevice(*m_factory.Get());
 		CheckRequirements(*device.Get());
 		ThrowIfFailed(device.As(&m_device));
+#if defined(_DEBUG)
+		if (onValidationMessage != nullptr)
+		{
+			m_validationCallback.emplace(*m_device.Get(), onValidationMessage);
+		}
+#endif
 
 		D3D12_COMMAND_QUEUE_DESC queueDesc = {};
 		queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -350,6 +385,15 @@ namespace RHI
 		return luid.LowPart != m_defaultAdapterLuid.LowPart || luid.HighPart != m_defaultAdapterLuid.HighPart;
 	}
 
+	std::string D3D12Device::GetAdapterName() const
+	{
+		ComPtr<IDXGIAdapter1> adapter;
+		ThrowIfFailed(m_factory->EnumAdapterByLuid(m_device->GetAdapterLuid(), IID_PPV_ARGS(&adapter)));
+		DXGI_ADAPTER_DESC1 desc = {};
+		ThrowIfFailed(adapter->GetDesc1(&desc));
+		return ToUtf8(desc.Description);
+	}
+
 #if defined(_DEBUG)
 	std::vector<std::string> D3D12Device::GetValidationMessages() const
 	{
@@ -367,7 +411,7 @@ namespace RHI
 			const auto message = reinterpret_cast<D3D12_MESSAGE*>(buffer.data());
 			ThrowIfFailed(infoQueue->GetMessage(index, message, &messageLength));
 
-			messages.push_back(std::format("{} #{}: {}", GetSeverityName(message->Severity), static_cast<int>(message->ID), message->pDescription));
+			messages.push_back(FormatValidationMessage(message->Severity, message->ID, message->pDescription));
 		}
 
 		// The queue keeps a limited number of messages and pushes the oldest out.
@@ -377,6 +421,21 @@ namespace RHI
 			messages.push_back(std::format("{} messages discarded by the message count limit", discardedCount));
 		}
 		return messages;
+	}
+
+	D3D12Device::ValidationCallback::ValidationCallback(ID3D12Device& device, ValidationMessageFunction function)
+	{
+		ThrowIfFailed(device.QueryInterface(IID_PPV_ARGS(&m_infoQueue)));
+		// The function itself is the context, so a call never reaches an object that is gone.
+		ThrowIfFailed(m_infoQueue->RegisterMessageCallback(OnValidationMessage, D3D12_MESSAGE_CALLBACK_FLAG_NONE,
+			reinterpret_cast<void*>(function), &m_cookie));
+	}
+
+	// Returns after the calls in progress on other threads.
+	D3D12Device::ValidationCallback::~ValidationCallback()
+	{
+		const HRESULT hr = m_infoQueue->UnregisterMessageCallback(m_cookie);
+		assert(SUCCEEDED(hr) && "UnregisterMessageCallback fails only for a cookie that RegisterMessageCallback did not return");
 	}
 
 	// Lists objects that are still alive in the debugger output. The report is empty if nothing leaked.

@@ -19,13 +19,13 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
+    <ConfigurationType>StaticLibrary</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
     <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
+    <ConfigurationType>StaticLibrary</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <PlatformToolset>v145</PlatformToolset>
@@ -34,9 +34,6 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="ExtensionSettings">
     <Import Project="Reflection\Reflection.props" />
-    <Import Project="Meshes\MeshConversion.props" />
-    <Import Project="Environments\EnvironmentConversion.props" />
-    <Import Project="Fonts\FontConversion.props" />
   </ImportGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
@@ -54,9 +51,6 @@
     <FxCompile>
       <AdditionalOptions>-Qembed_debug %(AdditionalOptions)</AdditionalOptions>
     </FxCompile>
-    <Link>
-      <SubSystem>Windows</SubSystem>
-    </Link>
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
@@ -72,11 +66,6 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <Link>
-      <SubSystem>Windows</SubSystem>
-      <EnableCOMDATFolding>true</EnableCOMDATFolding>
-      <OptimizeReferences>true</OptimizeReferences>
-    </Link>
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
@@ -94,53 +83,27 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="AI\AIModule.h" />
-    <ClInclude Include="AI\BehaviorTree.h" />
-    <ClInclude Include="AI\BehaviorTreeComponent.h" />
-    <ClInclude Include="AI\NavAgent.h" />
-    <ClInclude Include="AI\NavigationLeaves.h" />
-    <ClInclude Include="AI\Sight.h" />
-    <ClInclude Include="Animation\AnimationEventListener.h" />
-    <ClInclude Include="Animation\AnimationModule.h" />
-    <ClInclude Include="Animation\Animator.h" />
-    <ClInclude Include="Animation\Clip.h" />
-    <ClInclude Include="Animation\Controller.h" />
     <ClInclude Include="Animation\Curve.h" />
-    <ClInclude Include="Animation\Fade.h" />
+    <ClInclude Include="Animation\JsonNode.h" />
     <ClInclude Include="Animation\Keys.h" />
-    <ClInclude Include="Animation\Pose.h" />
     <ClInclude Include="Animation\SkeletonClipFile.h" />
-    <ClInclude Include="Animation\Tracks.h" />
     <ClInclude Include="App.h" />
+    <ClInclude Include="Plugin.h" />
     <ClInclude Include="Audio\AudioListener.h" />
     <ClInclude Include="Audio\AudioModule.h" />
     <ClInclude Include="Audio\AudioSource.h" />
     <ClInclude Include="Audio\MiniaudioOffline.h" />
+    <ClInclude Include="Common\Log.h" />
     <ClInclude Include="Common\StepTimer.h" />
     <ClInclude Include="Common\Win32Helper.h" />
-    <ClInclude Include="Content\SpriteDemo.h" />
-    <ClInclude Include="Content\UIDemo.h" />
-    <ClInclude Include="Content\SpritePass.h" />
-    <ClInclude Include="Content\UIPass.h" />
-    <ClInclude Include="Content\WorldRenderer.h" />
-    <ClInclude Include="Content\AIDemo.h" />
-    <ClInclude Include="Content\AnimationDemo.h" />
-    <ClInclude Include="Content\AudioDemo.h" />
-    <ClInclude Include="Content\FreeCameraController.h" />
-    <ClInclude Include="Content\MeshDemo.h" />
-    <ClInclude Include="Content\EnvironmentPass.h" />
-    <ClInclude Include="Content\MeshPass.h" />
-    <ClInclude Include="Content\PhysicsDemo.h" />
-    <ClInclude Include="Content\Rotator.h" />
-    <ClInclude Include="Content\ParticleDemo.h" />
-    <ClInclude Include="Content\ParticlePass.h" />
-    <ClInclude Include="Content\ParticleSimulation.h" />
-    <ClInclude Include="Particles\Emitter.h" />
-    <ClInclude Include="Particles\ParticleColliders.h" />
-    <ClInclude Include="Particles\ParticleEffect.h" />
-    <ClInclude Include="Particles\ParticleModule.h" />
-    <ClInclude Include="Particles\ParticleSystem.h" />
+    <ClInclude Include="Renderer\SpritePass.h" />
+    <ClInclude Include="Renderer\UIPass.h" />
+    <ClInclude Include="Renderer\WorldPass.h" />
+    <ClInclude Include="Renderer\WorldRenderer.h" />
+    <ClInclude Include="Renderer\EnvironmentPass.h" />
+    <ClInclude Include="Renderer\MeshPass.h" />
     <ClInclude Include="Input\CameraControls.h" />
+    <ClInclude Include="Input\FreeCameraController.h" />
     <ClInclude Include="Input\Gamepad.h" />
     <ClInclude Include="Input\InputModule.h" />
     <ClInclude Include="Input\Pointer.h" />
@@ -158,8 +121,6 @@
     <ClInclude Include="Meshes\MeshFile.h" />
     <ClInclude Include="Meshes\Skeleton.h" />
     <ClInclude Include="Modules\AppModule.h" />
-    <ClInclude Include="Navigation\NavMesh.h" />
-    <ClInclude Include="Network\NetworkModule.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="Physics\BroadPhase.h" />
     <ClInclude Include="Physics\Collider.h" />
@@ -192,7 +153,6 @@
     <ClInclude Include="Sprites\Sprite.h" />
     <ClInclude Include="Sprites\SpriteOrder.h" />
     <ClInclude Include="Sprites\SpriteSheet.h" />
-    <ClInclude Include="Sprites\SpriteTrack.h" />
     <ClInclude Include="UI\Button.h" />
     <ClInclude Include="UI\ButtonListener.h" />
     <ClInclude Include="UI\ScreenRect.h" />
@@ -202,22 +162,13 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="App.cpp" />
-    <ClCompile Include="Content\SpriteDemo.cpp" />
-    <ClCompile Include="Content\UIDemo.cpp" />
-    <ClCompile Include="Content\SpritePass.cpp" />
-    <ClCompile Include="Content\UIPass.cpp" />
-    <ClCompile Include="Content\WorldRenderer.cpp" />
-    <ClCompile Include="Content\AIDemo.cpp" />
-    <ClCompile Include="Content\AnimationDemo.cpp" />
-    <ClCompile Include="Content\AudioDemo.cpp" />
-    <ClCompile Include="Content\FreeCameraController.cpp" />
-    <ClCompile Include="Content\MeshDemo.cpp" />
-    <ClCompile Include="Content\EnvironmentPass.cpp" />
-    <ClCompile Include="Content\MeshPass.cpp" />
-    <ClCompile Include="Content\PhysicsDemo.cpp" />
-    <ClCompile Include="Content\ParticleDemo.cpp" />
-    <ClCompile Include="Content\ParticlePass.cpp" />
+    <ClCompile Include="Renderer\SpritePass.cpp" />
+    <ClCompile Include="Renderer\UIPass.cpp" />
+    <ClCompile Include="Renderer\WorldRenderer.cpp" />
+    <ClCompile Include="Renderer\EnvironmentPass.cpp" />
+    <ClCompile Include="Renderer\MeshPass.cpp" />
     <ClCompile Include="Input\CameraControls.cpp" />
+    <ClCompile Include="Input\FreeCameraController.cpp" />
     <ClCompile Include="Input\Gamepad.cpp" />
     <ClCompile Include="Input\InputState.cpp" />
     <ClCompile Include="Input\InputSystem.cpp" />
@@ -229,49 +180,19 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
     <!-- The test projects and MeshConverter compile the same sources, which include what they use instead of pch.h. -->
-    <ClCompile Include="AI\AIModule.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="AI\BehaviorTree.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="AI\BehaviorTreeComponent.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="AI\NavAgent.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="AI\NavigationLeaves.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="AI\Sight.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Animation\Animator.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Animation\Clip.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Animation\Controller.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
     <ClCompile Include="Animation\Curve.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="Animation\KeyframeAnimation.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Animation\Pose.cpp">
+    <ClCompile Include="Animation\JsonNode.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Animation\SkeletonClipFile.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="Animation\Tracks.cpp">
+    <ClCompile Include="Audio\AudioListener.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="Audio\AudioListener.cpp">
+    <ClCompile Include="Common\Log.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Audio\AudioSource.cpp">
@@ -299,33 +220,6 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Meshes\Skeleton.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Navigation\NavMesh.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Navigation\NavMeshQuery.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Network\NullNetwork.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Content\ParticleSimulation.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Particles\Emitter.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Particles\ParticleColliders.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Particles\ParticleEffect.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Particles\ParticleModule.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="Particles\ParticleSystem.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Physics\BroadPhase.cpp">
@@ -382,9 +276,6 @@
     <ClCompile Include="Sprites\SpriteSheet.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="Sprites\SpriteTrack.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
     <ClCompile Include="UI\Button.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -402,221 +293,56 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <Manifest Include="CustomEngine.manifest" />
-  </ItemGroup>
-  <ItemGroup>
-    <FxCompile Include="Content\BackgroundMeshShader.hlsl">
+    <FxCompile Include="Renderer\BackgroundMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
-    <FxCompile Include="Content\BackgroundPixelShader.hlsl">
+    <FxCompile Include="Renderer\BackgroundPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
-    <FxCompile Include="Content\CubeMeshShader.hlsl">
+    <FxCompile Include="Renderer\CubeMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
-    <FxCompile Include="Content\CubePixelShader.hlsl">
+    <FxCompile Include="Renderer\CubePixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
-    <FxCompile Include="Content\MeshPixelShader.hlsl">
+    <FxCompile Include="Renderer\MeshPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
-    <FxCompile Include="Content\ParticleMeshShader.hlsl">
+    <FxCompile Include="Renderer\SkinnedMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
-    <FxCompile Include="Content\ParticlePixelShader.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="Content\ParticleShadowPixelShader.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="Content\ParticleSimulateComputeShader.hlsl">
-      <ShaderType>Compute</ShaderType>
-    </FxCompile>
-    <FxCompile Include="Content\ParticleSortKeysComputeShader.hlsl">
-      <ShaderType>Compute</ShaderType>
-    </FxCompile>
-    <FxCompile Include="Content\ParticleSortStepComputeShader.hlsl">
-      <ShaderType>Compute</ShaderType>
-    </FxCompile>
-    <FxCompile Include="Content\ParticleSpawnComputeShader.hlsl">
-      <ShaderType>Compute</ShaderType>
-    </FxCompile>
-    <FxCompile Include="Content\SkinnedMeshShader.hlsl">
+    <FxCompile Include="Renderer\SpriteMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
-    <FxCompile Include="Content\SpriteMeshShader.hlsl">
-      <ShaderType>Mesh</ShaderType>
-    </FxCompile>
-    <FxCompile Include="Content\SpritePixelShader.hlsl">
+    <FxCompile Include="Renderer\SpritePixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
-    <FxCompile Include="Content\SpriteShadowPixelShader.hlsl">
+    <FxCompile Include="Renderer\SpriteShadowPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
-    <FxCompile Include="Content\StaticMeshShader.hlsl">
+    <FxCompile Include="Renderer\StaticMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
-    <FxCompile Include="Content\UIMeshShader.hlsl">
+    <FxCompile Include="Renderer\UIMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
-    <FxCompile Include="Content\UIPixelShader.hlsl">
+    <FxCompile Include="Renderer\UIPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
-    <None Include="Content\Background.hlsli" />
-    <None Include="Content\Cube.hlsli" />
-    <None Include="Content\Mesh.hlsli" />
-    <None Include="Content\MeshShader.hlsli" />
-    <None Include="Content\Sprite.hlsli" />
-    <None Include="Content\UI.hlsli" />
-    <None Include="Content\DrawConstants.hlsli" />
-    <None Include="Content\Frame.hlsli" />
-    <None Include="Content\Lighting.hlsli" />
-    <None Include="Content\Particle.hlsli" />
-    <None Include="Content\ParticleDraw.hlsli" />
+    <None Include="Renderer\Background.hlsli" />
+    <None Include="Renderer\Cube.hlsli" />
+    <None Include="Renderer\Mesh.hlsli" />
+    <None Include="Renderer\MeshShader.hlsli" />
+    <None Include="Renderer\Sprite.hlsli" />
+    <None Include="Renderer\UI.hlsli" />
+    <None Include="Renderer\DrawConstants.hlsli" />
+    <None Include="Renderer\Frame.hlsli" />
+    <None Include="Renderer\Lighting.hlsli" />
     <None Include="..\ThirdParty\PBR_Neutral\PbrNeutral.hlsli" />
   </ItemGroup>
-  <!-- Assets\ goes to $(OutDir)Assets\ with its folders, where the app reads it. -->
+  <!-- A game that references this library links these libraries too. Not RHI: it has headers only and no library, which a
+       reference would pass on to the game all the same. -->
   <ItemGroup>
-    <CopyFileToFolders Include="Assets\AI\FoxTree.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\DemoController.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\FoxController.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\FoxRunSteps.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\FoxSurveySteps.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\FoxWalkSteps.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\Hop.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\Shake.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\Sway.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\SwayWide.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Levels\Campfire.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Debris.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Debris.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Ember.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Embers.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Flame.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Flame.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Smoke.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Smoke.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Prefabs\Campfire.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Prefabs\FallingBox.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Bubbles.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Bubbles.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Hud.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Hud.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\SpriteDemoController.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Walk.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\WorldSprites.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\WorldSprites.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sounds\A Brand New Wisdom.ogg">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sounds\engine.ogg">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sounds\impact.ogg">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sounds\land.ogg">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <None Include="Assets\Sounds\README.md" />
-  </ItemGroup>
-  <!-- glTF files that the build converts into mesh files in $(OutDir)Assets\ (Meshes\MeshConversion.props); their buffers and images
-       are read from here. -->
-  <ItemGroup>
-    <MeshSource Include="Assets\Meshes\Pedestal.gltf" />
-    <None Include="Assets\Meshes\Pedestal.bin" />
-    <None Include="Assets\Meshes\Pedestal.png" />
-    <MeshSource Include="Assets\Meshes\MaterialSpheres.gltf" />
-    <None Include="Assets\Meshes\MaterialSpheres.bin" />
-    <MeshSource Include="Assets\Meshes\NormalTile.gltf" />
-    <None Include="Assets\Meshes\NormalTile.bin" />
-    <None Include="Assets\Meshes\NormalTile.png" />
-    <None Include="Assets\Meshes\NormalTileMetallicRoughness.png" />
-    <None Include="Assets\Meshes\NormalTileNormal.png" />
-    <MeshSource Include="Assets\Meshes\Lamp.gltf" />
-    <None Include="Assets\Meshes\Lamp.bin" />
-    <None Include="Assets\Meshes\LampEmissive.png" />
-    <MeshSource Include="Assets\Meshes\Fox\Fox.gltf" />
-    <None Include="Assets\Meshes\Fox\Fox.bin" />
-    <None Include="Assets\Meshes\Fox\Texture.png" />
-    <None Include="Assets\Meshes\Fox\LICENSE.md" />
-    <None Include="Assets\Meshes\Fox\README.md" />
-  </ItemGroup>
-  <!-- Radiance panoramas that the build converts into environment files in $(OutDir)Assets\ (Environments\EnvironmentConversion.props). -->
-  <ItemGroup>
-    <EnvironmentSource Include="Assets\Environments\aarfontein_dirt_road_1k.hdr" />
-    <None Include="Assets\Environments\README.md" />
-  </ItemGroup>
-  <!-- Fonts that the build converts into font files in $(OutDir)Assets\ (Fonts\FontConversion.props). -->
-  <ItemGroup>
-    <FontSource Include="Assets\Fonts\NotoSansKR-Regular.otf" />
-    <None Include="Assets\Fonts\OFL.txt" />
-    <None Include="Assets\Fonts\README.md" />
-  </ItemGroup>
-  <ItemGroup>
-    <!-- RHI has headers only, so there is no library to link. -->
-    <ProjectReference Include="RHI\RHI.vcxproj">
-      <Project>{8ce0f45c-2d5b-4a0e-9b0f-6d1c5f0e7a31}</Project>
-      <LinkLibraryDependencies>false</LinkLibraryDependencies>
-    </ProjectReference>
     <ProjectReference Include="RHID3D12\RHID3D12.vcxproj">
       <Project>{3b6a1f0e-7c52-4d1b-a8e4-52f90d6c1b77}</Project>
     </ProjectReference>

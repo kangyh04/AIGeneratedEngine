@@ -87,7 +87,7 @@
 | 조명 세기는 단위 없는 배율이다. 노출 상수 하나와 Khronos PBR Neutral(Apache-2.0) 톤 매핑으로 0~1에 넣는다. HDR 중간 타깃은 없다 | 포워드로 한 번 그려서 중간 타깃이 필요 없다. 물리 단위(lux·candela)는 노출 보정이 있어야 의미가 있다 |
 | 색 공간은 sRGB다(텍스처는 sRGB 뷰, 출력은 UNORM 스왑체인 위의 sRGB 렌더 타깃 뷰) | 사용자 결정. Microsoft "Converting data for the color space" |
 | 오클루전 텍스처는 간접광(IBL)에만 곱하고 직접광에는 쓰지 않는다 | glTF 2.0 §3.9.3: "Direct lighting is not affected." |
-| α = 거칠기², 정반사 분포는 Trowbridge-Reitz/GGX다. 구현은 α 하한을 둔다(`Content\Lighting.hlsli`의 `c_minAlpha`, 사양에 없는 선택) | glTF 2.0 부록 B.2.1·B.2.2 식, B.2.3, B.3.2 |
+| α = 거칠기², 정반사 분포는 Trowbridge-Reitz/GGX다. 구현은 α 하한을 둔다(`Renderer\Lighting.hlsli`의 `c_minAlpha`, 사양에 없는 선택) | glTF 2.0 부록 B.2.1·B.2.2 식, B.2.3, B.3.2 |
 | 큐브 면 256, 정반사 밉 6(256→8), 밉 m의 거칠기 = m/(밉 수 − 1), 밉 0은 원본 | 텍셀 수가 1k 원본과 비슷하다(6×256² ≈ 39만, 1024×512 ≈ 52만). 마지막 밉 8×8은 LearnOpenGL 예(128→8)와 같다 |
 | 필터링 샘플 1024, filtered importance sampling(n = v, pdf = D/4) | glTF-IBL-Sampler 기본값. LearnOpenGL "Bright dots in the pre-filter convolution" 절 |
 | 확산은 32×32 irradiance 큐브, 직접 적분 | 셰이더가 정반사와 같은 큐브 샘플로 읽고, 근사가 없어 시험으로 값을 확인할 수 있다 |
@@ -95,8 +95,8 @@
 | HDRI `aarfontein_dirt_road` | 지면·하늘이 반반이고, 낮은 해 때문에 방향별 차이가 크다 |
 | 환경 컴포넌트 속성은 경로·세기 | 회전은 쓰는 곳이 없다 |
 | 스카이박스는 깊이를 끄고 불투명 패스 전에 그린다 | 새 깊이 모드도 z 조작도 필요 없다 |
-| 노출 값은 데모의 위를 향한 흰 확산면이 받는 빛(환경 + 태양)을 1 근처로 맞춘다. 값과 계산은 `Content\Lighting.hlsli`의 `c_exposure` | PBR Neutral README "unitary-white lighting"(빛 1에서 기본색 그대로) |
-| 변환 도구가 환경광(irradiance)과 정반사 mip 1 이상에서 HDRI의 해를 빼고, 데모 태양은 뺀 해의 방향·색·세기를 쓴다. 값은 `Content\MeshDemo.cpp`의 상수이고, 변환 도구가 같은 값을 출력한다 | 사용자 결정. 데모 HDRI에서는 해가 위를 향한 면이 받는 환경광의 대부분이라, 환경에 두면 방향광 그림자가 그 빛을 가리지 못한다. 해는 한 번만 센다 |
+| 노출 값은 데모의 위를 향한 흰 확산면이 받는 빛(환경 + 태양)을 1 근처로 맞춘다. 값과 계산은 `Renderer\Lighting.hlsli`의 `c_exposure` | PBR Neutral README "unitary-white lighting"(빛 1에서 기본색 그대로) |
+| 변환 도구가 환경광(irradiance)과 정반사 mip 1 이상에서 HDRI의 해를 빼고, 데모 태양은 뺀 해의 방향·색·세기를 쓴다. 값은 `TechDemo\MeshDemo.cpp`의 상수이고, 변환 도구가 같은 값을 출력한다 | 사용자 결정. 데모 HDRI에서는 해가 위를 향한 면이 받는 환경광의 대부분이라, 환경에 두면 방향광 그림자가 그 빛을 가리지 못한다. 해는 한 번만 센다 |
 | 배경의 해는 정반사 mip 0에 남긴다(mip 0만 원본 파노라마로 만든다) | 사용자 결정(배경의 해는 남긴다). 파일 형식과 셰이더를 바꾸지 않는 가장 작은 변경이다. 대가는 §5 |
 | 변환은 직접 구현하고, glTF-IBL-Sampler는 결과 비교용 참고 구현으로만 쓴다 | 사용자 결정(변환 도구가 직접 바꾼다). 외부 도구를 빌드에 넣으면 의존성이 늘고, 출력도 KTX 형식이다 |
 

@@ -18,6 +18,10 @@
   <Project Path="NetworkTests/NetworkTests.vcxproj" />
   <Project Path="ParticleTests/ParticleTests.vcxproj" />
   <Project Path="PhysicsTests/PhysicsTests.vcxproj" />
+  <Project Path="Plugins/AI/AIPlugin.vcxproj" />
+  <Project Path="Plugins/Animation/AnimationPlugin.vcxproj" />
+  <Project Path="Plugins/Network/NetworkPlugin.vcxproj" />
+  <Project Path="Plugins/Particles/ParticlePlugin.vcxproj" />
   <Project Path="RHI/RHI.vcxproj" />
   <Project Path="RHID3D12/RHID3D12.vcxproj" />
   <Project Path="RHID3D12Tests/RHID3D12Tests.vcxproj" />
@@ -25,6 +29,7 @@
   <Project Path="ReflectionTests/ReflectionTests.vcxproj" />
   <Project Path="SceneTests/SceneTests.vcxproj" />
   <Project Path="SpriteTests/SpriteTests.vcxproj" />
+  <Project Path="TechDemo/TechDemo.vcxproj" />
   <Project Path="UITests/UITests.vcxproj" />
   <Project Path="../ThirdParty/meshoptimizer/meshoptimizer.vcxproj" />
   <Project Path="../ThirdParty/mikktspace/mikktspace.vcxproj" />

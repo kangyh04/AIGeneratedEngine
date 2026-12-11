@@ -1,6 +1,6 @@
 #include "SpriteSheet.h"
 
-#include "..\Animation\Clip.h"
+#include "..\Animation\JsonNode.h"
 
 #include <algorithm>
 #include <array>

@@ -6,16 +6,16 @@
 
 | 층 | 위치 | 하는 일 |
 |---|---|---|
-| 에셋 | `Particles\ParticleEffect` | JSON을 신뢰하지 않는 입력으로 읽어 `ParticleEffect`로 만든다. 색·크기 곡선은 `Animation::ReadCurve`로 읽고 수명의 `c_lifetimeSamples` 지점 표로 굽는다 |
-| CPU 이미터 | `Particles\Emitter` | 주기 시간, 초당 개수의 소수 누적, 다음 버스트, 고리의 머리, 낳은 순번을 들고 한 프레임 동안 낳을 범위(`first`·`count`·`sequence`)를 정한다. 규칙의 정본은 `Emitter.h` |
-| 모듈 | `Particles\ParticleModule` | 효과를 경로마다 한 번 읽어 공유한다. `Animate`에서 시작 순서대로 `World::CanTick`인 시스템의 이미터를 진행하고, 결과를 컴포넌트에 남긴다 |
-| 컴포넌트 | `Particles\ParticleSystem` | 효과·시스템 번호(난수 씨앗)·이번 프레임에 낳을 범위·진행 시간을 들고 있다. 이 값들은 Level에 저장하지 않는다 |
-| 충돌 대상 | `Particles\ParticleColliders` | 월드의 활성·비트리거 콜라이더를 `Physics::GetWorldShape`로 모으고, 이미터에서 가까운 `c_maxColliders`개를 고른다 |
-| GPU 인스턴스 | `Content\ParticleSimulation` | 시스템 하나의 입자 버퍼·정렬 목록·콜라이더 버퍼와 낳기·움직이기·정렬·그리기 명령 |
-| 패스 | `Content\ParticlePass` | 시스템마다 인스턴스를 만들고 없애며, 프레임의 갱신·그림자·그리기 순서를 맡는다 |
-| 셰이더 | `Content\Particle*.hlsl`, `Particle.hlsli`, `ParticleDraw.hlsli` | 낳기·움직이기(충돌)·정렬 키·바이토닉 단계(컴퓨트), 사각형(메시), 색·깊이 페이드·그림자 컷아웃(픽셀) |
+| 에셋 | `ParticleEffect` | JSON을 신뢰하지 않는 입력으로 읽어 `ParticleEffect`로 만든다. 색·크기 곡선은 `Animation::ReadCurve`로 읽고 수명의 `c_lifetimeSamples` 지점 표로 굽는다 |
+| CPU 이미터 | `Emitter` | 주기 시간, 초당 개수의 소수 누적, 다음 버스트, 고리의 머리, 낳은 순번을 들고 한 프레임 동안 낳을 범위(`first`·`count`·`sequence`)를 정한다. 규칙의 정본은 `Emitter.h` |
+| 모듈 | `ParticleModule` | 효과를 경로마다 한 번 읽어 공유한다. `Animate`에서 시작 순서대로 `World::CanTick`인 시스템의 이미터를 진행하고, 결과를 컴포넌트에 남긴다 |
+| 컴포넌트 | `ParticleSystem` | 효과·시스템 번호(난수 씨앗)·이번 프레임에 낳을 범위·진행 시간을 들고 있다. 이 값들은 Level에 저장하지 않는다 |
+| 충돌 대상 | `ParticleColliders` | 월드의 활성·비트리거 콜라이더를 `Physics::GetWorldShape`로 모으고, 이미터에서 가까운 `c_maxColliders`개를 고른다 |
+| GPU 인스턴스 | `ParticleSimulation` | 시스템 하나의 입자 버퍼·정렬 목록·콜라이더 버퍼와 낳기·움직이기·정렬·그리기 명령 |
+| 패스 | `ParticlePass` | 렌더러의 `WorldPass`([internals/game-project.md](game-project.md)). 시스템마다 인스턴스를 만들고 없애며, 프레임의 갱신·그림자·그리기 순서를 맡는다 |
+| 셰이더 | `Particle*.hlsl`, `Particle.hlsli`, `ParticleDraw.hlsli` | 낳기·움직이기(충돌)·정렬 키·바이토닉 단계(컴퓨트), 사각형(메시), 색·깊이 페이드·그림자 컷아웃(픽셀) |
 
-`Particles\`는 RHI를 모른다. GPU 쪽은 `Content\`에만 있고, 이 둘을 잇는 것은 컴포넌트가 내놓는 낳을 범위와 효과 포인터다.
+모두 파티클 플러그인(`Plugins\Particles\`)에 있다. 에셋·이미터·모듈·컴포넌트·충돌 대상은 RHI를 모르고, GPU 쪽은 인스턴스·패스·셰이더뿐이다. 이 둘을 잇는 것은 컴포넌트가 내놓는 낳을 범위와 효과 포인터다. 셰이더는 플러그인 프로젝트가 컴파일해 실행 파일 폴더에 `.cso`로 둔다.
 
 ## 데이터
 

@@ -1,8 +1,9 @@
 #include "pch.h"
 #include "AppModule.h"
 
+#include "..\Common\Log.h"
 #include "..\Common\Win32Helper.h"
-#include "..\Content\WorldRenderer.h"
+#include "..\Renderer\WorldRenderer.h"
 #include "..\RHID3D12\CreateD3D12Device.h"
 
 #include <utility>
@@ -60,6 +61,11 @@ namespace CustomEngine
 			return { windowWidth, windowHeight, windowWidth, windowHeight };
 		}
 
+		void LogValidationMessage(std::string_view message) noexcept
+		{
+			LogLine(std::format("Validation layer: {}", message));
+		}
+
 #if defined(_DEBUG)
 		void WriteDebugLayerLog(const std::vector<std::string>& messages)
 		{
@@ -86,9 +92,10 @@ namespace CustomEngine
 		{
 		public:
 			// The window must outlive the module.
-			RhiGraphics(HWND window, std::filesystem::path assetRoot) :
+			RhiGraphics(HWND window, std::filesystem::path assetRoot, std::span<const CreateWorldPassFunction> worldPasses) :
 				m_window(window),
-				m_assetRoot(std::move(assetRoot))
+				m_assetRoot(std::move(assetRoot)),
+				m_worldPasses(worldPasses.begin(), worldPasses.end())
 			{
 				CreateDeviceObjects();
 			}
@@ -176,9 +183,10 @@ namespace CustomEngine
 			void CreateDeviceObjects()
 			{
 				const OutputSize size = GetOutputSize(m_window);
-				m_device = RHI::CreateD3D12Device();
+				m_device = RHI::CreateD3D12Device(LogValidationMessage);
+				Log("Graphics adapter {}", m_device->GetAdapterName());
 				m_swapChain = m_device->CreateSwapChain(m_window, size.Width, size.Height, c_backBufferFormat);
-				m_renderer = std::make_unique<WorldRenderer>(*m_device, c_backBufferFormat, m_assetRoot);
+				m_renderer = std::make_unique<WorldRenderer>(*m_device, c_backBufferFormat, m_assetRoot, m_worldPasses);
 				m_renderer->SetOutputSize(size.Width, size.Height, size.WindowWidth, size.WindowHeight);
 			}
 
@@ -192,6 +200,7 @@ namespace CustomEngine
 
 			const HWND m_window;
 			const std::filesystem::path m_assetRoot;
+			const std::vector<CreateWorldPassFunction> m_worldPasses;	// Each renderer, also of a new device, creates its passes.
 
 			// Destroyed in reverse order, also when an exception unwinds: the device outlives what it created. The world destroys
 			// this module before the app destroys the window, so the window outlives the swap chain that presents to it.
@@ -208,8 +217,9 @@ namespace CustomEngine
 		};
 	}
 
-	std::unique_ptr<Scene::Module> CreateRhiGraphicsModule(HWND window, const std::filesystem::path& assetRoot)
+	std::unique_ptr<Scene::Module> CreateRhiGraphicsModule(HWND window, const std::filesystem::path& assetRoot,
+		std::span<const CreateWorldPassFunction> worldPasses)
 	{
-		return std::make_unique<RhiGraphics>(window, assetRoot);
+		return std::make_unique<RhiGraphics>(window, assetRoot, worldPasses);
 	}
 }

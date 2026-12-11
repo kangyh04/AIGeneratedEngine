@@ -4,8 +4,9 @@
 #include "SwapChain.h"
 
 #include <memory>
-#if defined(_DEBUG)
 #include <string>
+#include <string_view>
+#if defined(_DEBUG)
 #include <vector>
 #endif
 
@@ -14,6 +15,11 @@ struct HWND__;
 
 namespace RHI
 {
+	// Receives each message of the validation layer of debug builds when it is produced, formatted as GetValidationMessages
+	// formats it. It can be called on any thread, also on threads of the validation layer, and from several at the same time.
+	// It must not call the device.
+	using ValidationMessageFunction = void (*)(std::string_view message) noexcept;
+
 	// A GPU and its graphics queue, used from one thread. Each backend project has its own function that creates a device.
 	// A failed call throws std::runtime_error with the error code and the call site. Losing the device is not an error: IsLost
 	// turns true, frames stop having an effect and waits return. The Create functions have no object to return then and throw.
@@ -82,6 +88,9 @@ namespace RHI
 
 		// True if the system's default GPU is no longer the one it was when the device was created.
 		virtual bool HasDefaultGpuChanged() const = 0;
+
+		// The name of the GPU, UTF-8.
+		virtual std::string GetAdapterName() const = 0;
 
 #if defined(_DEBUG)
 		// Every message of the validation layer so far, formatted as "SEVERITY #ID: description".

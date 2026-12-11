@@ -1,7 +1,7 @@
 // Tests the null network module in a world: the world finds it as a Network::NetworkModule, updates with it for frames and
 // destroys it with itself. Prints every failed check and returns 1 if there is one.
 
-#include "..\Network\NetworkModule.h"
+#include "..\Plugins\Network\NetworkModule.h"
 #include "..\Scene\World.h"
 
 #include <cstdio>

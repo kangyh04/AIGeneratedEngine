@@ -2,7 +2,7 @@
 // and an event listener that logs what it hears and runs the action that a test gives it.
 #pragma once
 
-#include "..\Animation\AnimationEventListener.h"
+#include "..\Plugins\Animation\AnimationEventListener.h"
 #include "..\Scene\GameObject.h"
 
 #include <format>

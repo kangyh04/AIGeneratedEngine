@@ -75,15 +75,15 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="..\AI\AIModule.h" />
-    <ClInclude Include="..\AI\BehaviorTree.h" />
-    <ClInclude Include="..\AI\BehaviorTreeComponent.h" />
-    <ClInclude Include="..\AI\NavAgent.h" />
-    <ClInclude Include="..\AI\NavigationLeaves.h" />
-    <ClInclude Include="..\AI\Sight.h" />
+    <ClInclude Include="..\Plugins\AI\AIModule.h" />
+    <ClInclude Include="..\Plugins\AI\BehaviorTree.h" />
+    <ClInclude Include="..\Plugins\AI\BehaviorTreeComponent.h" />
+    <ClInclude Include="..\Plugins\AI\NavAgent.h" />
+    <ClInclude Include="..\Plugins\AI\NavigationLeaves.h" />
+    <ClInclude Include="..\Plugins\AI\Sight.h" />
     <ClInclude Include="..\Json\Json.h" />
     <ClInclude Include="..\Math\Vector.h" />
-    <ClInclude Include="..\Navigation\NavMesh.h" />
+    <ClInclude Include="..\Plugins\AI\NavMesh.h" />
     <ClInclude Include="..\Physics\BroadPhase.h" />
     <ClInclude Include="..\Physics\Collider.h" />
     <ClInclude Include="..\Physics\Collision.h" />
@@ -100,15 +100,16 @@
     <ClInclude Include="..\Scene\World.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\AI\AIModule.cpp" />
-    <ClCompile Include="..\AI\BehaviorTree.cpp" />
-    <ClCompile Include="..\AI\BehaviorTreeComponent.cpp" />
-    <ClCompile Include="..\AI\NavAgent.cpp" />
-    <ClCompile Include="..\AI\NavigationLeaves.cpp" />
-    <ClCompile Include="..\AI\Sight.cpp" />
+    <ClCompile Include="..\Plugins\AI\AIModule.cpp" />
+    <ClCompile Include="..\Plugins\AI\BehaviorTree.cpp" />
+    <ClCompile Include="..\Plugins\AI\BehaviorTreeComponent.cpp" />
+    <ClCompile Include="..\Plugins\AI\NavAgent.cpp" />
+    <ClCompile Include="..\Plugins\AI\NavigationLeaves.cpp" />
+    <ClCompile Include="..\Plugins\AI\Sight.cpp" />
+    <ClCompile Include="..\Common\Log.cpp" />
     <ClCompile Include="..\Json\Json.cpp" />
-    <ClCompile Include="..\Navigation\NavMesh.cpp" />
-    <ClCompile Include="..\Navigation\NavMeshQuery.cpp" />
+    <ClCompile Include="..\Plugins\AI\NavMesh.cpp" />
+    <ClCompile Include="..\Plugins\AI\NavMeshQuery.cpp" />
     <ClCompile Include="..\Physics\BroadPhase.cpp" />
     <ClCompile Include="..\Physics\Collider.cpp" />
     <ClCompile Include="..\Physics\Collision.cpp" />

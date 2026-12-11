@@ -1,4 +1,4 @@
-#include "..\Content\DrawConstants.hlsli"
+#include "..\Renderer\DrawConstants.hlsli"
 
 // The first two members match SpriteDrawConstants, which SpriteMeshShader reads to place the quad. Matches DepthSampleDrawConstants
 // in main.cpp.

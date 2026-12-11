@@ -6,12 +6,12 @@
 #include <cstdint>
 #include <numbers>
 
-// The GGX microfacet distribution and visibility of the glTF 2.0 metallic-roughness BRDF (appendix B.3.2), as Content\Lighting.hlsli
+// The GGX microfacet distribution and visibility of the glTF 2.0 metallic-roughness BRDF (appendix B.3.2), as Renderer\Lighting.hlsli
 // computes them, and its importance sampling with the Hammersley points (Karis 2013, "Real Shading in Unreal Engine 4").
 namespace Environments
 {
 	constexpr float c_pi = std::numbers::pi_v<float>;
-	// Matches c_minAlpha in Content\Lighting.hlsli.
+	// Matches c_minAlpha in Renderer\Lighting.hlsli.
 	constexpr float c_minAlpha = 0.002f;
 
 	// B.2.3: α = roughness², at least c_minAlpha.

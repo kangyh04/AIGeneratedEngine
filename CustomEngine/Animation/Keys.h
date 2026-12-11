@@ -1,4 +1,5 @@
-// Values that the keys of clips name, in clip data of JSON (Clip.cpp) and in skeleton clip files (SkeletonClipFile.h).
+// Values that the keys of clips name, in clip data of JSON (Plugins\Animation\Clip.cpp) and in skeleton clip files
+// (SkeletonClipFile.h).
 #pragma once
 
 namespace Animation

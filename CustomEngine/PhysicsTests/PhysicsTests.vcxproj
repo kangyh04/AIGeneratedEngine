@@ -93,6 +93,7 @@
     <ClInclude Include="TestListener.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\Common\Log.cpp" />
     <ClCompile Include="..\Json\Json.cpp" />
     <ClCompile Include="..\Scene\AssetPath.cpp" />
     <ClCompile Include="..\Scene\Component.cpp" />

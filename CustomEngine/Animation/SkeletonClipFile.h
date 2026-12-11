@@ -31,7 +31,7 @@ namespace Animation
 	};
 
 	// A clip of the joints of a skeleton, which MeshConverter makes from an animation of a glTF file. Clip::Load reads it as a clip
-	// of skeleton tracks (Tracks.h) whose target is the game object of the Animator.
+	// of skeleton tracks (Plugins\Animation\Tracks.h) whose target is the game object of the Animator.
 	struct SkeletonClipData
 	{
 		float length;	// Seconds.

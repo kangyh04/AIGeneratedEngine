@@ -5,6 +5,7 @@
 #include "..\RHI\Device.h"
 
 #include <array>
+#include <optional>
 #include <vector>
 
 namespace RHI
@@ -12,7 +13,7 @@ namespace RHI
 	class D3D12Device final : public Device
 	{
 	public:
-		D3D12Device();
+		explicit D3D12Device(ValidationMessageFunction onValidationMessage);
 		~D3D12Device() override;
 
 		std::unique_ptr<SwapChain> CreateSwapChain(HWND window, uint32_t width, uint32_t height, Format format) override;
@@ -35,6 +36,7 @@ namespace RHI
 		void WaitForGpu() override;
 		bool IsLost() const override;
 		bool HasDefaultGpuChanged() const override;
+		std::string GetAdapterName() const override;
 #if defined(_DEBUG)
 		std::vector<std::string> GetValidationMessages() const override;
 #endif
@@ -109,11 +111,29 @@ namespace RHI
 			~LiveObjectReport();
 		};
 		LiveObjectReport m_liveObjectReport;
+
+		// Passes each message of the debug layer to a function, from construction to destruction.
+		class ValidationCallback
+		{
+		public:
+			ValidationCallback(ID3D12Device& device, ValidationMessageFunction function);
+			ValidationCallback(const ValidationCallback&) = delete;
+			ValidationCallback& operator=(const ValidationCallback&) = delete;
+			~ValidationCallback();
+
+		private:
+			ComPtr<ID3D12InfoQueue1> m_infoQueue;
+			DWORD m_cookie = 0;
+		};
 #endif
 
 		ComPtr<IDXGIFactory4> m_factory;
 		LUID m_defaultAdapterLuid;
 		ComPtr<ID3D12Device10> m_device;
+#if defined(_DEBUG)
+		// Declared right after the device, so it still passes on the messages of every other member's destruction.
+		std::optional<ValidationCallback> m_validationCallback;
+#endif
 		ComPtr<ID3D12CommandQueue> m_queue;
 		ComPtr<ID3D12RootSignature> m_rootSignature;
 

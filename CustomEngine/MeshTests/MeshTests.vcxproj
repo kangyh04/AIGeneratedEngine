@@ -93,6 +93,7 @@
     <ClInclude Include="..\Sprites\Png.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\Common\Log.cpp" />
     <ClCompile Include="..\Json\Json.cpp" />
     <ClCompile Include="..\Animation\SkeletonClipFile.cpp" />
     <ClCompile Include="..\MeshConverter\GltfConverter.cpp" />

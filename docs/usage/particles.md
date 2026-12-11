@@ -6,12 +6,12 @@ GPU 컴퓨트로 움직이는 파티클 효과를 게임오브젝트 자리에�
 
 ## 쓰는 법
 
-### 모듈
+### 플러그인
 
-World에 파티클 모듈을 넣는다. 효과 경로는 `assetRoot` 아래를 기준으로 읽는다. 앱(`App.cpp`)은 실행 파일 폴더의 `Assets\`를 준다.
+파티클은 플러그인이다. 게임이 `Particles::c_plugin`(`Plugins\Particles\ParticlePlugin.h`)을 넘기고 `ParticlePlugin.vcxproj`를 참조·`/WHOLEARCHIVE`로 링크하면, 파티클 모듈과 렌더 패스가 들어간다([usage/game-project.md](game-project.md)). 효과 경로는 에셋 루트(실행 파일 폴더의 `Assets\`) 아래를 기준으로 읽는다.
 
 ```cpp
-world.AddModule(Particles::CreateParticleModule(assetRoot));
+constexpr Plugin c_plugins[] = { Particles::c_plugin };
 ```
 
 입자를 움직이고 그리는 것은 그래픽스 모듈이다. Null 그래픽스 모듈에서는 이미터만 진행하고 아무것도 보이지 않는다.
@@ -31,7 +31,7 @@ world.AddModule(Particles::CreateParticleModule(assetRoot));
 
 `Start` 전에 부른 `Play`·`Stop`은 `playOnStart` 대신 시작 때 재생할지를 정한다.
 
-코드로 붙이고 충돌 때 터뜨리는 예(데모의 떨어지는 상자는 같은 설정을 `Assets\Prefabs\FallingBox.json`에 두고, `DebrisBurst`는 `Content\PhysicsDemo.cpp`에 있다):
+코드로 붙이고 충돌 때 터뜨리는 예(데모의 떨어지는 상자는 같은 설정을 `Assets\Prefabs\FallingBox.json`에 두고, `DebrisBurst`는 `TechDemo\PhysicsDemo.cpp`에 있다):
 
 ```cpp
 Particles::ParticleSystem* const debris = box->AddComponent<Particles::ParticleSystem>();
@@ -51,7 +51,7 @@ Level·프리팹 파일의 컴포넌트 항목(`Assets\Prefabs\Campfire.json`):
 
 ### 효과 파일
 
-형식의 정본은 `Particles\ParticleEffect.cpp` 머리 주석이고, 한도는 `Particles\ParticleEffect.h`의 `c_max*` 상수다. 모르는 멤버가 있으면 거부한다. 모든 멤버를 적어야 한다(기본값 없음).
+형식의 정본은 `Plugins\Particles\ParticleEffect.cpp` 머리 주석이고, 한도는 `Plugins\Particles\ParticleEffect.h`의 `c_max*` 상수다. 모르는 멤버가 있으면 거부한다. 모든 멤버를 적어야 한다(기본값 없음).
 
 | 멤버 | 내용 |
 |---|---|
@@ -95,9 +95,9 @@ Level·프리팹 파일의 컴포넌트 항목(`Assets\Prefabs\Campfire.json`):
 
 ### 켜고 끄는 기능
 
-- **충돌**: 입자를 크기 절반을 반지름으로 하는 구로 보고, 활성 게임오브젝트의 트리거가 아닌 `BoxCollider`(회전 포함)·`SphereCollider`에 튕긴다. Rigidbody가 있든 없든 된다. 시스템마다 이미터에서 가까운 콜라이더 `c_maxColliders`개(`Particles\ParticleColliders.h`)만 본다. 입자는 물리 모듈에 힘을 주지 않는다.
+- **충돌**: 입자를 크기 절반을 반지름으로 하는 구로 보고, 활성 게임오브젝트의 트리거가 아닌 `BoxCollider`(회전 포함)·`SphereCollider`에 튕긴다. Rigidbody가 있든 없든 된다. 시스템마다 이미터에서 가까운 콜라이더 `c_maxColliders`개(`Plugins\Particles\ParticleColliders.h`)만 본다. 입자는 물리 모듈에 힘을 주지 않는다.
 - **깊이 페이드**: 입자 뒤에 있는 장면 표면까지의 거리가 `distance`보다 짧으면 그 비율만큼 흐려진다. 바닥에 닿은 연기·불꽃이 칼로 자른 듯한 선을 남기지 않는다.
-- **그림자**: 방향광 캐스케이드·스포트·점 그림자 맵에 입자를 그린다. 텍스처 알파 × 색 알파가 `c_shadowAlphaCutoff`(`Content\ParticleSimulation.cpp`)보다 작은 픽셀은 그림자를 드리우지 않는다. 반투명 그림자는 없다.
+- **그림자**: 방향광 캐스케이드·스포트·점 그림자 맵에 입자를 그린다. 텍스처 알파 × 색 알파가 `c_shadowAlphaCutoff`(`Plugins\Particles\ParticleSimulation.cpp`)보다 작은 픽셀은 그림자를 드리우지 않는다. 반투명 그림자는 없다.
 
 ## 한도와 함정
 
@@ -122,13 +122,13 @@ Level·프리팹 파일의 컴포넌트 항목(`Assets\Prefabs\Campfire.json`):
 
 ## 데모
 
-- 모닥불: `Content\ParticleDemo.cpp`가 `Assets\Levels\Campfire.json`을 읽고, 그 Level이 모닥불 프리팹(`Assets\Prefabs\Campfire.json`)을 두 곳에 배치한다([usage/prefabs.md](prefabs.md)). 시트 애니메이션 불꽃(가산, 깊이 페이드), 정렬되는 연기(반투명, 깊이 페이드), 버스트가 있는 불씨(가산)다.
+- 모닥불: `TechDemo\ParticleDemo.cpp`가 `Assets\Levels\Campfire.json`을 읽고, 그 Level이 모닥불 프리팹(`Assets\Prefabs\Campfire.json`)을 두 곳에 배치한다([usage/prefabs.md](prefabs.md)). 시트 애니메이션 불꽃(가산, 깊이 페이드), 정렬되는 연기(반투명, 깊이 페이드), 버스트가 있는 불씨(가산)다.
 - 파편: 물리 데모의 떨어지는 상자(`Assets\Prefabs\FallingBox.json`)가 부딪힐 때마다 터뜨린다(`DebrisBurst`, `Assets\Particles\Debris.json`: 반복 없는 버스트, 중력·충돌·그림자).
 
 ## 관련 소스와 시험
 
 | 위치 | 내용 | 시험 |
 |---|---|---|
-| `Particles\` | 효과 파일(`ParticleEffect`), 이미터(`Emitter`), 모듈(`ParticleModule`), 컴포넌트(`ParticleSystem`), 충돌 대상 모으기(`ParticleColliders`) | `ParticleTests` |
-| `Content\ParticlePass`, `Content\ParticleSimulation`, `Content\Particle*.hlsl` | GPU 낳기·움직이기·충돌·정렬·그리기·깊이 페이드·그림자 | `RHID3D12Tests` |
-| `Assets\Particles\`, `Assets\Prefabs\Campfire.json`, `Assets\Levels\Campfire.json` | 데모 효과와 이미지, 모닥불 프리팹과 배치 | `ParticleTests`(데모 에셋 읽기) |
+| `Plugins\Particles\` | 효과 파일(`ParticleEffect`), 이미터(`Emitter`), 모듈(`ParticleModule`), 컴포넌트(`ParticleSystem`), 충돌 대상 모으기(`ParticleColliders`), 플러그인 서술자(`ParticlePlugin.h`) | `ParticleTests` |
+| `Plugins\Particles\ParticlePass`, `ParticleSimulation`, `Particle*.hlsl` | GPU 낳기·움직이기·충돌·정렬·그리기·깊이 페이드·그림자 | `RHID3D12Tests` |
+| `TechDemo\Assets\Particles\`, `TechDemo\Assets\Prefabs\Campfire.json`, `TechDemo\Assets\Levels\Campfire.json` | 데모 효과와 이미지, 모닥불 프리팹과 배치 | `ParticleTests`(데모 에셋 읽기) |

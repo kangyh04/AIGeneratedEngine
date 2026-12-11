@@ -75,7 +75,7 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="..\Network\NetworkModule.h" />
+    <ClInclude Include="..\Plugins\Network\NetworkModule.h" />
     <ClInclude Include="..\Scene\Component.h" />
     <ClInclude Include="..\Scene\GameObject.h" />
     <ClInclude Include="..\Scene\Level.h" />
@@ -84,7 +84,7 @@
     <ClInclude Include="..\Scene\World.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\Network\NullNetwork.cpp" />
+    <ClCompile Include="..\Plugins\Network\NullNetwork.cpp" />
     <ClCompile Include="..\Scene\Component.cpp" />
     <ClCompile Include="..\Scene\GameObject.cpp" />
     <ClCompile Include="..\Scene\Level.cpp" />

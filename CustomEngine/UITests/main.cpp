@@ -140,13 +140,13 @@ namespace
 		return data;
 	}
 
-	// Assets\ of the source tree, from the test in x64\<configuration>\.
+	// TechDemo\Assets\ of the source tree, from the test in x64\<configuration>\.
 	std::filesystem::path SourceAssets()
 	{
 		std::wstring path(MAX_PATH, L'\0');
 		const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
 		path.resize(length);
-		return std::filesystem::path(path).parent_path().parent_path().parent_path() / "Assets";
+		return std::filesystem::path(path).parent_path().parent_path().parent_path() / "TechDemo" / "Assets";
 	}
 
 	// A small font: em 10 pixels, its baseline 9 below the top of a line 12 high, .notdef 6 wide, ' ' 3, 'A' and 'V' 5 with -1

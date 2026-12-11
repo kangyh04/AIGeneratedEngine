@@ -6,14 +6,14 @@
 // ticks trees and agents and that it skips inactive ones, a chase that loses its target, the tree of the fox demo through
 // a scripted camera, the same frames twice, and levels saved and loaded. Prints every failed check and returns 1 if there is one.
 
-#include "..\AI\AIModule.h"
-#include "..\AI\BehaviorTree.h"
-#include "..\AI\BehaviorTreeComponent.h"
-#include "..\AI\NavAgent.h"
-#include "..\AI\NavigationLeaves.h"
-#include "..\AI\Sight.h"
+#include "..\Plugins\AI\AIModule.h"
+#include "..\Plugins\AI\BehaviorTree.h"
+#include "..\Plugins\AI\BehaviorTreeComponent.h"
+#include "..\Plugins\AI\NavAgent.h"
+#include "..\Plugins\AI\NavigationLeaves.h"
+#include "..\Plugins\AI\Sight.h"
 #include "..\Math\Quaternion.h"
-#include "..\Navigation\NavMesh.h"
+#include "..\Plugins\AI\NavMesh.h"
 #include "..\Physics\Collider.h"
 #include "..\Physics\PhysicsModule.h"
 #include "..\Physics\Rigidbody.h"
@@ -1056,13 +1056,13 @@ namespace
 		return static_cast<int>(std::lround(seconds / c_step));
 	}
 
-	// Assets\ of the source tree, from the test in x64\<configuration>\.
+	// TechDemo\Assets\ of the source tree, from the test in x64\<configuration>\.
 	std::filesystem::path SourceAssets()
 	{
 		std::wstring path(MAX_PATH, L'\0');
 		const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
 		path.resize(length);
-		return std::filesystem::path(path).parent_path().parent_path().parent_path() / "Assets";
+		return std::filesystem::path(path).parent_path().parent_path().parent_path() / "TechDemo" / "Assets";
 	}
 
 	// Deletes the folder and what it holds when the test ends, also by an exception.

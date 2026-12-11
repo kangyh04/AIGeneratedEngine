@@ -13,7 +13,7 @@ namespace CustomEngine
 		};
 	}
 
-	std::unique_ptr<Scene::Module> CreateNullGraphicsModule(HWND, const std::filesystem::path&)
+	std::unique_ptr<Scene::Module> CreateNullGraphicsModule(HWND, const std::filesystem::path&, std::span<const CreateWorldPassFunction>)
 	{
 		return std::make_unique<NullGraphics>();
 	}

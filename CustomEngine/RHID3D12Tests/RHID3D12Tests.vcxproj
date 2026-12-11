@@ -76,36 +76,36 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="..\Content\ParticleSimulation.cpp" />
+    <ClCompile Include="..\Plugins\Particles\ParticleSimulation.cpp" />
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <!-- The sprite and particle shaders of the app and shaders of the tests, as arrays in headers, for pipelines in the tests. -->
   <ItemGroup>
-    <FxCompile Include="..\Content\SpriteMeshShader.hlsl">
+    <FxCompile Include="..\Renderer\SpriteMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
-    <FxCompile Include="..\Content\SpritePixelShader.hlsl">
+    <FxCompile Include="..\Renderer\SpritePixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
-    <FxCompile Include="..\Content\ParticleMeshShader.hlsl">
+    <FxCompile Include="..\Plugins\Particles\ParticleMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
-    <FxCompile Include="..\Content\ParticlePixelShader.hlsl">
+    <FxCompile Include="..\Plugins\Particles\ParticlePixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
-    <FxCompile Include="..\Content\ParticleShadowPixelShader.hlsl">
+    <FxCompile Include="..\Plugins\Particles\ParticleShadowPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
-    <FxCompile Include="..\Content\ParticleSimulateComputeShader.hlsl">
+    <FxCompile Include="..\Plugins\Particles\ParticleSimulateComputeShader.hlsl">
       <ShaderType>Compute</ShaderType>
     </FxCompile>
-    <FxCompile Include="..\Content\ParticleSortKeysComputeShader.hlsl">
+    <FxCompile Include="..\Plugins\Particles\ParticleSortKeysComputeShader.hlsl">
       <ShaderType>Compute</ShaderType>
     </FxCompile>
-    <FxCompile Include="..\Content\ParticleSortStepComputeShader.hlsl">
+    <FxCompile Include="..\Plugins\Particles\ParticleSortStepComputeShader.hlsl">
       <ShaderType>Compute</ShaderType>
     </FxCompile>
-    <FxCompile Include="..\Content\ParticleSpawnComputeShader.hlsl">
+    <FxCompile Include="..\Plugins\Particles\ParticleSpawnComputeShader.hlsl">
       <ShaderType>Compute</ShaderType>
     </FxCompile>
     <FxCompile Include="BufferQuadMeshShader.hlsl">

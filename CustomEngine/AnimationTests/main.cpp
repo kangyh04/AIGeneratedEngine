@@ -5,14 +5,14 @@
 
 #include "TestComponents.h"
 
-#include "..\Animation\AnimationModule.h"
-#include "..\Animation\Animator.h"
-#include "..\Animation\Clip.h"
-#include "..\Animation\Controller.h"
+#include "..\Plugins\Animation\AnimationModule.h"
+#include "..\Plugins\Animation\Animator.h"
+#include "..\Plugins\Animation\Clip.h"
+#include "..\Plugins\Animation\Controller.h"
 #include "..\Animation\Curve.h"
-#include "..\Animation\Pose.h"
+#include "..\Plugins\Animation\Pose.h"
 #include "..\Animation\SkeletonClipFile.h"
-#include "..\Animation\Tracks.h"
+#include "..\Plugins\Animation\Tracks.h"
 #include "..\Meshes\MeshFile.h"
 #include "..\Scene\AssetPath.h"
 #include "..\Scene\Level.h"
@@ -20,7 +20,7 @@
 #include "..\Scene\SkinnedMeshRenderer.h"
 #include "..\Scene\World.h"
 #include "..\Sprites\Sprite.h"
-#include "..\Sprites\SpriteTrack.h"
+#include "..\Plugins\Animation\SpriteTrack.h"
 
 #include <process.h>
 

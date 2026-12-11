@@ -15,7 +15,7 @@ namespace Sprites
 		GENERATED_BODY()
 	public:
 		PROPERTY() std::string sheet;	// Asset path of the sheet.
-		PROPERTY() std::string frame;	// Name of the frame in the sheet, which the "sprite" track (SpriteTrack.h) animates.
+		PROPERTY() std::string frame;	// Name of the frame in the sheet, which the "sprite" track (Plugins\Animation\SpriteTrack.h) animates.
 		PROPERTY() Math::Vector4 color = { 1.0f, 1.0f, 1.0f, 1.0f };	// Multiplies the image: linear color, alpha not premultiplied.
 
 	protected:
