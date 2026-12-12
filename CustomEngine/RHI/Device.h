@@ -3,12 +3,11 @@
 #include "CommandList.h"
 #include "SwapChain.h"
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <string_view>
-#if defined(_DEBUG)
 #include <vector>
-#endif
 
 // HWND of windows.h.
 struct HWND__;
@@ -19,6 +18,14 @@ namespace RHI
 	// formats it. It can be called on any thread, also on threads of the validation layer, and from several at the same time.
 	// It must not call the device.
 	using ValidationMessageFunction = void (*)(std::string_view message) noexcept;
+
+	// What Device::ReadTexture reads: rows from the top without padding, each width texels of the texture's bytes per texel.
+	struct TexturePixels
+	{
+		uint32_t width;
+		uint32_t height;
+		std::vector<std::byte> rows;
+	};
 
 	// A GPU and its graphics queue, used from one thread. Each backend project has its own function that creates a device.
 	// A failed call throws std::runtime_error with the error code and the call site. Losing the device is not an error: IsLost
@@ -82,6 +89,13 @@ namespace RHI
 
 		// Waits until the GPU finished every submitted frame and releases the objects kept for them.
 		virtual void WaitForGpu() = 0;
+
+		// Copies to the CPU what the work submitted so far leaves in the buffer, stride * count bytes, or in the texture, which that
+		// work leaves in TextureState::Present and gets back in it, like a swap chain image after SubmitFrame and before Present.
+		// Each waits for the GPU, so it costs a stall: outside BeginFrame and SubmitFrame, for the frames that need it. Throws
+		// std::invalid_argument while a frame is recorded, and std::runtime_error once the device is lost.
+		virtual std::vector<std::byte> ReadBuffer(const WritableBuffer& buffer) = 0;
+		virtual TexturePixels ReadTexture(const Texture& texture) = 0;
 
 		// True once the GPU was removed or reset. The app then destroys every object and the device and creates new ones.
 		virtual bool IsLost() const = 0;

@@ -11,6 +11,7 @@
 #include "..\Meshes\MeshFile.h"
 #include "..\Scene\AssetPath.h"
 #include "..\Scene\World.h"
+#include "..\Scene\WorldSnapshot.h"
 
 #include <algorithm>
 #include <array>
@@ -21,10 +22,12 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <map>
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -90,6 +93,8 @@ namespace Physics
 		constexpr float c_radiansPerDegree = std::numbers::pi_v<float> / 180.0f;
 
 		constexpr uint32_t c_noPlatform = UINT32_MAX;
+
+		constexpr size_t c_pairValues = 2;	// The key and whether a trigger, of a pair in a snapshot.
 		constexpr Math::Quaternion c_noRotation = { 0.0f, 0.0f, 0.0f, 1.0f };
 		constexpr Math::Vector3 c_up = { 0.0f, 1.0f, 0.0f };
 
@@ -650,7 +655,8 @@ namespace Physics
 					m_unsimulatedSeconds -= c_fixedStepSeconds;
 				}
 				m_stats.steps = static_cast<uint32_t>(steps);
-				m_stats.stepMilliseconds = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
+				m_stats.stepMilliseconds = m_stepsTimed ?
+					std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count() : 0.0f;
 				// Drops the whole steps that the cap left and keeps the part of a step.
 				m_unsimulatedSeconds = std::fmod(m_unsimulatedSeconds, c_fixedStepSeconds);
 				SendEvents();
@@ -737,7 +743,233 @@ namespace Physics
 				FindOverlaps(CapsuleShape(pointA, pointB, radius), layerMask, colliders);
 			}
 
+			// All that the next steps read besides the components and the transforms: the bodies in their order with their ids, the
+			// time not simulated yet, the pairs and the impulses of the last step, the gravity and the layers. The broad phase starts
+			// over on load, which changes no result (BroadPhaseKind); the stats and the loaded meshes are not state.
+			void SaveState(Json::Object& modules, const Scene::StateWriter& writer) const override
+			{
+				Json::Array bodies;
+				for (const Body& body : m_bodies)
+				{
+					Json::Object entry;
+					entry.push_back({ "id", body.id });
+					entry.push_back({ "rigidbody", writer.Reference(body.rigidbody) });
+					entry.push_back({ "collider", writer.Reference(body.collider) });
+					entry.push_back({ "hasLast", body.hasLast });
+					entry.push_back({ "lastPosition", writer.Write(body.lastPosition) });
+					entry.push_back({ "lastRotation", writer.Write(body.lastRotation) });
+					entry.push_back({ "platformId", body.platformId != c_noPlatform ? Json::Value(body.platformId) : Json::Value() });
+					entry.push_back({ "platformPosition", writer.Write(body.platformPosition) });
+					entry.push_back({ "platformRotation", writer.Write(body.platformRotation) });
+					entry.push_back({ "riderPosition", writer.Write(body.riderPosition) });
+					bodies.push_back(std::move(entry));
+				}
+				Json::Array pairs;
+				for (const Pair& pair : m_pairs)
+				{
+					pairs.push_back(Json::Array{ pair.key, pair.trigger });
+				}
+				Json::Array keptPoints;
+				for (const KeptPoint& point : m_keptPoints)
+				{
+					Json::Object entry;
+					entry.push_back({ "key", point.key });
+					entry.push_back({ "localA", writer.Write(point.localA) });
+					entry.push_back({ "localB", writer.Write(point.localB) });
+					entry.push_back({ "normalImpulse", point.normalImpulse });
+					entry.push_back({ "tangentImpulse", writer.Write(point.tangentImpulse) });
+					keptPoints.push_back(std::move(entry));
+				}
+				Json::Object state;
+				state.push_back({ "nextBodyId", m_nextBodyId });
+				state.push_back({ "unsimulatedSeconds", m_unsimulatedSeconds });
+				state.push_back({ "gravity", writer.Write(m_gravity) });
+				state.push_back({ "layerMasks", Json::Array(m_layerMasks.begin(), m_layerMasks.end()) });
+				state.push_back({ "bodies", std::move(bodies) });
+				state.push_back({ "pairs", std::move(pairs) });
+				state.push_back({ "keptPoints", std::move(keptPoints) });
+				modules.push_back({ std::string(c_stateName), std::move(state) });
+			}
+
+			std::function<void()> LoadState(const Json::Object& modules, const Scene::StateReader& moduleReader) override
+			{
+				const auto loaded = std::make_shared<LoadedState>();
+				loaded->layerMasks.fill(c_allLayers);
+				if (const Json::Value* const value = Scene::StateReader::Find(modules, c_stateName))
+				{
+					ReadState(moduleReader.Object(*value, c_stateName), moduleReader.At(c_stateName), *loaded);
+				}
+				CheckBodies(loaded->bodies, moduleReader);
+
+				// The meshes that Start loaded, loaded again so that a file that changed is read as it is now.
+				for (const Body& body : loaded->bodies)
+				{
+					if (MeshCollider* const collider = dynamic_cast<MeshCollider*>(body.collider))
+					{
+						std::shared_ptr<const CollisionMesh> mesh = LoadCollisionMesh(*collider);
+						if (!mesh->convex && collider->trigger && !mesh->triangles.closed)
+						{
+							ThrowOpenTrigger(collider->GetGameObject(), mesh->path);
+						}
+						loaded->meshes.emplace_back(collider, std::move(mesh));
+					}
+				}
+
+				return [this, loaded]
+					{
+						assert(m_bodies.empty() && "the colliders and rigidbodies of the levels that a load replaces are removed first");
+						m_broadPhase = CreateBroadPhase(m_stats.broadPhase);
+						m_bodies = std::move(loaded->bodies);
+						m_nextBodyId = loaded->nextBodyId;
+						m_layerMasks = loaded->layerMasks;
+						m_gravity = loaded->gravity;
+						m_unsimulatedSeconds = loaded->unsimulatedSeconds;
+						m_pairs = std::move(loaded->pairs);
+						m_keptPoints = std::move(loaded->keptPoints);
+						m_events.clear();
+						for (auto& [collider, mesh] : loaded->meshes)
+						{
+							SetCollisionMesh(*collider, std::move(mesh));
+						}
+					};
+			}
+
 		private:
+			static constexpr std::string_view c_stateName = "physics";
+
+			// What LoadState read, until it is put in place.
+			struct LoadedState
+			{
+				std::vector<Body> bodies;
+				uint32_t nextBodyId = 0;
+				std::array<uint32_t, c_layerCount> layerMasks;
+				Math::Vector3 gravity = c_defaultGravity;
+				float unsimulatedSeconds = 0.0f;
+				std::vector<Pair> pairs;
+				std::vector<KeptPoint> keptPoints;
+				std::vector<std::pair<MeshCollider*, std::shared_ptr<const CollisionMesh>>> meshes;
+			};
+
+			static void ReadState(const Json::Object& state, const Scene::StateReader& reader, LoadedState& loaded)
+			{
+				loaded.nextBodyId = reader.GetNumber<uint32_t>(state, "nextBodyId");
+				loaded.unsimulatedSeconds = reader.GetNumber<float>(state, "unsimulatedSeconds");
+				if (!(loaded.unsimulatedSeconds >= 0.0f && loaded.unsimulatedSeconds < c_fixedStepSeconds))
+				{
+					reader.Fail(std::format("\"unsimulatedSeconds\" is {} instead of from 0 to below a step", loaded.unsimulatedSeconds));
+				}
+				loaded.gravity = reader.GetVector3(state, "gravity");
+				const Json::Array& layerMasks = reader.Array(reader.Get(state, "layerMasks"), c_layerCount, "layerMasks");
+				for (size_t i = 0; i < layerMasks.size(); i++)
+				{
+					loaded.layerMasks[i] = reader.Number<uint32_t>(layerMasks[i], "layerMasks");
+				}
+
+				const Json::Array& bodies = reader.GetArray(state, "bodies");
+				for (size_t i = 0; i < bodies.size(); i++)
+				{
+					const Scene::StateReader at = reader.At(std::format("bodies[{}]", i));
+					const Json::Object& entry = at.Object(bodies[i], "body");
+					Body body = { .gameObject = nullptr, .id = at.GetNumber<uint32_t>(entry, "id") };
+					body.rigidbody = at.GetReference<Rigidbody>(entry, "rigidbody");
+					body.collider = at.GetReference<Collider>(entry, "collider");
+					body.hasLast = at.GetBool(entry, "hasLast");
+					body.lastPosition = at.GetVector3(entry, "lastPosition");
+					body.lastRotation = at.GetQuaternion(entry, "lastRotation");
+					const Json::Value& platformId = at.Get(entry, "platformId");
+					body.platformId = platformId.IsNull() ? c_noPlatform : at.Number<uint32_t>(platformId, "platformId");
+					body.platformPosition = at.GetVector3(entry, "platformPosition");
+					body.platformRotation = at.GetQuaternion(entry, "platformRotation");
+					body.riderPosition = at.GetVector3(entry, "riderPosition");
+					// Components of types that this program lacks are null.
+					if (body.rigidbody == nullptr && body.collider == nullptr)
+					{
+						continue;
+					}
+					if ((!loaded.bodies.empty() && body.id <= loaded.bodies.back().id) || body.id >= loaded.nextBodyId)
+					{
+						at.Fail(std::format("the id {} does not ascend in the bodies below \"nextBodyId\"", body.id));
+					}
+					body.gameObject = body.rigidbody != nullptr ? &body.rigidbody->GetGameObject() : &body.collider->GetGameObject();
+					if (body.rigidbody != nullptr && body.collider != nullptr && &body.collider->GetGameObject() != body.gameObject)
+					{
+						at.Fail("the rigidbody and the collider are on different game objects");
+					}
+					if (body.collider != nullptr)
+					{
+						body.shapeType = GetShapeType(*body.collider);
+					}
+					if (IsController(body) && body.rigidbody != nullptr)
+					{
+						at.Fail("a CharacterController has a Rigidbody");
+					}
+					loaded.bodies.push_back(body);
+				}
+
+				const Json::Array& pairs = reader.GetArray(state, "pairs");
+				for (size_t i = 0; i < pairs.size(); i++)
+				{
+					const std::string what = std::format("pairs[{}]", i);
+					const Json::Array& pair = reader.Array(pairs[i], c_pairValues, what);
+					const uint64_t key = reader.Number<uint64_t>(pair[0], what);
+					if ((!loaded.pairs.empty() && key <= loaded.pairs.back().key) || !HasCollider(loaded.bodies, static_cast<uint32_t>(key >> 32)) ||
+						!HasCollider(loaded.bodies, static_cast<uint32_t>(key)))
+					{
+						reader.Fail(std::format("\"{}\" does not ascend or is not of two bodies with colliders", what));
+					}
+					loaded.pairs.push_back({ key, reader.Bool(pair[1], what), 0, 0 });
+				}
+
+				const Json::Array& keptPoints = reader.GetArray(state, "keptPoints");
+				for (size_t i = 0; i < keptPoints.size(); i++)
+				{
+					const Scene::StateReader at = reader.At(std::format("keptPoints[{}]", i));
+					const Json::Object& entry = at.Object(keptPoints[i], "point");
+					const KeptPoint point = { at.GetNumber<uint64_t>(entry, "key"), at.GetVector3(entry, "localA"), at.GetVector3(entry, "localB"),
+						at.GetNumber<float>(entry, "normalImpulse"), at.GetVector3(entry, "tangentImpulse") };
+					if (!loaded.keptPoints.empty() && point.key < loaded.keptPoints.back().key)
+					{
+						at.Fail("the keys of the points do not ascend");
+					}
+					loaded.keptPoints.push_back(point);
+				}
+			}
+
+			static bool HasCollider(const std::vector<Body>& bodies, uint32_t id)
+			{
+				const auto found = std::ranges::lower_bound(bodies, id, {}, &Body::id);
+				return found != bodies.end() && found->id == id && found->collider != nullptr;
+			}
+
+			// Each started Rigidbody and collider of the snapshot is in one body, as Start put it there.
+			static void CheckBodies(const std::vector<Body>& bodies, const Scene::StateReader& reader)
+			{
+				std::set<const Scene::Component*> inBodies;
+				for (const Body& body : bodies)
+				{
+					for (const Scene::Component* const component : { static_cast<const Scene::Component*>(body.rigidbody),
+						static_cast<const Scene::Component*>(body.collider) })
+					{
+						if (component == nullptr)
+						{
+							continue;
+						}
+						if (!component->HasStarted() || !inBodies.insert(component).second)
+						{
+							reader.Fail(std::format("the physics state names the {} of the game object \"{}\", which did not start or is in "
+								"another body", component->GetType().name, component->GetGameObject().name));
+						}
+					}
+				}
+				const std::vector<Rigidbody*> rigidbodies = reader.GetStarted<Rigidbody>();
+				const std::vector<Collider*> colliders = reader.GetStarted<Collider>();
+				if (rigidbodies.size() + colliders.size() != inBodies.size())
+				{
+					reader.Fail(std::format("the physics state has {} rigidbodies and colliders, but {} started", inBodies.size(),
+						rigidbodies.size() + colliders.size()));
+				}
+			}
+
 			static void CheckStart(const char* query, const Math::Vector3& point)
 			{
 				if (!IsFinite(point))

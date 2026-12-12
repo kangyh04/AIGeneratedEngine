@@ -21,6 +21,6 @@ namespace CustomEngine
 		PROPERTY() float radiansPerSecond = std::numbers::pi_v<float> / 4.0f;
 
 	private:
-		float m_angle = 0.0f;
+		STATE() float m_angle = 0.0f;
 	};
 }

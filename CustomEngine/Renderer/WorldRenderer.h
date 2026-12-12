@@ -54,6 +54,12 @@ namespace CustomEngine
 		// Of the last Render (GraphicsModule.h); all 0 if it had no camera.
 		DrawStats GetDrawStats() const { return m_drawStats; }
 
+		std::span<const std::unique_ptr<WorldPass>> GetPasses() const { return m_passes; }
+
+		// Textures that sprites draw as sheets of the name (SpritePass::AddTexture).
+		void AddTexture(const std::string& name, const Sprites::Image& image) { m_sprites.AddTexture(name, image); }
+		void RemoveTexture(const std::string& name) { m_sprites.RemoveTexture(name); }
+
 	private:
 		// Match the constants of Frame.hlsli. The map of the spot light and the point light has the slice of the spot light first, then
 		// the faces of the point light.

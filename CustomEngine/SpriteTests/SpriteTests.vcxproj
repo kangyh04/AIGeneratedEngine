@@ -93,6 +93,7 @@
     <ClInclude Include="..\Sprites\Sprite.h" />
     <ClInclude Include="..\Sprites\SpriteOrder.h" />
     <ClInclude Include="..\Sprites\SpriteSheet.h" />
+    <ClInclude Include="..\Sprites\Thumbnail.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\Common\Log.cpp" />

@@ -11,6 +11,7 @@
 | 게임패드 | `Input\Gamepad.*` | XInput 폴링(함수를 받아 시험에서 바꿔 끼운다), 원형 데드 존, 빈 슬롯 검사 간격 |
 | 시스템 | `Input\InputSystem.*` | 메시지 받기, 오른쪽 버튼 동안 커서 숨김·고정(캡처·`ClipCursor`), 포인터, 카메라 조작 매핑 |
 | 모듈 | `Modules\Win32Input.cpp` | `InputModule` + `AppModule`. 창 메시지를 받아 `InputSystem`에 넘긴다 |
+| Null 모듈 | `Modules\NullInput.cpp` | 아무 입력도 주지 않는다. `-savecheck`가 쓴다([save-load.md](save-load.md)) |
 | 카메라 | `Input\FreeCameraController.*`, `Scene\CameraController.h` | 조작 값으로 카메라 각도·위치 갱신 |
 
 ## 메시지와 프레임

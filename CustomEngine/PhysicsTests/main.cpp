@@ -794,6 +794,9 @@ namespace
 				std::format("a frame of two fixed steps shows two steps with {}", broadPhase.name));
 			scene.world.Update(0.25f * Physics::c_fixedStepSeconds);
 			Check(physics.GetStats().steps == 0, "a frame shorter than a step shows no steps");
+			scene.world.GetModule<Physics::PhysicsModule>().SetStepsTimed(false);
+			scene.world.Update(2.0f * Physics::c_fixedStepSeconds);
+			Check(physics.GetStats().steps == 2 && physics.GetStats().stepMilliseconds == 0.0f, "steps that are not timed show no time");
 
 			TestWorld null(Physics::CreateNullPhysicsModule);
 			null.Run(1.0f);

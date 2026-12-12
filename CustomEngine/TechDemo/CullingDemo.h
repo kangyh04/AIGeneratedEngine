@@ -30,12 +30,12 @@ namespace CustomEngine
 		void NextView();
 		void SetFieldActive(bool active);
 
-		size_t m_view = 0;	// 0 where the camera was before the first view, then 1 + an index of the views.
-		Math::Vector3 m_returnPosition = {};
-		Math::Quaternion m_returnRotation = {};
-		float m_seconds = 0.0f;		// Since the last log line.
-		int m_frames = 0;
-		float m_physicsMilliseconds = 0.0f;
-		uint32_t m_physicsSteps = 0;
+		STATE() uint32_t m_view = 0;	// 0 where the camera was before the first view, then 1 + an index of the views.
+		STATE() Math::Vector3 m_returnPosition = {};
+		STATE() Math::Quaternion m_returnRotation = {};
+		STATE() float m_seconds = 0.0f;	// Since the last log line.
+		STATE() uint32_t m_frames = 0;
+		STATE() float m_physicsMilliseconds = 0.0f;
+		STATE() uint32_t m_physicsSteps = 0;
 	};
 }

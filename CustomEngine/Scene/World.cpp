@@ -128,6 +128,12 @@ namespace Scene
 			module->Render(*this);
 		}
 		m_updating = false;
+
+		// By index, as between frames a module can be added.
+		for (size_t i = 0; i < m_modules.size(); i++)
+		{
+			m_modules[i]->EndFrame(*this);
+		}
 	}
 
 	bool World::CanTick(const Component& component)

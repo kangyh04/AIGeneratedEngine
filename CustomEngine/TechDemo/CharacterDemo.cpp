@@ -10,6 +10,7 @@
 #include "..\Physics\Collider.h"
 #include "..\Physics\PhysicsModule.h"
 #include "..\Physics\Rigidbody.h"
+#include "..\Scene\CameraController.h"
 #include "..\Scene\MeshRenderer.h"
 
 namespace CustomEngine
@@ -225,19 +226,20 @@ namespace CustomEngine
 		{
 			throw std::logic_error(std::format("The OrbitCamera of the game object \"{}\" has no target.", GetGameObject().name));
 		}
-		m_angles = Scene::CameraAnglesFromRotation(GetGameObject().transform.rotation);
-		m_angles.pitch = std::clamp(m_angles.pitch, c_minOrbitPitch, c_maxOrbitPitch);
+		const Scene::CameraAngles angles = Scene::CameraAnglesFromRotation(GetGameObject().transform.rotation);
+		m_yaw = angles.yaw;
+		m_pitch = std::clamp(angles.pitch, c_minOrbitPitch, c_maxOrbitPitch);
 	}
 
 	void OrbitCamera::Update(float deltaSeconds)
 	{
 		const Input::CameraControls controls =
 			GetGameObject().GetLevel().GetWorld().GetModule<Input::InputModule>().GetCameraControls(deltaSeconds);
-		m_angles.yaw = std::remainder(m_angles.yaw - controls.look.x, c_fullTurn);
-		m_angles.pitch = std::clamp(m_angles.pitch + controls.look.y, c_minOrbitPitch, c_maxOrbitPitch);
+		m_yaw = std::remainder(m_yaw - controls.look.x, c_fullTurn);
+		m_pitch = std::clamp(m_pitch + controls.look.y, c_minOrbitPitch, c_maxOrbitPitch);
 
 		Scene::Transform& transform = GetGameObject().transform;
-		transform.rotation = Scene::CameraRotation(m_angles);
+		transform.rotation = Scene::CameraRotation({ m_yaw, m_pitch });
 		const Math::Vector3 pivot = target->transform.position + c_up * pivotHeight;
 		transform.position = pivot - Math::Rotate({ 0.0f, 0.0f, -1.0f }, transform.rotation) * distance;
 	}

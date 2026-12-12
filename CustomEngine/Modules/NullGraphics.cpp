@@ -3,6 +3,8 @@
 
 #include "..\Renderer\GraphicsModule.h"
 
+#include <set>
+
 namespace CustomEngine
 {
 	namespace
@@ -17,6 +19,31 @@ namespace CustomEngine
 			{
 				return {};
 			}
+
+			std::span<const std::unique_ptr<WorldPass>> GetWorldPasses() const override
+			{
+				return {};
+			}
+
+			void AddTexture(const std::string& name, Sprites::Image) override
+			{
+				CheckTextureName(name);
+				if (!m_textures.insert(name).second)
+				{
+					throw std::invalid_argument(std::format("A texture named \"{}\" was added before.", name));
+				}
+			}
+
+			void RemoveTexture(const std::string& name) override
+			{
+				if (m_textures.erase(name) == 0)
+				{
+					throw std::invalid_argument(std::format("No texture is named \"{}\".", name));
+				}
+			}
+
+		private:
+			std::set<std::string, std::less<>> m_textures;	// Names, so that both modules reject the same calls.
 		};
 	}
 

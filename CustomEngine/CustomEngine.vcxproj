@@ -94,6 +94,8 @@
     <ClInclude Include="Audio\AudioSource.h" />
     <ClInclude Include="Audio\MiniaudioOffline.h" />
     <ClInclude Include="Common\Log.h" />
+    <ClInclude Include="Common\Base64.h" />
+    <ClInclude Include="Common\Fingerprint.h" />
     <ClInclude Include="Common\StepTimer.h" />
     <ClInclude Include="Common\Win32Helper.h" />
     <ClInclude Include="Renderer\SpritePass.h" />
@@ -141,12 +143,16 @@
     <ClInclude Include="Scene\GameObject.h" />
     <ClInclude Include="Scene\Level.h" />
     <ClInclude Include="Scene\LevelFile.h" />
+    <ClInclude Include="Scene\SceneJson.h" />
+    <ClInclude Include="Scene\WorldSnapshot.h" />
     <ClInclude Include="Scene\Light.h" />
     <ClInclude Include="Scene\EnvironmentComponent.h" />
     <ClInclude Include="Scene\LightComponents.h" />
     <ClInclude Include="Scene\MeshRenderer.h" />
     <ClInclude Include="Scene\Module.h" />
     <ClInclude Include="Scene\PrefabModule.h" />
+    <ClInclude Include="Scene\SaveModule.h" />
+    <ClInclude Include="Scene\SaveCheck.h" />
     <ClInclude Include="Scene\ShadowCascades.h" />
     <ClInclude Include="Scene\SpotPointShadows.h" />
     <ClInclude Include="Scene\SkinnedMeshRenderer.h" />
@@ -157,6 +163,7 @@
     <ClInclude Include="Spatial\SpatialModule.h" />
     <ClInclude Include="Sprites\Billboard.h" />
     <ClInclude Include="Sprites\Png.h" />
+    <ClInclude Include="Sprites\Thumbnail.h" />
     <ClInclude Include="Sprites\ScreenTransform.h" />
     <ClInclude Include="Sprites\Sprite.h" />
     <ClInclude Include="Sprites\SpriteOrder.h" />
@@ -181,6 +188,7 @@
     <ClCompile Include="Input\InputState.cpp" />
     <ClCompile Include="Input\InputSystem.cpp" />
     <ClCompile Include="Modules\NullGraphics.cpp" />
+    <ClCompile Include="Modules\NullInput.cpp" />
     <ClCompile Include="Modules\RhiGraphics.cpp" />
     <ClCompile Include="Modules\Win32Input.cpp" />
     <ClCompile Include="pch.cpp">
@@ -272,7 +280,16 @@
     <ClCompile Include="Scene\LevelFile.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Scene\WorldSnapshot.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Scene\PrefabModule.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Scene\SaveModule.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Scene\SaveCheck.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Scene\EnvironmentComponent.cpp">

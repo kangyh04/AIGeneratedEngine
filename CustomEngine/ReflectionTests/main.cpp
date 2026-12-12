@@ -88,6 +88,10 @@ namespace
 			{
 				text += std::format("  {} {} @{}\n", property.type, property.name, property.line);
 			}
+			for (const ReflectionGenerator::Property& state : type.states)
+			{
+				text += std::format("  state {} {} @{}\n", state.type, state.name, state.line);
+			}
 		}
 		return text;
 	}
@@ -189,6 +193,32 @@ namespace
 		CheckText("the parsed classes with interfaces with CRLF", Describe(ReflectionGenerator::Parse(WithCrLf(source))), expected);
 	}
 
+	void TestParseStates()
+	{
+		const std::string source = Lines({
+			"CLASS()",
+			"class A",
+			"{",
+			"\tGENERATED_BODY()",
+			"\tPROPERTY() float speed = 1.0f;",
+			"\tSTATE() Math::Vector3 velocity{ 0.0f, 1.0f, 0.0f };",
+			"\tSTATE()",
+			"\tA* target = nullptr;",
+			"\tPROPERTY() int32_t count;",
+			"\tSTATE() std::string phase = \"a;b\";",
+			"};",
+		});
+		const std::string expected =
+			"A :  @2\n"
+			"  float speed @5\n"
+			"  int32_t count @9\n"
+			"  state Math::Vector3 velocity @6\n"
+			"  state A* target @8\n"
+			"  state std::string phase @10\n";
+		CheckText("the parsed class with states", Describe(ReflectionGenerator::Parse(source)), expected);
+		CheckText("the parsed class with states with CRLF", Describe(ReflectionGenerator::Parse(WithCrLf(source))), expected);
+	}
+
 	void CheckParseError(const std::string& name, const std::string& source, int line, std::string_view message,
 		const std::source_location& location = std::source_location::current())
 	{
@@ -265,6 +295,14 @@ namespace
 		CheckParseError("GENERATED_BODY() outside a CLASS() class", Lines({ "class A", "{", "\tGENERATED_BODY()", "};" }), 3,
 			"GENERATED_BODY() has to be directly inside a CLASS() class");
 		CheckParseError("arguments", ClassWith("\tPROPERTY(EditAnywhere) float f;"), 5, "without arguments");
+		CheckParseError("STATE() of type double", ClassWith("\tSTATE() double d;"), 5, "the STATE() type 'double' is not supported");
+		CheckParseError("STATE() of a template type", ClassWith("\tSTATE() std::vector<float> v;"), 5, "type 'std::vector<float>' is not supported");
+		CheckParseError("STATE() outside a CLASS() class", Lines({ "class A", "{", "\tSTATE() float f;", "};" }), 3,
+			"STATE() has to be directly inside a CLASS() class");
+		CheckParseError("STATE() with two declarations", ClassWith("\tSTATE() float a, b;"), 5, "STATE() has to be followed by a single declaration");
+		CheckParseError("STATE() of a function", ClassWith("\tSTATE() void Update();"), 5, "STATE() has to be followed by one member variable");
+		CheckParseError("STATE() with arguments", ClassWith("\tSTATE(Saved) float f;"), 5, "STATE has to be written as STATE() without arguments");
+		CheckParseError("STATE() without ';'", "CLASS() class A { GENERATED_BODY() STATE() float f = 1.0f }", 1, "expected ';' at the end of the STATE() declaration");
 		CheckParseError("unnamed namespace", Lines({ "namespace", "{", "\tCLASS() class A { GENERATED_BODY() };", "}" }), 3, "unnamed namespace");
 		CheckParseError("not closed", Lines({ "CLASS()", "class A", "{", "\tGENERATED_BODY()" }), 2, "is not closed");
 		CheckParseError("unterminated comment", Lines({ "int a;", "/* comment" }), 2, "unterminated comment");
@@ -360,16 +398,42 @@ namespace
 		contains("Reflection::MakeType<Game::Player, Shape>(\"Game::Player\", properties);");
 	}
 
+	void TestWriterStates()
+	{
+		const std::vector<ReflectionGenerator::Class> classes = ReflectionGenerator::Parse(Lines({
+			"CLASS()",
+			"class A",
+			"{",
+			"\tGENERATED_BODY()",
+			"\tPROPERTY() float speed;",
+			"\tSTATE() float time;",
+			"\tSTATE() A* target;",
+			"};",
+			"CLASS() class B { GENERATED_BODY() STATE() bool done; };",
+		}));
+		const std::string header = "C:/Source/A.h";
+		const std::string output = "C:/Build/A.generated.cpp";
+		const std::string text = ReflectionGenerator::WriteGenerated(header, output, classes);
+		Check(HeaderLines(text, header, output) == std::vector<int>{ 5, 6, 7, 9 }, "the property and state entries point at the lines of their declarations");
+
+		const auto contains = [&](std::string_view part) { Check(text.find(part) != std::string::npos, std::format("the generated code has \"{}\"", part)); };
+		contains("\tstatic const Reflection::PropertyInfo properties[] = {\n#line 5 \"C:/Source/A.h\"\n\t\tReflection::MakeProperty<&A::speed>(\"speed\"),");
+		contains("\tstatic const Reflection::PropertyInfo states[] = {\n#line 6 \"C:/Source/A.h\"\n\t\tReflection::MakeProperty<&A::time>(\"time\"),");
+		contains("Reflection::MakeProperty<&A::target>(\"target\"),");
+		contains("Reflection::MakeType<A, void>(\"A\", properties, states);");
+		contains("Reflection::MakeType<B, void>(\"B\", {}, states);");
+	}
+
 	// ---------------------------------------------------------------------------------------------------------------- Generated code
 
 	constexpr std::array<std::string_view, 10> c_propertyTypeNames = {
 		"Bool", "Int32", "UInt32", "Float", "Vector2", "Vector3", "Vector4", "Quaternion", "String", "Pointer",
 	};
 
-	std::string DescribeProperties(const TypeInfo& type)
+	std::string DescribeProperties(std::span<const PropertyInfo> properties)
 	{
 		std::string text;
-		for (const PropertyInfo& property : type.properties)
+		for (const PropertyInfo& property : properties)
 		{
 			text += std::format("{}{}:{}", text.empty() ? "" : " ", property.name, c_propertyTypeNames[static_cast<size_t>(property.type)]);
 			if (property.type == Reflection::PropertyType::Pointer)
@@ -378,6 +442,11 @@ namespace
 			}
 		}
 		return text;
+	}
+
+	std::string DescribeProperties(const TypeInfo& type)
+	{
+		return DescribeProperties(type.properties);
 	}
 
 	const PropertyInfo& FindProperty(const TypeInfo& type, std::string_view name)
@@ -429,6 +498,35 @@ namespace
 			"flag:Bool signedNumber:Int32 unsignedNumber:UInt32 scalar:Float uv:Vector2 position:Vector3 color:Vector4 "
 			"rotation:Quaternion label:String target:Pointer(Game::Circle)");
 		CheckText("the properties of NoDefault", DescribeProperties(noDefault), "");
+	}
+
+	void TestStates()
+	{
+		const TypeInfo& stateful = Game::Testing::Stateful::StaticType();
+		const TypeInfo& onlyStates = Game::Testing::OnlyStates::StaticType();
+		CheckText("the properties of Stateful", DescribeProperties(stateful), "speed:Float");
+		CheckText("the states of Stateful", DescribeProperties(stateful.states), "velocity:Vector3 followed:Pointer(Game::Shape) m_steps:UInt32");
+		CheckText("the properties of OnlyStates", DescribeProperties(onlyStates), "");
+		CheckText("the states of OnlyStates", DescribeProperties(onlyStates.states), "done:Bool");
+		Check(Game::Shape::StaticType().states.empty() && Game::Testing::Values::StaticType().states.empty(),
+			"classes without STATE() have no states");
+
+		// Read and written through the type information like properties.
+		Game::Testing::Stateful object;
+		Game::Shape other;
+		void* part = Reflection::PartOf(object, stateful);
+		const PropertyInfo& velocity = stateful.states[0];
+		const PropertyInfo& followed = stateful.states[1];
+		const PropertyInfo& steps = stateful.states[2];
+		const Math::Vector3 initial = velocity.Value<Math::Vector3>(part);
+		Check(initial.x == 1.0f && initial.y == 2.0f && initial.z == 3.0f, "reads velocity");
+		Check(steps.Value<uint32_t>(part) == 4u, "reads the private state m_steps");
+		velocity.Value<Math::Vector3>(part) = { -1.0f, 0.5f, 8.0f };
+		steps.Value<uint32_t>(part) = 9u;
+		followed.writePointer(part, Reflection::PartOf(other, Game::Shape::StaticType()));
+		Check(object.velocity.x == -1.0f && object.velocity.y == 0.5f && object.velocity.z == 8.0f, "writes velocity");
+		Check(steps.Value<uint32_t>(part) == 9u, "writes m_steps");
+		Check(object.followed == &other && followed.readPointer(part) == dynamic_cast<void*>(&other), "writes and reads followed");
 	}
 
 	void TestValues()
@@ -679,10 +777,13 @@ int main(int argumentCount, char* arguments[])
 	{
 		TestParse();
 		TestParseInterfaces();
+		TestParseStates();
 		TestParseErrors();
 		TestWriter();
 		TestWriterInterfaces();
+		TestWriterStates();
 		TestTypes();
+		TestStates();
 		TestValues();
 		TestPointers();
 		TestInterfaces();

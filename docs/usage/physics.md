@@ -25,7 +25,7 @@ if (const std::optional<Physics::RaycastHit> hit = physics.Raycast(origin, direc
 ```
 
 - `SetGravity`: 기본값은 `c_defaultGravity`(`Physics\PhysicsModule.h`).
-- `SetLayersCollide(a, b, collide)`: 레이어 쌍마다 충돌 여부. 처음에는 모든 쌍이 충돌한다. Level 파일에 저장하지 않으므로 Level을 읽은 뒤 코드로 정한다.
+- `SetLayersCollide(a, b, collide)`: 레이어 쌍마다 충돌 여부. 처음에는 모든 쌍이 충돌한다. Level 파일에 쓰지 않으므로 Level을 읽은 뒤 코드로 정한다. 게임 세이브에는 담긴다([save-load.md](save-load.md)).
 - `Raycast(origin, direction, maxDistance, layerMask)`: 단위 방향. 가장 가까운 콜라이더를 돌려준다. 맞히지 않는 콜라이더(트리거 등), 마스크, Transform을 읽는 시점은 `Physics\PhysicsModule.h`가 정본이다.
 - `SweepSphere`·`SweepCapsule`·`SweepBox(..., direction, maxDistance, layerMask, ignored)`: 모양을 돌리지 않고 단위 방향으로 밀어, 처음 닿는 콜라이더(`SweepHit`: 콜라이더, 대상 표면의 점, 대상 바깥 법선, 거리)를 돌려준다. 시작에 겹친 콜라이더와 `ignored`(없으면 `nullptr`)는 맞지 않는다. 그 밖의 규칙은 `Raycast`와 같고, 정본은 `Physics\PhysicsModule.h`다.
 - `OverlapSphere`·`OverlapBox`(회전 포함)·`OverlapCapsule(..., layerMask, colliders)`: 모양에 닿거나 안에 들거나 모양을 품은 콜라이더로 벡터를 바꿔 채운다. 순서는 물체를 넣은 순서다. 트리거와 마스크 밖 레이어는 빠진다. 삼각형 `MeshCollider`는 트리거 겹침과 같은 규칙(삼각형에 닿음, 닫힌 메시면 안에 듦)이다.

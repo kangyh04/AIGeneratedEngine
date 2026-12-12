@@ -77,7 +77,7 @@ Scene::GameObject* const enemy = spatial.FindNearest(GetGameObject().transform.p
 
 ## 프레임 시점
 
-- 공간 모듈은 앱이 맨 마지막에 넣는다. `EndUpdate`에서 경계를 갱신하므로 프레임 끝 삭제와 다른 모듈의 `EndUpdate` 뒤, 그래픽스 모듈의 `Render` 앞이다.
+- 공간 모듈은 앱이 저장 모듈 앞, 다른 모듈 뒤에 넣는다. `EndUpdate`에서 경계를 갱신하므로 프레임 끝 삭제와 다른 모듈의 `EndUpdate` 뒤, 그래픽스 모듈의 `Render` 앞이다.
 - 그래픽스 모듈의 `Render`가 그 갱신으로 컬링한다.
 
 ## 데모

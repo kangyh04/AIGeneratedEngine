@@ -21,8 +21,8 @@ namespace CustomEngine
 		void Update(float deltaSeconds) override;
 
 	private:
-		float m_seconds = 0.0f;
-		int m_hops = 0;
+		STATE() float m_seconds = 0.0f;
+		STATE() int32_t m_hops = 0;
 	};
 
 	// Sets the size of the marker to the float argument of the events named "pulse".

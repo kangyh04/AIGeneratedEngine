@@ -54,6 +54,9 @@ namespace Physics
 		// Whether the last Move ended on ground (ControllerCollisions::below).
 		bool IsGrounded() const { return m_collisions.below; }
 
+		void SaveState(Json::Object& state, const Scene::StateWriter& writer) const override;
+		void LoadState(const Json::Object& state, const Scene::StateReader& reader) override;
+
 		PROPERTY() float radius = 0.4f;			// Meters, more than 0.
 		PROPERTY() float height = 1.8f;			// Meters from the bottom to the top, at least twice the radius.
 		PROPERTY() float slopeLimit = 45.0f;	// Degrees, more than 0 and less than 90: steeper surfaces are not ground.

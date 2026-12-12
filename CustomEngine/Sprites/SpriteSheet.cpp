@@ -66,6 +66,16 @@ namespace Sprites
 		return Load(data, std::string(c_dataSource));
 	}
 
+	SpriteSheet SpriteSheet::WholeImage(std::string image, uint32_t width, uint32_t height, std::string frame)
+	{
+		SpriteSheet sheet;
+		sheet.m_source = image;
+		sheet.m_image = std::move(image);
+		sheet.m_filter = SpriteFilter::Linear;
+		sheet.m_frames.emplace(std::move(frame), NamedFrame{ { 0, 0, width, height, { 0.0f, 0.0f } }, 0 });
+		return sheet;
+	}
+
 	SpriteSheet SpriteSheet::LoadFile(const std::filesystem::path& path)
 	{
 		return Load(Animation::ReadJsonFile(path, "sprite sheet"), std::format("Sprite sheet file {}", Utf8(path)));

@@ -74,6 +74,10 @@ namespace Physics
 	public:
 		virtual PhysicsStats GetStats() const = 0;
 
+		// Whether GetStats gives the time of the steps, as it does until this says otherwise, or 0, so that what a game shows or saves
+		// of the stats is the same each time that the same frames run.
+		void SetStepsTimed(bool timed) { m_stepsTimed = timed; }
+
 		virtual void SetGravity(const Math::Vector3& gravity) = 0;
 
 		// Whether colliders on the two layers collide, trigger and make events, both ways round; rays take a mask instead. Every
@@ -124,6 +128,8 @@ namespace Physics
 	protected:
 		// Gives the collider what AddCollider loaded for it.
 		static void SetCollisionMesh(MeshCollider& collider, std::shared_ptr<const CollisionMesh> mesh);
+
+		bool m_stepsTimed = true;
 
 	private:
 		friend class CharacterController;

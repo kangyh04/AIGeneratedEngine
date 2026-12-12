@@ -4,6 +4,7 @@
 #include "Math\Quaternion.h"
 #include "RHI\Device.h"
 #include "Scene\World.h"
+#include "Sprites\Png.h"
 #include "Sprites\SpriteSheet.h"
 
 #include <map>
@@ -64,8 +65,15 @@ namespace CustomEngine
 		};
 
 		// The sheet at the asset path with its image, loaded on the first call and kept with the pass, which UIPass draws buttons
-		// from too.
+		// from too, or the texture of that name (AddTexture).
 		const LoadedSheet& GetSheet(const std::string& path);
+
+		// The image, R8G8B8A8 sRGB with premultiplied alpha, as the sheet `name` of one frame CustomEngine::c_textureFrame over all
+		// of it, until RemoveTexture, which destroys the texture, so that the device frees it once the GPU is done with it. The name
+		// is one that no asset path can be (GraphicsModule.h). Throws std::invalid_argument for a name that a texture has or no
+		// texture has, and as RHI::Device::CreateTexture.
+		void AddTexture(const std::string& name, const Sprites::Image& image);
+		void RemoveTexture(const std::string& name);
 
 	private:
 		// A world sprite of the frame: the index of its game object in Prepare and its world matrix.
@@ -107,6 +115,14 @@ namespace CustomEngine
 		// By asset path.
 		std::map<std::string, LoadedImage, std::less<>> m_images;
 		std::map<std::string, LoadedSheet, std::less<>> m_sheets;
+
+		// Apart from those of the assets, so that removing one leaves no sheet with its image.
+		struct AddedTexture
+		{
+			LoadedImage image;
+			LoadedSheet sheet;	// Of the image above, which a map node keeps in place.
+		};
+		std::map<std::string, AddedTexture, std::less<>> m_textures;	// By name.
 
 		// Of the frame being drawn, kept so that their memory is reused.
 		std::vector<WorldSprite> m_worldSprites;

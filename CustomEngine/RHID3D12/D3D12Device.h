@@ -34,6 +34,8 @@ namespace RHI
 		CommandList& BeginFrame() override;
 		void SubmitFrame() override;
 		void WaitForGpu() override;
+		std::vector<std::byte> ReadBuffer(const WritableBuffer& buffer) override;
+		TexturePixels ReadTexture(const Texture& texture) override;
 		bool IsLost() const override;
 		bool HasDefaultGpuChanged() const override;
 		std::string GetAdapterName() const override;
@@ -98,6 +100,11 @@ namespace RHI
 		// Fills an upload buffer of the size, records the copy from it in a list of its own and executes the list.
 		template <typename TFill, typename TRecord>
 		void CopyFromUploadBuffer(uint64_t size, TFill fill, TRecord record);
+
+		// Records the copy into a readback buffer of the size in a list of its own, executes the list, waits for the GPU and passes
+		// the mapped buffer to `read`.
+		template <typename TRecord, typename TRead>
+		void CopyToReadbackBuffer(uint64_t size, TRecord record, TRead read);
 
 		HRESULT SignalQueue() noexcept;
 		HRESULT WaitForSubmission(uint64_t submission) noexcept;

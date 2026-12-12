@@ -24,6 +24,13 @@ namespace Particles
 		void Start() override;
 		void OnDestroy() override;
 
+		// The emitter, with the asset path and fingerprint of its effect. A snapshot whose effect has another fingerprint than the file
+		// has now leaves the system as Start would: the effect at `effect`, from the start of its cycle if it plays at start. So does
+		// a snapshot without the state of a started system, which also takes a new number from the module (ParticleModule). The
+		// particles that live on the GPU are in the state of the module, which gives them only to a system that kept its effect.
+		void SaveState(Json::Object& state, const Scene::StateWriter& writer) const override;
+		void LoadState(const Json::Object& state, const Scene::StateReader& reader) override;
+
 		// The asset path of the effect, like "Particles/Embers.json". Read in Start.
 		PROPERTY() std::string effect;
 		PROPERTY() bool playOnStart = true;
@@ -46,9 +53,13 @@ namespace Particles
 	private:
 		friend class ParticleModule;
 
+		// The effect at the path and the emitter as Start leaves them.
+		void Restart(ParticleModule& particles, std::string_view path);
+
 		ParticleModule* m_module = nullptr;		// Set once Start has added the system.
 		std::optional<bool> m_playAtStart;		// What Play or Stop chose before Start, instead of playOnStart.
 		std::shared_ptr<const ParticleEffect> m_effect;
+		std::string m_effectPath;	// That m_effect was loaded from, which the property can leave.
 		uint64_t m_instance = 0;
 		EmitterState m_emitter;
 		SpawnStep m_spawn = {};

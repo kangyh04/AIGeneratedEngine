@@ -5,7 +5,11 @@
 #include "..\Common\Win32Helper.h"
 #include "..\Renderer\WorldRenderer.h"
 #include "..\RHID3D12\CreateD3D12Device.h"
+#include "..\Scene\SaveModule.h"
+#include "..\Sprites\Thumbnail.h"
 
+#include <map>
+#include <optional>
 #include <utility>
 
 namespace CustomEngine
@@ -13,6 +17,7 @@ namespace CustomEngine
 	namespace
 	{
 		constexpr RHI::Format c_backBufferFormat = RHI::Format::B8G8R8A8Srgb;
+		constexpr uint32_t c_thumbnailWidth = 320;	// Pixels of the thumbnail of a save.
 
 		namespace DisplayMetrics
 		{
@@ -61,6 +66,18 @@ namespace CustomEngine
 			return { windowWidth, windowHeight, windowWidth, windowHeight };
 		}
 
+		Scene::SaveModule* FindSaveModule(const Scene::World& world)
+		{
+			for (const std::unique_ptr<Scene::Module>& module : world.GetModules())
+			{
+				if (Scene::SaveModule* const saves = dynamic_cast<Scene::SaveModule*>(module.get()))
+				{
+					return saves;
+				}
+			}
+			return nullptr;
+		}
+
 		void LogValidationMessage(std::string_view message) noexcept
 		{
 			LogLine(std::format("Validation layer: {}", message));
@@ -87,7 +104,9 @@ namespace CustomEngine
 #endif
 
 		// Creates the device, the swap chain and the renderer again when the device is lost or the default GPU changes, without
-		// touching the world: the components hold no GPU objects.
+		// touching the world: the components hold no GPU objects, and the module keeps the images of the textures that the game
+		// added. The frame of a save (Scene::SaveModule) is read back before it is presented and shrunk on the CPU into the
+		// thumbnail of the save.
 		class RhiGraphics final : public GraphicsModule, public AppModule
 		{
 		public:
@@ -169,12 +188,63 @@ namespace CustomEngine
 				// Kept here, as the renderer goes with a lost device.
 				m_drawStats = m_renderer->GetDrawStats();
 				m_device->SubmitFrame();
+				// Before Present, after which a flip model swap chain discards the image. Only the frame of a save waits for the GPU.
+				if (const Scene::SaveModule* const saves = FindSaveModule(world); saves != nullptr && saves->IsSavePending())
+				{
+					CaptureThumbnail(*backBuffer);
+				}
 				m_swapChain->Present();
+			}
+
+			// Render has only a const world.
+			void EndFrame(Scene::World& world) override
+			{
+				if (std::optional<Sprites::Image> thumbnail = std::exchange(m_thumbnail, std::nullopt))
+				{
+					// Render found the module that it is for.
+					FindSaveModule(world)->SetThumbnail(std::move(*thumbnail));
+				}
 			}
 
 			DrawStats GetDrawStats() const override
 			{
 				return m_drawStats;
+			}
+
+			std::span<const std::unique_ptr<WorldPass>> GetWorldPasses() const override
+			{
+				return m_renderer->GetPasses();
+			}
+
+			void AddTexture(const std::string& name, Sprites::Image image) override
+			{
+				CheckTextureName(name);
+				if (m_textures.contains(name))
+				{
+					throw std::invalid_argument(std::format("A texture named \"{}\" was added before.", name));
+				}
+				// A lost device creates nothing; the next frame adds the texture to the renderer of the new one.
+				if (!m_device->IsLost())
+				{
+					m_renderer->AddTexture(name, image);
+				}
+				m_textures.emplace(name, std::move(image));
+			}
+
+			void RemoveTexture(const std::string& name) override
+			{
+				const auto found = m_textures.find(name);
+				if (found == m_textures.end())
+				{
+					throw std::invalid_argument(std::format("No texture is named \"{}\".", name));
+				}
+				// After AddTexture on a lost device the renderer lacks it, and the next frame replaces that renderer. After Shutdown,
+				// when the world destroys the components that added textures, there is none.
+				if (m_renderer != nullptr && !m_device->IsLost())
+				{
+					m_renderer->RemoveTexture(name);
+				}
+				m_textures.erase(found);
 			}
 
 			void Shutdown() override
@@ -195,6 +265,28 @@ namespace CustomEngine
 				m_swapChain = m_device->CreateSwapChain(m_window, size.Width, size.Height, c_backBufferFormat);
 				m_renderer = std::make_unique<WorldRenderer>(*m_device, c_backBufferFormat, m_assetRoot, m_worldPasses);
 				m_renderer->SetOutputSize(size.Width, size.Height, size.WindowWidth, size.WindowHeight);
+				for (const auto& [name, image] : m_textures)
+				{
+					m_renderer->AddTexture(name, image);
+				}
+			}
+
+			// A device that is lost, also while it finishes the frame, leaves the save without a thumbnail; the next frame creates a
+			// new one.
+			void CaptureThumbnail(const RHI::Texture& backBuffer)
+			{
+				try
+				{
+					const RHI::TexturePixels pixels = m_device->ReadTexture(backBuffer);
+					m_thumbnail = Sprites::ShrinkBgra(pixels.width, pixels.height, pixels.rows, c_thumbnailWidth);
+				}
+				catch (const std::runtime_error&)
+				{
+					if (!m_device->IsLost())
+					{
+						throw;
+					}
+				}
 			}
 
 			// Releases everything that uses the device. The device is idle afterwards and can be destroyed.
@@ -215,6 +307,8 @@ namespace CustomEngine
 			std::unique_ptr<RHI::SwapChain> m_swapChain;
 			std::unique_ptr<WorldRenderer> m_renderer;
 			DrawStats m_drawStats = {};
+			std::map<std::string, Sprites::Image, std::less<>> m_textures;	// By name, for the renderer of each device.
+			std::optional<Sprites::Image> m_thumbnail;	// Of the frame of a save, from Render to EndFrame.
 
 			// The image and the commands of the frame from BeginFrame to Render, if the swap chain gave an image.
 			RHI::Texture* m_backBuffer = nullptr;

@@ -37,6 +37,7 @@
 | `AITests` | 콘솔 실행 파일 | 행동 트리 노드·선점·halt 순서·블랙보드·JSON 오류·한도·등록, AI 모듈·`NavAgent`·`Sight`·잎·내비 메시 입력·Level 저장, 데모 트리 시나리오 시험([usage/ai.md](usage/ai.md)) | 없음 |
 | `NetworkTests` | 콘솔 실행 파일 | Null 네트워크 모듈을 World에 넣고 찾기·프레임 갱신·소멸 시험([usage/network.md](usage/network.md)) | 없음 |
 | `ParticleTests` | 콘솔 실행 파일 | 파티클 효과 JSON(모든 멤버, 수명 표, 거부되는 파일)·이미터·충돌 대상 모으기와 가까운 순 고르기·모듈·`ParticleSystem`·Level 저장·데모 에셋 시험(GPU 없이, [internals/particles.md](internals/particles.md)) | 없음 |
+| `SaveTests` | 콘솔 실행 파일 | World 스냅샷의 이어하기 비트 비교·왕복·거부되는 데이터, 슬롯 파일, base64, 이어하기 검사 시험(GPU 없이, [internals/save-load.md](internals/save-load.md)) | 없음 |
 
 의존 방향: `CustomEngine`·플러그인 → `RHI` ← `RHID3D12`, `RHIVulkan`.
 
@@ -105,6 +106,8 @@
 - 스왑체인은 예외로, 소멸할 때 GPU를 기다리고 바로 해제한다. 창 하나에는 스왑체인이 하나만 있을 수 있기 때문이다.
 
 **텍스처와 샘플러.** 셰이더가 읽는 텍스처는 밉이 없는 2D(`CreateTexture`)와 밉이 있는 큐브(`CreateCubeTexture`, 면 순서는 `c_cubeFaces`)이고, 크기는 `c_maxTextureSize`까지다. 형식은 색이면 `R8G8B8A8Srgb`, 그 밖의 0~1 데이터면 `R8G8B8A8Unorm`(한 채널이면 `R8Unorm`), 0~1 밖의 값이면 `R16G16B16A16Float`·`R16G16Float`이다. 큐브에서 방향이 면·텍셀을 고르는 방식은 Vulkan의 큐브 면 선택을 따른다([rhi-mapping.md](rhi-mapping.md)). `Srgb` 텍스처는 샘플링할 때 빨강·초록·파랑을 필터 전에 선형으로 풀고 알파는 그대로 둔다. 만들 때 픽셀을 복사하고, 그 뒤에 제출한 프레임은 배리어 없이 읽는다. 렌더 타깃·배리어에 쓰는 `Texture`와는 다른 클래스다. 샘플러는 디바이스가 만드는 고정 세트(깊이 비교 샘플러 포함)이고, 번호는 `RHI\Types.h`의 상수가 정본이다. 샘플러를 만드는 인터페이스는 없다.
+
+**CPU로 읽기.** `ReadBuffer`(쓰기 버퍼 전체)와 `ReadTexture`(`Present` 상태인 밉 하나짜리 2D 텍스처, 패딩 없는 행)는 지금까지 제출한 작업의 결과를 CPU로 복사한다. 부를 때마다 GPU를 기다리므로 매 프레임 부르는 용도가 아니다. `BeginFrame`과 `SubmitFrame` 사이에서는 `std::invalid_argument`, 디바이스를 잃으면 `std::runtime_error`다. 스왑체인 이미지는 `SubmitFrame`과 `Present` 사이에 읽는다. `Present` 뒤에는 내용이 보장되지 않는다.
 
 **깊이 텍스처.** 깊이를 쓴 뒤 셰이더가 읽는 텍스처(그림자 맵)는 `DepthTexture`(`CreateDepthTexture`)다. 슬라이스 배열이고(슬라이스 수 상한 `c_maxTextureSlices`), `BeginRendering`이 슬라이스 하나를 지우고 깊이 대상으로 묶는다. 셰이더는 바인드리스 번호로 `Texture2DArray<float>`를 받아 깊이 비교 샘플러로 읽는다. 상태는 `Undefined`·`DepthWrite`·`PixelShaderRead`만 쓰고, 배리어는 모든 슬라이스에 한 번에 건다. 화면용 깊이 버퍼(`CreateDepthBuffer`)와는 다른 클래스다.
 

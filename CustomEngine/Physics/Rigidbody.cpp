@@ -3,6 +3,7 @@
 #include "PhysicsModule.h"
 
 #include "..\Scene\World.h"
+#include "..\Scene\WorldSnapshot.h"
 
 namespace Physics
 {
@@ -21,5 +22,11 @@ namespace Physics
 			m_physics->RemoveRigidbody(*this);
 			m_physics = nullptr;
 		}
+	}
+
+	// The physics module takes the rigidbody back with its own state (PhysicsModule::LoadState).
+	void Rigidbody::LoadState(const Json::Object&, const Scene::StateReader& reader)
+	{
+		m_physics = HasStarted() ? &reader.GetWorld().GetModule<PhysicsModule>() : nullptr;
 	}
 }

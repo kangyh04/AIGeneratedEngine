@@ -26,6 +26,12 @@ namespace Animation
 		void Start() override;
 		void OnDestroy() override;
 
+		// What it plays, with the controller that it loaded and its parameters. A snapshot whose controller has another fingerprint
+		// than the file has now, or whose clip no longer holds the time that it played at, leaves the animator as it would be right
+		// after Start: the controller of its property from its default states, or no clip.
+		void SaveState(Json::Object& state, const Scene::StateWriter& writer) const override;
+		void LoadState(const Json::Object& state, const Scene::StateReader& reader) override;
+
 		// Clip seconds per frame second; below 0 the clips play backwards. The animation module throws std::invalid_argument for
 		// a frame in which the frame time times the speed is not finite.
 		PROPERTY() float speed = 1.0f;
@@ -122,6 +128,7 @@ namespace Animation
 		// What a controller plays, once loaded.
 		struct ControllerPlayback
 		{
+			std::string path;	// That it was loaded from, which the property can leave.
 			const Controller* controller = nullptr;
 			std::vector<ParameterValue> parameters;	// In the order of Controller::GetParameters.
 			std::vector<LayerPlayback> layers;
@@ -136,6 +143,12 @@ namespace Animation
 		ParameterValue& FindParameter(std::string_view name, ParameterType type) const;
 		LayerPlayback& FindLayer(size_t layer) const;
 		PlayingState StartState(std::string_view stateName, size_t layer) const;
+		// Plays nothing, or with a controller and once started its default states, as after Start.
+		void Restart();
+		// Whether the state fits the controller and the clips that the module has now; reading fails for state that is not of their
+		// shape.
+		bool LoadClips(const Json::Object& clips, const Scene::StateReader& reader);
+		bool LoadController(const Json::Object& playback, const Scene::StateReader& reader);
 
 		Fade<Playing> m_clips;	// Without a controller.
 		mutable ControllerPlayback m_controllerPlayback;	// Loaded also by the calls that only read it.

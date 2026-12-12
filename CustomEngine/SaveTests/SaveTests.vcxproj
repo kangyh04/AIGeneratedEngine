@@ -1,0 +1,207 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{ee8ca86c-63bd-49c1-848f-5d075946127e}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>SaveTests</RootNamespace>
+    <MinimumVisualStudioVersion>14.0</MinimumVisualStudioVersion>
+    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+    <Import Project="..\Reflection\Reflection.props" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Link>
+      <SubSystem>Console</SubSystem>
+    </Link>
+    <ClCompile>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalOptions>/bigobj /utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Link>
+      <SubSystem>Console</SubSystem>
+    </Link>
+    <ClCompile>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalOptions>/bigobj /utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="..\Plugins\AI\AIModule.h" />
+    <ClInclude Include="..\Plugins\AI\BehaviorTree.h" />
+    <ClInclude Include="..\Plugins\AI\BehaviorTreeComponent.h" />
+    <ClInclude Include="..\Plugins\AI\NavAgent.h" />
+    <ClInclude Include="..\Plugins\AI\NavigationLeaves.h" />
+    <ClInclude Include="..\Plugins\AI\Sight.h" />
+    <ClInclude Include="..\Json\Json.h" />
+    <ClInclude Include="..\Math\Vector.h" />
+    <ClInclude Include="..\Plugins\AI\NavMesh.h" />
+    <ClInclude Include="..\Meshes\MeshFile.h" />
+    <ClInclude Include="..\Meshes\Skeleton.h" />
+    <ClInclude Include="..\Physics\BroadPhase.h" />
+    <ClInclude Include="..\Spatial\Bounds.h" />
+    <ClInclude Include="..\Spatial\Octree.h" />
+    <ClInclude Include="..\Physics\CharacterController.h" />
+    <ClInclude Include="..\Physics\Collider.h" />
+    <ClInclude Include="..\Physics\Collision.h" />
+    <ClInclude Include="..\Physics\ConvexHull.h" />
+    <ClInclude Include="..\Physics\TriangleMesh.h" />
+    <ClInclude Include="..\Physics\ContactListener.h" />
+    <ClInclude Include="..\Physics\PhysicsModule.h" />
+    <ClInclude Include="..\Physics\Rigidbody.h" />
+    <ClInclude Include="..\Scene\AssetPath.h" />
+    <ClInclude Include="..\Scene\Component.h" />
+    <ClInclude Include="..\Scene\GameObject.h" />
+    <ClInclude Include="..\Scene\Level.h" />
+    <ClInclude Include="..\Scene\LevelFile.h" />
+    <ClInclude Include="..\Scene\Module.h" />
+    <ClInclude Include="..\Scene\Transform.h" />
+    <ClInclude Include="..\Scene\World.h" />
+    <ClInclude Include="..\Scene\SkinnedMeshRenderer.h" />
+    <ClInclude Include="..\Plugins\Animation\AnimationEventListener.h" />
+    <ClInclude Include="..\Plugins\Animation\AnimationModule.h" />
+    <ClInclude Include="..\Plugins\Animation\Animator.h" />
+    <ClInclude Include="..\Plugins\Animation\Clip.h" />
+    <ClInclude Include="..\Plugins\Animation\Controller.h" />
+    <ClInclude Include="..\Animation\Curve.h" />
+    <ClInclude Include="..\Plugins\Animation\Fade.h" />
+    <ClInclude Include="..\Animation\JsonNode.h" />
+    <ClInclude Include="..\Animation\Keys.h" />
+    <ClInclude Include="..\Plugins\Animation\Pose.h" />
+    <ClInclude Include="..\Animation\SkeletonClipFile.h" />
+    <ClInclude Include="..\Plugins\Animation\Tracks.h" />
+    <ClInclude Include="..\Sprites\Sprite.h" />
+    <ClInclude Include="..\Sprites\Png.h" />
+    <ClInclude Include="..\Plugins\Animation\SpriteTrack.h" />
+    <ClInclude Include="..\Plugins\Particles\Emitter.h" />
+    <ClInclude Include="..\Plugins\Particles\ParticleColliders.h" />
+    <ClInclude Include="..\Plugins\Particles\ParticleEffect.h" />
+    <ClInclude Include="..\Plugins\Particles\ParticleModule.h" />
+    <ClInclude Include="..\Plugins\Particles\ParticleSystem.h" />
+    <ClInclude Include="..\Audio\AudioListener.h" />
+    <ClInclude Include="..\Audio\AudioModule.h" />
+    <ClInclude Include="..\Audio\AudioSource.h" />
+    <ClInclude Include="..\Audio\MiniaudioOffline.h" />
+    <ClInclude Include="..\Common\Fingerprint.h" />
+    <ClInclude Include="..\Common\Base64.h" />
+    <ClInclude Include="..\Scene\PrefabModule.h" />
+    <ClInclude Include="..\Scene\SaveModule.h" />
+    <ClInclude Include="..\Scene\SaveCheck.h" />
+    <ClInclude Include="..\Scene\SceneJson.h" />
+    <ClInclude Include="..\Scene\WorldSnapshot.h" />
+    <ClInclude Include="TestComponents.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Plugins\AI\AIModule.cpp" />
+    <ClCompile Include="..\Plugins\AI\BehaviorTree.cpp" />
+    <ClCompile Include="..\Plugins\AI\BehaviorTreeComponent.cpp" />
+    <ClCompile Include="..\Plugins\AI\NavAgent.cpp" />
+    <ClCompile Include="..\Plugins\AI\NavigationLeaves.cpp" />
+    <ClCompile Include="..\Plugins\AI\Sight.cpp" />
+    <ClCompile Include="..\Common\Log.cpp" />
+    <ClCompile Include="..\Json\Json.cpp" />
+    <ClCompile Include="..\Plugins\AI\NavMesh.cpp" />
+    <ClCompile Include="..\Plugins\AI\NavMeshQuery.cpp" />
+    <ClCompile Include="..\Meshes\MeshFile.cpp" />
+    <ClCompile Include="..\Meshes\Skeleton.cpp" />
+    <ClCompile Include="..\Physics\BroadPhase.cpp" />
+    <ClCompile Include="..\Physics\CharacterController.cpp" />
+    <ClCompile Include="..\Physics\Collider.cpp" />
+    <ClCompile Include="..\Physics\Collision.cpp" />
+    <ClCompile Include="..\Physics\ConvexHull.cpp" />
+    <ClCompile Include="..\Physics\TriangleMesh.cpp" />
+    <ClCompile Include="..\Spatial\Octree.cpp" />
+    <ClCompile Include="..\Physics\ImpulsePhysics.cpp" />
+    <ClCompile Include="..\Physics\NullPhysics.cpp" />
+    <ClCompile Include="..\Physics\Rigidbody.cpp" />
+    <ClCompile Include="..\Scene\AssetPath.cpp" />
+    <ClCompile Include="..\Scene\Component.cpp" />
+    <ClCompile Include="..\Scene\GameObject.cpp" />
+    <ClCompile Include="..\Scene\Level.cpp" />
+    <ClCompile Include="..\Scene\LevelFile.cpp" />
+    <ClCompile Include="..\Scene\Transform.cpp" />
+    <ClCompile Include="..\Scene\World.cpp" />
+    <ClCompile Include="..\Plugins\Animation\Animator.cpp" />
+    <ClCompile Include="..\Plugins\Animation\Clip.cpp" />
+    <ClCompile Include="..\Plugins\Animation\Controller.cpp" />
+    <ClCompile Include="..\Animation\Curve.cpp" />
+    <ClCompile Include="..\Animation\JsonNode.cpp" />
+    <ClCompile Include="..\Plugins\Animation\KeyframeAnimation.cpp" />
+    <ClCompile Include="..\Plugins\Animation\Pose.cpp" />
+    <ClCompile Include="..\Animation\SkeletonClipFile.cpp" />
+    <ClCompile Include="..\Plugins\Animation\Tracks.cpp" />
+    <ClCompile Include="..\Plugins\Animation\SpriteTrack.cpp" />
+    <ClCompile Include="..\Plugins\Particles\Emitter.cpp" />
+    <ClCompile Include="..\Plugins\Particles\ParticleColliders.cpp" />
+    <ClCompile Include="..\Plugins\Particles\ParticleEffect.cpp" />
+    <ClCompile Include="..\Plugins\Particles\ParticleModule.cpp" />
+    <ClCompile Include="..\Plugins\Particles\ParticleSimulation.cpp" />
+    <ClCompile Include="..\Plugins\Particles\ParticleSystem.cpp" />
+    <ClCompile Include="..\Audio\AudioListener.cpp" />
+    <ClCompile Include="..\Audio\AudioSource.cpp" />
+    <ClCompile Include="..\Audio\MiniaudioAudio.cpp" />
+    <ClCompile Include="..\Audio\NullAudio.cpp" />
+    <ClCompile Include="..\Scene\PrefabModule.cpp" />
+    <ClCompile Include="..\Scene\SaveModule.cpp" />
+    <ClCompile Include="..\Scene\SaveCheck.cpp" />
+    <ClCompile Include="..\Sprites\Png.cpp" />
+    <ClCompile Include="..\Scene\WorldSnapshot.cpp" />
+    <ClCompile Include="main.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\ThirdParty\miniaudio\miniaudio.vcxproj">
+      <Project>{dc249698-23d3-4e84-8461-abd209aca0d3}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

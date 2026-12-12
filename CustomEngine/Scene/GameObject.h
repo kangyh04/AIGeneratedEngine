@@ -77,6 +77,7 @@ namespace Scene
 		friend class Level;
 		friend class LevelFile;
 		friend class World;
+		friend class WorldSnapshot;
 
 		GameObject(Level& level, std::string name);
 

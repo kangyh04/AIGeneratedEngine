@@ -64,6 +64,12 @@
     <ClInclude Include="Common\Log.h">
       <Filter>Common</Filter>
     </ClInclude>
+    <ClInclude Include="Common\Base64.h">
+      <Filter>Common</Filter>
+    </ClInclude>
+    <ClInclude Include="Common\Fingerprint.h">
+      <Filter>Common</Filter>
+    </ClInclude>
     <ClInclude Include="Common\StepTimer.h">
       <Filter>Common</Filter>
     </ClInclude>
@@ -104,6 +110,9 @@
       <Filter>Renderer</Filter>
     </ClInclude>
     <ClInclude Include="Sprites\Png.h">
+      <Filter>Sprites</Filter>
+    </ClInclude>
+    <ClInclude Include="Sprites\Thumbnail.h">
       <Filter>Sprites</Filter>
     </ClInclude>
     <ClInclude Include="Sprites\Billboard.h">
@@ -256,7 +265,19 @@
     <ClInclude Include="Scene\LevelFile.h">
       <Filter>Scene</Filter>
     </ClInclude>
+    <ClInclude Include="Scene\SceneJson.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="Scene\WorldSnapshot.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
     <ClInclude Include="Scene\PrefabModule.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="Scene\SaveModule.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="Scene\SaveCheck.h">
       <Filter>Scene</Filter>
     </ClInclude>
     <ClInclude Include="Scene\Light.h">
@@ -370,6 +391,9 @@
     <ClCompile Include="Modules\NullGraphics.cpp">
       <Filter>Modules</Filter>
     </ClCompile>
+    <ClCompile Include="Modules\NullInput.cpp">
+      <Filter>Modules</Filter>
+    </ClCompile>
     <ClCompile Include="Modules\RhiGraphics.cpp">
       <Filter>Modules</Filter>
     </ClCompile>
@@ -433,7 +457,16 @@
     <ClCompile Include="Scene\LevelFile.cpp">
       <Filter>Scene</Filter>
     </ClCompile>
+    <ClCompile Include="Scene\WorldSnapshot.cpp">
+      <Filter>Scene</Filter>
+    </ClCompile>
     <ClCompile Include="Scene\PrefabModule.cpp">
+      <Filter>Scene</Filter>
+    </ClCompile>
+    <ClCompile Include="Scene\SaveModule.cpp">
+      <Filter>Scene</Filter>
+    </ClCompile>
+    <ClCompile Include="Scene\SaveCheck.cpp">
       <Filter>Scene</Filter>
     </ClCompile>
     <ClCompile Include="Scene\EnvironmentComponent.cpp">

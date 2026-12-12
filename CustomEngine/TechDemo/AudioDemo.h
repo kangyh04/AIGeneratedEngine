@@ -59,7 +59,7 @@ namespace CustomEngine
 		PROPERTY() float speed = 1.0f;		// World units per second.
 
 	private:
-		Math::Vector3 m_start = { 0.0f, 0.0f, 0.0f };
-		float m_distance = 0.0f;	// Travelled since the start, less whole round trips.
+		STATE() Math::Vector3 m_start = { 0.0f, 0.0f, 0.0f };
+		STATE() float m_distance = 0.0f;	// Travelled since the start, less whole round trips.
 	};
 }

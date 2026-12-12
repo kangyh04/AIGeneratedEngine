@@ -24,6 +24,7 @@ namespace Physics
 	public:
 		void Start() override;
 		void OnDestroy() override;
+		void LoadState(const Json::Object& state, const Scene::StateReader& reader) override;
 
 		PROPERTY() float friction = 0.6f;		// 0 or more.
 		PROPERTY() float restitution = 0.0f;	// From 0 (no bounce) to 1.

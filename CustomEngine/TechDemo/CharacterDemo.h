@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Physics\ContactListener.h"
-#include "Scene\CameraController.h"
 #include "Scene\GameObject.h"
 #include "Scene\World.h"
 
@@ -35,9 +34,9 @@ namespace CustomEngine
 	private:
 		void SwitchControl();
 
-		Math::Vector3 m_start = {};
-		float m_verticalSpeed = 0.0f;
-		bool m_controlled = false;
+		STATE() Math::Vector3 m_start = {};
+		STATE() float m_verticalSpeed = 0.0f;
+		STATE() bool m_controlled = false;
 	};
 
 	// Turns its game object around `target` with the look controls of the input module, looking at a point pivotHeight above the
@@ -57,7 +56,9 @@ namespace CustomEngine
 		PROPERTY() float pivotHeight = 0.6f;	// Meters above the position of the target.
 
 	private:
-		Scene::CameraAngles m_angles = {};
+		// Scene::CameraAngles, apart so that a snapshot of the world saves them.
+		STATE() float m_yaw = 0.0f;
+		STATE() float m_pitch = 0.0f;
 	};
 
 	// Moves its game object back and forth along the world x axis, halfPath to each side of where it started, slowing down at the
@@ -77,9 +78,9 @@ namespace CustomEngine
 		PROPERTY() float radiansPerSecond = std::numbers::pi_v<float> / 8.0f;
 
 	private:
-		Math::Vector3 m_start = {};
-		float m_phase = 0.0f;	// Radians of the back and forth movement.
-		float m_angle = 0.0f;	// Radians of the turn.
+		STATE() Math::Vector3 m_start = {};
+		STATE() float m_phase = 0.0f;	// Radians of the back and forth movement.
+		STATE() float m_angle = 0.0f;	// Radians of the turn.
 	};
 
 	// Logs the name of what enters and what leaves the trigger collider of its game object.

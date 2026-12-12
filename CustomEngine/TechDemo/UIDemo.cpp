@@ -7,9 +7,7 @@
 #include "..\Physics\PhysicsModule.h"
 #include "..\Renderer\GraphicsModule.h"
 #include "..\Scene\World.h"
-#include "..\UI\Button.h"
 #include "..\UI\ScreenRect.h"
-#include "..\UI\Text.h"
 
 namespace CustomEngine
 {
@@ -29,7 +27,7 @@ namespace CustomEngine
 		constexpr Math::Vector2 c_statsBox = { 640.0f, 28.0f };
 		constexpr float c_statsSize = 20.0f;
 		constexpr Math::Vector2 c_guideOffset = { 16.0f, -16.0f };
-		constexpr Math::Vector2 c_guideBox = { 640.0f, 282.0f };
+		constexpr Math::Vector2 c_guideBox = { 640.0f, 306.0f };
 		constexpr float c_guideSize = 16.0f;
 		constexpr Math::Vector2 c_muteOffset = { -16.0f, 16.0f };
 		constexpr Math::Vector2 c_dropOffset = { -16.0f, 72.0f };
@@ -54,8 +52,8 @@ namespace CustomEngine
 		constexpr char c_dropLabel[] = "상자 다시 떨어뜨리기";
 
 		// The controls of Input\CameraControls.h, the key of MusicMuteToggle (AudioDemo.h), the buttons, the keys of CharacterDriver
-		// (CharacterDemo.h), the hill next to its course (HillDemo.h), the views of the culling demo (CullingDemo.h) and what the fox
-		// of the AI demo does (AIDemo.cpp).
+		// (CharacterDemo.h), the hill next to its course (HillDemo.h), the views of the culling demo (CullingDemo.h), the keys of
+		// SaveMenu (SaveDemo.h) and what the fox of the AI demo does (AIDemo.cpp).
 		constexpr char c_guide[] =
 			"조작\n"
 			"이동: W A S D, 왼쪽 스틱\n"
@@ -68,53 +66,54 @@ namespace CustomEngine
 			"캐릭터(카메라 뒤쪽): C로 조작을 켜고 끈다. 이동과 둘러보기는 같고, Space로 뛴다\n"
 			"언덕(캐릭터 코스 오른쪽): 걸어 오르내리고, 가파른 둔덕은 못 오른다. 고리를 드나들면 콘솔에 남는다\n"
 			"G: 물체 900개 장면을 켜고 안쪽을 보고, 바깥쪽을 보고, 끄고 돌아온다. 그린 물체 수와 물리 시간은 콘솔에도 남는다\n"
+			"F5: 새 슬롯에 저장한다. F9: 마지막에 저장한 슬롯을 불러온다. F6: 슬롯 목록을 켜고 끈다\n"
 			"여우: 순찰하다가 앞쪽 1.5 m 안의 카메라를 보면 쫓아오고, 놓치면 마지막에 본 곳에 간다";
 
 		constexpr char c_statsStart[] = "FPS --";
 		constexpr float c_statsPeriodSeconds = 0.5f;
 		constexpr float c_millisecondsPerSecond = 1000.0f;
-
-		// A game object with a ScreenRect whose pivot is the corner of the window that it keeps its place to.
-		Scene::GameObject& AddPlaced(Scene::Level& level, const char* name, const Math::Vector2& corner, const Math::Vector2& offset,
-			const Math::Vector2& box)
-		{
-			Scene::GameObject& gameObject = *level.CreateGameObject(name);
-			UI::ScreenRect* const rect = gameObject.AddComponent<UI::ScreenRect>();
-			rect->anchor = corner;
-			rect->pivot = corner;
-			rect->position = offset;
-			rect->size = box;
-			return gameObject;
-		}
-
-		UI::Text& AddText(Scene::GameObject& gameObject, const char* text, float size, const Math::Vector4& color, const Math::Vector2& alignment)
-		{
-			UI::Text* const label = gameObject.AddComponent<UI::Text>();
-			label->font = c_font;
-			label->text = text;
-			label->size = size;
-			label->color = color;
-			label->alignment = alignment;
-			return *label;
-		}
-
-		UI::Button& AddButton(Scene::GameObject& gameObject, const Math::Vector4& normal, const Math::Vector4& hover, const Math::Vector4& pressed)
-		{
-			UI::Button* const button = gameObject.AddComponent<UI::Button>();
-			button->normalColor = normal;
-			button->hoverColor = hover;
-			button->pressedColor = pressed;
-			return *button;
-		}
 	}
 
-	void CreateUIDemo(Scene::Level& level)
+	Scene::GameObject& AddPlaced(Scene::Level& level, const char* name, const Math::Vector2& corner, const Math::Vector2& offset,
+		const Math::Vector2& box)
+	{
+		Scene::GameObject& gameObject = *level.CreateGameObject(name);
+		UI::ScreenRect* const rect = gameObject.AddComponent<UI::ScreenRect>();
+		rect->anchor = corner;
+		rect->pivot = corner;
+		rect->position = offset;
+		rect->size = box;
+		return gameObject;
+	}
+
+	UI::Text& AddText(Scene::GameObject& gameObject, const char* text, float size, const Math::Vector4& color, const Math::Vector2& alignment)
+	{
+		UI::Text* const label = gameObject.AddComponent<UI::Text>();
+		label->font = c_font;
+		label->text = text;
+		label->size = size;
+		label->color = color;
+		label->alignment = alignment;
+		return *label;
+	}
+
+	UI::Button& AddButton(Scene::GameObject& gameObject, const Math::Vector4& normal, const Math::Vector4& hover, const Math::Vector4& pressed)
+	{
+		UI::Button* const button = gameObject.AddComponent<UI::Button>();
+		button->normalColor = normal;
+		button->hoverColor = hover;
+		button->pressedColor = pressed;
+		return *button;
+	}
+
+	Scene::GameObject& CreateUIDemo(Scene::Level& level)
 	{
 		Scene::GameObject& stats = AddPlaced(level, "Frame stats", c_topLeft, c_statsOffset, c_statsBox);
 		AddText(stats, c_statsStart, c_statsSize, c_statsColor, c_topLeft);
 		stats.AddComponent<FrameStats>();
 
-		AddText(AddPlaced(level, "Controls guide", c_bottomLeft, c_guideOffset, c_guideBox), c_guide, c_guideSize, c_guideColor, c_bottomLeft);
+		Scene::GameObject& guide = AddPlaced(level, "Controls guide", c_bottomLeft, c_guideOffset, c_guideBox);
+		AddText(guide, c_guide, c_guideSize, c_guideColor, c_bottomLeft);
 
 		Scene::GameObject& mute = AddPlaced(level, "Music button", c_topRight, c_muteOffset, c_buttonBox);
 		AddButton(mute, c_muteNormal, c_muteHover, c_mutePressed);
@@ -127,6 +126,8 @@ namespace CustomEngine
 		dropButton.frame = c_buttonFrame;
 		AddText(drop, c_dropLabel, c_labelSize, c_labelColor, c_center);
 		drop.AddComponent<BoxDropButton>();
+
+		return guide;
 	}
 
 	void FrameStats::Update(float deltaSeconds)

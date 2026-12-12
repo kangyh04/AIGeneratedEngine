@@ -10,6 +10,7 @@
 #include "ParticleDemo.h"
 #include "PhysicsDemo.h"
 #include "Rotator.h"
+#include "SaveDemo.h"
 #include "SpriteDemo.h"
 #include "UIDemo.h"
 
@@ -39,7 +40,7 @@ namespace
 	// A camera that the input moves, looking down at a rotating cube, the physics demo around the cube, the animation demo above
 	// it, the sprite demo around and over everything, the fox of the mesh demo moving by the AI demo, music, a campfire, and behind
 	// the camera a character to control on a course of its own, with a hill of one mesh on its right, and far away a field of many
-	// game objects to watch culling and physics time in, inactive until G.
+	// game objects to watch culling and physics time in, inactive until G. Keys save all of it and load it back.
 	void CreateScene(Scene::World& world, const std::filesystem::path& assetRoot)
 	{
 		Scene::Level& level = world.AddLevel();
@@ -61,7 +62,7 @@ namespace
 		CreateSpriteDemo(level);
 		CreateAIDemo(level, *camera, CreateMeshDemo(level));
 		CreateAudioDemo(level);
-		CreateUIDemo(level);
+		CreateSaveDemo(level, *camera, CreateUIDemo(level));
 		CreateParticleDemo(world, assetRoot);
 		CreateCharacterDemo(world, *camera);
 		CreateHillDemo(world);

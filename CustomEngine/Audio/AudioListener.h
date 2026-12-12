@@ -16,6 +16,7 @@ namespace Audio
 	public:
 		void Start() override;
 		void OnDestroy() override;
+		void LoadState(const Json::Object& state, const Scene::StateReader& reader) override;
 
 	private:
 		AudioModule* m_audio = nullptr;	// Set once Start has added the listener.

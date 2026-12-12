@@ -205,9 +205,9 @@ namespace ReflectionGenerator
 					{
 						ParseGeneratedBody();
 					}
-					else if (text == "PROPERTY")
+					else if (text == "PROPERTY" || text == "STATE")
 					{
-						ParseProperty();
+						ParseMember(text);
 					}
 					else if (text == "{")
 					{
@@ -387,13 +387,15 @@ namespace ReflectionGenerator
 				m_scopes.back().generatedBody = true;
 			}
 
-			void ParseProperty()
+			// PROPERTY() or STATE(), whose name is `marker`: the same declarations, kept in separate lists.
+			void ParseMember(std::string_view marker)
 			{
 				const int line = Line(m_next);
+				const std::string name(marker);
 				SkipMarker();
 				if (m_scopes.empty() || m_scopes.back().kind != ScopeKind::ReflectedClass)
 				{
-					throw ParseError(line, "PROPERTY() has to be directly inside a CLASS() class");
+					throw ParseError(line, name + "() has to be directly inside a CLASS() class");
 				}
 
 				// The type and the name end at '=', '{', ';' or ','. A comma inside <> belongs to the type.
@@ -415,7 +417,7 @@ namespace ReflectionGenerator
 				if (end - start < 2 || !IsIdentifier(Text(end - 1)) ||
 					(terminator != "=" && terminator != "{" && terminator != ";" && terminator != ","))
 				{
-					throw ParseError(line, "PROPERTY() has to be followed by one member variable: 'Type name;' or 'Type name = value;'");
+					throw ParseError(line, name + "() has to be followed by one member variable: 'Type name;' or 'Type name = value;'");
 				}
 
 				// The initializer ends at ';' or ',' outside brackets.
@@ -443,11 +445,11 @@ namespace ReflectionGenerator
 				}
 				if (Text(m_next) == ",")
 				{
-					throw ParseError(Line(m_next), "PROPERTY() has to be followed by a single declaration; declare each member variable separately");
+					throw ParseError(Line(m_next), name + "() has to be followed by a single declaration; declare each member variable separately");
 				}
 				if (Text(m_next) != ";")
 				{
-					throw ParseError(line, "expected ';' at the end of the PROPERTY() declaration");
+					throw ParseError(line, "expected ';' at the end of the " + name + "() declaration");
 				}
 				m_next++;
 
@@ -463,10 +465,10 @@ namespace ReflectionGenerator
 				const int typeLine = Line(start);
 				if (!IsSupported(type))
 				{
-					throw ParseError(typeLine, "the PROPERTY() type '" + type + "' is not supported: use bool, int32_t, uint32_t, float, "
+					throw ParseError(typeLine, "the " + name + "() type '" + type + "' is not supported: use bool, int32_t, uint32_t, float, "
 						"Math::Vector2, Math::Vector3, Math::Vector4, Math::Quaternion, std::string or a pointer to a CLASS() class");
 				}
-				m_classes.back().properties.push_back({ std::string(Text(end - 1)), type, typeLine });
+				(marker == "STATE" ? m_classes.back().states : m_classes.back().properties).push_back({ std::string(Text(end - 1)), type, typeLine });
 			}
 
 			const std::vector<Token> m_tokens;

@@ -23,6 +23,11 @@ namespace AI
 		void Start() override;
 		void OnDestroy() override;
 
+		// The tree that it runs, with the asset path and fingerprint of its asset. A snapshot whose asset has another fingerprint than
+		// the file has now leaves the component as Start would: a new tree of the asset at `tree`.
+		void SaveState(Json::Object& state, const Scene::StateWriter& writer) const override;
+		void LoadState(const Json::Object& state, const Scene::StateReader& reader) override;
+
 		// nullptr before Start and after OnDestroy.
 		Tree* GetTree() { return m_tree ? &*m_tree : nullptr; }
 
@@ -31,8 +36,12 @@ namespace AI
 	private:
 		friend class AIModule;
 
+		// A new tree of the asset at the path.
+		void MakeTree(AIModule& ai, std::string_view path);
+
 		AIModule* m_ai = nullptr;	// Set once Start has added the component.
 		std::optional<Tree> m_tree;
+		std::string m_treePath;	// That the asset of the tree was loaded from, which the property can leave.
 	};
 
 	// A point of a patrol route (the leaf type "patrol", NavigationLeaves.h) at the position of its game object. The route goes on to

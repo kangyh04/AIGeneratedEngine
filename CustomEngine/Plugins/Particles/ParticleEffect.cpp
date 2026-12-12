@@ -1,6 +1,7 @@
 #include "ParticleEffect.h"
 
 #include "..\..\Animation\Curve.h"
+#include "..\..\Common\Fingerprint.h"
 #include "..\..\Json\Json.h"
 
 #include <algorithm>
@@ -301,6 +302,7 @@ namespace Particles
 			"gravity", "colorOverLife", "sizeOverLife", "blend", "texture", "sheet", "collision", "depthFade", "castShadows" });
 
 		auto effect = std::make_shared<ParticleEffect>();
+		effect->fingerprint = Common::Fingerprint(text);
 		effect->maxParticles = GetUInt32(file, "maxParticles", 1, c_maxParticles);
 		ReadEmitter(file, root, source, *effect);
 		effect->rate = GetFloat(file, "rate", 0.0f, c_maxRate);

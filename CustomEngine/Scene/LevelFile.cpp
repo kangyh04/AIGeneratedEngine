@@ -1,17 +1,14 @@
 #include "LevelFile.h"
 
 #include "AssetPath.h"
+#include "SceneJson.h"
 
 #include "..\Common\Log.h"
 #include "..\Json\Json.h"
 
-#include <array>
-#include <cmath>
 #include <cstdint>
 #include <format>
 #include <fstream>
-#include <initializer_list>
-#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -21,9 +18,6 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
-
-// A type added to PropertyType then fails to build here until WriteValue and ReadValue take it.
-#pragma warning(error : 4062)
 
 // The data is a JSON object (Json.h):
 //   "format": "CustomEngine.Level", "version": 1
@@ -48,21 +42,10 @@
 
 namespace Scene
 {
-	// A copy of a prefab in a level, which its game objects share.
-	struct PrefabInstance
-	{
-		std::string prefab;	// The asset path of the prefab file.
-		uint64_t root;		// The id in the prefab of its game object without a parent.
-	};
+	using namespace Data;
 
 	namespace
 	{
-		using Reflection::PropertyInfo;
-		using Reflection::PropertyType;
-		using Reflection::TypeInfo;
-
-		using Id = uint64_t;
-
 		constexpr std::string_view c_levelFormat = "CustomEngine.Level";
 		constexpr std::string_view c_prefabFormat = "CustomEngine.Prefab";
 		constexpr uint32_t c_version = 1;	// Of both formats.
@@ -73,34 +56,6 @@ namespace Scene
 		// What the data holds, in errors.
 		constexpr std::string_view c_level = "level";
 		constexpr std::string_view c_prefab = "prefab";
-
-		// The property with this name declared in the class named className, which is `type` or one of its parents, and that
-		// class. nullptr for both if there is none.
-		std::pair<const PropertyInfo*, const TypeInfo*> FindProperty(const TypeInfo& type, std::string_view className, std::string_view name)
-		{
-			for (const TypeInfo* declaring = &type; declaring != nullptr; declaring = declaring->parent)
-			{
-				if (declaring->name != className)
-				{
-					continue;
-				}
-				for (const PropertyInfo& property : declaring->properties)
-				{
-					if (property.name == name)
-					{
-						return { &property, declaring };
-					}
-				}
-				break;
-			}
-			return { nullptr, nullptr };
-		}
-
-		std::string Utf8(const std::filesystem::path& path)
-		{
-			const std::u8string text = path.u8string();
-			return std::string(text.begin(), text.end());
-		}
 
 		std::string PrefabSource(const std::filesystem::path& path)
 		{
@@ -127,125 +82,6 @@ namespace Scene
 		}
 
 		// ------------------------------------------------------------------------------------------------------------ Save
-
-		// How the data names every object of the level or the prefab by its complete object, which readPointer returns: its id,
-		// the reference of an object of a prefab instance in a level, or null for one that is not saved, to which pointers are
-		// saved as null.
-		using ObjectIds = std::unordered_map<const void*, Json::Value>;
-
-		// what: what is saved, c_level or c_prefab.
-		[[noreturn]] void FailToSave(std::string_view what, const TypeInfo& declaring, const PropertyInfo& property, const GameObject& owner,
-			std::string_view reason)
-		{
-			throw std::runtime_error(std::format("Cannot save the {}: the property {}::{} of the game object \"{}\" {}.", what, declaring.name,
-				property.name, owner.name, reason));
-		}
-
-		Json::Value WriteValue(const PropertyInfo& property, void* part, const ObjectIds& objects, std::string_view what, const TypeInfo& declaring,
-			const GameObject& owner)
-		{
-			const auto number = [&](float value) -> Json::Value
-			{
-				if (!std::isfinite(value))
-				{
-					FailToSave(what, declaring, property, owner, std::format("holds {}, which JSON has no number for", value));
-				}
-				return value;
-			};
-			const auto numbers = [&](std::initializer_list<float> values) -> Json::Value
-			{
-				Json::Array array;
-				for (const float value : values)
-				{
-					array.push_back(number(value));
-				}
-				return array;
-			};
-
-			Json::Value value;
-			switch (property.type)
-			{
-			case PropertyType::Bool:
-				value = property.Value<bool>(part);
-				break;
-			case PropertyType::Int32:
-				value = property.Value<int32_t>(part);
-				break;
-			case PropertyType::UInt32:
-				value = property.Value<uint32_t>(part);
-				break;
-			case PropertyType::Float:
-				value = number(property.Value<float>(part));
-				break;
-			case PropertyType::Vector2:
-			{
-				const Math::Vector2& vector = property.Value<Math::Vector2>(part);
-				value = numbers({ vector.x, vector.y });
-				break;
-			}
-			case PropertyType::Vector3:
-			{
-				const Math::Vector3& vector = property.Value<Math::Vector3>(part);
-				value = numbers({ vector.x, vector.y, vector.z });
-				break;
-			}
-			case PropertyType::Vector4:
-			{
-				const Math::Vector4& vector = property.Value<Math::Vector4>(part);
-				value = numbers({ vector.x, vector.y, vector.z, vector.w });
-				break;
-			}
-			case PropertyType::Quaternion:
-			{
-				const Math::Quaternion& quaternion = property.Value<Math::Quaternion>(part);
-				value = numbers({ quaternion.x, quaternion.y, quaternion.z, quaternion.w });
-				break;
-			}
-			case PropertyType::String:
-				value = property.Value<std::string>(part);
-				break;
-			case PropertyType::Pointer:
-				if (const void* const pointee = property.readPointer(part))
-				{
-					const auto found = objects.find(pointee);
-					if (found == objects.end())
-					{
-						FailToSave(what, declaring, property, owner, std::format("points to something that is not in the {}", what));
-					}
-					value = found->second;
-				}
-				break;
-			}
-			return value;
-		}
-
-		template <typename T>
-		Json::Value WriteProperties(T& object, const ObjectIds& objects, std::string_view what, const GameObject& owner)
-		{
-			Json::Object classes;
-			for (const TypeInfo* declaring = &object.GetType(); declaring != nullptr; declaring = declaring->parent)
-			{
-				if (declaring->properties.empty())
-				{
-					continue;
-				}
-				void* const part = Reflection::PartOf(object, *declaring);
-				Json::Object values;
-				for (const PropertyInfo& property : declaring->properties)
-				{
-					values.push_back({ std::string(property.name), WriteValue(property, part, objects, what, *declaring, owner) });
-				}
-				classes.push_back({ std::string(declaring->name), std::move(values) });
-			}
-			return classes;
-		}
-
-		std::vector<std::byte> Bytes(const Json::Value& file)
-		{
-			const std::string text = Json::Write(file);
-			const std::span<const std::byte> bytes = std::as_bytes(std::span(text));
-			return std::vector<std::byte>(bytes.begin(), bytes.end());
-		}
 
 		// shortcut: a failed write leaves a partial file in place of the old one; write a temporary file and rename it once levels are
 		// saved over files that matter, like by an editor.
@@ -274,285 +110,10 @@ namespace Scene
 
 		// ------------------------------------------------------------------------------------------------------------ Load
 
-		// source: names the data, like a file. where: the path in the data, like gameObjects[2].transform.
-		[[noreturn]] void Fail(std::string_view source, std::string_view where, std::string_view message)
-		{
-			throw std::runtime_error(std::format("{}, {}: {}.", source, where, message));
-		}
-
-		// An object named by data: its id, or with a placement, its id in the prefab of the prefab instance of that placement.
-		struct Reference
-		{
-			std::optional<Id> placement;
-			Id id;
-		};
-
-		std::string ToText(const Reference& reference)
-		{
-			return reference.placement ? std::format("[{}, {}]", *reference.placement, reference.id) : std::format("{}", reference.id);
-		}
-
-		// The reference that the value is, if it is one.
-		std::optional<Reference> AsReference(const Json::Value& value)
-		{
-			constexpr size_t c_placementAndId = 2;
-			if (const std::optional<Id> id = value.AsNumber<Id>())
-			{
-				return Reference{ std::nullopt, *id };
-			}
-			const Json::Array* const pair = value.AsArray();
-			if (pair == nullptr || pair->size() != c_placementAndId)
-			{
-				return std::nullopt;
-			}
-			const std::optional<Id> placement = (*pair)[0].AsNumber<Id>();
-			const std::optional<Id> id = (*pair)[1].AsNumber<Id>();
-			if (!placement || !id)
-			{
-				return std::nullopt;
-			}
-			return Reference{ placement, *id };
-		}
-
-		// An object of the data, which reports the members that it lacks or that are of the wrong kind.
-		class Node
-		{
-		public:
-			Node(const Json::Value& value, std::string_view source, std::string path) : m_value(value), m_source(source), m_path(std::move(path))
-			{
-				if (m_value.AsObject() == nullptr)
-				{
-					Fail("it is not an object");
-				}
-			}
-
-			const std::string& Path() const { return m_path; }
-			const Json::Object& Members() const { return *m_value.AsObject(); }
-
-			[[noreturn]] void Fail(std::string_view message) const
-			{
-				Scene::Fail(m_source, m_path, message);
-			}
-
-			// nullptr if there is no member of the name.
-			const Json::Value* Find(std::string_view name) const
-			{
-				return m_value.Find(name);
-			}
-
-			const Json::Value& Get(std::string_view name) const
-			{
-				const Json::Value* const value = m_value.Find(name);
-				if (value == nullptr)
-				{
-					Fail(std::format("\"{}\" is missing", name));
-				}
-				return *value;
-			}
-
-			Node Child(std::string_view name) const
-			{
-				return Node(Get(name), m_source, std::format("{}.{}", m_path, name));
-			}
-
-			const Json::Array& GetArray(std::string_view name) const
-			{
-				return Expect(Get(name).AsArray(), name, "an array");
-			}
-
-			const std::string& GetString(std::string_view name) const
-			{
-				return Expect(Get(name).AsString(), name, "a string");
-			}
-
-			Id GetId(std::string_view name) const
-			{
-				const std::optional<Id> id = Get(name).AsNumber<Id>();
-				if (!id)
-				{
-					Fail(std::format("\"{}\" is not an id, an integer from 0 to {}", name, std::numeric_limits<Id>::max()));
-				}
-				return *id;
-			}
-
-			// Nothing for null.
-			std::optional<Reference> GetReferenceOrNull(std::string_view name) const
-			{
-				const Json::Value& value = Get(name);
-				if (value.IsNull())
-				{
-					return std::nullopt;
-				}
-				const std::optional<Reference> reference = AsReference(value);
-				if (!reference)
-				{
-					Fail(std::format("\"{}\" is not an id, an integer from 0 to {}, nor an array of two ids, nor null", name,
-						std::numeric_limits<Id>::max()));
-				}
-				return reference;
-			}
-
-		private:
-			template <typename T>
-			const T& Expect(const T* value, std::string_view name, std::string_view kind) const
-			{
-				if (value == nullptr)
-				{
-					Fail(std::format("\"{}\" is not {}", name, kind));
-				}
-				return *value;
-			}
-
-			const Json::Value& m_value;
-			std::string_view m_source;
-			std::string m_path;
-		};
-
-		// An object that a pointer property can point to.
-		struct Target
-		{
-			void* object;	// The complete object.
-			const TypeInfo* type;
-		};
-
-		template <typename T>
-		Target TargetOf(T& object)
-		{
-			return { dynamic_cast<void*>(&object), &object.GetType() };
-		}
-
-		// A pointer property, set once all objects of the data exist.
-		struct PendingPointer
-		{
-			const PropertyInfo* property;
-			void* part;		// Of the class that declares the property.
-			Reference reference;
-			std::string path;
-		};
-
-		// The floats of an array of N numbers that floats hold. Nothing for another value.
-		template <size_t N>
-		std::optional<std::array<float, N>> Floats(const Json::Value& value)
-		{
-			const Json::Array* const array = value.AsArray();
-			if (array == nullptr || array->size() != N)
-			{
-				return std::nullopt;
-			}
-			std::array<float, N> floats = {};
-			for (size_t i = 0; i < N; i++)
-			{
-				const std::optional<float> element = (*array)[i].AsNumber<float>();
-				if (!element)
-				{
-					return std::nullopt;
-				}
-				floats[i] = *element;
-			}
-			return floats;
-		}
-
-		template <typename T>
-		void SetIfPresent(T& property, const std::optional<T>& value)
-		{
-			if (value)
-			{
-				property = *value;
-			}
-		}
-
-		// Sets the property to the value if the value can be one of its type.
-		void ReadValue(const Json::Value& value, const PropertyInfo& property, void* part, std::vector<PendingPointer>& pointers,
-			std::string_view objectPath, std::string_view className)
-		{
-			switch (property.type)
-			{
-			case PropertyType::Bool:
-				if (const bool* const boolean = value.AsBool())
-				{
-					property.Value<bool>(part) = *boolean;
-				}
-				break;
-			case PropertyType::Int32:
-				SetIfPresent(property.Value<int32_t>(part), value.AsNumber<int32_t>());
-				break;
-			case PropertyType::UInt32:
-				SetIfPresent(property.Value<uint32_t>(part), value.AsNumber<uint32_t>());
-				break;
-			case PropertyType::Float:
-				SetIfPresent(property.Value<float>(part), value.AsNumber<float>());
-				break;
-			case PropertyType::Vector2:
-				if (const std::optional<std::array<float, 2>> floats = Floats<2>(value))
-				{
-					property.Value<Math::Vector2>(part) = { (*floats)[0], (*floats)[1] };
-				}
-				break;
-			case PropertyType::Vector3:
-				if (const std::optional<std::array<float, 3>> floats = Floats<3>(value))
-				{
-					property.Value<Math::Vector3>(part) = { (*floats)[0], (*floats)[1], (*floats)[2] };
-				}
-				break;
-			case PropertyType::Vector4:
-				if (const std::optional<std::array<float, 4>> floats = Floats<4>(value))
-				{
-					property.Value<Math::Vector4>(part) = { (*floats)[0], (*floats)[1], (*floats)[2], (*floats)[3] };
-				}
-				break;
-			case PropertyType::Quaternion:
-				if (const std::optional<std::array<float, 4>> floats = Floats<4>(value))
-				{
-					property.Value<Math::Quaternion>(part) = { (*floats)[0], (*floats)[1], (*floats)[2], (*floats)[3] };
-				}
-				break;
-			case PropertyType::String:
-				if (const std::string* const text = value.AsString())
-				{
-					property.Value<std::string>(part) = *text;
-				}
-				break;
-			case PropertyType::Pointer:
-				if (value.IsNull())
-				{
-					property.writePointer(part, nullptr);
-				}
-				else if (const std::optional<Reference> reference = AsReference(value))
-				{
-					pointers.push_back({ &property, part, *reference, std::format("{}.properties[\"{}\"].{}", objectPath, className, property.name) });
-				}
-				break;
-			}
-		}
-
-		void ReadProperties(const Node& node, const Target& target, std::vector<PendingPointer>& pointers)
-		{
-			const Node properties = node.Child("properties");
-			for (const Json::Member& classMember : properties.Members())
-			{
-				const Json::Object* const values = classMember.value.AsObject();
-				if (values == nullptr)
-				{
-					properties.Fail(std::format("\"{}\" is not an object", classMember.name));
-				}
-				for (const Json::Member& valueMember : *values)
-				{
-					const auto [property, declaring] = FindProperty(*target.type, classMember.name, valueMember.name);
-					if (property != nullptr)
-					{
-						ReadValue(valueMember.value, *property, Reflection::Upcast(target.object, *target.type, *declaring), pointers, node.Path(),
-							classMember.name);
-					}
-				}
-			}
-		}
-
 		std::string GameObjectPath(size_t index)
 		{
 			return std::format("gameObjects[{}]", index);
 		}
-
-		constexpr size_t c_root = std::numeric_limits<size_t>::max();	// The parent of a root.
 
 		// The parent of a game object that is read: one that the reference names, or else the one at the index in the level, or
 		// c_root.
@@ -562,39 +123,6 @@ namespace Scene
 			size_t index;
 			std::string path;	// Of the data that gives the parent.
 		};
-
-		// Throws if the parents form a cycle. Every parent is the index of a game object or c_root. `pending` holds the path of
-		// each game object.
-		void CheckParents(const std::vector<size_t>& parents, const std::vector<PendingParent>& pending, std::string_view source)
-		{
-			enum class Visit : uint8_t
-			{
-				NotYet,
-				OnPath,	// An ancestor of the game object that the walk started from.
-				Done,	// Reaches a root.
-			};
-			std::vector<Visit> visits(parents.size(), Visit::NotYet);
-			std::vector<size_t> path;
-			for (size_t start = 0; start < parents.size(); start++)
-			{
-				size_t current = start;
-				while (current != c_root && visits[current] == Visit::NotYet)
-				{
-					visits[current] = Visit::OnPath;
-					path.push_back(current);
-					current = parents[current];
-				}
-				if (current != c_root && visits[current] == Visit::OnPath)
-				{
-					Fail(source, pending[current].path, "the game object is its own ancestor");
-				}
-				for (const size_t visited : path)
-				{
-					visits[visited] = Visit::Done;
-				}
-				path.clear();
-			}
-		}
 
 		// The objects of data by their ids, and the game objects among them by their index in the level.
 		struct Scope
@@ -610,22 +138,9 @@ namespace Scene
 			Scope scope;
 		};
 
-		Json::Value Parse(std::span<const std::byte> data, std::string_view source)
-		{
-			return Json::Parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), source);
-		}
-
 		void CheckFormat(const Node& file, std::string_view format)
 		{
-			if (file.GetString("format") != format)
-			{
-				file.Fail(std::format("the format is not \"{}\"", format));
-			}
-			const std::optional<uint32_t> version = file.Get("version").AsNumber<uint32_t>();
-			if (version != c_version)
-			{
-				file.Fail(version ? std::format("the version is {} instead of {}", *version, c_version) : std::format("the version is not {}", c_version));
-			}
+			Data::CheckFormat(file, format, c_version);
 		}
 
 		// The bytes of the file. Calls fail, which throws, with the end of the message: empty if the file cannot be read, or why
@@ -713,7 +228,7 @@ namespace Scene
 		template <typename T>
 		Json::Value Properties(T& object, const GameObject& owner) const
 		{
-			return WriteProperties(object, m_objects, m_what, owner);
+			return WriteProperties(object, &TypeInfo::properties, m_objects, m_what, owner);
 		}
 
 		Json::Value Write(GameObject& gameObject, Json::Value parent) const
@@ -788,11 +303,11 @@ namespace Scene
 				const Id id = Add(node, TargetOf(*gameObject));
 				m_scope.gameObjects.emplace(id, m_level.m_gameObjects.size() - 1);
 				m_parents.push_back({ node.GetReferenceOrNull("parent"), c_root, node.Path() });
-				ReadProperties(node, TargetOf(*gameObject), m_pointers);
+				ReadProperties(node, "properties", &TypeInfo::properties, TargetOf(*gameObject), m_pointers);
 
 				const Node transform = node.Child("transform");
 				const Id transformId = Add(transform, TargetOf(gameObject->transform));
-				ReadProperties(transform, TargetOf(gameObject->transform), m_pointers);
+				ReadProperties(transform, "properties", &TypeInfo::properties, TargetOf(gameObject->transform), m_pointers);
 				if (instance)
 				{
 					gameObject->m_prefabInstance = instance;
@@ -823,7 +338,7 @@ namespace Scene
 					added.m_gameObject = gameObject;
 					gameObject->m_components.push_back(std::move(component));
 					const Id componentId = Add(componentNode, TargetOf(added));
-					ReadProperties(componentNode, TargetOf(added), m_pointers);
+					ReadProperties(componentNode, "properties", &TypeInfo::properties, TargetOf(added), m_pointers);
 					if (instance)
 					{
 						added.m_prefabId = componentId;
@@ -881,9 +396,9 @@ namespace Scene
 				m_placements.emplace(id, Placement{ prefab, std::move(reader.m_scope) });
 
 				GameObject& rootObject = *m_level.m_gameObjects[root];
-				ReadProperties(node, TargetOf(rootObject), m_pointers);
+				ReadProperties(node, "properties", &TypeInfo::properties, TargetOf(rootObject), m_pointers);
 				const Node transform = node.Child("transform");
-				ReadProperties(transform, TargetOf(rootObject.transform), m_pointers);
+				ReadProperties(transform, "properties", &TypeInfo::properties, TargetOf(rootObject.transform), m_pointers);
 			}
 		}
 
@@ -933,7 +448,7 @@ namespace Scene
 				}
 				parents.push_back(parent.index == c_root ? c_root : parent.index - m_first);
 			}
-			CheckParents(parents, m_parents, m_source);
+			CheckParents(parents, [&](size_t index) -> std::string_view { return m_parents[index].path; }, m_source);
 		}
 
 		// After ResolveParents.

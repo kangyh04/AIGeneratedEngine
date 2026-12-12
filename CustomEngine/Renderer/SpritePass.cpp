@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "SpritePass.h"
 
+#include "GraphicsModule.h"
+
 #include "..\Common\Win32Helper.h"
 #include "..\Scene\AssetPath.h"
 #include "..\Sprites\Billboard.h"
@@ -225,8 +227,33 @@ namespace CustomEngine
 		commandList.EndEvent();
 	}
 
+	void SpritePass::AddTexture(const std::string& name, const Sprites::Image& image)
+	{
+		if (m_textures.contains(name))
+		{
+			throw std::invalid_argument(std::format("A texture named \"{}\" was added before.", name));
+		}
+		std::unique_ptr<RHI::SampledTexture> texture = m_device.CreateTexture(image.width, image.height, RHI::Format::R8G8B8A8Srgb,
+			image.pixels, name.c_str());
+		AddedTexture& added = m_textures.emplace(name, AddedTexture{ { std::move(texture), image.width, image.height },
+			{ Sprites::SpriteSheet::WholeImage(name, image.width, image.height, c_textureFrame), nullptr } }).first->second;
+		added.sheet.image = &added.image;
+	}
+
+	void SpritePass::RemoveTexture(const std::string& name)
+	{
+		if (m_textures.erase(name) == 0)
+		{
+			throw std::invalid_argument(std::format("No texture is named \"{}\".", name));
+		}
+	}
+
 	const SpritePass::LoadedSheet& SpritePass::GetSheet(const std::string& path)
 	{
+		if (const auto found = m_textures.find(path); found != m_textures.end())
+		{
+			return found->second.sheet;
+		}
 		if (const auto found = m_sheets.find(path); found != m_sheets.end())
 		{
 			return found->second;

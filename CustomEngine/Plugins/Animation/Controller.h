@@ -122,6 +122,8 @@ namespace Animation
 
 		std::span<const Parameter> GetParameters() const { return m_parameters; }
 		std::span<const ControllerLayer> GetLayers() const { return m_layers; }	// At least one.
+		// Of the data that it loaded from (Common::Fingerprint).
+		uint64_t GetFingerprint() const { return m_fingerprint; }
 
 		// The same controller gives the same text.
 		std::vector<std::byte> Save() const;
@@ -146,6 +148,7 @@ namespace Animation
 
 		std::vector<Parameter> m_parameters;
 		std::vector<ControllerLayer> m_layers;
+		uint64_t m_fingerprint = 0;
 	};
 
 	// The weights of the children of a Simple1D blend tree, whose thresholds increase, at the value, which is finite: 1 for the

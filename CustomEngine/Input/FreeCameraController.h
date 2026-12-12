@@ -18,6 +18,8 @@ namespace CustomEngine
 		void Update(float deltaSeconds) override;
 
 	private:
-		Scene::CameraAngles m_angles = {};
+		// Scene::CameraAngles, apart so that a snapshot of the world saves them.
+		STATE() float m_yaw = 0.0f;
+		STATE() float m_pitch = 0.0f;
 	};
 }

@@ -1,11 +1,14 @@
 #include "D3D12Device.h"
 
 #include "CreateD3D12Device.h"
+#include "D3D12Resources.h"
 #include "D3D12SwapChain.h"
 
 #include <bit>
 #include <cassert>
 #include <cstring>
+#include <stdexcept>
+#include <utility>
 
 #if defined(_DEBUG)
 #include <dxgidebug.h>
@@ -371,6 +374,75 @@ namespace RHI
 		ReleaseFinished();
 	}
 
+	std::vector<std::byte> D3D12Device::ReadBuffer(const WritableBuffer& buffer)
+	{
+		ID3D12Resource& resource = static_cast<const D3D12WritableBuffer&>(buffer).GetResource();
+		const uint64_t size = resource.GetDesc().Width;
+		std::vector<std::byte> bytes(static_cast<size_t>(size));
+		// No barriers: a buffer can be used without one in every ExecuteCommandLists call that did not use it before.
+		CopyToReadbackBuffer(size, [&](ID3D12GraphicsCommandList7& list, ID3D12Resource& readback)
+		{
+			list.CopyBufferRegion(&readback, 0, &resource, 0, size);
+		}, [&](const std::byte* mapped) { std::memcpy(bytes.data(), mapped, bytes.size()); });
+		return bytes;
+	}
+
+	TexturePixels D3D12Device::ReadTexture(const Texture& texture)
+	{
+		ID3D12Resource& resource = static_cast<const D3D12Texture&>(texture).GetResource();
+		ComPtr<ID3D12Resource2> resource2;
+		ThrowIfFailed(resource.QueryInterface(IID_PPV_ARGS(&resource2)));
+		const D3D12_RESOURCE_DESC1 desc = resource2->GetDesc1();
+		Require(desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc.DepthOrArraySize == 1 && desc.MipLevels == 1,
+			"ReadTexture reads a 2D texture of one slice and one mip.");
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
+		UINT rowCount = 0;
+		UINT64 rowSize = 0;
+		UINT64 totalSize = 0;
+		m_device->GetCopyableFootprints1(&desc, 0, 1, 0, &footprint, &rowCount, &rowSize, &totalSize);
+
+		TexturePixels pixels = { static_cast<uint32_t>(desc.Width), desc.Height, std::vector<std::byte>(static_cast<size_t>(rowSize * rowCount)) };
+		CopyToReadbackBuffer(totalSize, [&](ID3D12GraphicsCommandList7& list, ID3D12Resource& readback)
+		{
+			// The first access in this ExecuteCommandLists call, so SYNC_NONE before it; PRESENT is the layout COMMON.
+			D3D12_TEXTURE_BARRIER barrier = {};
+			barrier.SyncBefore = D3D12_BARRIER_SYNC_NONE;
+			barrier.SyncAfter = D3D12_BARRIER_SYNC_COPY;
+			barrier.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS;
+			barrier.AccessAfter = D3D12_BARRIER_ACCESS_COPY_SOURCE;
+			barrier.LayoutBefore = D3D12_BARRIER_LAYOUT_PRESENT;
+			barrier.LayoutAfter = D3D12_BARRIER_LAYOUT_COPY_SOURCE;
+			barrier.pResource = &resource;
+			barrier.Subresources.IndexOrFirstMipLevel = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+			D3D12_BARRIER_GROUP group = { D3D12_BARRIER_TYPE_TEXTURE, 1 };
+			group.pTextureBarriers = &barrier;
+			list.Barrier(1, &group);
+
+			D3D12_TEXTURE_COPY_LOCATION destination = {};
+			destination.pResource = &readback;
+			destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+			destination.PlacedFootprint = footprint;
+			D3D12_TEXTURE_COPY_LOCATION source = {};
+			source.pResource = &resource;
+			source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+			source.SubresourceIndex = 0;
+			list.CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+
+			std::swap(barrier.SyncBefore, barrier.SyncAfter);
+			std::swap(barrier.AccessBefore, barrier.AccessAfter);
+			std::swap(barrier.LayoutBefore, barrier.LayoutAfter);
+			list.Barrier(1, &group);
+		}, [&](const std::byte* mapped)
+		{
+			for (UINT row = 0; row < rowCount; row++)
+			{
+				std::memcpy(pixels.rows.data() + row * rowSize, mapped + footprint.Offset + uint64_t{ row } * footprint.Footprint.RowPitch,
+					static_cast<size_t>(rowSize));
+			}
+		});
+		return pixels;
+	}
+
 	bool D3D12Device::IsLost() const
 	{
 		return m_lost || FAILED(m_device->GetDeviceRemovedReason());
@@ -517,6 +589,39 @@ namespace RHI
 		// Not ReleaseAfterGpu, which would wait for the frame being recorded.
 		m_released.push_back({ m_lastSubmission, source, c_noBindlessIndex });
 		m_released.push_back({ m_lastSubmission, allocator, c_noBindlessIndex });
+	}
+
+	template <typename TRecord, typename TRead>
+	void D3D12Device::CopyToReadbackBuffer(uint64_t size, TRecord record, TRead read)
+	{
+		Require(!m_recording, "Reading back is not allowed between BeginFrame and SubmitFrame.");
+		// Reading many resources between two frames must not pile up the memory of finished reads.
+		ReleaseFinished();
+
+		// Buffers start in the layout UNDEFINED; a readback heap holds only buffers.
+		const ComPtr<ID3D12Resource> readback = CreateBufferResource(D3D12_HEAP_TYPE_READBACK, size, D3D12_RESOURCE_FLAG_NONE, "Readback buffer");
+		ComPtr<ID3D12CommandAllocator> allocator;
+		ThrowIfFailed(m_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+		ComPtr<ID3D12GraphicsCommandList7> list;
+		ThrowIfFailed(m_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)));
+
+		record(*list.Get(), *readback.Get());
+		ThrowIfFailed(list->Close());
+		// Under the number that Execute gives the list: an error in it or in the wait must not release what the GPU still uses.
+		m_released.push_back({ m_lastSubmission + 1, readback, c_noBindlessIndex });
+		m_released.push_back({ m_lastSubmission + 1, allocator, c_noBindlessIndex });
+		// Map does not wait for the GPU: the fence does.
+		if (!Execute(*list.Get()) || !Succeeded(WaitForSubmission(m_lastSubmission)) || IsLost())
+		{
+			throw std::runtime_error("Cannot read back from the GPU: the device is lost.");
+		}
+
+		void* mapped = nullptr;
+		const D3D12_RANGE readRange = { 0, static_cast<SIZE_T>(size) };
+		ThrowIfFailed(readback->Map(0, &readRange, &mapped));
+		read(static_cast<const std::byte*>(mapped));
+		const D3D12_RANGE noWrite = {};
+		readback->Unmap(0, &noWrite);
 	}
 
 	void D3D12Device::Upload(ID3D12Resource& destination, std::span<const std::byte> data)

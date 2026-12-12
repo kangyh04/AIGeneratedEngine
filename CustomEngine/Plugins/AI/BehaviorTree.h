@@ -18,6 +18,7 @@
 // higher priority is halted after the Tick of that leaf. The same asset, leaves and blackboard give the same ticks and halts.
 #pragma once
 
+#include "..\..\Json\Json.h"
 #include "..\..\Math\Vector.h"
 
 #include <concepts>
@@ -34,6 +35,12 @@
 #include <utility>
 #include <variant>
 #include <vector>
+
+namespace Scene
+{
+	class StateReader;
+	class StateWriter;
+}
 
 namespace AI
 {
@@ -205,6 +212,12 @@ namespace AI
 		// ended, or the tree is halted or destroyed. A leaf that takes over has been ticked by then, so a leaf undoes only what it
 		// started itself. Does not throw, as destroying the tree calls it.
 		virtual void Halt() noexcept {}
+
+		// What the leaf keeps between ticks, for a snapshot of the world (Scene/WorldSnapshot.h), as Scene::Component::SaveState
+		// and LoadState do for components. LoadState gets a new leaf of a tree of the same asset, or an empty object for a snapshot
+		// without its state, and fails through the reader for state that does not fit. The defaults save and take nothing.
+		virtual void SaveState([[maybe_unused]] Json::Object& state, [[maybe_unused]] const Scene::StateWriter& writer) const {}
+		virtual void LoadState([[maybe_unused]] const Json::Object& state, [[maybe_unused]] const Scene::StateReader& reader) {}
 	};
 
 	// An error message for parameters that do not fit, nothing for those that do.
@@ -245,6 +258,8 @@ namespace AI
 
 		std::string_view GetSource() const { return m_source; }
 		std::span<const KeyDeclaration> GetKeys() const { return m_keys; }
+		// Of the text that it loaded from (Common::Fingerprint).
+		uint64_t GetFingerprint() const { return m_fingerprint; }
 
 		// The nodes of leaf types in the order of a depth-first walk from the root, children in their order.
 		size_t GetLeafCount() const { return m_leaves.size(); }
@@ -285,6 +300,7 @@ namespace AI
 		std::vector<KeyDeclaration> m_keys;
 		std::vector<Node> m_nodes;	// The root first.
 		std::vector<LeafNode> m_leaves;
+		uint64_t m_fingerprint = 0;
 	};
 
 	// Runs an asset for one agent. Not copyable, as leaves act on their agent; moving keeps the running nodes running.
@@ -305,6 +321,13 @@ namespace AI
 
 		Blackboard& GetBlackboard() { return m_blackboard; }
 		const Blackboard& GetBlackboard() const { return m_blackboard; }
+		const TreeAsset& GetAsset() const { return *m_asset; }
+
+		// The running nodes, where each sequence goes on, the blackboard and what the leaves save, for a snapshot of the world
+		// (Scene/WorldSnapshot.h). LoadState takes them into a new tree of the same asset, and fails through the reader for state
+		// that does not fit it.
+		void SaveState(Json::Object& state, const Scene::StateWriter& writer) const;
+		void LoadState(const Json::Object& state, const Scene::StateReader& reader);
 
 	private:
 		Status TickNode(uint32_t index);

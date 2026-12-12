@@ -44,7 +44,7 @@ float normalized = animator->GetNormalizedTime(0);
 - 매개변수: `SetBool`·`SetInteger`·`SetFloat`·`SetTrigger`·`ResetTrigger`와 `Get*`. 없는 이름·다른 타입·없는 레이어나 상태는 `std::invalid_argument`다. trigger는 그것을 시험하는 전이를 타거나 `ResetTrigger`할 때까지 켜져 있다.
 - 모드에 맞지 않는 호출(컨트롤러가 있는데 `Play`, 없는데 `SetFloat` 등)은 `std::logic_error`다.
 - 컨트롤러는 `Start`나 그 전 첫 컨트롤러 호출 때 읽고, 그 뒤 `controller`를 바꿔도 다시 읽지 않는다.
-- Level에는 `speed`·`controller`만 저장하고 재생 상태와 매개변수 값은 저장하지 않는다.
+- Level 파일에는 `speed`·`controller`만 쓴다. 재생 상태와 매개변수 값은 게임 세이브에만 담긴다([save-load.md](save-load.md)).
 
 ### 클립 파일
 

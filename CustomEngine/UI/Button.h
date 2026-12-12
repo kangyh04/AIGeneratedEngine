@@ -29,6 +29,8 @@ namespace UI
 	public:
 		void Start() override;
 		void OnDestroy() override;
+		// The state is not saved: the UI module sets it from the pointer in the next frame, and a press held across a save is lost.
+		void LoadState(const Json::Object& state, const Scene::StateReader& reader) override;
 
 		// Linear, alpha not premultiplied, each from 0 to 1.
 		PROPERTY() Math::Vector4 normalColor = { 0.2f, 0.2f, 0.2f, 1.0f };

@@ -3,6 +3,7 @@
 #include "Clip.h"
 
 #include "..\..\Scene\World.h"
+#include "..\..\Scene\WorldSnapshot.h"
 
 #include <algorithm>
 #include <array>
@@ -226,6 +227,7 @@ namespace Animation
 			throw std::logic_error(std::format("The Animator of the game object \"{}\" has no controller.", GetGameObject().name));
 		}
 		const Controller& loaded = GetModule().LoadController(controller);
+		playback.path = controller;
 		playback.parameters.clear();
 		for (const Parameter& parameter : loaded.GetParameters())
 		{
@@ -281,5 +283,210 @@ namespace Animation
 				stateName));
 		}
 		return { static_cast<size_t>(found - layerData.states.begin()), 0.0f, 0.0, 1.0f, true };
+	}
+}
+
+namespace Animation
+{
+	namespace
+	{
+		template <typename TEntry, typename TWrite>
+		Json::Object WriteFade(const Fade<TEntry>& fade, TWrite writeEntry)
+		{
+			Json::Array entries;
+			for (const TEntry& entry : fade.entries)
+			{
+				Json::Object written = writeEntry(entry);
+				written.push_back({ "startWeight", entry.startWeight });
+				written.push_back({ "firstEvaluation", entry.firstEvaluation });
+				entries.push_back(std::move(written));
+			}
+			Json::Object object;
+			object.push_back({ "entries", std::move(entries) });
+			object.push_back({ "seconds", fade.seconds });
+			object.push_back({ "elapsed", fade.elapsed });
+			return object;
+		}
+
+		// Whether each entry fits (readEntry), into the fade, which a crossfade with more than one entry needs.
+		template <typename TEntry, typename TRead>
+		bool ReadFade(const Json::Object& object, const Scene::StateReader& reader, Fade<TEntry>& fade, TRead readEntry)
+		{
+			const Json::Array& entries = reader.GetArray(object, "entries");
+			if (entries.size() > c_maxCrossFadeClips)
+			{
+				reader.Fail(std::format("there are {} entries, more than {}", entries.size(), c_maxCrossFadeClips));
+			}
+			fade.entries.clear();
+			for (size_t i = 0; i < entries.size(); i++)
+			{
+				const Scene::StateReader at = reader.At(std::format("entries[{}]", i));
+				const Json::Object& entry = at.Object(entries[i], "entry");
+				std::optional<TEntry> read = readEntry(entry, at);
+				if (!read)
+				{
+					return false;
+				}
+				read->startWeight = at.GetNumber<float>(entry, "startWeight");
+				read->firstEvaluation = at.GetBool(entry, "firstEvaluation");
+				fade.entries.push_back(*read);
+			}
+			fade.seconds = reader.GetNumber<float>(object, "seconds");
+			fade.elapsed = reader.GetNumber<float>(object, "elapsed");
+			if (fade.entries.size() > 1 && !(fade.seconds > 0.0f))
+			{
+				reader.Fail(std::format("a crossfade takes {} s instead of more than 0", fade.seconds));
+			}
+			return true;
+		}
+	}
+
+	void Animator::SaveState(Json::Object& state, const Scene::StateWriter&) const
+	{
+		state.push_back({ "clips", WriteFade(m_clips, [](const Playing& playing)
+			{
+				Json::Object entry;
+				entry.push_back({ "path", std::string(playing.clip.path) });
+				entry.push_back({ "time", playing.time });
+				return entry;
+			}) });
+
+		const ControllerPlayback& playback = m_controllerPlayback;
+		if (playback.controller == nullptr)
+		{
+			state.push_back({ "controller", nullptr });
+			return;
+		}
+		Json::Array parameters;
+		for (const ParameterValue& parameter : playback.parameters)
+		{
+			parameters.push_back(std::visit([](auto value) { return Json::Value(value); }, parameter));
+		}
+		Json::Array layers;
+		for (const LayerPlayback& layer : playback.layers)
+		{
+			Json::Object entry;
+			entry.push_back({ "weight", layer.weight });
+			entry.push_back({ "states", WriteFade(layer.states, [](const PlayingState& playing)
+				{
+					Json::Object written;
+					written.push_back({ "state", playing.state });
+					written.push_back({ "time", playing.time });
+					written.push_back({ "normalizedTime", playing.normalizedTime });
+					return written;
+				}) });
+			layers.push_back(std::move(entry));
+		}
+		Json::Object controllerState;
+		controllerState.push_back({ "path", playback.path });
+		controllerState.push_back({ "fingerprint", playback.controller->GetFingerprint() });
+		controllerState.push_back({ "parameters", std::move(parameters) });
+		controllerState.push_back({ "layers", std::move(layers) });
+		state.push_back({ "controller", std::move(controllerState) });
+	}
+
+	void Animator::LoadState(const Json::Object& state, const Scene::StateReader& reader)
+	{
+		m_animation = HasStarted() ? &GetModule() : nullptr;
+		if (state.empty())
+		{
+			Restart();
+			return;
+		}
+		m_clips = {};
+		m_controllerPlayback = {};
+		const Json::Value& playback = reader.Get(state, "controller");
+		const bool fits = LoadClips(reader.GetChild(state, "clips"), reader.At("clips")) &&
+			(playback.IsNull() || LoadController(reader.Object(playback, "controller"), reader.At("controller")));
+		if (!fits)
+		{
+			Restart();
+		}
+	}
+
+	void Animator::Restart()
+	{
+		m_clips = {};
+		m_controllerPlayback = {};
+		if (HasStarted() && !controller.empty())
+		{
+			UseController();
+		}
+	}
+
+	bool Animator::LoadClips(const Json::Object& clips, const Scene::StateReader& reader)
+	{
+		return ReadFade(clips, reader, m_clips, [this](const Json::Object& entry, const Scene::StateReader& at) -> std::optional<Playing>
+			{
+				const LoadedClip loaded = GetModule().LoadClip(at.GetString(entry, "path"));
+				const float time = at.GetNumber<float>(entry, "time");
+				const float length = loaded.clip->GetLength();
+				if (!(time >= 0.0f && (loaded.clip->IsLooping() ? time < length : time <= length)))
+				{
+					return std::nullopt;
+				}
+				return Playing{ loaded, time, 0.0f, false };
+			});
+	}
+
+	bool Animator::LoadController(const Json::Object& state, const Scene::StateReader& reader)
+	{
+		const std::string& path = reader.GetString(state, "path");
+		const Controller& loaded = GetModule().LoadController(path);
+		if (reader.GetNumber<uint64_t>(state, "fingerprint") != loaded.GetFingerprint())
+		{
+			return false;
+		}
+		ControllerPlayback& playback = m_controllerPlayback;
+		const std::span<const Parameter> parameters = loaded.GetParameters();
+		const Json::Array& values = reader.Array(reader.Get(state, "parameters"), parameters.size(), "parameters");
+		for (size_t i = 0; i < parameters.size(); i++)
+		{
+			switch (parameters[i].type)
+			{
+			case ParameterType::Bool:
+			case ParameterType::Trigger:
+				playback.parameters.push_back(reader.Bool(values[i], parameters[i].name));
+				break;
+			case ParameterType::Int:
+				playback.parameters.push_back(reader.Number<int32_t>(values[i], parameters[i].name));
+				break;
+			case ParameterType::Float:
+				playback.parameters.push_back(reader.Number<float>(values[i], parameters[i].name));
+				break;
+			}
+		}
+		const std::span<const ControllerLayer> layers = loaded.GetLayers();
+		const Json::Array& layerStates = reader.Array(reader.Get(state, "layers"), layers.size(), "layers");
+		for (size_t i = 0; i < layers.size(); i++)
+		{
+			const Scene::StateReader at = reader.At(std::format("layers[{}]", i));
+			const Json::Object& entry = at.Object(layerStates[i], "layer");
+			LayerPlayback& layer = playback.layers.emplace_back();
+			layer.weight = at.GetNumber<float>(entry, "weight");
+			if (!(layer.weight >= 0.0f && layer.weight <= 1.0f))
+			{
+				at.Fail(std::format("the weight is {} instead of from 0 to 1", layer.weight));
+			}
+			const size_t stateCount = layers[i].states.size();
+			ReadFade(at.GetChild(entry, "states"), at.At("states"), layer.states,
+				[stateCount](const Json::Object& playing, const Scene::StateReader& stateReader) -> std::optional<PlayingState>
+				{
+					const size_t index = stateReader.GetNumber<size_t>(playing, "state");
+					if (index >= stateCount)
+					{
+						stateReader.Fail(std::format("the state {} is not one of the {} of the layer", index, stateCount));
+					}
+					return PlayingState{ index, stateReader.GetNumber<float>(playing, "time"), stateReader.GetNumber<double>(playing, "normalizedTime"),
+						0.0f, false };
+				});
+			if (layer.states.entries.empty())
+			{
+				at.Fail("the layer plays no state");
+			}
+		}
+		playback.path = path;
+		playback.controller = &loaded;
+		return true;
 	}
 }

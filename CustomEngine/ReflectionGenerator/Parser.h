@@ -1,4 +1,4 @@
-// Finds the declarations marked with CLASS(), GENERATED_BODY() and PROPERTY() in the text of a header. It does not parse C++:
+// Finds the declarations marked with CLASS(), GENERATED_BODY(), PROPERTY() and STATE() in the text of a header. It does not parse C++:
 // it skips comments, literals and preprocessor directives, follows namespaces and braces, and reads only the marked declarations.
 // shortcut: macros are not expanded and #if is not evaluated, so a marked class inside #if 0 is still generated; evaluate #if
 // when a marked declaration first has to depend on it.
@@ -32,6 +32,7 @@ namespace ReflectionGenerator
 		std::vector<Interface> interfaces;
 		int line;					// of the class name
 		std::vector<Property> properties;
+		std::vector<Property> states;	// marked with STATE()
 	};
 
 	// A marked declaration in a form the generator does not recognize.

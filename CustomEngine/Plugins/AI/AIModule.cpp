@@ -10,8 +10,11 @@
 #include "..\..\Scene\AssetPath.h"
 #include "..\..\Scene\Level.h"
 #include "..\..\Scene\World.h"
+#include "..\..\Scene\WorldSnapshot.h"
 
 #include <algorithm>
+#include <array>
+#include <cassert>
 #include <cmath>
 #include <format>
 #include <fstream>
@@ -26,6 +29,16 @@ namespace AI
 	namespace
 	{
 		constexpr float c_half = 0.5f;
+
+		// The numbers of a shape of a nav mesh in a snapshot: the center, rotation and half extents of a box, the center and radius of
+		// a sphere, the corners of a triangle.
+		constexpr size_t c_boxNumbers = 10;
+		constexpr size_t c_sphereNumbers = 4;
+		constexpr size_t c_triangleNumbers = 9;
+		static_assert(c_sphereNumbers <= c_boxNumbers && c_triangleNumbers <= c_boxNumbers, "a box has the most numbers");
+
+		// Names the shapes of a nav mesh that a snapshot loaded in errors.
+		constexpr std::string_view c_savedShape = "a shape saved with the nav mesh";
 
 		std::string Utf8(const std::filesystem::path& path)
 		{
@@ -53,6 +66,12 @@ namespace AI
 			}
 			return text;
 		}
+
+		struct LevelNavMesh
+		{
+			NavMeshShapes shapes;
+			Navigation::NavMesh mesh;
+		};
 
 		class WorldAI final : public AIModule
 		{
@@ -103,6 +122,83 @@ namespace AI
 				}
 			}
 
+			// The order of the trees and the agents, in which they tick and move, and the shapes of the nav mesh of each level; the trees
+			// and the agents keep the rest.
+			void SaveState(Json::Object& modules, const Scene::StateWriter& writer) const override
+			{
+				Json::Array trees;
+				for (const BehaviorTreeComponent* const component : m_treeComponents)
+				{
+					trees.push_back(writer.Reference(component));
+				}
+				Json::Array agents;
+				for (const NavAgent* const agent : m_agents)
+				{
+					agents.push_back(writer.Reference(agent));
+				}
+				// In the order of the levels, which addresses do not keep.
+				Json::Array navMeshes;
+				for (const std::unique_ptr<Scene::Level>& level : m_world.GetLevels())
+				{
+					if (const auto found = m_navMeshes.find(level.get()); found != m_navMeshes.end())
+					{
+						navMeshes.push_back(WriteNavMesh(writer.Reference(*level), found->second.shapes));
+					}
+				}
+				Json::Object state;
+				state.push_back({ "trees", std::move(trees) });
+				state.push_back({ "agents", std::move(agents) });
+				state.push_back({ "navMeshes", std::move(navMeshes) });
+				modules.push_back({ std::string(c_stateName), std::move(state) });
+			}
+
+			std::function<void()> LoadState(const Json::Object& modules, const Scene::StateReader& moduleReader) override
+			{
+				const Json::Value* const value = Scene::StateReader::Find(modules, c_stateName);
+				const Scene::StateReader reader = moduleReader.At(c_stateName);
+				const Json::Object empty;
+				const Json::Object& state = value != nullptr ? moduleReader.Object(*value, c_stateName) : empty;
+				auto loaded = std::make_shared<LoadedState>();
+				loaded->trees = reader.GetStartedList<BehaviorTreeComponent>(state, "trees");
+				loaded->agents = reader.GetStartedList<NavAgent>(state, "agents");
+				if (const Json::Value* const navMeshes = Scene::StateReader::Find(state, "navMeshes"))
+				{
+					const Json::Array& entries = reader.Array(*navMeshes, "navMeshes");
+					for (size_t i = 0; i < entries.size(); i++)
+					{
+						const Scene::StateReader at = reader.At(std::format("navMeshes[{}]", i));
+						const Json::Object& entry = at.Object(entries[i], "navMesh");
+						const Scene::Level& level = at.GetLevel(at.Get(entry, "level"), "level");
+						NavMeshShapes shapes = ReadNavMesh(entry, at);
+						try
+						{
+							if (!loaded->navMeshes.emplace(&level, BuildNavMesh(std::move(shapes))).second)
+							{
+								at.Fail("the level has a nav mesh before");
+							}
+						}
+						catch (const std::invalid_argument& error)
+						{
+							at.Fail(std::format("the shapes do not make a nav mesh: {}", error.what()));
+						}
+					}
+				}
+				for (const NavAgent* const agent : loaded->agents)
+				{
+					if (!loaded->navMeshes.contains(&agent->GetGameObject().GetLevel()))
+					{
+						reader.Fail(std::format("the level of the started NavAgent of \"{}\" has no nav mesh", agent->GetGameObject().name));
+					}
+				}
+				return [this, loaded]
+					{
+						assert(m_treeComponents.empty() && m_agents.empty() && "the trees and agents of the levels that a load replaces are removed first");
+						m_treeComponents = std::move(loaded->trees);
+						m_agents = std::move(loaded->agents);
+						m_navMeshes = std::move(loaded->navMeshes);
+					};
+			}
+
 			// A removed level leaves its nav mesh here, so that a level added later at the same address gets its own.
 			void EndUpdate() override
 			{
@@ -114,6 +210,88 @@ namespace AI
 			}
 
 		private:
+			static constexpr std::string_view c_stateName = "ai";
+
+			// What LoadState read, until it is put in place.
+			struct LoadedState
+			{
+				std::vector<BehaviorTreeComponent*> trees;
+				std::vector<NavAgent*> agents;
+				std::map<const Scene::Level*, LevelNavMesh> navMeshes;
+			};
+
+			static Json::Value WriteNavMesh(Json::Value level, const NavMeshShapes& shapes)
+			{
+				const auto add = [](Json::Array& numbers, const auto&... values) { (numbers.push_back(values), ...); };
+				Json::Array boxes;
+				for (const Navigation::Box& box : shapes.boxes)
+				{
+					Json::Array numbers;
+					add(numbers, box.center.x, box.center.y, box.center.z, box.rotation.x, box.rotation.y, box.rotation.z, box.rotation.w,
+						box.halfExtents.x, box.halfExtents.y, box.halfExtents.z);
+					boxes.push_back(std::move(numbers));
+				}
+				Json::Array spheres;
+				for (const Navigation::Sphere& sphere : shapes.spheres)
+				{
+					Json::Array numbers;
+					add(numbers, sphere.center.x, sphere.center.y, sphere.center.z, sphere.radius);
+					spheres.push_back(std::move(numbers));
+				}
+				Json::Array triangles;
+				for (const Navigation::Triangle& triangle : shapes.triangles)
+				{
+					Json::Array numbers;
+					for (const Math::Vector3& corner : triangle.corners)
+					{
+						add(numbers, corner.x, corner.y, corner.z);
+					}
+					triangles.push_back(std::move(numbers));
+				}
+				Json::Object navMesh;
+				navMesh.push_back({ "level", std::move(level) });
+				navMesh.push_back({ "boxes", std::move(boxes) });
+				navMesh.push_back({ "spheres", std::move(spheres) });
+				navMesh.push_back({ "triangles", std::move(triangles) });
+				return navMesh;
+			}
+
+			// Each shape as an array of `count` floats.
+			template <typename TRead>
+			static void ReadShapes(const Json::Object& navMesh, const Scene::StateReader& reader, std::string_view name, size_t count, TRead read)
+			{
+				const Json::Array& shapes = reader.GetArray(navMesh, name);
+				for (const Json::Value& shape : shapes)
+				{
+					const Json::Array& values = reader.Array(shape, count, name);
+					std::array<float, c_boxNumbers> numbers = {};
+					for (size_t i = 0; i < count; i++)
+					{
+						numbers[i] = reader.Number<float>(values[i], name);
+					}
+					read(numbers);
+				}
+			}
+
+			static NavMeshShapes ReadNavMesh(const Json::Object& navMesh, const Scene::StateReader& reader)
+			{
+				NavMeshShapes shapes;
+				ReadShapes(navMesh, reader, "boxes", c_boxNumbers, [&](const auto& n)
+					{
+						shapes.boxes.push_back({ { n[0], n[1], n[2] }, { n[3], n[4], n[5], n[6] }, { n[7], n[8], n[9] }, c_savedShape });
+					});
+				ReadShapes(navMesh, reader, "spheres", c_sphereNumbers, [&](const auto& n)
+					{
+						shapes.spheres.push_back({ { n[0], n[1], n[2] }, n[3], c_savedShape });
+					});
+				ReadShapes(navMesh, reader, "triangles", c_triangleNumbers, [&](const auto& n)
+					{
+						shapes.triangles.push_back({ { Math::Vector3{ n[0], n[1], n[2] }, Math::Vector3{ n[3], n[4], n[5] }, Math::Vector3{ n[6], n[7], n[8] } },
+							c_savedShape });
+					});
+				return shapes;
+			}
+
 			void AddTree(BehaviorTreeComponent& component) override
 			{
 				m_treeComponents.push_back(&component);
@@ -129,10 +307,28 @@ namespace AI
 				const Scene::Level& level = agent.GetGameObject().GetLevel();
 				if (!m_navMeshes.contains(&level))
 				{
-					const NavMeshShapes shapes = CollectNavMeshShapes(level);
-					m_navMeshes.try_emplace(&level, m_settings, shapes.boxes, shapes.spheres, shapes.triangles);
+					m_navMeshes.emplace(&level, BuildNavMesh(CollectNavMeshShapes(level)));
 				}
 				m_agents.push_back(&agent);
+			}
+
+			// The shapes keep no names, which name game objects only while the mesh is built.
+			LevelNavMesh BuildNavMesh(NavMeshShapes shapes) const
+			{
+				Navigation::NavMesh mesh(m_settings, shapes.boxes, shapes.spheres, shapes.triangles);
+				for (Navigation::Box& box : shapes.boxes)
+				{
+					box.name = c_savedShape;
+				}
+				for (Navigation::Sphere& sphere : shapes.spheres)
+				{
+					sphere.name = c_savedShape;
+				}
+				for (Navigation::Triangle& triangle : shapes.triangles)
+				{
+					triangle.name = c_savedShape;
+				}
+				return { std::move(shapes), std::move(mesh) };
 			}
 
 			void RemoveAgent(NavAgent& agent) override
@@ -147,7 +343,7 @@ namespace AI
 				{
 					throw std::logic_error("A level without a started NavAgent has no nav mesh.");
 				}
-				return found->second;
+				return found->second.mesh;
 			}
 
 			const Navigation::Settings& GetNavMeshSettings() const override
@@ -160,7 +356,8 @@ namespace AI
 			const Navigation::Settings m_settings;
 			const GameObjectLeafTypes m_leafTypes;
 			std::map<std::string, std::shared_ptr<const TreeAsset>, std::less<>> m_trees;	// By asset path.
-			std::map<const Scene::Level*, Navigation::NavMesh> m_navMeshes;
+			// Built from the colliders of the level when its first agent started, which a snapshot saves, as the colliders can move since.
+			std::map<const Scene::Level*, LevelNavMesh> m_navMeshes;
 			std::vector<BehaviorTreeComponent*> m_treeComponents;	// In the order they started.
 			std::vector<NavAgent*> m_agents;	// In the order they started.
 		};

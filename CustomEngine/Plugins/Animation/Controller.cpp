@@ -3,6 +3,8 @@
 #include "Clip.h"
 #include "Tracks.h"
 
+#include "..\..\Common\Fingerprint.h"
+
 #include <algorithm>
 #include <cassert>
 #include <format>
@@ -550,6 +552,7 @@ namespace Animation
 		}
 
 		Controller controller;
+		controller.m_fingerprint = Common::Fingerprint(data);
 		Reader reader(clips, controller.m_parameters);
 		const Json::Array& parameters = file.GetArray("parameters");
 		for (size_t i = 0; i < parameters.size(); i++)

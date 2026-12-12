@@ -1,5 +1,6 @@
 #pragma once
 
+#include "..\Json\Json.h"
 #include "..\Reflection\Reflection.h"
 
 #include <cstddef>
@@ -9,6 +10,8 @@
 namespace Scene
 {
 	class GameObject;
+	class StateReader;
+	class StateWriter;
 
 	// The order in which World updates components. Components in the same group update in no particular order.
 	enum class TickGroup
@@ -37,6 +40,18 @@ namespace Scene
 		virtual void Update([[maybe_unused]] float deltaSeconds) {}
 		virtual void OnDestroy() {}
 
+		// Run-time state for a snapshot of the world (WorldSnapshot.h) that STATE() members cannot hold, like lists, or what a module
+		// or an asset keeps for the component. Called between frames, for started components and those that wait for Start. The
+		// default saves nothing.
+		virtual void SaveState([[maybe_unused]] Json::Object& state, [[maybe_unused]] const StateWriter& writer) const {}
+
+		// Takes back what SaveState wrote, or an empty object for a snapshot without it, while a snapshot loads: after the properties
+		// and STATE() members of every object of the snapshot are set, before the component joins the world. A started component
+		// does not get Start again, so it takes here what Start gave it, like the module that it uses, which puts it back in its
+		// lists (Module::LoadState). Throws std::runtime_error, through StateReader::Fail, for state that it cannot take, which
+		// leaves the world as it was. The default takes nothing.
+		virtual void LoadState([[maybe_unused]] const Json::Object& state, [[maybe_unused]] const StateReader& reader) {}
+
 		// Not available in the constructor: the game object takes the component after it is constructed.
 		GameObject& GetGameObject() const;
 		TickGroup GetTickGroup() const { return m_tickGroup; }
@@ -55,6 +70,7 @@ namespace Scene
 		friend class GameObject;
 		friend class LevelFile;
 		friend class World;
+		friend class WorldSnapshot;
 
 		GameObject* m_gameObject = nullptr;
 		const TickGroup m_tickGroup = TickGroup::DuringPhysics;

@@ -4,7 +4,7 @@
 
 엔진(`CustomEngine.lib`, 정적 라이브러리)이 앱 셸을 가진다. 창, 메시지 루프, 모듈 생성, 명령줄 옵션, 최상위 오류 처리, CPU 검사, 콘솔 로그가 여기에 있다. 게임 실행 파일은 장면을 만드는 함수와 게임 컴포넌트, 쓸 플러그인만 준다.
 
-- **엔진 모듈(항상 있음):** 프리팹, 입력, UI, 그래픽스, 물리, 오디오.
+- **엔진 모듈(항상 있음):** 프리팹, 입력, UI, 그래픽스, 물리, 오디오, 공간, 저장.
 - **플러그인(게임이 골라 켬):** AI(내비 메시·길찾기·행동 트리·시야), 애니메이션(클립·Animator·스프라이트 트랙), 파티클, 네트워크. 플러그인마다 정적 라이브러리가 하나씩이고(`CustomEngine\Plugins\<이름>\`), 게임은 쓰는 것만 참조·링크한다.
 - 데모 게임은 `CustomEngine\TechDemo\`(`TechDemo.exe`)다.
 
@@ -37,7 +37,7 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ LPWSTR, _I
 }
 ```
 
-- `Game::windowTitle`은 창 제목이자 오류 메시지 박스의 제목이다.
+- `Game::windowTitle`은 창 제목이자 오류 메시지 박스의 제목이고, 세이브 폴더 이름이다(`Saved Games\<windowTitle>`). 그래서 ASCII 글자·숫자·`_`·`-`만 쓸 수 있다([save-load.md](save-load.md)).
 - `Game::createScene`은 프리팹 모듈을 넣은 뒤, 창과 다른 모듈보다 먼저 한 번 불린다.
 - `Game::plugins`의 순서가 플러그인 모듈과 렌더 패스의 순서다.
 
@@ -79,6 +79,7 @@ AI 예: `TechDemo\AIDemo.cpp`의 `CreateFoxAIModule`(설정 `c_foxNavMeshSetting
 |---|---|
 | `-graphics=<이름>`, `-physics=<이름>`, `-broadphase=<이름>`, `-audio=<이름>` | 모듈 구현을 고른다. 이름과 기본값은 `App.cpp`의 `c_graphicsModules`·`c_physicsModules`·`c_broadPhases`·`c_audioModules` |
 | `-console` | Release에서도 콘솔 로그 창을 연다([logging.md](logging.md)) |
+| `-savecheck=<K>,<M>` | 불러온 게임이 저장한 게임과 똑같이 이어지는지 검사하고 끝낸다([save-load.md](save-load.md)) |
 
 아는 옵션에 모르는 값을 주거나 같은 옵션을 두 번 주면 오류로 끝난다. 모르는 옵션은 무시한다.
 
@@ -103,7 +104,7 @@ AI 예: `TechDemo\AIDemo.cpp`의 `CreateFoxAIModule`(설정 `c_foxNavMeshSetting
    4. 창을 만든다.
    5. 입력·UI·그래픽스(패스 목록 포함) 모듈을 넣는다.
    6. 플러그인 모듈을 넣는다.
-   7. 물리·오디오 모듈을 넣는다.
+   7. 물리·오디오·공간·저장 모듈을 넣는다.
 7. 렌더 패스는 렌더러를 만들 때마다(디바이스를 다시 만들 때도) 플러그인 순서로 새로 만든다.
 
 ## 관련 소스와 시험

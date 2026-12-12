@@ -7,6 +7,7 @@
 #include "..\..\Math\Matrix4x4.h"
 #include "..\..\Scene\Level.h"
 #include "..\..\Scene\World.h"
+#include "..\..\Scene\WorldSnapshot.h"
 
 #include <cmath>
 #include <format>
@@ -104,6 +105,19 @@ namespace AI
 			void Halt() noexcept override
 			{
 				StopRequest();
+			}
+
+			void SaveState(Json::Object& state, const Scene::StateWriter&) const override
+			{
+				state.push_back({ "request", m_request });
+			}
+
+			void LoadState(const Json::Object& state, const Scene::StateReader& reader) override
+			{
+				if (!state.empty())
+				{
+					m_request = reader.GetNumber<uint64_t>(state, "request");
+				}
 			}
 
 		protected:
@@ -246,6 +260,21 @@ namespace AI
 				// At a next waypoint where it stands, it goes on from there on the next tick.
 				const Status nextStatus = Request(WorldPosition(*next));
 				return nextStatus == Status::Success ? Status::Running : nextStatus;
+			}
+
+			void SaveState(Json::Object& state, const Scene::StateWriter& writer) const override
+			{
+				MoveLeaf::SaveState(state, writer);
+				state.push_back({ "waypoint", writer.Reference(m_waypoint) });
+			}
+
+			void LoadState(const Json::Object& state, const Scene::StateReader& reader) override
+			{
+				MoveLeaf::LoadState(state, reader);
+				if (!state.empty())
+				{
+					m_waypoint = reader.GetReference<Scene::GameObject>(state, "waypoint");
+				}
 			}
 
 		private:

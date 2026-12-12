@@ -2,8 +2,10 @@
 
 #include "Plugin.h"
 #include "Common\StepTimer.h"
+#include "Scene\SaveCheck.h"
 #include "Scene\World.h"
 
+#include <optional>
 #include <span>
 
 namespace CustomEngine
@@ -15,6 +17,8 @@ namespace CustomEngine
 	// What a game gives RunGame. The game makes it a constexpr variable at namespace scope, so that no code initializes it.
 	struct Game
 	{
+		// Also the name of the folder of its saves in the Saved Games folder of the user, so 1 to 64 ASCII letters, digits, '_' and
+		// '-' that are not the name of a Windows device (Scene::CheckSlotName).
 		const wchar_t* windowTitle;
 		CreateSceneFunction createScene;
 		std::span<const Plugin> plugins;	// In the order of their modules and passes.
@@ -27,8 +31,8 @@ namespace CustomEngine
 	int RunGame(HINSTANCE instance, int showCommand, const Game& game);
 
 	// Main entry point for our app. Owns the Win32 window and the world, and runs the message pump and the game loop. The modules of
-	// the world do the rest: prefabs, input, UI, graphics, those of the plugins of the game, physics and audio, of which the command
-	// line chooses the graphics, physics and audio modules.
+	// the world do the rest: prefabs, input, UI, graphics, those of the plugins of the game, physics, audio, spatial queries and saves,
+	// of which the command line chooses the graphics, physics and audio modules.
 	class App
 	{
 	public:
@@ -36,7 +40,8 @@ namespace CustomEngine
 		App(const App&) = delete;
 		App& operator=(const App&) = delete;
 
-		// Runs until WM_QUIT and returns its exit code.
+		// Runs until WM_QUIT and returns its exit code. With -savecheck= on the command line (App.cpp) until the check of saving is
+		// over, and returns 0 if a load went on as the save did and another code if not or if WM_QUIT came before.
 		int Run();
 
 	private:
@@ -58,6 +63,9 @@ namespace CustomEngine
 		std::exception_ptr m_windowProcException;
 
 		bool m_minimized = false;
+
+		// Only with -savecheck=.
+		std::optional<Scene::SaveCheck> m_saveCheck;
 
 		// Last, so that it is destroyed first, while the rest of App is intact: destroying a module can send window messages
 		// (ReleaseCapture when input frees the cursor), and they reach only the modules that are still in the world.

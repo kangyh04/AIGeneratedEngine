@@ -62,6 +62,23 @@ icon->scale = 2.0f;
   - `linear`: 픽셀 사이를 섞는다. 프레임 가장자리 밖 픽셀도 샘플링하므로, 맞닿은 프레임은 이웃 한 줄이 비친다. 데모 시트처럼 프레임 사이에 1픽셀 간격을 둔다.
 - 모르는 멤버는 무시한다. 프레임이 그림 안에 있는지는 그림을 읽을 때 검사한다.
 
+### 실행 중에 만든 텍스처
+
+파일이 아닌 그림(세이브 썸네일 등)은 그래픽스 모듈에 올려 스프라이트로 그린다.
+
+```cpp
+GraphicsModule& graphics = GetGameObject().GetLevel().GetWorld().GetModule<GraphicsModule>();
+graphics.AddTexture("texture:slot-1", Sprites::DecodePng(png, c_maxSize, Sprites::PngAlpha::Premultiplied));
+sprite->sheet = "texture:slot-1";	// 이름은 c_texturePrefix로 시작한다
+sprite->frame = c_textureFrame;		// 그림 전체. 피벗은 왼쪽 위
+// 다 쓰면
+graphics.RemoveTexture("texture:slot-1");
+```
+
+- 올린 쪽이 지운다. 컴포넌트가 올렸으면 `OnDestroy`에서 지운다. 그 이름으로 그리는 스프라이트도 같은 프레임에 없앤다(남으면 없는 시트를 그릴 때처럼 예외다).
+- 같은 이름을 두 번 올리거나 없는 이름을 지우면 `std::invalid_argument`다.
+- 세이브에는 담기지 않는다.
+
 ### 프레임 애니메이션
 
 클립의 `sprite` 트랙이 대상 경로의 `Sprite` 컴포넌트의 `frame`을 step 키로 바꾼다. 애니메이션 플러그인이 있어야 한다([usage/animation.md](animation.md)).

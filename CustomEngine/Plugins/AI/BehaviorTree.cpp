@@ -1,6 +1,8 @@
 #include "BehaviorTree.h"
 
+#include "..\..\Common\Fingerprint.h"
 #include "..\..\Json\Json.h"
+#include "..\..\Scene\WorldSnapshot.h"
 
 #include <algorithm>
 #include <array>
@@ -491,6 +493,7 @@ namespace AI
 		const Json::Value root = Json::Parse(text, source);
 		std::shared_ptr<TreeAsset> asset(new TreeAsset());
 		asset->m_source = source;
+		asset->m_fingerprint = Common::Fingerprint(text);
 		Reader(*asset, leaves).Read(root);
 		return asset;
 	}
@@ -645,5 +648,96 @@ namespace AI
 		}
 		m_running[index] = false;
 		m_current[index] = 0;
+	}
+}
+
+namespace AI
+{
+	namespace
+	{
+		Json::Value WriteValue(const Value& value)
+		{
+			return std::visit([](const auto& held) -> Json::Value
+				{
+					if constexpr (std::same_as<std::decay_t<decltype(held)>, Math::Vector3>)
+					{
+						return Scene::StateWriter::Write(held);
+					}
+					else
+					{
+						return held;
+					}
+				}, value);
+		}
+
+		Value ReadValue(const Json::Value& value, ValueType type, const Scene::StateReader& reader, std::string_view what)
+		{
+			switch (type)
+			{
+			case ValueType::Bool:
+				return reader.Bool(value, what);
+			case ValueType::Int:
+				return reader.Number<int32_t>(value, what);
+			case ValueType::Float:
+				return reader.Number<float>(value, what);
+			case ValueType::Vector3:
+				return reader.Vector3(value, what);
+			}
+			reader.Fail(std::format("\"{}\" has a key of an unknown type", what));
+		}
+	}
+
+	void Tree::SaveState(Json::Object& state, const Scene::StateWriter& writer) const
+	{
+		Json::Array running;
+		for (const bool node : m_running)
+		{
+			running.push_back(node);
+		}
+		Json::Array blackboard;
+		for (const std::optional<Value>& value : m_blackboard.m_values)
+		{
+			blackboard.push_back(value ? WriteValue(*value) : Json::Value());
+		}
+		Json::Array leaves;
+		for (const std::unique_ptr<Leaf>& leaf : m_leaves)
+		{
+			Json::Object leafState;
+			leaf->SaveState(leafState, writer);
+			leaves.push_back(std::move(leafState));
+		}
+		state.push_back({ "running", std::move(running) });
+		state.push_back({ "current", Json::Array(m_current.begin(), m_current.end()) });
+		state.push_back({ "blackboard", std::move(blackboard) });
+		state.push_back({ "leaves", std::move(leaves) });
+	}
+
+	void Tree::LoadState(const Json::Object& state, const Scene::StateReader& reader)
+	{
+		const std::vector<TreeAsset::Node>& nodes = m_asset->m_nodes;
+		const Json::Array& running = reader.Array(reader.Get(state, "running"), nodes.size(), "running");
+		const Json::Array& current = reader.Array(reader.Get(state, "current"), nodes.size(), "current");
+		for (size_t i = 0; i < nodes.size(); i++)
+		{
+			m_running[i] = reader.Bool(running[i], "running");
+			m_current[i] = reader.Number<uint32_t>(current[i], "current");
+			if (m_current[i] != 0 && m_current[i] >= nodes[i].children.size())
+			{
+				reader.Fail(std::format("the node {} goes on at the child {} of {}", i, m_current[i], nodes[i].children.size()));
+			}
+		}
+		const std::span<const KeyDeclaration> keys = m_asset->GetKeys();
+		const Json::Array& blackboard = reader.Array(reader.Get(state, "blackboard"), keys.size(), "blackboard");
+		for (size_t i = 0; i < keys.size(); i++)
+		{
+			m_blackboard.m_values[i] = blackboard[i].IsNull() ? std::nullopt : std::optional<Value>(ReadValue(blackboard[i], keys[i].type, reader,
+				keys[i].name));
+		}
+		const Json::Array& leaves = reader.Array(reader.Get(state, "leaves"), m_leaves.size(), "leaves");
+		for (size_t i = 0; i < m_leaves.size(); i++)
+		{
+			const Scene::StateReader at = reader.At(std::format("leaves[{}]", i));
+			m_leaves[i]->LoadState(at.Object(leaves[i], "leaf"), at);
+		}
 	}
 }

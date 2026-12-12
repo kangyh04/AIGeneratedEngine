@@ -173,13 +173,16 @@ namespace CustomEngine
 		float farZ;
 	};
 
-	// The particles of one instance of an effect on the GPU: a ring of maxParticles slots, all dead at first, and for a translucent
-	// effect a list that sorts them by depth.
+	// The particles of one instance of an effect on the GPU: a ring of maxParticles slots, and for a translucent effect a list that
+	// sorts them by depth. The ring is all that carries from one frame to the next: the list and the colliders are written anew in
+	// every Update.
 	class ParticleInstance
 	{
 	public:
-		// The device must outlive the instance.
-		ParticleInstance(RHI::Device& device, std::shared_ptr<const Particles::ParticleEffect> effect, const char* name);
+		// The device must outlive the instance. The ring starts as `particles`, what GetParticles held, maxParticles *
+		// Particles::c_gpuParticleBytes bytes, or all dead if that is empty; throws std::invalid_argument for another size.
+		ParticleInstance(RHI::Device& device, std::shared_ptr<const Particles::ParticleEffect> effect, const char* name,
+			std::span<const std::byte> particles);
 
 		// Once in a frame before Draw and DrawShadow, outside BeginRendering and EndRendering: spawns the particles of the step into
 		// the ring, moves those that live the time of the frame, bouncing them off the colliders for an effect with collision, and

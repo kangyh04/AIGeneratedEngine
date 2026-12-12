@@ -7,12 +7,15 @@
 #include "Modules\AppModule.h"
 #include "Physics\PhysicsModule.h"
 #include "Scene\PrefabModule.h"
+#include "Scene\SaveModule.h"
 #include "Spatial\SpatialModule.h"
 #include "UI\UIModule.h"
 
 #include <shellapi.h>
+#include <shlobj_core.h>
 
 #include <atomic>
+#include <charconv>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -75,6 +78,24 @@ namespace
 		}
 	};
 
+	struct CoTaskMemFreeDeleter
+	{
+		void operator()(wchar_t* memory) const noexcept
+		{
+			CoTaskMemFree(memory);
+		}
+	};
+
+	// The folder of the game in the Saved Games folder of the user, which this creates if it does not exist.
+	std::filesystem::path GetSaveFolder(const wchar_t* gameName)
+	{
+		wchar_t* path = nullptr;
+		const HRESULT result = SHGetKnownFolderPath(FOLDERID_SavedGames, KF_FLAG_CREATE, nullptr, &path);
+		const std::unique_ptr<wchar_t, CoTaskMemFreeDeleter> owner(path);
+		ThrowIfFailed(result);
+		return std::filesystem::path(path) / gameName;
+	}
+
 	template <typename T>
 	struct Choice
 	{
@@ -116,6 +137,13 @@ namespace
 		{ L"allpairs", Physics::BroadPhaseKind::AllPairs },
 		{ L"octree", Physics::BroadPhaseKind::Octree },
 	};
+
+	// -savecheck=<K>,<M> checks with Scene::SaveCheck that the game goes on after a load as it went on after the save: it runs K
+	// frames, saves in memory, runs M, loads and runs M again, then ends and logs where the two first differ, if they do. Every
+	// frame gets the same time, the game gets no input, and physics shows no time of its steps.
+	constexpr std::wstring_view c_saveCheckOption = L"-savecheck=";
+	// Not the length of a physics step, so that the time that physics carries over to the next frame is part of the check.
+	constexpr float c_saveCheckFrameSeconds = 1.0f / 75.0f;
 
 	// -console opens the console in release builds. Debug builds always open it and accept the option.
 	constexpr std::wstring_view c_consoleOption = L"-console";
@@ -189,23 +217,30 @@ namespace
 		return found;
 	}
 
+	// What follows the option on the command line, or nothing without it. Throws if the command line has it more than once.
+	std::optional<std::wstring> FindOption(std::wstring_view option)
+	{
+		std::optional<std::wstring> value;
+		for (const std::wstring& argument : GetArguments())
+		{
+			if (argument.starts_with(option))
+			{
+				if (value)
+				{
+					ThrowRepeatedOption(option);
+				}
+				value = argument.substr(option.size());
+			}
+		}
+		return value;
+	}
+
 	// The choice that `option` names on the command line, or the first without the option. Throws for a name it does not know,
 	// instead of running another choice. `kind` names a choice in the messages.
 	template <typename T, size_t choiceCount>
 	const Choice<T>& Choose(std::wstring_view option, const Choice<T> (&choices)[choiceCount], std::string_view kind)
 	{
-		std::optional<std::wstring> name;
-		for (const std::wstring& argument : GetArguments())
-		{
-			if (argument.starts_with(option))
-			{
-				if (name)
-				{
-					ThrowRepeatedOption(option);
-				}
-				name = argument.substr(option.size());
-			}
-		}
+		const std::optional<std::wstring> name = FindOption(option);
 		if (!name)
 		{
 			return choices[0];
@@ -222,6 +257,31 @@ namespace
 		}
 		throw std::runtime_error(std::format("There is no {} \"{}\" for {}. The {}s are {}.", kind, WideToUtf8(*name),
 			WideToUtf8(option), kind, known));
+	}
+
+	// The frames before and after the save of -savecheck=. Throws for anything but two numbers from 1 with a comma between.
+	std::optional<Scene::SaveCheck> FindSaveCheck()
+	{
+		const std::optional<std::wstring> value = FindOption(c_saveCheckOption);
+		if (!value)
+		{
+			return std::nullopt;
+		}
+		const std::string text = WideToUtf8(*value);
+		const char* const end = text.data() + text.size();
+		uint32_t framesBefore = 0;
+		uint32_t framesAfter = 0;
+		const std::from_chars_result before = std::from_chars(text.data(), end, framesBefore);
+		if (before.ec == std::errc{} && before.ptr != end && *before.ptr == ',')
+		{
+			const std::from_chars_result after = std::from_chars(before.ptr + 1, end, framesAfter);
+			if (after.ec == std::errc{} && after.ptr == end && framesBefore != 0 && framesAfter != 0)
+			{
+				return Scene::SaveCheck(framesBefore, framesAfter);
+			}
+		}
+		throw std::runtime_error(std::format("{} takes two numbers of frames from 1, like {}120,60, not \"{}\".", WideToUtf8(c_saveCheckOption),
+			WideToUtf8(c_saveCheckOption), text));
 	}
 
 	bool SupportsAvx2AndFma()
@@ -299,11 +359,13 @@ int CustomEngine::RunGame(HINSTANCE instance, int showCommand, const Game& game)
 
 App::App(HINSTANCE instance, int showCommand, const Game& game)
 {
-	// Before the window, so that a wrong command line ends the app before anything shows.
+	// Before the window, so that a wrong command line or game ends the app before anything shows.
+	Scene::CheckSlotName(WideToUtf8(game.windowTitle), "game folder");
 	const auto& graphics = Choose(c_graphicsOption, c_graphicsModules, "graphics module");
 	const auto& physics = Choose(c_physicsOption, c_physicsModules, "physics module");
 	const auto& broadPhase = Choose(c_broadPhaseOption, c_broadPhases, "broad phase");
 	const auto& audio = Choose(c_audioOption, c_audioModules, "audio module");
+	m_saveCheck = FindSaveCheck();
 	Log("Graphics module {}, physics module {} with broad phase {}, audio module {}", WideToUtf8(graphics.name),
 		WideToUtf8(physics.name), WideToUtf8(broadPhase.name), WideToUtf8(audio.name));
 	const std::filesystem::path assetRoot = GetExecutableDirectory() / "Assets";
@@ -339,7 +401,7 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 		ThrowLastError();
 	}
 
-	m_world.AddModule(CreateWin32InputModule(m_window.get()));
+	m_world.AddModule(m_saveCheck ? CreateNullInputModule() : CreateWin32InputModule(m_window.get()));
 	// Before the physics module, so that what a click moves takes part in the steps of the same frame.
 	m_world.AddModule(UI::CreateUIModule(m_world));
 	std::vector<CreateWorldPassFunction> worldPasses;
@@ -359,10 +421,17 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 			m_world.AddModule(plugin.createModule(m_world, assetRoot));
 		}
 	}
-	m_world.AddModule(physics.value(broadPhase.value, assetRoot));
+	std::unique_ptr<Physics::PhysicsModule> physicsModule = physics.value(broadPhase.value, assetRoot);
+	physicsModule->SetStepsTimed(!m_saveCheck);
+	m_world.AddModule(std::move(physicsModule));
 	m_world.AddModule(audio.value(assetRoot));
 	// Last, so that its EndUpdate sees what the EndUpdate of every other module changed before the graphics module draws.
 	m_world.AddModule(Spatial::CreateSpatialModule(m_world, assetRoot));
+	// After every module, whose EndFrame comes before the save or load that its own EndFrame does. Not in snapshots: it keeps no
+	// state of the world.
+	const std::filesystem::path saveFolder = GetSaveFolder(game.windowTitle);
+	Log("Save folder {}", WideToUtf8(saveFolder.native()));
+	m_world.AddModule(Scene::CreateSaveModule(saveFolder));
 
 	ShowWindow(m_window.get(), showCommand);
 	RECT clientRect = {};
@@ -411,10 +480,30 @@ int App::Run()
 		if (quit)
 		{
 			Shutdown();
+			if (m_saveCheck)
+			{
+				LogLine("Save check: the window closed before the check was over");
+				return EXIT_FAILURE;
+			}
 			return static_cast<int>(message.wParam);
 		}
 
-		if (!m_minimized)
+		if (m_minimized)
+		{
+			continue;
+		}
+		if (m_saveCheck)
+		{
+			m_world.Update(c_saveCheckFrameSeconds);
+			if (m_saveCheck->FinishFrame(m_world))
+			{
+				const std::optional<std::string>& difference = m_saveCheck->GetDifference();
+				LogLine("Save check: " + (difference ? "the load differs from the save at " + *difference : "the load went on as the save did"));
+				Shutdown();
+				return difference ? EXIT_FAILURE : EXIT_SUCCESS;
+			}
+		}
+		else
 		{
 			// The world asks for the time after its modules began the frame, so the timer only measures it.
 			m_world.Update([this]

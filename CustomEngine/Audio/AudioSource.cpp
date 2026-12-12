@@ -3,6 +3,7 @@
 #include "AudioModule.h"
 
 #include "..\Scene\World.h"
+#include "..\Scene\WorldSnapshot.h"
 
 namespace Audio
 {
@@ -24,6 +25,20 @@ namespace Audio
 		{
 			m_audio->RemoveSource(*this);
 			m_audio = nullptr;
+		}
+	}
+
+	void AudioSource::SaveState(Json::Object& state, const Scene::StateWriter&) const
+	{
+		state.push_back({ "playAtStart", m_playAtStart ? Json::Value(*m_playAtStart) : Json::Value() });
+	}
+
+	void AudioSource::LoadState(const Json::Object& state, const Scene::StateReader& reader)
+	{
+		m_audio = HasStarted() ? &reader.GetWorld().GetModule<AudioModule>() : nullptr;
+		if (const Json::Value* const playAtStart = Scene::StateReader::Find(state, "playAtStart"); playAtStart != nullptr && !playAtStart->IsNull())
+		{
+			m_playAtStart = reader.Bool(*playAtStart, "playAtStart");
 		}
 	}
 

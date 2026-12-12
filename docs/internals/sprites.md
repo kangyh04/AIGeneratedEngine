@@ -8,7 +8,7 @@
 |---|---|---|
 | 컴포넌트 | `Sprites\Sprite.h` | `Sprite`(시트·프레임·색), `SpriteRenderer`, `ScreenSprite`. 데이터만 있다 |
 | 시트 | `Sprites\SpriteSheet.*` | JSON 시트 읽기(`JsonNode`), 프레임 검사, 그림 크기 검사(`CheckImageSize`) |
-| PNG | `Sprites\Png.*` | 시그니처·청크 CRC·IEND 검사 뒤 WIC 디코드. 스프라이트용 미리 곱한 알파, 메시용 그대로 |
+| PNG | `Sprites\Png.*` | 시그니처·청크 CRC·IEND 검사 뒤 WIC 디코드. 스프라이트용 미리 곱한 알파, 메시용 그대로. 세이브 썸네일용 24비트 인코딩 |
 | 계산 | `ScreenTransform.h`, `SpriteOrder.h`, `Billboard.h` | 화면 픽셀 변환, 그리기 순서, 빌보드·그림자 빌보드 회전. GPU 없이 시험한다 |
 | 렌더러 | `Renderer\SpritePass.*`, `Sprite.hlsli`, `SpriteMeshShader.hlsl`, `SpritePixelShader.hlsl`, `SpriteShadowPixelShader.hlsl` | 시트·텍스처 캐시, 스프라이트마다 메시 셰이더 그룹 하나 |
 | 애니메이션 | `Plugins\Animation\SpriteTrack.*` | `sprite` 트랙. 그래픽스와 시트를 모르고 문자열(프레임 이름)만 쓴다 |
@@ -16,6 +16,7 @@
 ## 읽기
 
 - **로드 시점:** `SpritePass`가 처음 그리거나 `GetSheet`가 필요로 할 때 시트와 그림을 경로마다 한 번 읽는다. 디바이스를 다시 만들면 새 패스가 다시 읽는다. Null 그래픽스 모듈은 아무것도 읽지 않는다.
+- **실행 중 텍스처:** `GraphicsModule::AddTexture`가 받은 그림은 그래픽스 모듈이 들고 있다가, 디바이스를 다시 만들면 새 `SpritePass`에 다시 올린다. 지운 텍스처의 GPU 자원은 그 텍스처를 쓴 제출이 끝난 뒤 풀린다(디바이스의 지연 해제).
 - **PNG:** WIC로 디코드하기 전에 시그니처, 모든 청크의 CRC, IEND 뒤에 데이터가 없는지를 검사한다. 크기는 `RHI::c_maxTextureSize`까지다. COM은 창 스레드에서 `RunApp`이 초기화한다.
 - **알파:** 스프라이트는 색을 선형으로 바꿔 알파와 곱한 뒤 sRGB로 다시 인코딩한 RGBA8로 쓴다(`PngAlpha::Premultiplied`, 알파는 그대로). 메시 텍스처는 파일 바이트 그대로 쓴다(`PngAlpha::Straight`).
 - **형식:** 텍스처는 `R8G8B8A8Srgb`, 백 버퍼는 `B8G8R8A8Srgb`다. 그래서 필터와 섞기가 선형 공간에서 일어난다.

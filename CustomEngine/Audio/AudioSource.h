@@ -24,6 +24,9 @@ namespace Audio
 	public:
 		void Start() override;
 		void OnDestroy() override;
+		// The audio module keeps whether the source plays and where in its clip (AudioModule).
+		void SaveState(Json::Object& state, const Scene::StateWriter& writer) const override;
+		void LoadState(const Json::Object& state, const Scene::StateReader& reader) override;
 
 		// The asset path of a WAV or Ogg Vorbis file, like "Sounds/A Brand New Wisdom.ogg". Read in Start.
 		PROPERTY() std::string clip;

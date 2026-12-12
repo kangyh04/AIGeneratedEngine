@@ -27,6 +27,7 @@
   <Project Path="RHID3D12Tests/RHID3D12Tests.vcxproj" />
   <Project Path="ReflectionGenerator/ReflectionGenerator.vcxproj" />
   <Project Path="ReflectionTests/ReflectionTests.vcxproj" />
+  <Project Path="SaveTests/SaveTests.vcxproj" />
   <Project Path="SceneTests/SceneTests.vcxproj" />
   <Project Path="SpatialTests/SpatialTests.vcxproj" />
   <Project Path="SpriteTests/SpriteTests.vcxproj" />

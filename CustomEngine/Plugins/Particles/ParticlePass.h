@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ParticleModule.h"
 #include "ParticleSimulation.h"
 #include "..\..\Renderer\WorldPass.h"
 
@@ -8,6 +9,7 @@
 #include "Sprites\Png.h"
 
 #include <map>
+#include <optional>
 #include <vector>
 
 namespace CustomEngine
@@ -17,9 +19,10 @@ namespace CustomEngine
 	// particle module moved its emitter, and not at all in the others. Effects with collision bounce off the colliders of the world
 	// nearest to their emitter (Particles::SelectNearest). A system that leaves the world loses its particles. Loads each texture
 	// and the triangles of each collision mesh once, when a frame first needs them, and keeps the rings, so a new device needs a new
-	// pass, which starts without particles. Throws std::runtime_error for a texture that cannot be loaded, and as
-	// ParticleMeshes::Get for a collision mesh that particles cannot take.
-	class ParticlePass final : public WorldPass
+	// pass, which starts without particles. The particle module saves the rings and gives them back on a load through
+	// Particles::GpuParticles. Throws std::runtime_error for a texture that cannot be loaded, and as ParticleMeshes::Get for a
+	// collision mesh that particles cannot take.
+	class ParticlePass final : public WorldPass, public Particles::GpuParticles
 	{
 	public:
 		// The device must outlive the pass. The shadow format and bias are those of the shadow maps that DrawShadows draws into.
@@ -40,6 +43,10 @@ namespace CustomEngine
 		// the view-projection matrix. Throws std::logic_error without an Update before it in the frame.
 		void Draw(RHI::CommandList& commandList, const Math::Matrix4x4& viewProjection, const Scene::Camera& camera,
 			const RHI::DepthBuffer& depthBuffer) override;
+
+		// The rings of the instances that the last Update moved or kept, or the particles of ReplaceParticles before an Update took them.
+		Particles::GpuParticleBytes ReadParticles() const override;
+		void ReplaceParticles(Particles::GpuParticleBytes particles) override;
 
 	private:
 		struct LoadedEffect
@@ -74,6 +81,8 @@ namespace CustomEngine
 		std::map<std::string, std::unique_ptr<RHI::SampledTexture>, std::less<>> m_textures;	// By asset path.
 		std::map<const Particles::ParticleEffect*, LoadedEffect> m_effects;
 		std::map<uint64_t, Instance> m_instances;	// By the instance number of the system.
+		// From ReplaceParticles until the next Update starts the instances from them.
+		std::optional<Particles::GpuParticleBytes> m_replacement;
 		// Of the frame, kept so that their memory is reused.
 		std::vector<DrawItem> m_draws;
 		std::vector<Particles::Collider> m_colliders;

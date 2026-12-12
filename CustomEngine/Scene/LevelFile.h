@@ -14,7 +14,7 @@ namespace Scene
 	// every game object, of its transform and of its components, the parent of every game object and the type of every component.
 	// Game objects that are destroyed or have a destroyed ancestor, and destroyed components, are left out.
 	// Every property is saved under the class that declares it and its name, so that a parent and a child can have properties of
-	// the same name. Loading sets the properties whose class and name match and whose value can be one of their type, skips the
+	// the same name. STATE() members are run-time state, which only a snapshot of the world (WorldSnapshot.h) saves. Loading sets the properties whose class and name match and whose value can be one of their type, skips the
 	// other ones, and leaves those that the data lacks at their initial values.
 	// A pointer property can point to a game object, a transform or a component of the same level, or be nullptr.
 	//

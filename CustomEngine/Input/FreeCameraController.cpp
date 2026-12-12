@@ -8,7 +8,9 @@ namespace CustomEngine
 {
 	void FreeCameraController::Start()
 	{
-		m_angles = Scene::CameraAnglesFromRotation(GetGameObject().transform.rotation);
+		const Scene::CameraAngles angles = Scene::CameraAnglesFromRotation(GetGameObject().transform.rotation);
+		m_yaw = angles.yaw;
+		m_pitch = angles.pitch;
 	}
 
 	void FreeCameraController::Update(float deltaSeconds)
@@ -19,7 +21,10 @@ namespace CustomEngine
 
 		// UpdateCamera reads and writes only the position and the rotation.
 		Scene::Camera camera = { transform.position, transform.rotation };
-		Scene::UpdateCamera(camera, m_angles, controls.move, controls.look, controls.fast, deltaSeconds);
+		Scene::CameraAngles angles = { m_yaw, m_pitch };
+		Scene::UpdateCamera(camera, angles, controls.move, controls.look, controls.fast, deltaSeconds);
+		m_yaw = angles.yaw;
+		m_pitch = angles.pitch;
 		transform.position = camera.position;
 		transform.rotation = camera.rotation;
 	}

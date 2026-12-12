@@ -76,7 +76,6 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="..\Plugins\Particles\ParticleSimulation.cpp" />
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <!-- The sprite and particle shaders of the app and shaders of the tests, as arrays in headers, for pipelines in the tests. -->
@@ -140,10 +139,14 @@
       <AdditionalOptions>-Qembed_debug %(AdditionalOptions)</AdditionalOptions>
     </FxCompile>
   </ItemDefinitionGroup>
-  <!-- The engine library, for the world renderer and the scene, and for the physics that the particles collide with. -->
+  <!-- The engine library, for the world renderer and the scene, and for the physics that the particles collide with, and the
+       particle plugin, for its simulation, module and pass. -->
   <ItemGroup>
     <ProjectReference Include="..\CustomEngine.vcxproj">
       <Project>{4998b06d-f495-41e3-b0b5-767b7f4769fd}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\Plugins\Particles\ParticlePlugin.vcxproj">
+      <Project>{895413a2-3835-4411-804e-cc34bf8ee3f6}</Project>
     </ProjectReference>
     <ProjectReference Include="..\RHID3D12\RHID3D12.vcxproj">
       <Project>{3b6a1f0e-7c52-4d1b-a8e4-52f90d6c1b77}</Project>

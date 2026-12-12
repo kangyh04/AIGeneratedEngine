@@ -30,7 +30,7 @@ namespace CustomEngine
 			Math::Vector3 velocity;
 			float lifetime;
 		};
-		static_assert(sizeof(GpuParticle) == 32, "c_maxParticles counts particles of 32 bytes");
+		static_assert(sizeof(GpuParticle) == Particles::c_gpuParticleBytes, "c_maxParticles counts particles of 32 bytes");
 
 		struct SortEntry
 		{
@@ -266,14 +266,20 @@ namespace CustomEngine
 		return device.CreateBuffer(std::as_bytes(std::span(samples)), sizeof(GpuLifetimeSample), name);
 	}
 
-	ParticleInstance::ParticleInstance(RHI::Device& device, std::shared_ptr<const Particles::ParticleEffect> effect, const char* name) :
+	ParticleInstance::ParticleInstance(RHI::Device& device, std::shared_ptr<const Particles::ParticleEffect> effect, const char* name,
+		std::span<const std::byte> particles) :
 		m_effect(std::move(effect))
 	{
 		const Particles::ParticleEffect& loaded = *m_effect;
+		if (!particles.empty() && particles.size() != size_t{ loaded.maxParticles } * sizeof(GpuParticle))
+		{
+			throw std::invalid_argument(std::format("The {} particles of an effect take {} bytes, not {}.", loaded.maxParticles,
+				size_t{ loaded.maxParticles } * sizeof(GpuParticle), particles.size()));
+		}
 		const GpuSettings settings = { loaded.blend == Particles::Blend::Additive ? 1u : 0u, loaded.sheetColumns, loaded.sheetRows,
 			static_cast<uint32_t>(loaded.animation), loaded.framesPerSecond, c_shadowAlphaCutoff };
 		m_settings = device.CreateBuffer(Bytes(settings), sizeof(GpuSettings), (std::string(name) + " settings").c_str());
-		m_particles = device.CreateWritableBuffer(sizeof(GpuParticle), loaded.maxParticles, {}, name);
+		m_particles = device.CreateWritableBuffer(sizeof(GpuParticle), loaded.maxParticles, particles, name);
 		if (loaded.blend == Particles::Blend::Translucent)
 		{
 			m_sortSize = std::bit_ceil(loaded.maxParticles);

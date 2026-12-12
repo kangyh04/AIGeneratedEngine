@@ -92,8 +92,16 @@ namespace CustomEngine
 					if (found == m_instances.end())
 					{
 						const LoadedEffect& effect = GetEffect(system->GetEffect());
+						std::span<const std::byte> start;
+						if (m_replacement)
+						{
+							if (const auto replaced = m_replacement->find(system->GetInstance()); replaced != m_replacement->end())
+							{
+								start = replaced->second;
+							}
+						}
 						auto particles = std::make_unique<ParticleInstance>(m_device, system->GetEffect(),
-							std::format("Particles of {}", gameObject->name).c_str());
+							std::format("Particles of {}", gameObject->name).c_str(), start);
 						found = m_instances.emplace(system->GetInstance(), Instance{ std::move(particles), &effect, false }).first;
 					}
 					Instance& instance = found->second;
@@ -123,7 +131,30 @@ namespace CustomEngine
 		}
 		commandList.EndEvent();
 		std::erase_if(m_instances, [](const auto& entry) { return !entry.second.inWorld; });
+		m_replacement.reset();
 		m_updated = true;
+	}
+
+	Particles::GpuParticleBytes ParticlePass::ReadParticles() const
+	{
+		if (m_replacement)
+		{
+			return *m_replacement;
+		}
+		Particles::GpuParticleBytes particles;
+		for (const auto& [number, instance] : m_instances)
+		{
+			particles.emplace(number, m_device.ReadBuffer(instance.particles->GetParticles()));
+		}
+		return particles;
+	}
+
+	// The instances, also those of systems with the same numbers and effects as in the snapshot, hold the particles of before.
+	void ParticlePass::ReplaceParticles(Particles::GpuParticleBytes particles)
+	{
+		m_instances.clear();
+		m_draws.clear();
+		m_replacement = std::move(particles);
 	}
 
 	void ParticlePass::DrawShadows(RHI::CommandList& commandList, const Math::Matrix4x4& viewProjection)

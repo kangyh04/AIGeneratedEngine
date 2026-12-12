@@ -30,6 +30,9 @@ namespace CustomEngine
 	// Input::InputModule from the window messages, Raw Input and XInput.
 	std::unique_ptr<Scene::Module> CreateWin32InputModule(HWND window);
 
+	// An Input::InputModule that gives no input, whatever the window gets: no key, no pointer and camera controls of 0.
+	std::unique_ptr<Scene::Module> CreateNullInputModule();
+
 	// Draws the world with the RHI into the window, with the world passes of each renderer (WorldPass.h).
 	std::unique_ptr<Scene::Module> CreateRhiGraphicsModule(HWND window, const std::filesystem::path& assetRoot,
 		std::span<const CreateWorldPassFunction> worldPasses);

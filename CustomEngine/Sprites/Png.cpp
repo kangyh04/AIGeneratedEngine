@@ -7,6 +7,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <objbase.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
@@ -228,6 +229,15 @@ namespace Sprites
 			return image;
 		}
 
+		void CheckEncode(HRESULT hr, const std::source_location& location = std::source_location::current())
+		{
+			if (FAILED(hr))
+			{
+				throw std::runtime_error(std::format("Cannot encode a PNG image.\nHRESULT 0x{:08X}\n{}({})\n{}", static_cast<uint32_t>(hr),
+					location.file_name(), location.line(), location.function_name()));
+			}
+		}
+
 		std::string Utf8(const std::filesystem::path& path)
 		{
 			const std::u8string text = path.u8string();
@@ -259,5 +269,66 @@ namespace Sprites
 			Fail(source, "cannot read it");
 		}
 		return Decode(data, maxSize, alpha, source);
+	}
+
+	std::vector<std::byte> EncodeOpaquePng(const Image& image)
+	{
+		constexpr uint32_t c_opaqueBytesPerPixel = 3;
+		if (image.pixels.size() != size_t{ image.width } * image.height * c_bytesPerPixel || image.width == 0 || image.height == 0)
+		{
+			throw std::invalid_argument(std::format("A PNG image of {} x {} pixels needs width * height * 4 bytes, not {}.", image.width,
+				image.height, image.pixels.size()));
+		}
+		const uint64_t stride = uint64_t{ image.width } * c_opaqueBytesPerPixel;
+		const uint64_t size = stride * image.height;
+		if (size > UINT_MAX)
+		{
+			throw std::invalid_argument(std::format("A PNG image of {} x {} pixels is more than WIC writes at once.", image.width, image.height));
+		}
+		// 24bppBGR, which PNG holds as 8-bit RGB.
+		std::vector<BYTE> rows(static_cast<size_t>(size));
+		for (size_t pixel = 0, opaque = 0; opaque < rows.size(); pixel += c_bytesPerPixel, opaque += c_opaqueBytesPerPixel)
+		{
+			rows[opaque] = static_cast<BYTE>(image.pixels[pixel + 2]);
+			rows[opaque + 1] = static_cast<BYTE>(image.pixels[pixel + 1]);
+			rows[opaque + 2] = static_cast<BYTE>(image.pixels[pixel]);
+		}
+
+		ComPtr<IWICImagingFactory> factory;
+		CheckEncode(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)));
+		ComPtr<IStream> stream;
+		CheckEncode(CreateStreamOnHGlobal(nullptr, TRUE, &stream));
+		ComPtr<IWICBitmapEncoder> encoder;
+		CheckEncode(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder));
+		CheckEncode(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache));
+		ComPtr<IWICBitmapFrameEncode> frame;
+		ComPtr<IPropertyBag2> options;
+		CheckEncode(encoder->CreateNewFrame(&frame, &options));
+		CheckEncode(frame->Initialize(options.Get()));
+		CheckEncode(frame->SetSize(image.width, image.height));
+		// SetPixelFormat gives back the closest format that the encoder writes, which can be another one.
+		WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+		CheckEncode(frame->SetPixelFormat(&format));
+		if (!IsEqualGUID(format, GUID_WICPixelFormat24bppBGR))
+		{
+			throw std::runtime_error("Cannot encode a PNG image: the WIC PNG encoder does not write 24-bit BGR.");
+		}
+		CheckEncode(frame->WritePixels(image.height, static_cast<UINT>(stride), static_cast<UINT>(size), rows.data()));
+		CheckEncode(frame->Commit());
+		CheckEncode(encoder->Commit());
+
+		STATSTG stat = {};
+		CheckEncode(stream->Stat(&stat, STATFLAG_NONAME));
+		HGLOBAL global = nullptr;
+		CheckEncode(GetHGlobalFromStream(stream.Get(), &global));
+		const void* const locked = GlobalLock(global);
+		if (locked == nullptr)
+		{
+			CheckEncode(HRESULT_FROM_WIN32(GetLastError()));
+		}
+		const std::byte* const begin = static_cast<const std::byte*>(locked);
+		std::vector<std::byte> png(begin, begin + static_cast<size_t>(stat.cbSize.QuadPart));
+		GlobalUnlock(global);
+		return png;
 	}
 }

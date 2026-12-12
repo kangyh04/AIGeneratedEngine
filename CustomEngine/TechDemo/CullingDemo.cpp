@@ -198,7 +198,7 @@ namespace CustomEngine
 			m_returnPosition = transform.position;
 			m_returnRotation = transform.rotation;
 		}
-		m_view = (m_view + 1) % (std::size(c_viewTargets) + 1);
+		m_view = (m_view + 1) % (static_cast<uint32_t>(std::size(c_viewTargets)) + 1);
 		if (m_view == 0)
 		{
 			transform.position = m_returnPosition;

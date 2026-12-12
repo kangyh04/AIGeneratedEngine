@@ -30,6 +30,10 @@ private:
 // Marks a member variable of a CLASS() class for reflection.
 #define PROPERTY()
 
+// Marks a member variable of a CLASS() class as run-time state: reflected like a PROPERTY() and saved with the game
+// (Scene/WorldSnapshot.h), but not in level and prefab files.
+#define STATE()
+
 namespace Reflection
 {
 	// Level files hold each type as a JSON value of its own shape (Scene/LevelFile.cpp), which fails to build until it takes a
@@ -120,6 +124,7 @@ namespace Reflection
 		// Takes a pointer to this type and returns a pointer to its parent part. nullptr for a class without a parent.
 		void* (*toParent)(void* object);
 		std::span<const PropertyInfo> properties;	// declared in this class, in order. Those of the parent are in parent->properties
+		std::span<const PropertyInfo> states;		// marked with STATE(), like the properties
 		// Returns a new object, or is nullptr for a class without a public default constructor. Create<T> takes ownership of it.
 		void* (*create)();
 
@@ -238,11 +243,12 @@ namespace Reflection
 		return property;
 	}
 
-	// Used by the generated code. TParent is void for a class without a parent.
+	// Used by the generated code, which leaves out the states of a class without STATE(). TParent is void for a class without a
+	// parent.
 	template <typename T, typename TParent>
-	TypeInfo MakeType(std::string_view name, std::span<const PropertyInfo> properties)
+	TypeInfo MakeType(std::string_view name, std::span<const PropertyInfo> properties, std::span<const PropertyInfo> states = {})
 	{
-		TypeInfo type = { name, sizeof(T), nullptr, nullptr, properties, nullptr };
+		TypeInfo type = { name, sizeof(T), nullptr, nullptr, properties, states, nullptr };
 		if constexpr (!std::is_void_v<TParent>)
 		{
 			type.parent = &TParent::StaticType();

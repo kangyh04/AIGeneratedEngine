@@ -6,6 +6,7 @@
 #include "..\Scene\World.h"
 #include "..\Sprites\Billboard.h"
 #include "..\Sprites\Png.h"
+#include "..\Sprites\Thumbnail.h"
 #include "..\Sprites\ScreenTransform.h"
 #include "..\Sprites\Sprite.h"
 #include "..\Sprites\SpriteOrder.h"
@@ -30,6 +31,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <initializer_list>
 #include <limits>
 #include <random>
 #include <source_location>
@@ -37,6 +39,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace
@@ -310,6 +313,69 @@ namespace
 			}
 		}
 		Check(loaded == 0, std::format("{} of the {} corrupted PNG data load", loaded, corrupted));
+	}
+
+	void TestPngEncode()
+	{
+		const std::span<const std::byte> rgba = std::as_bytes(std::span(&c_rgbaPixels[0][0][0], sizeof(c_rgbaPixels)));
+		const Image source = { 3, 2, std::vector<std::byte>(rgba.begin(), rgba.end()) };
+		const Image decoded = DecodePng(Sprites::EncodeOpaquePng(source), c_maxSize, Straight);
+		std::vector<std::byte> opaque = source.pixels;
+		for (size_t alpha = 3; alpha < opaque.size(); alpha += 4)
+		{
+			opaque[alpha] = std::byte{ 255 };
+		}
+		Check(decoded.width == 3 && decoded.height == 2 && decoded.pixels == opaque, "an encoded image decodes to its colors, opaque");
+		for (const Image& wrong : { Image{ 3, 2, std::vector<std::byte>(23) }, Image{ 0, 2, {} } })
+		{
+			bool thrown = false;
+			try
+			{
+				Sprites::EncodeOpaquePng(wrong);
+			}
+			catch (const std::invalid_argument&)
+			{
+				thrown = true;
+			}
+			Check(thrown, std::format("an image of {} x {} pixels with {} bytes is rejected", wrong.width, wrong.height, wrong.pixels.size()));
+		}
+	}
+
+	void TestShrink()
+	{
+		// 4 x 2 pixels, B G R A, shrunk to 2 x 1: each pixel the mean of a 2 x 2 box, rounded.
+		const auto bytes = [](std::initializer_list<int> values)
+			{
+				std::vector<std::byte> result;
+				for (const int value : values)
+				{
+					result.push_back(static_cast<std::byte>(value));
+				}
+				return result;
+			};
+		const std::vector<std::byte> source = bytes({
+			10, 20, 30, 0,   20, 30, 40, 0,   0, 0, 0, 255,   255, 255, 255, 255,
+			30, 40, 50, 0,   40, 50, 61, 0,   0, 0, 0, 255,   255, 255, 255, 255 });
+		const Image shrunk = Sprites::ShrinkBgra(4, 2, source, 2);
+		Check(shrunk.width == 2 && shrunk.height == 1 && shrunk.pixels == bytes({ 45, 35, 25, 255, 128, 128, 128, 255 }),
+			"shrinking takes the mean of each box as RGBA and makes it opaque");
+		const Image grown = Sprites::ShrinkBgra(4, 2, source, 8);
+		Check(grown.width == 8 && grown.height == 4 && std::equal(grown.pixels.begin(), grown.pixels.begin() + 8,
+			bytes({ 30, 20, 10, 255, 30, 20, 10, 255 }).begin()), "a larger width repeats the pixels");
+		Check(Sprites::ShrinkBgra(1000, 1, std::vector<std::byte>(4000), 320).height == 1, "a wide image keeps a height of 1");
+		for (const auto& [width, height, size] : { std::tuple(4u, 2u, size_t{ 31 }), std::tuple(0u, 2u, size_t{ 0 }) })
+		{
+			bool thrown = false;
+			try
+			{
+				Sprites::ShrinkBgra(width, height, std::vector<std::byte>(size), 2);
+			}
+			catch (const std::invalid_argument&)
+			{
+				thrown = true;
+			}
+			Check(thrown, std::format("{} bytes of {} x {} pixels are rejected", size, width, height));
+		}
 	}
 
 	void TestPngFile()
@@ -729,6 +795,8 @@ int main()
 		TestPngValues();
 		TestPngRejects();
 		TestPngFile();
+		TestPngEncode();
+		TestShrink();
 		TestSheetValues();
 		TestSheetErrors();
 		TestSheetDamage();

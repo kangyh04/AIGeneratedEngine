@@ -1,5 +1,5 @@
 // Reflected classes for the tests of the generated code: every property type, a pointer to a class of another header, a
-// grandparent, and a class in the global namespace without properties or a default constructor.
+// grandparent, a class with STATE() members, and a class in the global namespace without properties or a default constructor.
 #pragma once
 
 #include "Shapes.h"
@@ -21,6 +21,26 @@ namespace Game::Testing
 		PROPERTY() Math::Quaternion rotation{ 0.0f, 0.0f, 0.0f, 1.0f };
 		PROPERTY() std::string label = "values";
 		PROPERTY() Circle* target = nullptr;
+	};
+
+	CLASS()
+	class Stateful : public Shape
+	{
+		GENERATED_BODY()
+	public:
+		PROPERTY() float speed = 2.0f;
+		STATE() Math::Vector3 velocity{ 1.0f, 2.0f, 3.0f };
+		STATE() Shape* followed = nullptr;
+	private:
+		STATE() uint32_t m_steps = 4;
+	};
+
+	CLASS()
+	class OnlyStates : public Shape
+	{
+		GENERATED_BODY()
+	public:
+		STATE() bool done = false;
 	};
 }
 

@@ -18,6 +18,7 @@ namespace Particles
 	// is one GPU buffer of 32-byte particles, at most 128 MiB (RHI::c_maxWritableBufferSize), which holds 2^22 of them; drawing 64
 	// in each mesh shader group, at most 65535 groups (RHI::c_maxMeshGroupCount), takes 64 fewer.
 	constexpr uint32_t c_maxParticles = 65535 * 64;
+	constexpr uint32_t c_gpuParticleBytes = 32;	// Of each particle in the pool, which saves hold as it is.
 	constexpr size_t c_maxBursts = 64;
 	// Particles per second. A frame of a second then spawns 2^20 particles at most, which a float counts exactly.
 	constexpr float c_maxRate = 1048576.0f;
@@ -114,6 +115,8 @@ namespace Particles
 		// Particles draw into the shadow maps, with the pixels whose alpha is below a half cut out, like those of opaque sprites by
 		// default.
 		bool castShadows;
+
+		uint64_t fingerprint;	// Of the text that it was loaded from (Common::Fingerprint).
 
 		// Throws std::runtime_error, naming the source and where in the text, for text that is not JSON, is not an effect of this
 		// format and version, lacks a member, has one that does not belong there or one of another kind or out of range.

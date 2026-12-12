@@ -10,8 +10,10 @@
 #include "..\..\Scene\AssetPath.h"
 #include "..\..\Scene\SkinnedMeshRenderer.h"
 #include "..\..\Scene\World.h"
+#include "..\..\Scene\WorldSnapshot.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -149,7 +151,35 @@ namespace Animation
 			}
 		}
 
+		// The order of the animators, in which they play and send their events; the animators keep what they play.
+		void SaveState(Json::Object& modules, const Scene::StateWriter& writer) const override
+		{
+			Json::Array animators;
+			for (const Animator* const animator : m_animators)
+			{
+				animators.push_back(writer.Reference(animator));
+			}
+			Json::Object state;
+			state.push_back({ "animators", std::move(animators) });
+			modules.push_back({ std::string(c_stateName), std::move(state) });
+		}
+
+		std::function<void()> LoadState(const Json::Object& modules, const Scene::StateReader& reader) override
+		{
+			const Json::Value* const value = Scene::StateReader::Find(modules, c_stateName);
+			const Json::Object empty;
+			std::vector<Animator*> animators = reader.At(c_stateName).GetStartedList<Animator>(
+				value != nullptr ? reader.Object(*value, c_stateName) : empty, "animators");
+			return [this, animators = std::move(animators)]
+				{
+					assert(m_animators.empty() && "the animators of the levels that a load replaces are removed first");
+					m_animators = animators;
+				};
+		}
+
 	private:
+		static constexpr std::string_view c_stateName = "animation";
+
 		struct PendingEvent
 		{
 			const EventKey* key;

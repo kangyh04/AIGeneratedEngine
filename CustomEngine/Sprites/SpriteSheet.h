@@ -41,6 +41,10 @@ namespace Sprites
 		// Load from a file, whose path the errors name. Also throws std::runtime_error if the file cannot be read.
 		static SpriteSheet LoadFile(const std::filesystem::path& path);
 
+		// A sheet of the image, linearly filtered, with one frame of the name over all of its width x height pixels, its pivot at
+		// the top left corner: for an image that the game makes while it runs.
+		static SpriteSheet WholeImage(std::string image, uint32_t width, uint32_t height, std::string frame);
+
 		const std::string& GetImage() const { return m_image; }		// Asset path.
 		SpriteFilter GetFilter() const { return m_filter; }
 

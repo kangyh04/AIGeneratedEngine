@@ -6,7 +6,10 @@
 #include "..\RHID3D12\D3D12Device.h"
 #include "..\RHID3D12\D3D12Resources.h"
 
+#include "..\Plugins\Particles\ParticleModule.h"
+#include "..\Plugins\Particles\ParticlePass.h"
 #include "..\Plugins\Particles\ParticleSimulation.h"
+#include "..\Plugins\Particles\ParticleSystem.h"
 #include "..\Physics\TriangleMesh.h"
 #include "..\Environments\Half.h"
 #include "..\Renderer\WorldRenderer.h"
@@ -14,7 +17,12 @@
 #include "..\Scene\LightComponents.h"
 #include "..\Scene\MeshRenderer.h"
 #include "..\Scene\World.h"
+#include "..\Scene\WorldSnapshot.h"
 #include "..\Spatial\SpatialModule.h"
+#include "..\Sprites\Sprite.h"
+#include "..\Sprites\Png.h"
+
+#include <objbase.h>
 
 #include "BufferQuadMeshShader.h"
 #include "DepthReadPixelShader.h"
@@ -39,7 +47,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -1609,7 +1619,7 @@ namespace
 		const std::shared_ptr<Particles::ParticleEffect> effect = TestEffect(c_capacity, Particles::Blend::Additive);
 		effect->speed = { 2.0f, 2.0f };
 		effect->gravity = 0.5f;
-		CustomEngine::ParticleInstance instance(device, effect, "Test particles");
+		CustomEngine::ParticleInstance instance(device, effect, "Test particles", {});
 		const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
 
 		// Turns +y to -x, at (1, 2, 3).
@@ -1698,7 +1708,7 @@ namespace
 			effect->boxSize = boxSize;
 			effect->lifetime = { c_lifetimeMin, c_lifetimeMax };
 			effect->speed = { c_speedMin, c_speedMax };
-			CustomEngine::ParticleInstance instance(device, effect, "Test random particles");
+			CustomEngine::ParticleInstance instance(device, effect, "Test random particles", {});
 			const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
 			UpdateParticles(device, instance, pipelines, *samples, { 0, c_count, 0 }, 0.0f, c_noTransform);
 			const std::vector<GpuParticle> particles = ReadElements<GpuParticle>(native, instance.GetParticles());
@@ -1745,8 +1755,8 @@ namespace
 
 			if (shape == Particles::EmitterShape::Sphere)
 			{
-				CustomEngine::ParticleInstance same(device, effect, "Test same random particles");
-				CustomEngine::ParticleInstance other(device, effect, "Test other random particles");
+				CustomEngine::ParticleInstance same(device, effect, "Test same random particles", {});
+				CustomEngine::ParticleInstance other(device, effect, "Test other random particles", {});
 				UpdateParticles(device, same, pipelines, *samples, { 0, c_count, 0 }, 0.0f, c_noTransform);
 				UpdateParticles(device, other, pipelines, *samples, { 0, c_count, 0 }, 0.0f, c_noTransform, c_particleSeed + 1);
 				const std::vector<uint32_t> first = ReadBuffer(native, NativeResource(instance.GetParticles()));
@@ -1769,7 +1779,7 @@ namespace
 			constexpr std::array<uint32_t, 5> c_farToNear = { 2, 4, 0, 3, 1 };
 			const std::shared_ptr<Particles::ParticleEffect> effect = TestEffect(c_capacity, Particles::Blend::Translucent);
 			effect->lifetime = { c_lifetime, c_lifetime };
-			CustomEngine::ParticleInstance instance(device, effect, "Test sorted particles");
+			CustomEngine::ParticleInstance instance(device, effect, "Test sorted particles", {});
 			const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
 			Check(instance.GetSortList() != nullptr, "a translucent effect has a sort list");
 			for (uint32_t i = 0; i < c_depths.size(); i++)
@@ -1800,7 +1810,7 @@ namespace
 			effect->radius = 10.0f;
 			effect->speed = { 1.0f, 2.0f };
 			effect->lifetime = { c_lifetime, c_lifetime };
-			CustomEngine::ParticleInstance instance(device, effect, "Test many sorted particles");
+			CustomEngine::ParticleInstance instance(device, effect, "Test many sorted particles", {});
 			const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
 			UpdateParticles(device, instance, pipelines, *samples, { 0, c_living, 0 }, 1.0f, c_noTransform);
 			const std::vector<GpuSortEntry> entries = ReadElements<GpuSortEntry>(native, *instance.GetSortList());
@@ -1858,8 +1868,8 @@ namespace
 		overLife->animation = Particles::SheetAnimation::OverLifetime;
 		perSecond->animation = Particles::SheetAnimation::FramesPerSecond;
 		perSecond->framesPerSecond = c_framesPerSecond;
-		CustomEngine::ParticleInstance first(device, overLife, "Test particles over the life");
-		CustomEngine::ParticleInstance last(device, perSecond, "Test particles per second");
+		CustomEngine::ParticleInstance first(device, overLife, "Test particles over the life", {});
+		CustomEngine::ParticleInstance last(device, perSecond, "Test particles per second", {});
 		const std::unique_ptr<RHI::Buffer> overLifeSamples = CustomEngine::CreateLifetimeBuffer(device, *overLife, "Test lifetime samples");
 		const std::unique_ptr<RHI::Buffer> perSecondSamples = CustomEngine::CreateLifetimeBuffer(device, *perSecond, "Test lifetime samples");
 
@@ -1952,7 +1962,7 @@ namespace
 		{
 			sample = { { 1.0f, 1.0f, 1.0f, 1.0f }, 2.0f * c_fallRadius };
 		}
-		CustomEngine::ParticleInstance instance(device, effect, "Test falling particle");
+		CustomEngine::ParticleInstance instance(device, effect, "Test falling particle", {});
 		const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
 
 		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
@@ -2072,7 +2082,7 @@ namespace
 			const std::vector<CustomEngine::FrameCollider> tooMany(Particles::c_maxColliders + 1, { flat, nullptr });
 			const std::shared_ptr<Particles::ParticleEffect> effect = TestEffect(1, Particles::Blend::Additive);
 			effect->collision = true;
-			CustomEngine::ParticleInstance instance(device, effect, "Test particles with too many colliders");
+			CustomEngine::ParticleInstance instance(device, effect, "Test particles with too many colliders", {});
 			const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
 			RHI::CommandList& commandList = device.BeginFrame();
 			CheckThrows<std::invalid_argument>([&]
@@ -2242,7 +2252,7 @@ namespace
 		{
 			sample = { { 1.0f, 1.0f, 1.0f, 1.0f }, c_size };
 		}
-		CustomEngine::ParticleInstance instance(device, effect, "Test fading particle");
+		CustomEngine::ParticleInstance instance(device, effect, "Test fading particle", {});
 		const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
 
 		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -2334,8 +2344,8 @@ namespace
 				sample = { { 1.0f, 1.0f, 1.0f, effect == faintEffect.get() ? c_faintAlpha : 1.0f }, c_size };
 			}
 		}
-		CustomEngine::ParticleInstance opaque(device, opaqueEffect, "Test particle shadow");
-		CustomEngine::ParticleInstance faint(device, faintEffect, "Test faint particle shadow");
+		CustomEngine::ParticleInstance opaque(device, opaqueEffect, "Test particle shadow", {});
+		CustomEngine::ParticleInstance faint(device, faintEffect, "Test faint particle shadow", {});
 		const std::unique_ptr<RHI::Buffer> opaqueSamples = TestLifetimeSamples(device, *opaqueEffect);
 		const std::unique_ptr<RHI::Buffer> faintSamples = TestLifetimeSamples(device, *faintEffect);
 		const std::unique_ptr<RHI::DepthTexture> shadowMap = device.CreateDepthTexture(c_texels, c_height, 1, c_depthFormat, "Test particle shadow map");
@@ -2443,6 +2453,70 @@ namespace
 		renderer.Render(commandList, *target.Texture, world);
 		device.SubmitFrame();
 		return { ReadTexture(native, *target.Resource.Get()), renderer.GetDrawStats() };
+	}
+
+	// Clears the render target in a frame of its own, from Present or Undefined, and leaves it in Present.
+	void ClearRenderTarget(RHI::Device& device, RHI::Texture& target, RHI::TextureState before, const RHI::Color& color,
+		RHI::DepthBuffer& depthBuffer)
+	{
+		RHI::CommandList& commandList = device.BeginFrame();
+		commandList.TextureBarrier(target, before, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(target, color, depthBuffer);
+		commandList.EndRendering();
+		commandList.TextureBarrier(target, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+	}
+
+	// RGBA8 of a color from 0 to 1 in each texel of a UNORM target.
+	std::vector<std::byte> FilledPixels(const RHI::Color& color, uint32_t width, uint32_t height)
+	{
+		constexpr float c_maxByte = 255.0f;
+		const std::array<std::byte, c_bytesPerPixel> texel = { static_cast<std::byte>(std::lround(color.Red * c_maxByte)),
+			static_cast<std::byte>(std::lround(color.Green * c_maxByte)), static_cast<std::byte>(std::lround(color.Blue * c_maxByte)),
+			static_cast<std::byte>(std::lround(color.Alpha * c_maxByte)) };
+		std::vector<std::byte> pixels;
+		for (uint32_t i = 0; i < width * height; i++)
+		{
+			pixels.insert(pixels.end(), texel.begin(), texel.end());
+		}
+		return pixels;
+	}
+
+	void TestReadBack(RHI::Device& device)
+	{
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		constexpr std::array<uint32_t, 5> c_words = { 7, 0, 0xFFFFFFFF, 42, 0x01020304 };
+		const std::unique_ptr<RHI::WritableBuffer> buffer = device.CreateWritableBuffer(sizeof(uint32_t), static_cast<uint32_t>(c_words.size()),
+			std::as_bytes(std::span(c_words)), "Test read back buffer");
+		const std::vector<std::byte> read = device.ReadBuffer(*buffer);
+		Check(read.size() == sizeof(c_words) && std::memcmp(read.data(), c_words.data(), sizeof(c_words)) == 0,
+			"ReadBuffer returns the bytes of the buffer");
+
+		// 65 texels of 4 bytes are 260 bytes, which the copy pads to a row pitch of 512.
+		constexpr uint32_t c_width = 65;
+		constexpr uint32_t c_height = 3;
+		const RHI::Color first = { 1.0f, 0.0f, 0.2f, 0.4f };
+		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, first);
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float,
+			"Test read back depth buffer");
+		ClearRenderTarget(device, *target.Texture, RHI::TextureState::Undefined, first, *depthBuffer);
+		const RHI::TexturePixels firstPixels = device.ReadTexture(*target.Texture);
+		Check(firstPixels.width == c_width && firstPixels.height == c_height && firstPixels.rows == FilledPixels(first, c_width, c_height),
+			"ReadTexture returns the rows of a texture whose row pitch is not a multiple of 256 without their padding");
+		Check(firstPixels.rows == ReadTexture(native, *target.Resource.Get()), "ReadTexture reads what a copy outside of the RHI reads");
+
+		// The texture is back in Present for the barrier of the next frame, which the validation layer checks. The same color, as
+		// another one than the clear value of the texture makes a warning.
+		ClearRenderTarget(device, *target.Texture, RHI::TextureState::Present, first, *depthBuffer);
+		Check(device.ReadTexture(*target.Texture).rows == firstPixels.rows, "ReadTexture leaves the texture in Present for the frames after it");
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		CheckThrows<std::invalid_argument>([&] { device.ReadBuffer(*buffer); }, "ReadBuffer throws while a frame is recorded");
+		CheckThrows<std::invalid_argument>([&] { device.ReadTexture(*target.Texture); }, "ReadTexture throws while a frame is recorded");
+		commandList.BeginEvent("Empty frame");
+		commandList.EndEvent();
+		device.SubmitFrame();
 	}
 
 	// The number of pixels whose red, green or blue differ, and of those how many are darker in the first image: lower in the sum.
@@ -2577,8 +2651,174 @@ namespace
 	}
 }
 
+namespace
+{
+	// A texture that the game makes while it runs, drawn by a screen sprite, removed right after the frame that drew it.
+	void TestAddedTexture(RHI::Device& device, CustomEngine::WorldRenderer& renderer)
+	{
+		constexpr const char* c_name = "texture:test";
+		constexpr uint32_t c_x = 10;
+		constexpr uint32_t c_y = 20;
+		const Sprites::Image image = { 2, 1, { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 0 },
+			std::byte{ 0 }, std::byte{ 0 }, std::byte{ 255 } } };
+		const auto isGray = [](const RenderedWorld& rendered, uint32_t x, uint32_t value)
+			{
+				const std::byte* const pixel = &rendered.pixels[4 * size_t{ c_y * c_worldImageSize + x }];
+				return pixel[0] == std::byte(value) && pixel[1] == std::byte(value) && pixel[2] == std::byte(value);
+			};
+
+		RendererWorld scene({ 0.0f, 0.0f, 0.0f });
+		Scene::GameObject& gameObject = *scene.level.CreateGameObject("Picture");
+		Sprites::ScreenSprite& sprite = *gameObject.AddComponent<Sprites::ScreenSprite>();
+		sprite.sheet = c_name;
+		sprite.frame = CustomEngine::c_textureFrame;
+		sprite.position = { c_x, c_y };
+		for (int round = 0; round < 3; round++)
+		{
+			renderer.AddTexture(c_name, image);
+			CheckThrows<std::invalid_argument>([&] { renderer.AddTexture(c_name, image); }, "a second texture of a name is rejected");
+			const RenderedWorld drawn = RenderWorld(device, renderer, scene.world);
+			Check(isGray(drawn, c_x, 255) && isGray(drawn, c_x + 1, 0), "a screen sprite draws the pixels of an added texture");
+			Check(!isGray(drawn, c_x - 1, 255) && !isGray(drawn, c_x + 2, 0), "and nothing beside them");
+			renderer.RemoveTexture(c_name);
+		}
+		CheckThrows<std::invalid_argument>([&] { renderer.RemoveTexture(c_name); }, "a texture is removed once");
+	}
+
+	// The renderer of a world with the particle pass, as the graphics module of the app runs it in Render, each frame into a target
+	// of its own.
+	class ParticleGraphics final : public CustomEngine::GraphicsModule
+	{
+	public:
+		static constexpr uint32_t c_size = 64;
+
+		ParticleGraphics(RHI::Device& device, const std::filesystem::path& assetRoot) :
+			m_device(device),
+			m_renderer(device, c_testTargetFormat, assetRoot, c_passes),
+			m_target(CreateRenderTarget(static_cast<RHI::D3D12Device&>(device), c_size, c_size, c_worldBackgroundColor))
+		{
+			m_renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		}
+
+		void Render(const Scene::World& world) override
+		{
+			RHI::CommandList& commandList = m_device.BeginFrame();
+			m_renderer.Render(commandList, *m_target.Texture, world);
+			m_device.SubmitFrame();
+		}
+
+		CustomEngine::DrawStats GetDrawStats() const override { return m_renderer.GetDrawStats(); }
+		std::span<const std::unique_ptr<CustomEngine::WorldPass>> GetWorldPasses() const override { return m_renderer.GetPasses(); }
+		void AddTexture(const std::string& name, Sprites::Image image) override { m_renderer.AddTexture(name, image); }
+		void RemoveTexture(const std::string& name) override { m_renderer.RemoveTexture(name); }
+
+	private:
+		static constexpr CustomEngine::CreateWorldPassFunction c_passes[] = { &CustomEngine::CreateParticlePass };
+
+		RHI::Device& m_device;
+		CustomEngine::WorldRenderer m_renderer;
+		TestRenderTarget m_target;
+	};
+
+	// A translucent effect, so that its particles are sorted too, whose white texture the test writes.
+	constexpr char c_saveEffect[] = R"({
+  "format": "CustomEngine.ParticleEffect", "version": 1, "maxParticles": 50,
+  "emitter": { "shape": "sphere", "radius": 0.2 }, "rate": 30, "bursts": [{ "time": 0, "count": 20 }], "duration": 2, "loop": true,
+  "lifetime": [0.5, 1.5], "speed": [0.5, 2], "gravity": -0.5,
+  "colorOverLife": { "interpolation": "linear", "times": [0, 1], "values": [[1, 1, 1, 1], [1, 1, 1, 0]] },
+  "sizeOverLife": { "interpolation": "linear", "times": [0, 1], "values": [0.1, 0.05] },
+  "blend": "translucent", "texture": "Particles/White.png", "sheet": { "columns": 1, "rows": 1, "animation": "off" },
+  "collision": { "enabled": false }, "depthFade": { "enabled": false }, "castShadows": false
+})";
+
+	// A world as the app makes it, with a camera that sees a particle system.
+	struct ParticleWorld
+	{
+		Scene::World world;
+		ParticleGraphics* graphics;
+
+		ParticleWorld(RHI::Device& device, const std::filesystem::path& assetRoot)
+		{
+			auto created = std::make_unique<ParticleGraphics>(device, assetRoot);
+			graphics = created.get();
+			world.AddModule(std::move(created));
+			world.AddModule(Particles::CreateParticleModule(assetRoot));
+			world.AddModule(Spatial::CreateSpatialModule(world, {}));
+			Scene::Level& level = world.AddLevel();
+			Scene::GameObject& camera = *level.CreateGameObject("Camera");
+			camera.transform.position = { 0.0f, 0.0f, 3.0f };
+			camera.AddComponent<Scene::CameraComponent>();
+			level.CreateGameObject("Particles")->AddComponent<Particles::ParticleSystem>()->effect = "Particles/Save.json";
+		}
+
+		void Run(int frames)
+		{
+			for (int i = 0; i < frames; i++)
+			{
+				world.Update(c_frameSeconds);
+			}
+		}
+
+		Particles::GpuParticleBytes Read() const
+		{
+			return dynamic_cast<const Particles::GpuParticles&>(*graphics->GetWorldPasses()[0]).ReadParticles();
+		}
+	};
+
+	// Saving and loading a world gives back the particles of its systems on the GPU, which then move as they would have moved,
+	// bit for bit, in the world that saved and in another one.
+	void TestParticleSaveLoad(RHI::Device& device)
+	{
+		const std::filesystem::path assetRoot = std::filesystem::temp_directory_path() / std::format("RHID3D12Tests-{}", GetCurrentProcessId());
+		std::filesystem::create_directories(assetRoot / "Particles");
+		std::ofstream(assetRoot / "Particles" / "Save.json", std::ios::binary) << c_saveEffect;
+		const std::vector<std::byte> png = Sprites::EncodeOpaquePng({ 2, 2, std::vector<std::byte>(16, std::byte{ 255 }) });
+		std::ofstream(assetRoot / "Particles" / "White.png", std::ios::binary).write(reinterpret_cast<const char*>(png.data()),
+			static_cast<std::streamsize>(png.size()));
+
+		constexpr int c_framesBefore = 30;
+		constexpr int c_framesAfter = 20;
+		constexpr size_t c_poolBytes = 50 * Particles::c_gpuParticleBytes;
+		{
+			ParticleWorld saved(device, assetRoot);
+			saved.Run(c_framesBefore);
+			const Json::Value snapshot = Scene::WorldSnapshot::SaveValue(saved.world);
+			const Particles::GpuParticleBytes atSave = saved.Read();
+			Check(atSave.size() == 1 && atSave.begin()->second.size() == c_poolBytes &&
+				std::ranges::any_of(atSave.begin()->second, [](std::byte b) { return b != std::byte{ 0 }; }), "the pool of the system is read back with particles");
+			const Json::Value* const particles = snapshot.Find("modules")->Find("particles")->Find("gpuParticles");
+			Check(particles != nullptr && particles->AsArray()->size() == 1, "the snapshot holds the particles of the system");
+
+			saved.Run(c_framesAfter);
+			const Particles::GpuParticleBytes expected = saved.Read();
+			Check(expected != atSave, "the particles moved after the save");
+
+			Scene::WorldSnapshot::LoadValue(saved.world, snapshot, "Particle snapshot");
+			Check(saved.Read() == atSave, "a load gives the particles of the snapshot before a frame moves them");
+			saved.Run(c_framesAfter);
+			Check(saved.Read() == expected, "after a load into the same world the particles move as after the save, bit for bit");
+
+			ParticleWorld other(device, assetRoot);
+			other.Run(1);
+			Scene::WorldSnapshot::LoadValue(other.world, snapshot, "Particle snapshot");
+			other.Run(c_framesAfter);
+			Check(other.Read() == expected, "after a load into another world the particles move as after the save, bit for bit");
+		}
+
+		const std::shared_ptr<const Particles::ParticleEffect> effect = Particles::ParticleEffect::Load(c_saveEffect, "Test effect");
+		CheckThrows<std::invalid_argument>([&] { CustomEngine::ParticleInstance(device, effect, "Test", std::vector<std::byte>(c_poolBytes - 1)); },
+			"particles of another size than the pool are rejected");
+		std::filesystem::remove_all(assetRoot);
+	}
+}
+
 int main()
 {
+	if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)))
+	{
+		std::printf("FAILED: COM cannot be initialized for WIC.\n");
+		return 1;
+	}
 	try
 	{
 		TestIndexAllocator();
@@ -2610,6 +2850,7 @@ int main()
 		TestComputeToMesh(*device);
 		TestDepthRead(*device);
 		TestRenderingScope(*device);
+		TestReadBack(*device);
 		TestPipelines(*device);
 		{
 			const CustomEngine::ParticlePipelines particlePipelines = CreateParticlePipelines(*device);
@@ -2627,7 +2868,9 @@ int main()
 			renderer.SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
 			TestRendererCulling(*device, renderer);
 			TestRendererShadowCulling(*device, renderer);
+			TestAddedTexture(*device, renderer);
 		}
+		TestParticleSaveLoad(*device);
 
 		Check(!device->IsLost(), "the device is not lost");
 #if defined(_DEBUG)

@@ -49,11 +49,10 @@ namespace ReflectionGenerator
 
 			// A member function names the private members. The template arguments are looked up from inside the class, as the
 			// declarations in the header are.
-			std::string properties = "{}";
-			if (!type.properties.empty())
+			const auto writeList = [&](std::string_view list, const std::vector<Property>& members)
 			{
-				add("\tstatic const Reflection::PropertyInfo properties[] = {");
-				for (const Property& property : type.properties)
+				add(std::format("\tstatic const Reflection::PropertyInfo {}[] = {{", list));
+				for (const Property& property : members)
 				{
 					// The compiler reports an error in the entry, like a pointer to a class without CLASS(), at the declaration.
 					add(std::format("#line {} \"{}\"", property.line, headerPath));
@@ -61,10 +60,19 @@ namespace ReflectionGenerator
 					add(std::format("#line {} \"{}\"", lines + 2, outputPath));
 				}
 				add("\t};");
-				properties = "properties";
+			};
+			std::string arguments = type.properties.empty() ? "{}" : "properties";
+			if (!type.properties.empty())
+			{
+				writeList("properties", type.properties);
+			}
+			if (!type.states.empty())
+			{
+				writeList("states", type.states);
+				arguments += ", states";
 			}
 			add(std::format("\tstatic const Reflection::TypeInfo type = Reflection::MakeType<{}, {}>(\"{}\", {});", name,
-				type.parent.empty() ? "void" : type.parent, name, properties));
+				type.parent.empty() ? "void" : type.parent, name, arguments));
 			add("\treturn type;");
 			add("}");
 			add("");

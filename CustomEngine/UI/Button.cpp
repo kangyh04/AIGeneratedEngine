@@ -4,6 +4,7 @@
 
 #include "..\Scene\AssetPath.h"
 #include "..\Scene\World.h"
+#include "..\Scene\WorldSnapshot.h"
 
 #include <format>
 #include <stdexcept>
@@ -37,6 +38,11 @@ namespace UI
 	void Button::Start()
 	{
 		m_ui = &GetGameObject().GetLevel().GetWorld().GetModule<UIModule>();
+	}
+
+	void Button::LoadState(const Json::Object&, const Scene::StateReader& reader)
+	{
+		m_ui = HasStarted() ? &reader.GetWorld().GetModule<UIModule>() : nullptr;
 	}
 
 	void Button::OnDestroy()

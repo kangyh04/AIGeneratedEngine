@@ -3,6 +3,7 @@
 #include "PhysicsModule.h"
 
 #include "..\Scene\World.h"
+#include "..\Scene\WorldSnapshot.h"
 
 #include <utility>
 
@@ -23,6 +24,12 @@ namespace Physics
 			m_physics->RemoveCollider(*this);
 			m_physics = nullptr;
 		}
+	}
+
+	// The physics module takes the collider back with its own state (PhysicsModule::LoadState).
+	void Collider::LoadState(const Json::Object&, const Scene::StateReader& reader)
+	{
+		m_physics = HasStarted() ? &reader.GetWorld().GetModule<PhysicsModule>() : nullptr;
 	}
 
 	void PhysicsModule::SetCollisionMesh(MeshCollider& collider, std::shared_ptr<const CollisionMesh> mesh)

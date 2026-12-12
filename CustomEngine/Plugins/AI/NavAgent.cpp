@@ -5,6 +5,7 @@
 #include "..\..\Physics\Rigidbody.h"
 #include "..\..\Scene\Level.h"
 #include "..\..\Scene\World.h"
+#include "..\..\Scene\WorldSnapshot.h"
 
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,47 @@ namespace AI
 			m_ai->RemoveAgent(*this);
 			m_ai = nullptr;
 		}
+	}
+
+	void NavAgent::SaveState(Json::Object& state, const Scene::StateWriter&) const
+	{
+		Json::Array path;
+		for (const Math::Vector3& corner : m_path)
+		{
+			path.push_back(Scene::StateWriter::Write(corner));
+		}
+		state.push_back({ "path", std::move(path) });
+		state.push_back({ "nextCorner", m_nextCorner });
+		state.push_back({ "lastRequest", m_lastRequest });
+		state.push_back({ "status", static_cast<int32_t>(m_status) });
+	}
+
+	// The AI module takes the agent back with its own state (AIModule).
+	void NavAgent::LoadState(const Json::Object& state, const Scene::StateReader& reader)
+	{
+		m_ai = HasStarted() ? &reader.GetWorld().GetModule<AIModule>() : nullptr;
+		if (state.empty())
+		{
+			return;
+		}
+		const Json::Array& path = reader.GetArray(state, "path");
+		m_path.clear();
+		for (const Json::Value& corner : path)
+		{
+			m_path.push_back(reader.Vector3(corner, "path"));
+		}
+		m_nextCorner = reader.GetNumber<size_t>(state, "nextCorner");
+		if (!m_path.empty() && m_nextCorner >= m_path.size())
+		{
+			reader.Fail(std::format("the next corner {} is not one of the {} of the path", m_nextCorner, m_path.size()));
+		}
+		m_lastRequest = reader.GetNumber<uint64_t>(state, "lastRequest");
+		const int32_t status = reader.GetNumber<int32_t>(state, "status");
+		if (status < static_cast<int32_t>(MoveStatus::Moving) || status > static_cast<int32_t>(MoveStatus::Canceled))
+		{
+			reader.Fail(std::format("the status {} is not a MoveStatus", status));
+		}
+		m_status = static_cast<MoveStatus>(status);
 	}
 
 	uint64_t NavAgent::SetDestination(const Math::Vector3& destination, float speed)

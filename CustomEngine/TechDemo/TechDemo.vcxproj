@@ -100,6 +100,7 @@
     <ClInclude Include="ParticleDemo.h" />
     <ClInclude Include="PhysicsDemo.h" />
     <ClInclude Include="Rotator.h" />
+    <ClInclude Include="SaveDemo.h" />
     <ClInclude Include="SpriteDemo.h" />
     <ClInclude Include="UIDemo.h" />
   </ItemGroup>
@@ -114,6 +115,7 @@
     <ClCompile Include="MeshDemo.cpp" />
     <ClCompile Include="ParticleDemo.cpp" />
     <ClCompile Include="PhysicsDemo.cpp" />
+    <ClCompile Include="SaveDemo.cpp" />
     <ClCompile Include="SpriteDemo.cpp" />
     <ClCompile Include="UIDemo.cpp" />
     <!-- The precompiled header of the engine, built again with the options of this project. -->

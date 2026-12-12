@@ -9,7 +9,7 @@
 | 에셋 | `ParticleEffect` | JSON을 신뢰하지 않는 입력으로 읽어 `ParticleEffect`로 만든다. 색·크기 곡선은 `Animation::ReadCurve`로 읽고 수명의 `c_lifetimeSamples` 지점 표로 굽는다 |
 | CPU 이미터 | `Emitter` | 주기 시간, 초당 개수의 소수 누적, 다음 버스트, 고리의 머리, 낳은 순번을 들고 한 프레임 동안 낳을 범위(`first`·`count`·`sequence`)를 정한다. 규칙의 정본은 `Emitter.h` |
 | 모듈 | `ParticleModule` | 효과를 경로마다 한 번 읽어 공유한다. `Animate`에서 시작 순서대로 `World::CanTick`인 시스템의 이미터를 진행하고, 결과를 컴포넌트에 남긴다 |
-| 컴포넌트 | `ParticleSystem` | 효과·시스템 번호(난수 씨앗)·이번 프레임에 낳을 범위·진행 시간을 들고 있다. 이 값들은 Level에 저장하지 않는다 |
+| 컴포넌트 | `ParticleSystem` | 효과·시스템 번호(난수 씨앗)·이번 프레임에 낳을 범위·진행 시간을 들고 있다. 이 값들은 Level 파일에는 없고 세이브에는 담긴다 |
 | 충돌 대상 | `ParticleColliders` | 월드의 활성·비트리거 콜라이더를 `Physics::GetWorldShape`로 모으고, 이미터에서 가까운 `c_maxColliders`개를 고른다 |
 | GPU 인스턴스 | `ParticleSimulation` | 시스템 하나의 입자 버퍼·정렬 목록·콜라이더 버퍼와 낳기·움직이기·정렬·그리기 명령 |
 | 패스 | `ParticlePass` | 렌더러의 `WorldPass`([internals/game-project.md](game-project.md)). 시스템마다 인스턴스를 만들고 없애며, 프레임의 갱신·그림자·그리기 순서를 맡는다 |
@@ -62,6 +62,7 @@
 ## 수명과 오류
 
 - 인스턴스는 `ParticlePass` 안에 있고 시스템 번호로 찾는다. 디바이스를 다시 만들면 렌더러와 함께 사라지고, 다음 `Update`에서 빈 고리로 다시 만든다. 이미터 상태는 컴포넌트에 있어 이어진다.
+- 세이브는 시스템마다 고리 버퍼를 GPU에서 읽어 담고, 불러오면 인스턴스를 모두 새로 만들어 그 내용으로 시작한다([internals/save-load.md](save-load.md)).
 - 그래픽스가 그리지 않는 프레임에는 `Update`가 불리지 않는다. 모듈은 이미터를 진행했으므로 그 프레임에 낳을 입자는 잃는다.
 - 오류: JSON은 `std::runtime_error`(출처 "Particle effect file <경로>"와 위치), 콜라이더 한도·메시 삼각형 한도 초과는 `std::invalid_argument`, 순서 위반은 `std::logic_error`. 중간에서 잡지 않는다.
 

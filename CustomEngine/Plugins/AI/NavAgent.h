@@ -34,6 +34,8 @@ namespace AI
 	public:
 		void Start() override;
 		void OnDestroy() override;
+		void SaveState(Json::Object& state, const Scene::StateWriter& writer) const override;
+		void LoadState(const Json::Object& state, const Scene::StateReader& reader) override;
 
 		// Finds a path now to the point of the nav mesh nearest to the destination within destinationSearch around it, replacing the
 		// request before, and returns the id of the new request, larger than the ids before. The agent keeps its speed into the new
@@ -65,7 +67,7 @@ namespace AI
 		size_t m_nextCorner = 0;	// Of m_path, which it goes to.
 		uint64_t m_lastRequest = 0;
 		MoveStatus m_status = MoveStatus::Canceled;	// Of the last request.
-		float m_maxSpeed = 0.0f;	// Of the request that it follows, 0 while it slows down to stop.
-		float m_speed = 0.0f;
+		STATE() float m_maxSpeed = 0.0f;	// Of the request that it follows, 0 while it slows down to stop.
+		STATE() float m_speed = 0.0f;
 	};
 }

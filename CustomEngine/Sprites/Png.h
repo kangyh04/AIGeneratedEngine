@@ -32,4 +32,9 @@ namespace Sprites
 
 	// DecodePng for the file, whose path the errors name. Also throws std::runtime_error if the file cannot be read.
 	Image LoadPngFile(const std::filesystem::path& path, uint32_t maxSize, PngAlpha alpha);
+
+	// PNG data of the red, green and blue of the image, 8 bits each, without alpha, encoded with WIC. Throws std::runtime_error if
+	// WIC fails or cannot write that pixel format, and std::invalid_argument for an image whose pixels are not width * height * 4
+	// bytes. COM has to be initialized on the thread.
+	std::vector<std::byte> EncodeOpaquePng(const Image& image);
 }

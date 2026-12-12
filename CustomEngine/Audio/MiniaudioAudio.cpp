@@ -5,13 +5,17 @@
 
 #include "..\Math\Matrix4x4.h"
 #include "..\Scene\AssetPath.h"
+#include "..\Scene\WorldSnapshot.h"
 
 #include "..\..\ThirdParty\miniaudio\miniaudio.h"
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <format>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -230,6 +234,124 @@ namespace Audio
 				}
 			}
 
+			// The volumes and mutes of the groups, the order of the listeners, which picks the active one, and whether each source plays
+			// and where in its clip. A source that plays starts again in the next EndUpdate, as one held while its game object was
+			// inactive does, so that loading needs nothing of the device that can fail. The velocities that the doppler effect takes
+			// from the positions of the last frame are not saved: they start at 0.
+			// shortcut: the position is that of the decoder, which reads ahead of what is heard by up to the cache of the sound, so a
+			// load skips that much; save the frames that the mix played instead if the skip is heard.
+			void SaveState(Json::Object& modules, const Scene::StateWriter& writer) const override
+			{
+				std::vector<std::pair<uint64_t, Json::Object>> sources;
+				for (const auto& [source, sound] : m_sounds)
+				{
+					ma_uint64 cursor = 0;
+					const ma_result result = ma_sound_get_cursor_in_pcm_frames(sound.sound.get(), &cursor);
+					if (result != MA_SUCCESS)
+					{
+						Fail(*source, std::format("the position in the clip cannot be read: {}", Describe(result)));
+					}
+					Json::Value id = writer.Reference(source);
+					const uint64_t number = *id.AsNumber<uint64_t>();
+					Json::Object entry;
+					entry.push_back({ "source", std::move(id) });
+					entry.push_back({ "playing", sound.held || PlaysNow(*sound.sound) });
+					entry.push_back({ "cursor", static_cast<uint64_t>(cursor) });
+					sources.emplace_back(number, std::move(entry));
+				}
+				// By id, as the map of the sounds has no order.
+				std::ranges::sort(sources, {}, &std::pair<uint64_t, Json::Object>::first);
+				Json::Array sourceStates;
+				for (auto& [id, entry] : sources)
+				{
+					sourceStates.push_back(std::move(entry));
+				}
+				Json::Array listeners;
+				for (const AudioListener* const listener : m_listeners)
+				{
+					listeners.push_back(writer.Reference(listener));
+				}
+				Json::Object state;
+				state.push_back({ "groupVolumes", Json::Array(m_groupVolumes.begin(), m_groupVolumes.end()) });
+				state.push_back({ "groupMuted", Json::Array(m_groupMuted.begin(), m_groupMuted.end()) });
+				state.push_back({ "listeners", std::move(listeners) });
+				state.push_back({ "sources", std::move(sourceStates) });
+				modules.push_back({ std::string(c_stateName), std::move(state) });
+			}
+
+			std::function<void()> LoadState(const Json::Object& modules, const Scene::StateReader& moduleReader) override
+			{
+				const Json::Value* const value = Scene::StateReader::Find(modules, c_stateName);
+				const Scene::StateReader reader = moduleReader.At(c_stateName);
+				const Json::Object empty;
+				const Json::Object& state = value != nullptr ? moduleReader.Object(*value, c_stateName) : empty;
+				auto loaded = std::make_shared<LoadedState>();
+				loaded->groupVolumes = m_groupVolumes;
+				loaded->groupMuted = m_groupMuted;
+				if (value != nullptr)
+				{
+					const Json::Array& volumes = reader.Array(reader.Get(state, "groupVolumes"), c_audioGroupCount, "groupVolumes");
+					const Json::Array& muted = reader.Array(reader.Get(state, "groupMuted"), c_audioGroupCount, "groupMuted");
+					for (size_t i = 0; i < c_audioGroupCount; i++)
+					{
+						loaded->groupVolumes[i] = reader.Number<float>(volumes[i], "groupVolumes");
+						if (!IsVolume(loaded->groupVolumes[i]))
+						{
+							reader.Fail(std::format("the group volume {} is not a finite number from 0", loaded->groupVolumes[i]));
+						}
+						loaded->groupMuted[i] = reader.Bool(muted[i], "groupMuted");
+					}
+				}
+				// A snapshot of the null module has no listeners and sources: they start in the order of the world, and silent.
+				const std::vector<AudioListener*> listeners = Scene::StateReader::Find(state, "listeners") != nullptr ?
+					reader.GetStartedList<AudioListener>(state, "listeners") : reader.GetStarted<AudioListener>();
+				loaded->listeners.assign(listeners.begin(), listeners.end());
+				if (const Json::Value* const sources = Scene::StateReader::Find(state, "sources"))
+				{
+					const Json::Array& entries = reader.Array(*sources, "sources");
+					for (size_t i = 0; i < entries.size(); i++)
+					{
+						const Scene::StateReader at = reader.At(std::format("sources[{}]", i));
+						const Json::Object& entry = at.Object(entries[i], "source");
+						const AudioSource* const source = at.GetReference<AudioSource>(entry, "source");
+						if (source == nullptr)
+						{
+							continue;
+						}
+						if (!source->HasStarted() || loaded->sounds.contains(source))
+						{
+							at.Fail("the source did not start or is in the list before");
+						}
+						Sound sound = { LoadSound(*source) };
+						const ma_result seek = ma_sound_seek_to_pcm_frame(sound.sound.get(), at.GetNumber<uint64_t>(entry, "cursor"));
+						if (seek != MA_SUCCESS)
+						{
+							Fail(*source, std::format("the clip cannot play from where it was saved: {}", Describe(seek)));
+						}
+						sound.held = at.GetBool(entry, "playing");
+						loaded->sounds.emplace(source, std::move(sound));
+					}
+				}
+				for (const AudioSource* const source : reader.GetStarted<AudioSource>())
+				{
+					if (!loaded->sounds.contains(source))
+					{
+						loaded->sounds.emplace(source, Sound{ LoadSound(*source) });
+					}
+				}
+				return [this, loaded]
+					{
+						assert(m_sounds.empty() && m_listeners.empty() && "the sources and listeners of the levels that a load replaces are removed first");
+						m_sounds = std::move(loaded->sounds);
+						m_listeners = std::move(loaded->listeners);
+						m_lastListener = nullptr;
+						m_groupVolumes = loaded->groupVolumes;
+						m_groupMuted = loaded->groupMuted;
+						UpdateGroup(AudioGroup::Effects);
+						UpdateGroup(AudioGroup::Music);
+					};
+			}
+
 			// Throws std::invalid_argument for a module with a device, which mixes on its own thread.
 			void MixOffline(std::span<float> frames)
 			{
@@ -351,6 +473,21 @@ namespace Audio
 
 			void AddSource(AudioSource& source) override
 			{
+				SoundPointer sound = LoadSound(source);
+				if (source.spatial)
+				{
+					// Placed at once, so that a clip that plays before the next EndUpdate does not start at the listener.
+					if (const AudioListener* const listener = FindListener())
+					{
+						Place(source, *sound, MakeListenerFrame(*listener), { 0.0f, 0.0f, 0.0f });
+					}
+				}
+				m_sounds.emplace(&source, Sound{ std::move(sound) });
+			}
+
+			// The sound of the clip of the source, with its properties, which does not play.
+			SoundPointer LoadSound(const AudioSource& source) const
+			{
 				CheckProperties(source);
 				if (const std::optional<std::string> error = Scene::FindAssetPathError(source.clip))
 				{
@@ -374,14 +511,9 @@ namespace Audio
 				SetProperties(source, *owned);
 				if (source.spatial)
 				{
-					// Placed at once, so that a clip that plays before the next EndUpdate does not start at the listener.
 					ma_sound_set_positioning(owned.get(), ma_positioning_relative);
-					if (const AudioListener* const listener = FindListener())
-					{
-						Place(source, *owned, MakeListenerFrame(*listener), { 0.0f, 0.0f, 0.0f });
-					}
 				}
-				m_sounds.emplace(&source, Sound{ std::move(owned) });
+				return owned;
 			}
 
 			void RemoveSource(AudioSource& source) override
@@ -434,6 +566,17 @@ namespace Audio
 					m_lastListener = nullptr;
 				}
 			}
+
+			static constexpr std::string_view c_stateName = "audio";
+
+			// What LoadState read, until it is put in place.
+			struct LoadedState
+			{
+				std::array<float, c_audioGroupCount> groupVolumes;
+				std::array<bool, c_audioGroupCount> groupMuted;
+				std::vector<const AudioListener*> listeners;
+				std::unordered_map<const AudioSource*, Sound> sounds;
+			};
 
 			const std::filesystem::path m_assetRoot;
 			// Destroyed in the reverse order: the sounds before their groups, and the groups before the engine.

@@ -28,6 +28,7 @@ namespace Scene
 	private:
 		friend class LevelFile;
 		friend class World;
+		friend class WorldSnapshot;
 
 		explicit Level(World& world) : m_world(world) {}
 
