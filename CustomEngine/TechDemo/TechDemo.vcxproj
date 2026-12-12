@@ -93,6 +93,7 @@
     <ClInclude Include="AIDemo.h" />
     <ClInclude Include="AnimationDemo.h" />
     <ClInclude Include="AudioDemo.h" />
+    <ClInclude Include="CharacterDemo.h" />
     <ClInclude Include="MeshDemo.h" />
     <ClInclude Include="ParticleDemo.h" />
     <ClInclude Include="PhysicsDemo.h" />
@@ -105,6 +106,7 @@
     <ClCompile Include="AIDemo.cpp" />
     <ClCompile Include="AnimationDemo.cpp" />
     <ClCompile Include="AudioDemo.cpp" />
+    <ClCompile Include="CharacterDemo.cpp" />
     <ClCompile Include="MeshDemo.cpp" />
     <ClCompile Include="ParticleDemo.cpp" />
     <ClCompile Include="PhysicsDemo.cpp" />
@@ -243,6 +245,9 @@
     <None Include="Assets\Meshes\Fox\Texture.png" />
     <None Include="Assets\Meshes\Fox\LICENSE.md" />
     <None Include="Assets\Meshes\Fox\README.md" />
+    <MeshSource Include="Assets\Meshes\Capsule\Capsule.gltf" />
+    <None Include="Assets\Meshes\Capsule\Capsule.bin" />
+    <None Include="Assets\Meshes\Capsule\README.md" />
   </ItemGroup>
   <!-- Radiance panoramas that the build converts into environment files in $(OutDir)Assets\ (..\Environments\EnvironmentConversion.props). -->
   <ItemGroup>

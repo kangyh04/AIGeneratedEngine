@@ -48,7 +48,7 @@
   - 라이선스: 이름과 법적 문서 URL
 - **라이선스 파일:** 라이선스 파일이 따로 있으면 그것도 바꾸지 않고 둔다(예: `Assets\Fonts\OFL.txt`, `Assets\Meshes\Fox\LICENSE.md`).
 - **변환 결과:** 원본과 달라진다는 점도 README에 적는다(예: `Assets\Environments\README.md`, `Assets\Fonts\README.md`).
-- **데모 에셋:** README가 없는 데모 리소스는 이 저장소에서 만든 데모 에셋이다.
+- **데모 에셋:** 이 저장소에서 만든 데모 리소스는 README가 없거나, README가 그렇게 밝힌다. 그런 README에는 다시 만드는 스크립트를 둘 수 있다(예: `Assets\Meshes\Capsule\README.md`).
 - **받기 전 확인:** 외부 리소스는 라이선스가 배포 조건에 맞는지(CC0, CC BY, SIL OFL 등) 먼저 확인한다. 데모 게임의 외부 리소스와 라이선스는 다음 README가 정본이다.
 
 | 폴더 | README |

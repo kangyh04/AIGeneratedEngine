@@ -58,7 +58,8 @@ if (const std::optional<Input::Pointer> pointer = input.GetPointer()) { /* point
 ## 데모
 
 - TechDemo의 카메라가 `FreeCameraController`를 쓴다.
-- 배경음 음소거 키는 `TechDemo\AudioDemo.cpp`의 `c_musicMuteKey`다.
+- 배경음 음소거 키는 `TechDemo\AudioDemo.h`의 `c_musicMuteKey`다.
+- 캐릭터 데모의 조작 전환·점프 키는 `TechDemo\CharacterDemo.cpp`의 `c_controlKey`·`c_jumpKey`다([usage/character-controller.md](character-controller.md)).
 - UI 버튼은 `GetPointer`로 누른다([usage/ui.md](ui.md)).
 
 ## 관련 소스와 시험

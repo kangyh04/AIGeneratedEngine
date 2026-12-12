@@ -11,6 +11,7 @@ namespace Physics
 	{
 		Box,
 		Sphere,
+		Capsule,	// The points within the radius of a segment along the y axis of the shape.
 	};
 
 	// A collision shape where it is in the world.
@@ -20,7 +21,8 @@ namespace Physics
 		Math::Vector3 center;
 		std::array<Math::Vector3, 3> axes;	// The x, y and z axes of the shape: unit length and perpendicular.
 		std::array<float, 3> halfExtents;	// Of a box, along the axes.
-		float radius;						// Of a sphere.
+		float radius;						// Of a sphere or a capsule.
+		float halfHeight;					// Of a capsule: from the center to each end of its segment, 0 or more.
 	};
 
 	// A face of a box clipped by the four sides of another face has at most this many corners.
@@ -39,7 +41,8 @@ namespace Physics
 		int pointCount;
 	};
 
-	// Fills `contact` and returns true if the shapes touch or overlap.
+	// Fills `contact` and returns true if the shapes touch or overlap. A capsule touches at one point: where the sphere of its radius
+	// around the point of its segment that lies deepest in the other shape, or nearest to it, does.
 	bool Collide(const Shape& a, const Shape& b, ContactManifold& contact);
 
 	struct RayHit
@@ -54,6 +57,20 @@ namespace Physics
 
 	// The shortest distance between the surfaces of the shapes, or 0 if they touch or overlap.
 	float Distance(const Shape& a, const Shape& b);
+
+	struct CastHit
+	{
+		float distance;			// Along the direction, 0 or more.
+		Math::Vector3 point;	// On the surface of the target, where the moved shape comes nearest to it.
+		Math::Vector3 normal;	// Unit length, out of the target at the point.
+	};
+
+	// Moves the shape along the unit direction, without turning it, until its surface comes within `skin` of the surface of the
+	// target, to within c_castTolerance short of that. Fills `hit` and returns true if that happens within the distance. Shapes
+	// that overlap at the start, and boxes that touch then, do not hit; a shape that starts within the skin hits at 0 if it moves
+	// towards the target.
+	bool CastShape(const Shape& shape, const Shape& target, const Math::Vector3& direction, float maxDistance, float skin, CastHit& hit);
+	constexpr float c_castTolerance = 1e-4f;	// Meters.
 
 	// Turns the unit rotation by the angular velocity, in radians per second around the world axes, for the time.
 	Math::Quaternion Integrate(const Math::Quaternion& rotation, const Math::Vector3& angularVelocity, float seconds);
@@ -72,7 +89,7 @@ namespace Physics
 
 	// The first time within `seconds` at which the shapes overlap by about three times `slop`, the overlap that contacts keep at
 	// rest, or nothing; also nothing if they overlap that much at the start (Box2D's b2TimeOfImpact). Shapes thinner than about
-	// four times `slop` stop at a smaller overlap: a sphere counts its radius, a box half of its smallest edge up to twice `slop`,
-	// and the two add up. Under `slop` together they stop apart.
+	// four times `slop` stop at a smaller overlap: a sphere or a capsule counts its radius, a box half of its smallest edge up to
+	// twice `slop`, and the two add up. Under `slop` together they stop apart.
 	std::optional<float> TimeOfImpact(const Sweep& a, const Sweep& b, float seconds, float slop);
 }

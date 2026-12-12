@@ -41,7 +41,12 @@ namespace Particles
 				{
 					continue;
 				}
-				shapes.push_back(Physics::GetWorldShape(*collider));
+				const Physics::Shape shape = Physics::GetWorldShape(*collider);
+				// shortcut: the particle shader knows boxes and spheres only; give it capsules if particles should bounce off characters.
+				if (shape.type != Physics::ShapeType::Capsule)
+				{
+					shapes.push_back(shape);
+				}
 			}
 		}
 	}

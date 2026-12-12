@@ -123,6 +123,7 @@
     <ClInclude Include="Modules\AppModule.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="Physics\BroadPhase.h" />
+    <ClInclude Include="Physics\CharacterController.h" />
     <ClInclude Include="Physics\Collider.h" />
     <ClInclude Include="Physics\Collision.h" />
     <ClInclude Include="Physics\ContactListener.h" />
@@ -223,6 +224,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Physics\BroadPhase.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Physics\CharacterController.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Physics\Collider.cpp">

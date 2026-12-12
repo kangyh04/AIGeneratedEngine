@@ -12,7 +12,8 @@ namespace Physics
 	// Without a Rigidbody the collider is static: it stays where its transform puts it. The scale of the transform scales the shape.
 	// Two touching colliders use the square root of the product of their friction and the larger restitution. A trigger pushes
 	// nothing and is pushed by nothing: it only reports what overlaps it (ContactListener.h), and rays pass through it. Colliders on
-	// layers that do not collide (PhysicsModule::SetLayersCollide) pass through each other without events.
+	// layers that do not collide (PhysicsModule::SetLayersCollide) pass through each other without events. A CharacterController
+	// (CharacterController.h) is a collider too.
 	CLASS()
 	class Collider : public Scene::Component
 	{
@@ -29,7 +30,6 @@ namespace Physics
 	protected:
 		Collider() = default;
 
-	private:
 		PhysicsModule* m_physics = nullptr;	// Set once Start has added the collider.
 	};
 
@@ -52,8 +52,8 @@ namespace Physics
 	};
 
 	// The shape that the physics module collides for the collider, where the transform of its game object, a root, puts it now.
-	// Throws std::invalid_argument naming the game object for a position that is not finite, a rotation that is not of length 1
-	// or a size that the scale does not leave above 0, and std::logic_error for a collider that is neither a box nor a sphere.
-	// Defined with the physics module (ImpulsePhysics.cpp).
+	// Throws std::invalid_argument naming the game object for a position that is not finite, a rotation that is not of length 1,
+	// a size that the scale does not leave above 0 or a capsule that physics cannot use, and std::logic_error for a collider that
+	// is not a box, a sphere or a CharacterController. Defined with the physics module (ImpulsePhysics.cpp).
 	Shape GetWorldShape(const Collider& collider);
 }

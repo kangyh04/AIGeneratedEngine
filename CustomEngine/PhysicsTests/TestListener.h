@@ -1,5 +1,5 @@
-// Contact listeners for the tests: one that logs what it hears and runs the action that a test gives it, and one that has another
-// interface besides ContactListener.
+// Contact listeners for the tests: one that logs what it hears, also the hits of a character controller, and runs the action that a
+// test gives it, and one that has another interface besides ContactListener.
 #pragma once
 
 #include "..\Physics\Collider.h"
@@ -23,9 +23,15 @@ namespace Testing
 		void OnCollisionExit(Physics::Collider& other) override { Log("CollisionExit", other); }
 		void OnTriggerEnter(Physics::Collider& other) override { Log("TriggerEnter", other); }
 		void OnTriggerExit(Physics::Collider& other) override { Log("TriggerExit", other); }
+		void OnControllerColliderHit(const Physics::ControllerColliderHit& hit) override
+		{
+			hits.push_back(hit);
+			Log("ControllerHit", *hit.collider);
+		}
 
 		// Runs after the event is logged.
 		std::function<void(const std::string& event, Physics::Collider& other)> onEvent;
+		std::vector<Physics::ControllerColliderHit> hits;	// Every hit that it heard, in order.
 
 	private:
 		void Log(const char* event, Physics::Collider& other)

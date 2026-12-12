@@ -1,6 +1,7 @@
 #include "PhysicsModule.h"
 
 #include "BroadPhase.h"
+#include "CharacterController.h"
 #include "Collider.h"
 #include "Collision.h"
 #include "ContactListener.h"
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -65,6 +67,21 @@ namespace Physics
 
 		constexpr float c_noImpact = FLT_MAX;
 
+		// A character controller slides along what it meets at most this many times in each part of a move, and pushes itself out
+		// of at most this many overlaps before it moves.
+		constexpr int c_maxSlideIterations = 4;
+		constexpr int c_maxDepenetrationIterations = 4;
+		// Shorter motions of a character controller are not swept.
+		constexpr float c_minControllerMove = 1e-6f;	// Meters.
+		// A point this close to the plane of a face of a box lies on that face.
+		constexpr float c_faceTolerance = 1e-3f;	// Meters.
+		constexpr float c_maxSlopeLimit = 90.0f;	// Degrees.
+		constexpr float c_radiansPerDegree = std::numbers::pi_v<float> / 180.0f;
+
+		constexpr uint32_t c_noPlatform = UINT32_MAX;
+		constexpr Math::Quaternion c_noRotation = { 0.0f, 0.0f, 0.0f, 1.0f };
+		constexpr Math::Vector3 c_up = { 0.0f, 1.0f, 0.0f };
+
 		struct Motion
 		{
 			Math::Vector3 linear;
@@ -85,7 +102,30 @@ namespace Physics
 			Math::Vector3 lastPosition = {};
 			Math::Quaternion lastRotation = {};
 			bool hasLast = false;
+
+			// Of a character controller: the kinematic body that it stood on at the end of its last move, where that was then, and
+			// where the move left the controller.
+			uint32_t platformId = c_noPlatform;
+			Math::Vector3 platformPosition = {};
+			Math::Quaternion platformRotation = {};
+			Math::Vector3 riderPosition = {};
 		};
+
+		bool IsController(const Body& body)
+		{
+			return body.collider != nullptr && body.shapeType == ShapeType::Capsule;
+		}
+
+		// A body that something moves, which triggers report (ContactListener.h).
+		bool Moves(const Body& body)
+		{
+			return body.rigidbody != nullptr || IsController(body);
+		}
+
+		bool IsDynamic(const Body& body)
+		{
+			return body.rigidbody != nullptr && !body.rigidbody->kinematic;
+		}
 
 		// A body of an active game object during one step.
 		struct StepBody
@@ -270,8 +310,24 @@ namespace Physics
 			{
 				return ShapeType::Sphere;
 			}
+			if (dynamic_cast<const CharacterController*>(&collider) != nullptr)
+			{
+				return ShapeType::Capsule;
+			}
 			throw std::logic_error(std::format("The game object \"{}\" has a collider of the type {}, which physics does not know.",
 				collider.GetGameObject().name, collider.GetType().name));
+		}
+
+		// The x, y and z axes that the unit rotation turns.
+		std::array<Math::Vector3, 3> Axes(const Math::Quaternion& rotation)
+		{
+			const Math::Matrix4x4 rotationMatrix = Math::ToMatrix(rotation);
+			std::array<Math::Vector3, 3> axes;
+			for (int axis = 0; axis < 3; axis++)
+			{
+				axes[axis] = { rotationMatrix.m[axis][0], rotationMatrix.m[axis][1], rotationMatrix.m[axis][2] };
+			}
+			return axes;
 		}
 
 		// Puts the center and the axes of the shape where the transform of a root game object is.
@@ -289,12 +345,49 @@ namespace Physics
 				ThrowInvalid(gameObject, std::format("a Rigidbody or a collider with the rotation ({}, {}, {}, {}), which is not of length 1",
 					transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w));
 			}
-			const Math::Matrix4x4 rotationMatrix = Math::ToMatrix(transform.rotation);
 			shape.center = transform.position;
-			for (int axis = 0; axis < 3; axis++)
+			shape.axes = Axes(transform.rotation);
+		}
+
+		// Upright and unscaled, whatever the transform (CharacterController.h). Checks the properties that only moves use as well,
+		// so that a level with a controller that cannot move fails at its first step.
+		void ReadCapsule(const CharacterController& controller, Shape& shape)
+		{
+			const Scene::GameObject& gameObject = controller.GetGameObject();
+			if (!IsPositive(controller.radius))
 			{
-				shape.axes[axis] = { rotationMatrix.m[axis][0], rotationMatrix.m[axis][1], rotationMatrix.m[axis][2] };
+				ThrowInvalid(gameObject, std::format("a CharacterController whose radius {} is not more than 0", controller.radius));
 			}
+			if (!(controller.height >= 2.0f * controller.radius && controller.height <= FLT_MAX))
+			{
+				ThrowInvalid(gameObject, std::format("a CharacterController whose height {} is not finite and at least twice its radius {}",
+					controller.height, controller.radius));
+			}
+			if (!(controller.slopeLimit > 0.0f && controller.slopeLimit < c_maxSlopeLimit))
+			{
+				ThrowInvalid(gameObject, std::format("a CharacterController whose slope limit {} is not more than 0 and less than {} degrees",
+					controller.slopeLimit, c_maxSlopeLimit));
+			}
+			if (!(controller.stepOffset >= 0.0f && controller.stepOffset <= controller.height))
+			{
+				ThrowInvalid(gameObject, std::format("a CharacterController whose step offset {} is not from 0 to its height {}",
+					controller.stepOffset, controller.height));
+			}
+			if (!IsPositive(controller.skinWidth))
+			{
+				ThrowInvalid(gameObject, std::format("a CharacterController whose skin width {} is not more than 0", controller.skinWidth));
+			}
+			if (!(controller.pushSpeed >= 0.0f && controller.pushSpeed <= FLT_MAX))
+			{
+				ThrowInvalid(gameObject, std::format("a CharacterController whose push speed {} is not 0 or more", controller.pushSpeed));
+			}
+			if (controller.trigger)
+			{
+				ThrowInvalid(gameObject, "a CharacterController that is a trigger, which it cannot be");
+			}
+			shape.axes = Axes(c_noRotation);
+			shape.radius = controller.radius;
+			shape.halfHeight = 0.5f * controller.height - controller.radius;
 		}
 
 		// The size of the collider of the type times the scale of its game object.
@@ -315,6 +408,10 @@ namespace Physics
 						size.x, size.y, size.z));
 				}
 			}
+			else if (type == ShapeType::Capsule)
+			{
+				ReadCapsule(static_cast<const CharacterController&>(collider), shape);
+			}
 			else
 			{
 				const float radius = static_cast<const SphereCollider&>(collider).radius;
@@ -330,7 +427,12 @@ namespace Physics
 		Bounds ShapeBounds(const Shape& shape)
 		{
 			Math::Vector3 extent = { shape.radius, shape.radius, shape.radius };
-			if (shape.type == ShapeType::Box)
+			if (shape.type == ShapeType::Capsule)
+			{
+				const Math::Vector3& axis = shape.axes[1];
+				extent = extent + Math::Vector3{ std::abs(axis.x), std::abs(axis.y), std::abs(axis.z) } * shape.halfHeight;
+			}
+			else if (shape.type == ShapeType::Box)
 			{
 				extent = { 0.0f, 0.0f, 0.0f };
 				for (int axis = 0; axis < 3; axis++)
@@ -415,29 +517,12 @@ namespace Physics
 			std::optional<RaycastHit> Raycast(const Math::Vector3& origin, const Math::Vector3& direction, float maxDistance,
 				uint32_t layerMask) const override
 			{
-				if (!IsFinite(origin))
-				{
-					throw std::invalid_argument(std::format("The ray starts at ({}, {}, {}), which is not finite.", origin.x, origin.y, origin.z));
-				}
-				if (!(std::abs(Math::Dot(direction, direction) - 1.0f) <= c_unitDirectionTolerance))
-				{
-					throw std::invalid_argument(std::format("The ray has the direction ({}, {}, {}), which is not of length 1.",
-						direction.x, direction.y, direction.z));
-				}
-				if (!(maxDistance >= 0.0f))
-				{
-					throw std::invalid_argument(std::format("The ray has the distance {} instead of 0 or more.", maxDistance));
-				}
-
+				CheckStart("ray", origin);
+				CheckPath("ray", direction, maxDistance);
 				std::optional<RaycastHit> nearest;
 				for (const Body& body : m_bodies)
 				{
-					if (body.collider == nullptr || body.collider->trigger || !body.gameObject->IsActiveInHierarchy())
-					{
-						continue;
-					}
-					CheckRoot(*body.gameObject);
-					if (!HasLayer(layerMask, ReadLayer(body)))
+					if (!IsQueried(body, layerMask, nullptr))
 					{
 						continue;
 					}
@@ -452,7 +537,132 @@ namespace Physics
 				return nearest;
 			}
 
+			std::optional<SweepHit> SweepSphere(const Math::Vector3& center, float radius, const Math::Vector3& direction, float maxDistance,
+				uint32_t layerMask, const Collider* ignored) const override
+			{
+				CheckStart("sweep", center);
+				CheckRadius(radius);
+				CheckPath("sweep", direction, maxDistance);
+				Shape sphere = {};
+				sphere.type = ShapeType::Sphere;
+				sphere.center = center;
+				sphere.axes = Axes(c_noRotation);
+				sphere.radius = radius;
+				return FindNearestHit(sphere, direction, maxDistance, 0.0f, layerMask, ignored);
+			}
+
+			std::optional<SweepHit> SweepCapsule(const Math::Vector3& pointA, const Math::Vector3& pointB, float radius,
+				const Math::Vector3& direction, float maxDistance, uint32_t layerMask, const Collider* ignored) const override
+			{
+				CheckStart("sweep", pointA);
+				CheckStart("sweep", pointB);
+				CheckRadius(radius);
+				CheckPath("sweep", direction, maxDistance);
+				Shape capsule = {};
+				capsule.type = ShapeType::Capsule;
+				capsule.center = (pointA + pointB) * 0.5f;
+				capsule.axes = Axes(c_noRotation);
+				capsule.radius = radius;
+				const Math::Vector3 segment = pointB - pointA;
+				const float length = Math::Length(segment);
+				if (length > 0.0f)
+				{
+					// Any axes across the segment: a capsule is round around it.
+					capsule.axes[1] = segment / length;
+					Tangents(capsule.axes[1], capsule.axes[2], capsule.axes[0]);
+					capsule.halfHeight = 0.5f * length;
+				}
+				return FindNearestHit(capsule, direction, maxDistance, 0.0f, layerMask, ignored);
+			}
+
+			std::optional<SweepHit> SweepBox(const Math::Vector3& center, const Math::Vector3& halfExtents, const Math::Quaternion& rotation,
+				const Math::Vector3& direction, float maxDistance, uint32_t layerMask, const Collider* ignored) const override
+			{
+				CheckStart("sweep", center);
+				if (!IsPositive(halfExtents.x) || !IsPositive(halfExtents.y) || !IsPositive(halfExtents.z))
+				{
+					throw std::invalid_argument(std::format("The sweep has the half extents ({}, {}, {}) instead of more than 0 on each axis.",
+						halfExtents.x, halfExtents.y, halfExtents.z));
+				}
+				if (!IsUnit(rotation))
+				{
+					throw std::invalid_argument(std::format("The sweep has the rotation ({}, {}, {}, {}), which is not of length 1.",
+						rotation.x, rotation.y, rotation.z, rotation.w));
+				}
+				CheckPath("sweep", direction, maxDistance);
+				Shape box = {};
+				box.type = ShapeType::Box;
+				box.center = center;
+				box.axes = Axes(rotation);
+				box.halfExtents = { halfExtents.x, halfExtents.y, halfExtents.z };
+				return FindNearestHit(box, direction, maxDistance, 0.0f, layerMask, ignored);
+			}
+
 		private:
+			static void CheckStart(const char* query, const Math::Vector3& point)
+			{
+				if (!IsFinite(point))
+				{
+					throw std::invalid_argument(std::format("The {} starts at ({}, {}, {}), which is not finite.", query, point.x, point.y, point.z));
+				}
+			}
+
+			static void CheckPath(const char* query, const Math::Vector3& direction, float maxDistance)
+			{
+				if (!(std::abs(Math::Dot(direction, direction) - 1.0f) <= c_unitDirectionTolerance))
+				{
+					throw std::invalid_argument(std::format("The {} has the direction ({}, {}, {}), which is not of length 1.", query,
+						direction.x, direction.y, direction.z));
+				}
+				if (!(maxDistance >= 0.0f))
+				{
+					throw std::invalid_argument(std::format("The {} has the distance {} instead of 0 or more.", query, maxDistance));
+				}
+			}
+
+			static void CheckRadius(float radius)
+			{
+				if (!IsPositive(radius))
+				{
+					throw std::invalid_argument(std::format("The sweep has the radius {} instead of more than 0.", radius));
+				}
+			}
+
+			// Whether rays and sweeps with the layer mask test the collider of the body (PhysicsModule::Raycast). Throws like a step
+			// for a game object with a parent or a collider on a layer that does not exist.
+			static bool IsQueried(const Body& body, uint32_t layerMask, const Collider* ignored)
+			{
+				if (body.collider == nullptr || body.collider == ignored || body.collider->trigger || !body.gameObject->IsActiveInHierarchy())
+				{
+					return false;
+				}
+				CheckRoot(*body.gameObject);
+				return HasLayer(layerMask, ReadLayer(body));
+			}
+
+			// The nearest collider that the shape moving along the unit direction comes within the skin of (CastShape).
+			// shortcut: tests every collider, as Raycast does; ask the broad phase for those in the swept bounds if worlds with many
+			// colliders make queries or character controllers slow.
+			std::optional<SweepHit> FindNearestHit(const Shape& shape, const Math::Vector3& direction, float maxDistance, float skin,
+				uint32_t layerMask, const Collider* ignored) const
+			{
+				std::optional<SweepHit> nearest;
+				for (const Body& body : m_bodies)
+				{
+					if (!IsQueried(body, layerMask, ignored))
+					{
+						continue;
+					}
+					CastHit hit;
+					// Each hit shortens the sweep, so the last hit is the nearest; of two equally near, the body added later.
+					if (CastShape(shape, GetWorldShape(*body.collider), direction, nearest ? nearest->distance : maxDistance, skin, hit))
+					{
+						nearest = SweepHit{ body.collider, hit.point, hit.normal, hit.distance };
+					}
+				}
+				return nearest;
+			}
+
 			void AddRigidbody(Rigidbody& rigidbody) override
 			{
 				Body& body = FindOrAddBody(rigidbody.GetGameObject());
@@ -461,7 +671,17 @@ namespace Physics
 					throw std::logic_error(std::format("The game object \"{}\" has a second Rigidbody. A game object can have one.",
 						rigidbody.GetGameObject().name));
 				}
+				if (IsController(body))
+				{
+					ThrowControllerWithRigidbody(*body.gameObject);
+				}
 				body.rigidbody = &rigidbody;
+			}
+
+			[[noreturn]] static void ThrowControllerWithRigidbody(const Scene::GameObject& gameObject)
+			{
+				throw std::logic_error(std::format("The game object \"{}\" has a CharacterController and a Rigidbody. A CharacterController "
+					"moves without one.", gameObject.name));
 			}
 
 			void RemoveRigidbody(Rigidbody& rigidbody) override
@@ -484,6 +704,10 @@ namespace Physics
 				if (body.collider != nullptr)
 				{
 					throw std::logic_error(std::format("The game object \"{}\" has a second collider. A game object can have one.", gameObject.name));
+				}
+				if (shapeType == ShapeType::Capsule && body.rigidbody != nullptr)
+				{
+					ThrowControllerWithRigidbody(gameObject);
 				}
 				body.collider = &collider;
 				body.shapeType = shapeType;
@@ -529,6 +753,327 @@ namespace Physics
 				return m_bodies.back();
 			}
 
+			// What a move of a character controller found so far (MoveController).
+			struct ControllerMove
+			{
+				const CharacterController* controller;
+				uint32_t layerMask;
+				float skin;
+				float minGroundNormal;	// The y of the normal of the steepest ground: the cosine of the slope limit.
+				float maxGroundEdge;	// The highest y at which the edge of a box is ground.
+				ControllerCollisions collisions = {};
+				std::vector<ControllerColliderHit> hits = {};
+				size_t firstSideHit = 0;	// The hits of the sideways part, which push, are from this one to before the next.
+				size_t endSideHit = 0;
+				Collider* ground = nullptr;
+				bool steep = false;	// Whether it came down onto something that it cannot stand on.
+			};
+
+			ControllerCollisions MoveController(CharacterController& controller, const Math::Vector3& displacement) override
+			{
+				Scene::GameObject& gameObject = controller.GetGameObject();
+				if (!IsFinite(displacement))
+				{
+					throw std::invalid_argument(std::format("The CharacterController of the game object \"{}\" moves by ({}, {}, {}), which is "
+						"not finite.", gameObject.name, displacement.x, displacement.y, displacement.z));
+				}
+				CheckRoot(gameObject);
+				const auto found = FindBody(gameObject);
+				assert(found != m_bodies.end() && found->collider == &controller && "the controller was not added");
+				Body& body = *found;
+				Shape capsule = GetWorldShape(controller);
+				ControllerMove move = {
+					.controller = &controller,
+					.layerMask = m_layerMasks[ReadLayer(body)],
+					.skin = controller.skinWidth,
+					.minGroundNormal = std::cos(controller.slopeLimit * c_radiansPerDegree) };
+				FollowPlatform(body, capsule);
+				Depenetrate(move, capsule);
+				// An edge as high as the step offset above the ground that the controller stands on, the skin below its bottom.
+				move.maxGroundEdge = capsule.center.y - capsule.halfHeight - capsule.radius - move.skin + controller.stepOffset + c_castTolerance;
+
+				// While grounded it rises first and comes back down by as much, which climbs steps and slopes.
+				const float sideways = Math::Length(Math::Vector3{ displacement.x, 0.0f, displacement.z });
+				// shortcut: a call that moves further sideways than stepOffset / tan(slopeLimit) rises more than stepOffset and climbs
+				// steps that high; split long moves into several calls if a frame can move that far.
+				const float rise = controller.IsGrounded() && displacement.y <= 0.0f && sideways > 0.0f ?
+					std::max(controller.stepOffset, sideways * std::tan(controller.slopeLimit * c_radiansPerDegree)) : 0.0f;
+				const Math::Vector3 start = capsule.center;
+				MoveInParts(move, capsule, displacement, rise);
+				if (rise > 0.0f && move.steep)
+				{
+					// The rise took it over something that it cannot stand on: it moves again without rising.
+					capsule.center = start;
+					move.collisions = {};
+					move.hits.clear();
+					move.ground = nullptr;
+					move.steep = false;
+					MoveInParts(move, capsule, displacement, 0.0f);
+				}
+
+				for (size_t hit = move.firstSideHit; hit < move.endSideHit; hit++)
+				{
+					Push(move.hits[hit], controller.pushSpeed);
+				}
+				gameObject.transform.position = capsule.center;
+				KeepPlatform(body, move.ground);
+				// Listeners can move controllers and add components, which moves the bodies in memory: nothing else is used after this.
+				SendControllerHits(controller, move.hits);
+				return move.collisions;
+			}
+
+			// Carries the capsule of the controller with the kinematic body that it stood on at the end of its last move, as if fixed
+			// to it, and turns its game object by the part of the turn of the body around the y axis. A controller that code put
+			// elsewhere since has left the body.
+			void FollowPlatform(Body& body, Shape& capsule) const
+			{
+				if (body.platformId == c_noPlatform)
+				{
+					return;
+				}
+				const auto platform = std::ranges::lower_bound(m_bodies, body.platformId, {}, &Body::id);
+				const Math::Vector3& rider = body.riderPosition;
+				if (platform == m_bodies.end() || platform->id != body.platformId || platform->rigidbody == nullptr ||
+					!platform->rigidbody->kinematic || !platform->gameObject->IsActiveInHierarchy() || capsule.center.x != rider.x ||
+					capsule.center.y != rider.y || capsule.center.z != rider.z)
+				{
+					body.platformId = c_noPlatform;
+					return;
+				}
+				CheckRoot(*platform->gameObject);
+				Shape checked = {};
+				ReadTransform(*platform->gameObject, checked);
+				const Scene::Transform& transform = platform->gameObject->transform;
+				const Math::Vector3 local = Math::Rotate(capsule.center - body.platformPosition, Math::Conjugate(body.platformRotation));
+				capsule.center = transform.position + Math::Rotate(local, transform.rotation);
+				// The turn in world space, and of it the twist around the y axis (swing-twist decomposition).
+				const Math::Quaternion turn = Math::Conjugate(body.platformRotation) * transform.rotation;
+				if (turn.y != 0.0f)
+				{
+					Math::Quaternion& rotation = body.gameObject->transform.rotation;
+					rotation = Math::Normalize(rotation * Math::Normalize(Math::Quaternion{ 0.0f, turn.y, 0.0f, turn.w }));
+				}
+			}
+
+			// Remembers the ground if it is a kinematic body, which the next move follows.
+			void KeepPlatform(Body& body, const Collider* ground)
+			{
+				body.platformId = c_noPlatform;
+				if (ground == nullptr)
+				{
+					return;
+				}
+				const Body& platform = *FindBody(ground->GetGameObject());
+				if (platform.rigidbody != nullptr && platform.rigidbody->kinematic)
+				{
+					body.platformId = platform.id;
+					body.platformPosition = platform.gameObject->transform.position;
+					body.platformRotation = platform.gameObject->transform.rotation;
+					body.riderPosition = body.gameObject->transform.position;
+				}
+			}
+
+			// Pushes the capsule out of the colliders that do not get out of its way, deepest first, to the skin away from them. The
+			// steps push dynamic bodies out of it instead.
+			void Depenetrate(const ControllerMove& move, Shape& capsule) const
+			{
+				for (int iteration = 0; iteration < c_maxDepenetrationIterations; iteration++)
+				{
+					float deepest = 0.0f;
+					Math::Vector3 normal = {};
+					for (const Body& other : m_bodies)
+					{
+						ContactManifold contact;
+						if (IsQueried(other, move.layerMask, move.controller) && !IsDynamic(other) &&
+							Collide(capsule, GetWorldShape(*other.collider), contact) && contact.points[0].depth > deepest)
+						{
+							deepest = contact.points[0].depth;
+							normal = contact.normal;
+						}
+					}
+					if (deepest == 0.0f)
+					{
+						return;
+					}
+					capsule.center = capsule.center - normal * (deepest + move.skin);
+				}
+			}
+
+			// Up by the upward part of the displacement and the rise, sideways by the horizontal part, and down by the downward part
+			// and as far as it rose for the rise (CharacterController::Move).
+			void MoveInParts(ControllerMove& move, Shape& capsule, const Math::Vector3& displacement, float rise) const
+			{
+				const float up = std::max(displacement.y, 0.0f);
+				const float rose = MoveUp(move, capsule, up + rise, up > 0.0f);
+				move.firstSideHit = move.hits.size();
+				MoveSideways(move, capsule, { displacement.x, 0.0f, displacement.z });
+				move.endSideHit = move.hits.size();
+				MoveDown(move, capsule, (rise > 0.0f ? rose : 0.0f) + std::max(-displacement.y, 0.0f));
+			}
+
+			// Stops at what it meets, which is above the capsule if the displacement asked to move up. Returns how far it moved.
+			float MoveUp(ControllerMove& move, Shape& capsule, float distance, bool asked) const
+			{
+				if (!(distance > c_minControllerMove))
+				{
+					return 0.0f;
+				}
+				const std::optional<SweepHit> hit = FindNearestHit(capsule, c_up, distance, move.skin, move.layerMask, move.controller);
+				const float moved = hit ? hit->distance : distance;
+				capsule.center = capsule.center + c_up * moved;
+				if (hit && asked)
+				{
+					move.collisions.above = true;
+					AddHit(move, *hit, c_up);
+				}
+				return moved;
+			}
+
+			// Slides along what it meets as along a vertical wall, so that it climbs nothing; MoveInParts rises for steps and slopes.
+			// Stops where the rest of the motion would turn back.
+			void MoveSideways(ControllerMove& move, Shape& capsule, const Math::Vector3& motion) const
+			{
+				Math::Vector3 remaining = motion;
+				for (int slide = 0; slide < c_maxSlideIterations; slide++)
+				{
+					const float length = Math::Length(remaining);
+					if (!(length > c_minControllerMove))
+					{
+						return;
+					}
+					const Math::Vector3 direction = remaining / length;
+					const std::optional<SweepHit> hit = FindNearestHit(capsule, direction, length, move.skin, move.layerMask, move.controller);
+					if (!hit)
+					{
+						capsule.center = capsule.center + remaining;
+						return;
+					}
+					capsule.center = capsule.center + direction * hit->distance;
+					move.collisions.sides = true;
+					AddHit(move, *hit, direction);
+					Math::Vector3 wall = { hit->normal.x, 0.0f, hit->normal.z };
+					const float wallLength = Math::Length(wall);
+					if (wallLength == 0.0f)
+					{
+						return;
+					}
+					wall = wall / wallLength;
+					remaining = direction * (length - hit->distance);
+					remaining = remaining - wall * std::min(Math::Dot(remaining, wall), 0.0f);
+					if (Math::Dot(remaining, motion) <= 0.0f)
+					{
+						return;
+					}
+				}
+			}
+
+			// Stops on ground and slides down along what is steeper.
+			void MoveDown(ControllerMove& move, Shape& capsule, float distance) const
+			{
+				Math::Vector3 remaining = c_up * -distance;
+				for (int slide = 0; slide < c_maxSlideIterations; slide++)
+				{
+					const float length = Math::Length(remaining);
+					if (!(length > c_minControllerMove))
+					{
+						return;
+					}
+					const Math::Vector3 direction = remaining / length;
+					const std::optional<SweepHit> hit = FindNearestHit(capsule, direction, length, move.skin, move.layerMask, move.controller);
+					if (!hit)
+					{
+						capsule.center = capsule.center + remaining;
+						return;
+					}
+					capsule.center = capsule.center + direction * hit->distance;
+					AddHit(move, *hit, direction);
+					if (IsGround(*hit, move.minGroundNormal, move.maxGroundEdge))
+					{
+						move.collisions.below = true;
+						move.ground = hit->collider;
+						return;
+					}
+					move.collisions.sides = true;
+					move.steep = true;
+					remaining = direction * (length - hit->distance);
+					remaining = remaining - hit->normal * std::min(Math::Dot(remaining, hit->normal), 0.0f);
+				}
+			}
+
+			static void AddHit(ControllerMove& move, const SweepHit& hit, const Math::Vector3& direction)
+			{
+				move.hits.push_back({ hit.collider, hit.point, hit.normal, direction });
+			}
+
+			// Whether the capsule can stand where it touched the collider. On a box the face decides, also at its edges, up to the
+			// height of a step: a capsule that steps onto a box touches its edge first, with a normal that leans as far as its round
+			// bottom reaches over it, and one that a higher box stopped touches its edge the same way (PhysX's constrained climbing).
+			static bool IsGround(const SweepHit& hit, float minGroundNormal, float maxGroundEdge)
+			{
+				if (hit.normal.y >= minGroundNormal)
+				{
+					return true;
+				}
+				const Shape shape = GetWorldShape(*hit.collider);
+				if (shape.type != ShapeType::Box || hit.point.y > maxGroundEdge)
+				{
+					return false;
+				}
+				const Math::Vector3 offset = hit.point - shape.center;
+				for (int axis = 0; axis < 3; axis++)
+				{
+					const float along = Math::Dot(offset, shape.axes[axis]);
+					const float faceUp = along < 0.0f ? -shape.axes[axis].y : shape.axes[axis].y;
+					if (std::abs(along) >= shape.halfExtents[axis] - c_faceTolerance && faceUp >= minGroundNormal)
+					{
+						return true;
+					}
+				}
+				return false;
+			}
+
+			// Unity's example of OnControllerColliderHit: a dynamic body that the controller meets sideways moves at least at the push
+			// speed along the horizontal direction of the move, whatever its mass. The steps let it push what is behind it.
+			void Push(const ControllerColliderHit& hit, float pushSpeed)
+			{
+				Body& body = *FindBody(hit.collider->GetGameObject());
+				const Math::Vector3 horizontal = { hit.moveDirection.x, 0.0f, hit.moveDirection.z };
+				const float length = Math::Length(horizontal);
+				if (!IsDynamic(body) || length == 0.0f)
+				{
+					return;
+				}
+				const Math::Vector3 direction = horizontal / length;
+				Math::Vector3& velocity = body.rigidbody->linearVelocity;
+				velocity = velocity + direction * std::max(pushSpeed - Math::Dot(velocity, direction), 0.0f);
+			}
+
+			// Like Send, with the hits of a move for the listeners of the controller.
+			static void SendControllerHits(CharacterController& controller, std::span<const ControllerColliderHit> hits)
+			{
+				// Its own list, because a listener of a contact event can move a controller while Send walks m_listeners.
+				std::vector<std::pair<Scene::Component*, ContactListener*>> listeners;
+				for (const std::unique_ptr<Scene::Component>& component : controller.GetGameObject().GetComponents())
+				{
+					if (ContactListener* const listener = dynamic_cast<ContactListener*>(component.get()))
+					{
+						listeners.push_back({ component.get(), listener });
+					}
+				}
+				for (const ControllerColliderHit& hit : hits)
+				{
+					for (const auto& [component, listener] : listeners)
+					{
+						if (!component->HasStarted() || !Scene::World::CanTick(*component) || !Scene::World::CanTick(controller) ||
+							!Scene::World::CanTick(*hit.collider))
+						{
+							continue;
+						}
+						listener->OnControllerColliderHit(hit);
+					}
+				}
+			}
+
 			void Step()
 			{
 				GatherBodies();
@@ -564,7 +1109,9 @@ namespace Physics
 				{
 					Scene::GameObject& gameObject = *body.gameObject;
 					CheckRoot(gameObject);
-					const bool kinematic = body.rigidbody != nullptr && body.rigidbody->kinematic;
+					// A character controller is kinematic too: its moves give it a velocity, which pushes dynamic bodies.
+					const bool controller = IsController(body);
+					const bool kinematic = controller || (body.rigidbody != nullptr && body.rigidbody->kinematic);
 					const bool active = gameObject.IsActiveInHierarchy();
 					if (!kinematic || !active)
 					{
@@ -585,7 +1132,8 @@ namespace Physics
 					StepBody& step = m_stepBodies.emplace_back();
 					step.body = &body;
 					ReadTransform(gameObject, step.shape);
-					step.rotation = transform.rotation;
+					// The capsule of a controller does not turn with its game object.
+					step.rotation = controller ? c_noRotation : transform.rotation;
 					step.dynamic = body.rigidbody != nullptr && !kinematic;
 					step.collides = body.collider != nullptr;
 
@@ -617,10 +1165,10 @@ namespace Physics
 						if (body.hasLast)
 						{
 							step.velocity = { (transform.position - body.lastPosition) / c_fixedStepSeconds,
-								AngularVelocity(body.lastRotation, transform.rotation, c_fixedStepSeconds) };
+								AngularVelocity(body.lastRotation, step.rotation, c_fixedStepSeconds) };
 						}
 						body.lastPosition = transform.position;
-						body.lastRotation = transform.rotation;
+						body.lastRotation = step.rotation;
 						body.hasLast = true;
 					}
 				}
@@ -719,7 +1267,7 @@ namespace Physics
 					const StepBody& b = m_stepBodies[j];
 					// A contact needs a body that it can push, and a trigger a body that something can move.
 					const bool trigger = a.trigger || b.trigger;
-					const bool paired = trigger ? (a.body->rigidbody != nullptr || b.body->rigidbody != nullptr) : (a.dynamic || b.dynamic);
+					const bool paired = trigger ? (Moves(*a.body) || Moves(*b.body)) : (a.dynamic || b.dynamic);
 					ContactManifold contact;
 					if (!paired || !HasLayer(m_layerMasks[a.layer], b.layer) || !Collide(a.shape, b.shape, contact))
 					{
@@ -1009,7 +1557,7 @@ namespace Physics
 				// step gives it the bounds where the bodies are again.
 				for (const StepBody& step : m_stepBodies)
 				{
-					if (step.collides && !step.trigger && step.body->rigidbody != nullptr)
+					if (step.collides && !step.trigger && Moves(*step.body))
 					{
 						m_broadPhase->Move(step.body->proxy, SweptBounds(step));
 					}

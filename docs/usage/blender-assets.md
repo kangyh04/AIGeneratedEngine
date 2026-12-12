@@ -46,7 +46,7 @@ Principled BSDF 하나로 만든다. 연결 방법은 다음과 같다.
 | 노멀 | Image Texture → Normal Map(탄젠트 공간) → Normal. 방향 규약은 glTF와 Blender가 같다(OpenGL 방향) | Non-Color |
 | 계수 | 텍스처 없이 Base Color·Metallic·Roughness 값 | — |
 
-- **무시되는 것:** 알파 블렌드, 양면, 다른 셰이더 노드. 엔진은 불투명으로 그리고 뒷면을 버린다.
+- **무시되는 것:** 알파 블렌드, 양면, 다른 셰이더 노드. 엔진은 불투명으로 그리고 뒷면을 버린다. 재질의 Backface Culling이 꺼져 있으면 glTF에 `doubleSided: true`로 나가므로, 그리는 방식과 맞추려면 켠다(`material.use_backface_culling = True`).
 - **면 방향:** 면 법선이 바깥을 보게 한다. 엔진은 뒷면을 그리지 않는다.
 
 ### 스키닝 메시와 애니메이션
@@ -116,5 +116,6 @@ bpy.ops.export_scene.gltf(
 - **확인한 것:** 이 절차는 Blender 5.3에서 확인했다.
   - 정적 메시: 1 m 상자, 기본색·메탈릭-거칠기·노멀 텍스처, `TANGENT` 없이 내보냄
   - 스키닝 메시: 원기둥, 뼈 셋, 반복 액션 하나
+  - 텍스처 없는 계수 재질 메시: 데모 캐릭터 캡슐(`Assets\Meshes\Capsule`, 만든 스크립트는 그 폴더 `README.md`)
   - 단계: 내보내기 → 엔진 빌드 변환 → 실행 화면(텍스처, 휘는 자세, 그림자)
 - **확인하지 않은 것:** MCP GUI 연결로 실행하는 단계, 방출·오클루전 텍스처, 여러 재질, 여러 액션, 노멀 맵이 화면에 주는 효과의 크기.

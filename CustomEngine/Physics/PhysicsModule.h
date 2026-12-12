@@ -1,5 +1,6 @@
 #pragma once
 
+#include "..\Math\Quaternion.h"
 #include "..\Math\Vector.h"
 #include "..\Scene\Module.h"
 
@@ -9,8 +10,10 @@
 
 namespace Physics
 {
+	class CharacterController;
 	class Collider;
 	class Rigidbody;
+	struct ControllerCollisions;
 
 	// Steps of the simulation have this length. Simulate adds up the frame times and runs as many steps as fit, at most
 	// c_maxStepsPerFrame in one frame; whole steps beyond that are dropped, so a slow frame does not make the next ones slower.
@@ -42,6 +45,15 @@ namespace Physics
 		float distance;			// From the origin of the ray to the point.
 	};
 
+	// Where a moving shape first came within reach of a collider.
+	struct SweepHit
+	{
+		Collider* collider;
+		Math::Vector3 point;	// On the surface of the collider, where the shape touches it.
+		Math::Vector3 normal;	// Unit length, out of the surface of the collider at the point.
+		float distance;			// How far the shape moved along the direction until it touched the collider.
+	};
+
 	// The physics of a world, as its components see it: World::GetModule<Physics::PhysicsModule>(). Moves the game objects that
 	// have a Rigidbody and collides the ones that have a collider (Collider.h).
 	class PhysicsModule : public Scene::Module
@@ -64,7 +76,23 @@ namespace Physics
 		virtual std::optional<RaycastHit> Raycast(const Math::Vector3& origin, const Math::Vector3& direction, float maxDistance,
 			uint32_t layerMask) const = 0;
 
+		// The nearest collider that the shape moving from where it is along the direction, without turning, touches within the
+		// distance, or nothing: a sphere around the center, a capsule of the spheres around the two points and the segment between
+		// them, or a box with the half extents along the axes that the rotation turns. Reads the transforms as Raycast does and
+		// skips the colliders that it skips, the ignored collider if there is one (a CharacterController leaves out its own this
+		// way), and colliders that the shape overlaps at the start or, for two boxes, touches then. Throws std::invalid_argument
+		// for a center, point or rotation that is not finite, a rotation that is not of length 1, a radius or half extent that is
+		// not more than 0, and as Raycast for the direction and the distance, and like a step for a collider it cannot use.
+		virtual std::optional<SweepHit> SweepSphere(const Math::Vector3& center, float radius, const Math::Vector3& direction,
+			float maxDistance, uint32_t layerMask, const Collider* ignored) const = 0;
+		virtual std::optional<SweepHit> SweepCapsule(const Math::Vector3& pointA, const Math::Vector3& pointB, float radius,
+			const Math::Vector3& direction, float maxDistance, uint32_t layerMask, const Collider* ignored) const = 0;
+		virtual std::optional<SweepHit> SweepBox(const Math::Vector3& center, const Math::Vector3& halfExtents,
+			const Math::Quaternion& rotation, const Math::Vector3& direction, float maxDistance, uint32_t layerMask,
+			const Collider* ignored) const = 0;
+
 	private:
+		friend class CharacterController;
 		friend class Collider;
 		friend class Rigidbody;
 
@@ -74,6 +102,9 @@ namespace Physics
 		virtual void RemoveRigidbody(Rigidbody& rigidbody) = 0;
 		virtual void AddCollider(Collider& collider) = 0;
 		virtual void RemoveCollider(Collider& collider) = 0;
+
+		// CharacterController::Move, which documents it.
+		virtual ControllerCollisions MoveController(CharacterController& controller, const Math::Vector3& displacement) = 0;
 	};
 
 	// Each implementation has one function that creates it.
@@ -82,6 +113,7 @@ namespace Physics
 	// Rigid bodies with boxes and spheres, solved with impulses.
 	std::unique_ptr<PhysicsModule> CreateImpulsePhysicsModule(BroadPhaseKind broadPhase);
 
-	// Moves nothing, collides nothing and hits nothing with rays; the broad phase and the layers change nothing.
+	// Moves nothing, collides nothing and hits nothing with rays or sweeps; character controllers stay where they are, touch
+	// nothing and are never grounded. The broad phase and the layers change nothing.
 	std::unique_ptr<PhysicsModule> CreateNullPhysicsModule(BroadPhaseKind broadPhase);
 }

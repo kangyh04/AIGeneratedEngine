@@ -7,6 +7,7 @@
 #include "TestListener.h"
 
 #include "..\Physics\BroadPhase.h"
+#include "..\Physics\CharacterController.h"
 #include "..\Physics\Collider.h"
 #include "..\Physics\Collision.h"
 #include "..\Physics\PhysicsModule.h"
@@ -20,6 +21,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -37,6 +39,7 @@ namespace
 	using Math::Quaternion;
 	using Math::Vector3;
 	using Physics::BoxCollider;
+	using Physics::CharacterController;
 	using Physics::Rigidbody;
 	using Physics::SphereCollider;
 	using Scene::GameObject;
@@ -89,6 +92,14 @@ namespace
 			std::printf("FAILED line %u: %s is %.9g instead of %.9g, off by %.3g with %.3g allowed\n", location.line(), name.c_str(),
 				actual, expected, std::abs(actual - expected), tolerance);
 		}
+	}
+
+	void CheckNear(const std::string& name, const Math::Vector3& actual, const Math::Vector3& expected, double tolerance,
+		const std::source_location& location = std::source_location::current())
+	{
+		CheckNear(name + ": x", actual.x, expected.x, tolerance, location);
+		CheckNear(name + ": y", actual.y, expected.y, tolerance, location);
+		CheckNear(name + ": z", actual.z, expected.z, tolerance, location);
 	}
 
 	// Passes if the function throws a TException whose message contains `part`.
@@ -188,6 +199,55 @@ namespace
 	Rigidbody& RigidbodyOf(GameObject* gameObject)
 	{
 		return *gameObject->GetComponent<Rigidbody>();
+	}
+
+	// A controller of the default size, whose bottom is half its height (0.9 m) below its position.
+	GameObject* AddController(Level& level, const char* name, const Vector3& position)
+	{
+		GameObject* const gameObject = level.CreateGameObject(name);
+		gameObject->transform.position = position;
+		gameObject->AddComponent<CharacterController>();
+		return gameObject;
+	}
+
+	CharacterController& ControllerOf(GameObject* gameObject)
+	{
+		return *gameObject->GetComponent<CharacterController>();
+	}
+
+	float ControllerBottom(GameObject* gameObject)
+	{
+		return gameObject->transform.position.y - 0.5f * ControllerOf(gameObject).height;
+	}
+
+	// Moves stop the skin away from what they meet, to within c_castTolerance beyond it.
+	constexpr float c_defaultSkin = 0.04f;
+	constexpr double c_skinTolerance = Physics::c_castTolerance + 1e-5;
+	// The position of a controller of the default size that stands on the floor.
+	constexpr float c_standingHeight = 0.9f + c_defaultSkin;
+
+	// Walks the controller as game code would: after the step of each frame it moves the controller by the velocity and by a fall
+	// that gravity speeds up while it is in the air and that keeps it pressed down while it is grounded. Runs `beforeStep` before
+	// each step, as a PrePhysics component would.
+	constexpr float c_groundedFallSpeed = 1.0f;	// Meters per second.
+	Physics::ControllerCollisions Walk(TestWorld& scene, GameObject* character, const Vector3& velocity, float seconds,
+		const std::function<void()>& beforeStep = {})
+	{
+		CharacterController& controller = ControllerOf(character);
+		float fallSpeed = 0.0f;
+		Physics::ControllerCollisions collisions = {};
+		const long frames = std::lround(seconds / c_step);
+		for (long frame = 0; frame < frames; frame++)
+		{
+			if (beforeStep)
+			{
+				beforeStep();
+			}
+			scene.world.Update(c_step);
+			fallSpeed = controller.IsGrounded() ? c_groundedFallSpeed : fallSpeed - Physics::c_defaultGravity.y * c_step;
+			collisions = controller.Move(Vector3{ velocity.x, -fallSpeed, velocity.z } * c_step);
+		}
+		return collisions;
 	}
 
 	// The lowest point of a box: below 0 it overlaps the floor.
@@ -489,12 +549,28 @@ namespace
 		void SetGravity(const Vector3&) override {}
 		void SetLayersCollide(int32_t, int32_t, bool) override {}
 		std::optional<Physics::RaycastHit> Raycast(const Vector3&, const Vector3&, float, uint32_t) const override { return std::nullopt; }
+		std::optional<Physics::SweepHit> SweepSphere(const Vector3&, float, const Vector3&, float, uint32_t,
+			const Physics::Collider*) const override
+		{
+			return std::nullopt;
+		}
+		std::optional<Physics::SweepHit> SweepCapsule(const Vector3&, const Vector3&, float, const Vector3&, float, uint32_t,
+			const Physics::Collider*) const override
+		{
+			return std::nullopt;
+		}
+		std::optional<Physics::SweepHit> SweepBox(const Vector3&, const Vector3&, const Math::Quaternion&, const Vector3&, float, uint32_t,
+			const Physics::Collider*) const override
+		{
+			return std::nullopt;
+		}
 
 	private:
 		void AddRigidbody(Rigidbody&) override { m_count++; }
 		void RemoveRigidbody(Rigidbody&) override { m_count--; }
 		void AddCollider(Physics::Collider&) override { m_count++; }
 		void RemoveCollider(Physics::Collider&) override { m_count--; }
+		Physics::ControllerCollisions MoveController(Physics::CharacterController&, const Vector3&) override { return {}; }
 
 		int& m_count;
 		int& m_countAtDestruction;
@@ -683,6 +759,18 @@ namespace
 		scene.Run(1.0f);
 		Check(State(scene.level) == start, "the null physics module moves nothing");
 		Check(SameBits(RigidbodyOf(box).linearVelocity, { 1.0f, 0.0f, 0.0f }), "the null physics module keeps the velocity");
+
+		GameObject* const character = AddController(scene.level, "Character", { 0.0f, 0.5f, 0.0f });
+		scene.world.Update(c_step);
+		const Physics::ControllerCollisions collisions = ControllerOf(character).Move({ 1.0f, -2.0f, 0.0f });
+		Check(!collisions.below && !collisions.sides && !collisions.above && !ControllerOf(character).IsGrounded() &&
+			SameBits(character->transform.position, { 0.0f, 0.5f, 0.0f }), "under the null physics module a controller neither moves nor touches");
+		const Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+		constexpr Vector3 c_down = { 0.0f, -1.0f, 0.0f };
+		Check(!physics.SweepSphere({ 0.0f, 5.0f, 0.0f }, 0.5f, c_down, 10.0f, Physics::c_allLayers, nullptr) &&
+			!physics.SweepCapsule({ 0.0f, 5.0f, 0.0f }, { 0.0f, 6.0f, 0.0f }, 0.5f, c_down, 10.0f, Physics::c_allLayers, nullptr) &&
+			!physics.SweepBox({ 0.0f, 5.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, c_noRotation, c_down, 10.0f, Physics::c_allLayers, nullptr),
+			"the null physics module sweeps into nothing");
 	}
 
 	// ------------------------------------------------------------------------------------------------------------- Rays
@@ -1482,6 +1570,138 @@ namespace
 	constexpr float c_thinWall = 0.05f;
 	constexpr float c_wallX = 7.3f;	// Between two steps of a body that starts at 0, which are at 5 and 10.
 
+	Physics::Shape CapsuleShape(const Vector3& center, float halfHeight, float radius, const Quaternion& rotation = c_noRotation)
+	{
+		Physics::Shape shape = BoxShape(center, c_unitSize, rotation);
+		shape.type = Physics::ShapeType::Capsule;
+		shape.radius = radius;
+		shape.halfHeight = halfHeight;
+		return shape;
+	}
+
+	void CheckRay(const Physics::Shape& shape, const Vector3& origin, const Vector3& direction, float maxDistance, float distance,
+		const Vector3& normal, const std::string& ray, const std::source_location& location = std::source_location::current())
+	{
+		constexpr double c_tolerance = 1e-5;
+		Physics::RayHit hit = {};
+		const bool hits = Physics::CastRay(shape, origin, direction, maxDistance, hit);
+		Check(hits, ray + " hits", location);
+		if (hits)
+		{
+			CheckNear(ray + ": the distance", hit.distance, distance, c_tolerance, location);
+			CheckNear(ray + ": the normal", hit.normal, normal, c_tolerance, location);
+		}
+	}
+
+	void TestCapsuleShapes()
+	{
+		constexpr Vector3 c_right = { 1.0f, 0.0f, 0.0f };
+		constexpr Vector3 c_down = { 0.0f, -1.0f, 0.0f };
+		constexpr float c_far = 100.0f;
+		constexpr double c_tolerance = 1e-5;
+		const Quaternion lying = Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, std::numbers::pi_v<float> / 2.0f);
+		// Upright around the origin: its segment from y = -1 to 1, its surface from -1.5 to 1.5.
+		const Physics::Shape capsule = CapsuleShape({ 0.0f, 0.0f, 0.0f }, 1.0f, 0.5f);
+
+		CheckRay(capsule, { -5.0f, 0.5f, 0.0f }, c_right, c_far, 4.5f, { -1.0f, 0.0f, 0.0f }, "a ray across the round side of a capsule");
+		CheckRay(capsule, { 0.0f, 5.0f, 0.0f }, c_down, c_far, 3.5f, { 0.0f, 1.0f, 0.0f }, "a ray down onto the top of a capsule");
+		CheckRay(capsule, { -5.0f, 1.3f, 0.0f }, c_right, c_far, 4.6f, { -0.8f, 0.6f, 0.0f }, "a ray across the end of a capsule");
+		CheckRay(CapsuleShape({ 0.0f, 0.0f, 0.0f }, 1.0f, 0.5f, lying), { 1.3f, 5.0f, 0.0f }, c_down, c_far, 4.6f, { 0.6f, 0.8f, 0.0f },
+			"a ray down onto the end of a lying capsule");
+		CheckRay(CapsuleShape({ 0.0f, 0.0f, 0.0f }, 1.0f, 0.5f, lying), { 0.8f, 5.0f, 0.0f }, c_down, c_far, 4.5f, { 0.0f, 1.0f, 0.0f },
+			"a ray down onto the round side of a lying capsule");
+		Physics::RayHit hit = {};
+		Check(!Physics::CastRay(capsule, { 0.0f, 1.2f, 0.0f }, { 0.0f, 1.0f, 0.0f }, c_far, hit), "a ray from inside a capsule does not hit it");
+		Check(!Physics::CastRay(capsule, { -5.0f, 1.6f, 0.0f }, c_right, c_far, hit), "a ray above a capsule misses it");
+		Check(!Physics::CastRay(capsule, { -5.0f, 0.5f, 0.0f }, c_right, 4.4f, hit), "a ray that ends before a capsule does not hit it");
+
+		// Its bottom 0.05 into a box whose top is at y = 0.
+		const Physics::Shape floor = BoxShape({ 0.0f, -0.5f, 0.0f }, { 4.0f, 1.0f, 4.0f });
+		Physics::ContactManifold contact = {};
+		const bool onFloor = Physics::Collide(CapsuleShape({ 0.0f, 1.45f, 0.0f }, 1.0f, 0.5f), floor, contact);
+		Check(onFloor && contact.pointCount == 1, "a capsule standing in a box touches it at one point");
+		CheckNear("the normal from a capsule to a box under it", contact.normal, { 0.0f, -1.0f, 0.0f }, c_tolerance);
+		CheckNear("how far a capsule stands in a box", contact.points[0].depth, 0.05, c_tolerance);
+		CheckNear("where a capsule stands in a box", contact.points[0].position, { 0.0f, -0.025f, 0.0f }, c_tolerance);
+		Check(Physics::Collide(floor, CapsuleShape({ 0.0f, 1.45f, 0.0f }, 1.0f, 0.5f), contact), "a box touches a capsule standing in it");
+		CheckNear("the normal from a box to a capsule on it", contact.normal, { 0.0f, 1.0f, 0.0f }, c_tolerance);
+		// Lying, all of its segment is as deep: the point is not at an end.
+		Check(Physics::Collide(CapsuleShape({ 0.0f, 0.45f, 0.0f }, 1.0f, 0.5f, lying), floor, contact), "a lying capsule touches a box under it");
+		CheckNear("how far a lying capsule lies in a box", contact.points[0].depth, 0.05, c_tolerance);
+		CheckBelow("how far from the middle a lying capsule touches", std::abs(contact.points[0].position.x), 1.0f - 0.1f);
+		Check(!Physics::Collide(CapsuleShape({ 0.0f, 3.0f, 0.0f }, 1.0f, 0.5f), floor, contact), "a capsule above a box does not touch it");
+
+		const Physics::Shape ball = BallShape({ 0.9f, 0.5f, 0.0f }, 0.5f);
+		Check(Physics::Collide(capsule, ball, contact), "a capsule touches a ball beside it");
+		CheckNear("the normal from a capsule to a ball", contact.normal, { 1.0f, 0.0f, 0.0f }, c_tolerance);
+		CheckNear("how far a ball is in a capsule", contact.points[0].depth, 0.1, c_tolerance);
+		Check(Physics::Collide(ball, capsule, contact), "a ball touches a capsule beside it");
+		CheckNear("the normal from a ball to a capsule", contact.normal, { -1.0f, 0.0f, 0.0f }, c_tolerance);
+		// Searched along the segments, whose distance is too flat near its least for float to rank (SphereOfCapsule).
+		constexpr double c_searchTolerance = 1e-3;
+		Check(Physics::Collide(capsule, CapsuleShape({ 0.8f, 0.5f, 0.0f }, 1.0f, 0.5f), contact), "two capsules side by side touch");
+		CheckNear("the normal between two capsules", contact.normal, { 1.0f, 0.0f, 0.0f }, c_searchTolerance);
+		CheckNear("how far two capsules overlap", contact.points[0].depth, 0.2, c_searchTolerance);
+		Check(!Physics::Collide(capsule, BallShape({ 2.0f, 0.0f, 0.0f }, 0.5f), contact), "a capsule and a ball apart do not touch");
+
+		CheckNear("the distance from a capsule to a box below it", Physics::Distance(CapsuleShape({ 0.0f, 3.0f, 0.0f }, 1.0f, 0.5f), floor),
+			1.5, c_tolerance);
+		CheckNear("the distance from a capsule to a ball", Physics::Distance(capsule, BallShape({ 3.0f, 0.0f, 0.0f }, 0.5f)), 2.0, c_tolerance);
+	}
+
+	// Faces that meet face on touch along an area, so a cast between them leaves the point out.
+	void CheckCast(const Physics::Shape& shape, const Physics::Shape& target, const Vector3& direction, float maxDistance, float skin,
+		float distance, const std::optional<Vector3>& point, const Vector3& normal, const std::string& cast,
+		const std::source_location& location = std::source_location::current())
+	{
+		// The stop is up to c_castTolerance short of where the surfaces come the skin apart, which an oblique approach lengthens.
+		constexpr double c_tolerance = 2.0 * Physics::c_castTolerance;
+		Physics::CastHit hit = {};
+		const bool hits = Physics::CastShape(shape, target, direction, maxDistance, skin, hit);
+		Check(hits, cast + " hits", location);
+		if (hits)
+		{
+			CheckNear(cast + ": the distance", hit.distance, distance, c_tolerance, location);
+			if (point)
+			{
+				CheckNear(cast + ": the point", hit.point, *point, c_tolerance, location);
+			}
+			CheckNear(cast + ": the normal", hit.normal, normal, c_tolerance, location);
+		}
+	}
+
+	void TestCastShape()
+	{
+		constexpr Vector3 c_right = { 1.0f, 0.0f, 0.0f };
+		constexpr Vector3 c_left = { -1.0f, 0.0f, 0.0f };
+		constexpr Vector3 c_down = { 0.0f, -1.0f, 0.0f };
+		constexpr float c_far = 100.0f;
+		constexpr float c_skin = 0.04f;
+		const Physics::Shape box = BoxShape({ 0.0f, 0.0f, 0.0f }, c_unitSize);
+
+		CheckCast(BallShape({ -5.0f, 0.0f, 0.0f }, 0.5f), box, c_right, c_far, 0.0f, 4.0f, Vector3{ -0.5f, 0.0f, 0.0f }, c_left,
+			"a ball moved onto a box");
+		CheckCast(BoxShape({ -5.0f, 0.0f, 0.0f }, c_unitSize), box, c_right, c_far, 0.0f, 4.0f, std::nullopt, c_left, "a box moved onto a box");
+		CheckCast(CapsuleShape({ 0.0f, 3.0f, 0.0f }, 0.5f, 0.4f), BoxShape({ 0.0f, -0.5f, 0.0f }, { 4.0f, 1.0f, 4.0f }), c_down, c_far, c_skin,
+			2.1f - c_skin, Vector3{ 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, "a capsule moved down to the skin away from a box");
+		// Past the top edge of the box at the height where it comes 0.5 from the edge 0.3 before it is above it.
+		CheckCast(BallShape({ -3.0f, 0.9f, 0.0f }, 0.5f), box, c_right, c_far, 0.0f, 2.2f, Vector3{ -0.5f, 0.5f, 0.0f }, { -0.6f, 0.8f, 0.0f },
+			"a ball moved onto the edge of a box");
+		CheckCast(BallShape({ -1.02f, 0.0f, 0.0f }, 0.5f), box, c_right, c_far, c_skin, 0.0f, Vector3{ -0.5f, 0.0f, 0.0f }, c_left,
+			"a ball that starts within the skin of a box and moves towards it");
+
+		Physics::CastHit hit = {};
+		Check(!Physics::CastShape(BallShape({ -1.02f, 0.0f, 0.0f }, 0.5f), box, { 0.0f, 0.0f, 1.0f }, c_far, c_skin, hit),
+			"a ball that starts within the skin of a box and moves along it does not hit it");
+		Check(!Physics::CastShape(BallShape({ -3.0f, 1.2f, 0.0f }, 0.5f), box, c_right, c_far, 0.0f, hit), "a ball that passes over a box misses it");
+		Check(!Physics::CastShape(BallShape({ -5.0f, 0.0f, 0.0f }, 0.5f), box, c_left, c_far, 0.0f, hit), "a ball moved away from a box misses it");
+		Check(!Physics::CastShape(BallShape({ -5.0f, 0.0f, 0.0f }, 0.5f), box, c_right, 3.9f, 0.0f, hit), "a ball that stops short of a box misses it");
+		Check(!Physics::CastShape(BallShape({ -0.8f, 0.0f, 0.0f }, 0.5f), box, c_right, c_far, 0.0f, hit), "a ball that overlaps a box at the start "
+			"does not hit it");
+		Check(!Physics::CastShape(BoxShape({ -1.0f, 0.0f, 0.0f }, c_unitSize), box, c_right, c_far, 0.0f, hit), "a box that touches a box at the "
+			"start does not hit it");
+	}
+
 	GameObject* AddBullet(Level& level, const char* name, const Vector3& position, float velocityX, bool continuous, bool box = false)
 	{
 		GameObject* const bullet = box ? AddBox(level, name, position, { 2.0f * c_bulletRadius, 2.0f * c_bulletRadius, 2.0f * c_bulletRadius }, true) :
@@ -1733,6 +1953,416 @@ namespace
 		CheckAbove("the x of the ball after the impacts that its pairs may solve", ball->transform.position.x, c_halfGap);
 	}
 
+	// ------------------------------------------------------------------------------------------------------------- Sweeps
+
+	// A face that meets the swept shape face on touches it along an area, so a sweep between them leaves the point out.
+	void CheckSweepHit(const std::optional<Physics::SweepHit>& hit, GameObject* expectedObject, const std::optional<Vector3>& point,
+		const Vector3& normal, float distance, const std::string& sweep, const std::source_location& location = std::source_location::current())
+	{
+		constexpr double c_tolerance = 2.0 * Physics::c_castTolerance;
+		Check(hit.has_value(), sweep + " hits something", location);
+		if (!hit)
+		{
+			return;
+		}
+		Check(hit->collider == ColliderOf(expectedObject), std::format("{} hits {}, not {}", sweep, expectedObject->name,
+			hit->collider->GetGameObject().name), location);
+		if (point)
+		{
+			CheckNear(sweep + ": the point", hit->point, *point, c_tolerance, location);
+		}
+		CheckNear(sweep + ": the normal", hit->normal, normal, c_tolerance, location);
+		CheckNear(sweep + ": the distance", hit->distance, distance, c_tolerance, location);
+	}
+
+	void TestSweeps()
+	{
+		constexpr Vector3 c_right = { 1.0f, 0.0f, 0.0f };
+		constexpr Vector3 c_left = { -1.0f, 0.0f, 0.0f };
+		constexpr float c_far = 100.0f;
+		constexpr float c_halfDiagonal = 0.25f * std::numbers::sqrt2_v<float>;
+
+		TestWorld scene;
+		const Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+		// A wall whose face is at x = 2.5 behind a trigger, a ball on a layer of its own, and a character.
+		GameObject* const wall = AddBox(scene.level, "Wall", { 3.0f, 0.0f, 0.0f }, { 1.0f, 4.0f, 4.0f }, false);
+		ColliderOf(AddBox(scene.level, "Sensor", { 1.0f, 0.0f, 0.0f }, c_unitSize, false))->trigger = true;
+		GameObject* const ball = AddStaticBall(scene.level, "Ball", { 0.0f, 0.0f, 5.0f }, 0.5f);
+		ColliderOf(ball)->layer = 1;
+		GameObject* const character = AddController(scene.level, "Character", { 0.0f, 0.0f, -5.0f });
+		const Physics::Collider* const wallCollider = ColliderOf(wall);
+
+		Check(!physics.SweepSphere({ -2.0f, 0.5f, 0.0f }, 0.5f, c_right, c_far, Physics::c_allLayers, nullptr),
+			"a collider is not hit before it starts");
+		scene.world.Update(c_step);
+
+		CheckSweepHit(physics.SweepSphere({ -2.0f, 0.5f, 0.0f }, 0.5f, c_right, c_far, Physics::c_allLayers, nullptr), wall, Vector3{ 2.5f, 0.5f, 0.0f },
+			c_left, 4.0f, "a sphere swept through a trigger onto a wall");
+		CheckSweepHit(physics.SweepCapsule({ -2.0f, 0.0f, 0.0f }, { -2.0f, 1.0f, 0.0f }, 0.25f, c_right, c_far, Physics::c_allLayers, nullptr), wall,
+			std::nullopt, c_left, 4.25f, "an upright capsule swept onto a wall");
+		CheckSweepHit(physics.SweepCapsule({ -2.5f, 0.5f, 0.0f }, { -1.5f, 0.5f, 0.0f }, 0.25f, c_right, c_far, Physics::c_allLayers, nullptr), wall,
+			Vector3{ 2.5f, 0.5f, 0.0f }, c_left, 3.75f, "a capsule swept along its segment onto a wall");
+		CheckSweepHit(physics.SweepBox({ -2.0f, 0.5f, 0.0f }, { 0.25f, 0.25f, 0.25f }, c_noRotation, c_right, c_far, Physics::c_allLayers, nullptr),
+			wall, std::nullopt, c_left, 4.25f, "a box swept onto a wall");
+		CheckSweepHit(physics.SweepBox({ -2.0f, 0.5f, 0.0f }, { 0.25f, 0.25f, 0.25f },
+			Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, std::numbers::pi_v<float> / 4.0f), c_right, c_far, Physics::c_allLayers, nullptr),
+			wall, std::nullopt, c_left, 4.5f - c_halfDiagonal, "a turned box swept onto a wall with an edge first");
+		CheckSweepHit(physics.SweepSphere({ -2.0f, 0.5f, 0.0f }, 0.5f, c_right, std::numeric_limits<float>::infinity(), Physics::c_allLayers, nullptr),
+			wall, Vector3{ 2.5f, 0.5f, 0.0f }, c_left, 4.0f, "a sphere swept without an end");
+		Check(!physics.SweepSphere({ -2.0f, 0.5f, 0.0f }, 0.5f, c_right, 3.9f, Physics::c_allLayers, nullptr), "a sweep that ends before the wall "
+			"does not hit it");
+		Check(!physics.SweepSphere({ -2.0f, 0.5f, 0.0f }, 0.5f, c_right, c_far, Physics::c_allLayers, wallCollider), "a sweep that ignores the wall "
+			"passes it");
+		Check(!physics.SweepSphere({ 3.0f, 0.5f, 0.0f }, 0.5f, c_right, c_far, Physics::c_allLayers, nullptr), "a sphere that starts in the wall "
+			"does not hit it");
+
+		// The ball on layer 1 and the character, along z.
+		CheckSweepHit(physics.SweepSphere({ 0.0f, 0.0f, 0.0f }, 0.25f, { 0.0f, 0.0f, 1.0f }, c_far, Physics::c_allLayers, nullptr), ball,
+			Vector3{ 0.0f, 0.0f, 4.5f }, { 0.0f, 0.0f, -1.0f }, 4.25f, "a sphere swept onto a ball");
+		Check(!physics.SweepSphere({ 0.0f, 0.0f, 0.0f }, 0.25f, { 0.0f, 0.0f, 1.0f }, c_far, 1u, nullptr), "a sweep whose mask leaves out the layer "
+			"of the ball misses it");
+		CheckSweepHit(physics.SweepSphere({ 0.0f, 0.0f, 0.0f }, 0.25f, { 0.0f, 0.0f, -1.0f }, c_far, Physics::c_allLayers, nullptr), character,
+			Vector3{ 0.0f, 0.0f, -4.6f }, { 0.0f, 0.0f, 1.0f }, 4.35f, "a sphere swept onto a character");
+		Check(!physics.SweepSphere({ 0.0f, 0.0f, 0.0f }, 0.25f, { 0.0f, 0.0f, -1.0f }, c_far, Physics::c_allLayers, ColliderOf(character)),
+			"a sweep that ignores the character passes it");
+		wall->active = false;
+		Check(!physics.SweepSphere({ -2.0f, 0.5f, 0.0f }, 0.5f, c_right, c_far, Physics::c_allLayers, nullptr), "a sweep passes an inactive wall");
+		wall->active = true;
+
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		CheckThrows<std::invalid_argument>([&] { physics.SweepSphere({ 0.0f, 0.0f, 0.0f }, 0.0f, c_right, c_far, Physics::c_allLayers, nullptr); },
+			"The sweep has the radius 0 instead of more than 0.", "a sphere without a radius throws");
+		CheckThrows<std::invalid_argument>([&] { physics.SweepSphere({ nan, 0.0f, 0.0f }, 0.5f, c_right, c_far, Physics::c_allLayers, nullptr); },
+			"The sweep starts at (nan, 0, 0), which is not finite.", "a sphere at NaN throws");
+		CheckThrows<std::invalid_argument>([&] { physics.SweepSphere({ 0.0f, 0.0f, 0.0f }, 0.5f, { 0.0f, 0.0f, 0.0f }, c_far, Physics::c_allLayers,
+			nullptr); }, "The sweep has the direction (0, 0, 0), which is not of length 1.", "a sweep without a direction throws");
+		CheckThrows<std::invalid_argument>([&] { physics.SweepSphere({ 0.0f, 0.0f, 0.0f }, 0.5f, c_right, -1.0f, Physics::c_allLayers, nullptr); },
+			"The sweep has the distance -1 instead of 0 or more.", "a negative distance throws");
+		CheckThrows<std::invalid_argument>([&] { physics.SweepCapsule({ 0.0f, 0.0f, 0.0f }, { 0.0f, nan, 0.0f }, 0.5f, c_right, c_far,
+			Physics::c_allLayers, nullptr); }, "starts at (0, nan, 0)", "a capsule with an end at NaN throws");
+		CheckThrows<std::invalid_argument>([&] { physics.SweepCapsule({ 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, -1.0f, c_right, c_far,
+			Physics::c_allLayers, nullptr); }, "radius -1", "a capsule with a negative radius throws");
+		CheckThrows<std::invalid_argument>([&] { physics.SweepBox({ 0.0f, 0.0f, 0.0f }, { 0.5f, 0.0f, 0.5f }, c_noRotation, c_right, c_far,
+			Physics::c_allLayers, nullptr); }, "half extents (0.5, 0, 0.5) instead of more than 0", "a flat box throws");
+		CheckThrows<std::invalid_argument>([&] { physics.SweepBox({ 0.0f, 0.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, { 0.0f, 0.0f, 0.0f, 0.0f }, c_right,
+			c_far, Physics::c_allLayers, nullptr); }, "rotation (0, 0, 0, 0), which is not of length 1", "a box with a rotation of length 0 throws");
+		ball->transform.SetParent(&wall->transform);
+		CheckThrows<std::logic_error>([&] { physics.SweepSphere({ 0.0f, 0.0f, 0.0f }, 0.25f, c_right, c_far, Physics::c_allLayers, nullptr); },
+			"has a parent", "a sweep throws for a collider with a parent, as a step does");
+	}
+
+	// ------------------------------------------------------------------------------------------------------------- Character controllers
+
+	// The hits that a listener heard from the collider of the game object.
+	std::vector<Physics::ControllerColliderHit> HitsWith(const EventLog& log, GameObject* gameObject)
+	{
+		std::vector<Physics::ControllerColliderHit> hits;
+		std::ranges::copy_if(log.hits, std::back_inserter(hits), [&](const Physics::ControllerColliderHit& hit)
+			{
+				return hit.collider == ColliderOf(gameObject);
+			});
+		return hits;
+	}
+
+	void TestControllerFallsStandsAndJumps()
+	{
+		TestWorld scene;
+		AddFloor(scene.level);
+		GameObject* const character = AddController(scene.level, "Character", { 0.0f, 3.0f, 0.0f });
+		CharacterController& controller = ControllerOf(character);
+		EventLog* const log = Listen(character);
+		const Physics::ControllerCollisions landed = Walk(scene, character, {}, 1.5f);
+		Check(landed.below && !landed.sides && !landed.above && controller.IsGrounded(), "a falling controller lands on the floor");
+		CheckNear("the bottom of a controller on the floor", ControllerBottom(character), c_defaultSkin, c_skinTolerance);
+		const std::vector<Physics::ControllerColliderHit> floorHits = HitsWith(*log, scene.level.GetGameObjects()[0].get());
+		Check(!floorHits.empty(), "a controller hears that it touches the floor");
+		if (!floorHits.empty())
+		{
+			CheckNear("the normal of the floor", floorHits.back().normal, { 0.0f, 1.0f, 0.0f }, 2.0 * Physics::c_castTolerance);
+			CheckNear("the point on the floor", floorHits.back().point, { 0.0f, 0.0f, 0.0f }, c_skinTolerance);
+			CheckNear("the direction of the move onto the floor", floorHits.back().moveDirection, { 0.0f, -1.0f, 0.0f }, 1e-5);
+		}
+
+		const Physics::ControllerCollisions still = controller.Move({ 0.0f, 0.0f, 0.0f });
+		Check(!still.below && !controller.IsGrounded(), "a move without a fall is not grounded: game code adds gravity");
+		const float standing = character->transform.position.y;
+		const Physics::ControllerCollisions jump = controller.Move({ 0.0f, 0.5f, 0.0f });
+		Check(!jump.below && !jump.sides && !jump.above, "a jump touches nothing");
+		CheckNear("the height after a jump", character->transform.position.y, standing + 0.5f, 1e-6);
+	}
+
+	void TestControllerSlidesAlongWalls()
+	{
+		TestWorld scene;
+		AddFloor(scene.level);
+		// Its face at x = 1.5.
+		GameObject* const wall = AddBox(scene.level, "Wall", { 2.0f, 1.5f, 0.0f }, { 1.0f, 3.0f, c_floorWidth }, false);
+		GameObject* const ceiling = AddBox(scene.level, "Ceiling", { -5.0f, 3.1f, 0.0f }, { 2.0f, 0.2f, 2.0f }, false);
+		GameObject* const character = AddController(scene.level, "Character", { 0.0f, c_standingHeight, 0.0f });
+		CharacterController& controller = ControllerOf(character);
+		EventLog* const log = Listen(character);
+		const Physics::ControllerCollisions walked = Walk(scene, character, { 2.0f, 0.0f, 1.0f }, 2.0f);
+		Check(walked.sides && walked.below && !walked.above, "a controller walking into a wall touches it at its side and stands");
+		CheckNear("x of a controller against a wall", character->transform.position.x, 1.5 - 0.4 - c_defaultSkin, c_skinTolerance);
+		CheckNear("z of a controller that slid along a wall", character->transform.position.z, 2.0, 1e-4);
+		CheckNear("the bottom of a controller that slid along a wall", ControllerBottom(character), c_defaultSkin, c_skinTolerance);
+		const std::vector<Physics::ControllerColliderHit> wallHits = HitsWith(*log, wall);
+		Check(!wallHits.empty(), "a controller hears that it touches a wall");
+		if (!wallHits.empty())
+		{
+			CheckNear("the normal of the wall", wallHits.front().normal, { -1.0f, 0.0f, 0.0f }, 2.0 * Physics::c_castTolerance);
+			CheckNear("x of the point on the wall", wallHits.front().point.x, 1.5, 2.0 * Physics::c_castTolerance);
+			CheckNear("the direction of the move into the wall", wallHits.front().moveDirection, Math::Normalize(Vector3{ 2.0f, 0.0f, 1.0f }), 1e-5);
+		}
+
+		// Put 0.1 into the wall, it pushes itself out before it moves.
+		character->transform.position.x = 1.5f - 0.4f + 0.1f;
+		Walk(scene, character, {}, c_step);
+		CheckNear("x of a controller pushed out of a wall", character->transform.position.x, 1.5 - 0.4 - c_defaultSkin, c_skinTolerance);
+
+		// Under the ceiling, whose bottom is at y = 3, a jump stops the skin below it.
+		character->transform.position = { -5.0f, c_standingHeight, 0.0f };
+		const Physics::ControllerCollisions jump = controller.Move({ 0.0f, 2.0f, 0.0f });
+		Check(jump.above && !jump.below && !jump.sides, "a jump into a ceiling touches it above");
+		CheckNear("the top of a controller under a ceiling", character->transform.position.y + 0.9, 3.0 - c_defaultSkin, c_skinTolerance);
+		const std::vector<Physics::ControllerColliderHit> ceilingHits = HitsWith(*log, ceiling);
+		Check(ceilingHits.size() == 1 && ceilingHits[0].normal.y == -1.0f && ceilingHits[0].moveDirection.y == 1.0f,
+			"a controller hears that it touched a ceiling");
+	}
+
+	// A slab 0.2 thick that rises along x at the angle from the floor at x = start.
+	GameObject* AddRamp(Level& level, const char* name, float start, float angle, float length)
+	{
+		constexpr float c_thickness = 0.2f;
+		const float cosine = std::cos(angle);
+		const float sine = std::sin(angle);
+		const Vector3 center = { start + 0.5f * (length * cosine + c_thickness * sine), 0.5f * (length * sine - c_thickness * cosine), 0.0f };
+		return AddBox(level, name, center, { length, c_thickness, c_floorWidth }, false, Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, angle));
+	}
+
+	void TestControllerSlopes()
+	{
+		constexpr float c_start = 2.0f;
+		constexpr float c_radians = std::numbers::pi_v<float> / 180.0f;
+		constexpr Vector3 c_walk = { 1.5f, 0.0f, 0.0f };
+
+		// 30 degrees, under the limit of 45: it walks up and stands on it.
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			AddRamp(scene.level, "Slope", c_start, 30.0f * c_radians, 8.0f);
+			GameObject* const character = AddController(scene.level, "Character", { 0.0f, c_standingHeight, 0.0f });
+			const Physics::ControllerCollisions walked = Walk(scene, character, c_walk, 2.0f);
+			const Vector3& position = character->transform.position;
+			Check(walked.below && !walked.sides, "a controller on a slope under the limit stands on it");
+			CheckNear("how far a controller walked up a slope under the limit", position.x, 3.0, 1e-4);
+			// The center of its bottom sphere, 0.5 below its position, is its radius and the skin away from the slope.
+			const float sine = std::sin(30.0f * c_radians);
+			const float cosine = std::cos(30.0f * c_radians);
+			const double sphereHeight = (0.4 + c_defaultSkin + sine * (position.x - c_start)) / cosine;
+			CheckNear("the height of a controller on a slope under the limit", position.y - 0.5, sphereHeight, 2.0 * c_skinTolerance);
+		}
+		// 60 degrees: it stops at its foot and stays on the floor.
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			AddRamp(scene.level, "Steep", c_start, 60.0f * c_radians, 8.0f);
+			GameObject* const character = AddController(scene.level, "Character", { 0.0f, c_standingHeight, 0.0f });
+			const Physics::ControllerCollisions walked = Walk(scene, character, c_walk, 2.0f);
+			Check(walked.below, "a controller at the foot of a slope over the limit stands on the floor");
+			// Where its bottom sphere is its radius and the skin away from the slope: 0.44 sin(60) / sin(60) - 0.44 cos(60) / sin(60).
+			const double foot = c_start - 0.44 * (1.0 - std::cos(60.0f * c_radians)) / std::sin(60.0f * c_radians);
+			CheckBelow("how far a controller walked into a slope over the limit", character->transform.position.x, foot + 0.01);
+			CheckNear("the bottom of a controller at the foot of a slope over the limit", ControllerBottom(character), c_defaultSkin, 0.005);
+		}
+		// Dropped onto the steep slope, it slides down to the floor instead of standing on it.
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			AddRamp(scene.level, "Steep", c_start, 60.0f * c_radians, 8.0f);
+			GameObject* const character = AddController(scene.level, "Character", { c_start + 1.0f, 4.0f, 0.0f });
+			const Physics::ControllerCollisions slid = Walk(scene, character, {}, 3.0f);
+			Check(slid.below, "a controller that slid down a slope over the limit stands on the floor");
+			CheckBelow("where a controller that slid down a slope over the limit stands", character->transform.position.x, c_start);
+			CheckNear("the bottom of a controller that slid down a slope over the limit", ControllerBottom(character), c_defaultSkin, 0.005);
+		}
+	}
+
+	void TestControllerSteps()
+	{
+		constexpr Vector3 c_walk = { 1.5f, 0.0f, 0.0f };
+		TestWorld scene;
+		AddFloor(scene.level);
+		// From x = 2 to 4: a step lower than the step offset of 0.3 at z = 0, and a ledge higher than it at z = 5.
+		AddBox(scene.level, "Step", { 3.0f, 0.125f, 0.0f }, { 2.0f, 0.25f, 2.0f }, false);
+		AddBox(scene.level, "Ledge", { 3.0f, 0.3f, 5.0f }, { 2.0f, 0.6f, 2.0f }, false);
+		GameObject* const climber = AddController(scene.level, "Climber", { 0.0f, c_standingHeight, 0.0f });
+		GameObject* const blocked = AddController(scene.level, "Blocked", { 0.0f, c_standingHeight, 5.0f });
+
+		const Physics::ControllerCollisions climbed = Walk(scene, climber, c_walk, 2.0f);
+		Check(climbed.below, "a controller that climbed a step stands on it");
+		CheckNear("how far a controller walked over a step", climber->transform.position.x, 3.0, 1e-4);
+		CheckNear("the bottom of a controller on a step", ControllerBottom(climber), 0.25 + c_defaultSkin, c_skinTolerance);
+
+		const Physics::ControllerCollisions stopped = Walk(scene, blocked, c_walk, 2.0f);
+		Check(stopped.below && stopped.sides, "a controller at a ledge higher than its step offset stands on the floor against it");
+		CheckBelow("how far a controller walked into a ledge", blocked->transform.position.x, 2.0f - 0.4f);
+		CheckNear("the bottom of a controller at a ledge", ControllerBottom(blocked), c_defaultSkin, c_skinTolerance);
+
+		// Off the far end of the step, it falls back to the floor.
+		Walk(scene, climber, c_walk, 1.5f);
+		CheckAbove("how far a controller walked off a step", climber->transform.position.x, 4.0f + 0.4f);
+		Check(ControllerOf(climber).IsGrounded(), "a controller that fell off a step stands on the floor");
+		CheckNear("the bottom of a controller that fell off a step", ControllerBottom(climber), c_defaultSkin, c_skinTolerance);
+	}
+
+	void TestControllerRidesPlatforms()
+	{
+		constexpr Vector3 c_platformVelocity = { 1.0f, 0.5f, -0.5f };	// Meters per second.
+		constexpr float c_turnSpeed = 1.0f;	// Radians per second.
+		constexpr Vector3 c_up = { 0.0f, 1.0f, 0.0f };
+		constexpr Vector3 c_forward = { 1.0f, 0.0f, 0.0f };
+		TestWorld scene;
+		GameObject* const platform = AddBox(scene.level, "Platform", { 0.0f, 1.0f, 0.0f }, { 3.0f, 0.2f, 3.0f }, true);
+		RigidbodyOf(platform).kinematic = true;
+		GameObject* const character = AddController(scene.level, "Rider", { 0.5f, 1.1f + c_standingHeight + 0.1f, 0.0f });
+		Walk(scene, character, {}, 0.5f);
+		Check(ControllerOf(character).IsGrounded(), "a controller stands on a kinematic platform");
+		const Vector3 offset = character->transform.position - platform->transform.position;
+
+		Walk(scene, character, {}, 1.0f, [&] { platform->transform.position = platform->transform.position + c_platformVelocity * c_step; });
+		Check(ControllerOf(character).IsGrounded(), "a controller on a moving platform stays on it");
+		CheckNear("where a controller rides a moving platform", character->transform.position - platform->transform.position, offset,
+			c_skinTolerance);
+
+		Walk(scene, character, {}, 1.0f, [&]
+			{
+				platform->transform.rotation = Math::Normalize(platform->transform.rotation * Math::QuaternionFromAxisAngle(c_up, c_turnSpeed * c_step));
+			});
+		const Quaternion& turn = platform->transform.rotation;
+		CheckNear("where a controller rides a turning platform", character->transform.position,
+			platform->transform.position + Math::Rotate(offset, turn), 1e-3);
+		CheckNear("where a controller on a turning platform faces", Math::Rotate(c_forward, character->transform.rotation),
+			Math::Rotate(c_forward, turn), 1e-3);
+
+		// After a jump, or after code put it elsewhere, it does not follow the platform any more.
+		const auto movePlatform = [&]
+			{
+				platform->transform.position = platform->transform.position + c_platformVelocity * c_step;
+				scene.world.Update(c_step);
+			};
+		ControllerOf(character).Move({ 0.0f, 0.5f, 0.0f });
+		const Vector3 jumped = character->transform.position;
+		movePlatform();
+		ControllerOf(character).Move({ 0.0f, 0.0f, 0.0f });
+		CheckNear("where a controller that jumped off a platform is", character->transform.position, jumped, 0.0);
+		character->transform.position = platform->transform.position + offset;
+		Walk(scene, character, {}, 0.5f);
+		Check(ControllerOf(character).IsGrounded(), "a controller put back on a platform stands on it");
+		character->transform.position = { 10.0f, 5.0f, 0.0f };
+		movePlatform();
+		ControllerOf(character).Move({ 0.0f, 0.0f, 0.0f });
+		CheckNear("where a controller that code took off a platform is", character->transform.position, { 10.0f, 5.0f, 0.0f }, 0.0);
+	}
+
+	void TestControllerPushes()
+	{
+		constexpr Vector3 c_walk = { 1.5f, 0.0f, 0.0f };
+		constexpr Vector3 c_boxSize = { 0.5f, 0.5f, 0.5f };
+		constexpr float c_boxStart = 1.5f;
+
+		// It pushes the box ahead without being pushed back.
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			GameObject* const box = AddBox(scene.level, "Box", { c_boxStart, 0.25f, 0.0f }, c_boxSize, true);
+			GameObject* const character = AddController(scene.level, "Character", { 0.0f, c_standingHeight, 0.0f });
+			EventLog* const log = Listen(character);
+			float lastX = 0.0f;
+			bool pushedBack = false;
+			Walk(scene, character, c_walk, 2.0f, [&]
+				{
+					pushedBack = pushedBack || character->transform.position.x < lastX;
+					lastX = character->transform.position.x;
+				});
+			CheckAbove("how far a controller pushed a box", box->transform.position.x, c_boxStart + 1.0f);
+			Check(!pushedBack, "a box does not push the controller that pushes it back");
+			CheckBelow("where a controller that pushes a box is", character->transform.position.x, box->transform.position.x - 0.25f - 0.4f + 0.01f);
+			const std::vector<Physics::ControllerColliderHit> boxHits = HitsWith(*log, box);
+			Check(!boxHits.empty() && boxHits.front().normal.x < -0.99f && boxHits.front().moveDirection.x == 1.0f,
+				"a controller hears that it touches the box it pushes");
+		}
+		// Without a push speed the box stays where it is.
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			GameObject* const box = AddBox(scene.level, "Box", { c_boxStart, 0.25f, 0.0f }, c_boxSize, true);
+			GameObject* const character = AddController(scene.level, "Character", { 0.0f, c_standingHeight, 0.0f });
+			ControllerOf(character).pushSpeed = 0.0f;
+			Walk(scene, character, c_walk, 2.0f);
+			CheckNear("x of a box that a controller without a push speed walked into", box->transform.position.x, c_boxStart, 1e-3);
+			CheckNear("x of a controller without a push speed against a box", character->transform.position.x,
+				c_boxStart - 0.25 - 0.4 - c_defaultSkin, 1e-3);
+		}
+	}
+
+	void TestControllerInSimulation()
+	{
+		g_events.clear();
+		const auto heard = [](const std::string& event) { return std::ranges::find(g_events, event) != g_events.end(); };
+
+		// A falling box lands on its head and stays there.
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			GameObject* const character = AddController(scene.level, "Character", { 0.0f, c_standingHeight, 0.0f });
+			GameObject* const box = AddBox(scene.level, "Box", { 0.0f, 3.0f, 0.0f }, { 1.0f, 0.2f, 1.0f }, true);
+			Listen(character);
+			Listen(box);
+			Walk(scene, character, {}, 1.5f);
+			CheckNear("the bottom of a box on the head of a controller", box->transform.position.y - 0.1f, character->transform.position.y + 0.9f,
+				c_restingOverlap);
+			CheckNear("the height of a controller with a box on its head", character->transform.position.y, c_standingHeight, c_skinTolerance);
+			Check(heard("Box CollisionEnter Character") && heard("Character CollisionEnter Box"), "a box that lands on a controller collides with it");
+			g_events.clear();
+		}
+		// It sets off triggers, and rays hit it.
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			GameObject* const sensor = AddBox(scene.level, "Sensor", { 2.0f, 1.0f, 0.0f }, { 1.0f, 2.0f, 2.0f }, false);
+			ColliderOf(sensor)->trigger = true;
+			GameObject* const character = AddController(scene.level, "Character", { 0.0f, c_standingHeight, 0.0f });
+			Listen(sensor);
+			Listen(character);
+			Walk(scene, character, { 1.5f, 0.0f, 0.0f }, 2.0f);
+			scene.world.Update(c_step);
+			std::erase_if(g_events, [](const std::string& event) { return event.find("ControllerHit") != std::string::npos; });
+			CheckEvents({ "Sensor TriggerEnter Character", "Character TriggerEnter Sensor", "Sensor TriggerExit Character",
+				"Character TriggerExit Sensor" }, "a controller that walks through a trigger enters and leaves it");
+
+			const Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+			const Vector3 position = character->transform.position;
+			CheckHit(physics.Raycast({ -5.0f, position.y, 0.0f }, { 1.0f, 0.0f, 0.0f }, 100.0f, Physics::c_allLayers), character,
+				{ position.x - 0.4f, position.y, 0.0f }, { -1.0f, 0.0f, 0.0f }, position.x - 0.4f + 5.0f, "a ray through a trigger onto a controller");
+			CheckHit(physics.Raycast({ position.x, 5.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 100.0f, Physics::c_allLayers), character,
+				{ position.x, position.y + 0.9f, 0.0f }, { 0.0f, 1.0f, 0.0f }, 5.0f - position.y - 0.9f, "a ray down onto a controller");
+		}
+		// Controllers stop each other and are not pushed by each other.
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			GameObject* const standing = AddController(scene.level, "Standing", { 0.0f, c_standingHeight, 0.0f });
+			GameObject* const walking = AddController(scene.level, "Walking", { -2.0f, c_standingHeight, 0.0f });
+			EventLog* const log = Listen(walking);
+			Walk(scene, walking, { 1.5f, 0.0f, 0.0f }, 2.0f);
+			CheckNear("x of a controller that walked into another", walking->transform.position.x, -0.8 - c_defaultSkin, c_skinTolerance);
+			CheckNear("x of a controller that another walked into", standing->transform.position.x, 0.0, 0.0);
+			Check(!HitsWith(*log, standing).empty(), "a controller hears that it touches another");
+			g_events.clear();
+		}
+	}
+
 	// ------------------------------------------------------------------------------------------------------------- Level files
 
 	void TestSaveAndLoad()
@@ -1755,13 +2385,27 @@ namespace
 		sphereCollider->restitution = 1.0f;
 		sphereCollider->trigger = true;
 		sphereCollider->layer = Physics::c_layerCount - 1;
+		CharacterController* const controller = level.CreateGameObject("Character")->AddComponent<CharacterController>();
+		controller->radius = 0.3f;
+		controller->height = 1.5f;
+		controller->slopeLimit = 30.0f;
+		controller->stepOffset = 0.2f;
+		controller->skinWidth = 0.02f;
+		controller->pushSpeed = 2.0f;
+		controller->friction = 0.1f;
+		controller->layer = 2;
 
 		const Level& loaded = Scene::LevelFile::Load(world, Scene::LevelFile::Save(level));
-		Check(loaded.GetGameObjects().size() == 2, "the loaded level has both game objects");
-		if (loaded.GetGameObjects().size() != 2)
+		Check(loaded.GetGameObjects().size() == 3, "the loaded level has every game object");
+		if (loaded.GetGameObjects().size() != 3)
 		{
 			return;
 		}
+		const CharacterController* const loadedController = loaded.GetGameObjects()[2]->GetComponent<CharacterController>();
+		Check(loadedController != nullptr && loadedController->radius == 0.3f && loadedController->height == 1.5f &&
+			loadedController->slopeLimit == 30.0f && loadedController->stepOffset == 0.2f && loadedController->skinWidth == 0.02f &&
+			loadedController->pushSpeed == 2.0f && loadedController->friction == 0.1f && loadedController->layer == 2,
+			"the settings of the CharacterController");
 		const Rigidbody* const loadedRigidbody = loaded.GetGameObjects()[0]->GetComponent<Rigidbody>();
 		const BoxCollider* const loadedBox = loaded.GetGameObjects()[0]->GetComponent<BoxCollider>();
 		const SphereCollider* const loadedSphere = loaded.GetGameObjects()[1]->GetComponent<SphereCollider>();
@@ -2017,6 +2661,10 @@ namespace
 		GameObject* const stick = AddBox(scene.level, "Stick", { 2.0f, 4.5f, 1.0f }, { 3.0f, 0.1f, 0.1f }, true);
 		addContinuous(stick, { 0.0f, 0.0f, 0.0f }, 0);
 		RigidbodyOf(stick).angularVelocity = { 0.5f, 30.0f, 0.0f };
+		// A character beside the bodies that walks through the sweeper and pushes a box.
+		GameObject* const character = AddController(scene.level, "Character", { -5.6f, c_standingHeight, 3.0f });
+		AddBox(scene.level, "Pushed", { -4.0f, 0.25f, 3.0f }, { 0.5f, 0.5f, 0.5f }, true);
+		constexpr Vector3 c_characterVelocity = { 1.5f, 0.0f, 0.0f };
 		for (const std::unique_ptr<GameObject>& gameObject : scene.level.GetGameObjects())
 		{
 			Listen(gameObject.get());
@@ -2053,6 +2701,7 @@ namespace
 			}
 			sweeper->transform.position.x = -6.0f + c_sweeperSpeed * static_cast<float>(frame);
 			scene.world.Update(c_step);
+			ControllerOf(character).Move(Vector3{ c_characterVelocity.x, -c_groundedFallSpeed, c_characterVelocity.z } * c_step);
 			for (const std::string& event : g_events)
 			{
 				log.push_back(std::format("{} {}", frame, event));
@@ -2071,6 +2720,11 @@ namespace
 		{
 			Check(std::ranges::any_of(reference.second, [&](const std::string& event) { return event.ends_with(hit); }),
 				std::format("a continuous body of the changing scene hits the thin wall: {}", hit));
+		}
+		for (const char* event : { "Sweeper TriggerEnter Character", "Sweeper TriggerExit Character", "Character ControllerHit Pushed" })
+		{
+			Check(std::ranges::any_of(reference.second, [&](const std::string& logged) { return logged.ends_with(event); }),
+				std::format("the character of the changing scene meets the sweeper and the box: {}", event));
 		}
 		Check(RunChangingScene(c_broadPhases[0].kind) == reference, "the changing scene gives the same positions, rotations and events again");
 		for (size_t other = 1; other < std::size(c_broadPhases); other++)
@@ -2184,6 +2838,87 @@ namespace
 				RigidbodyOf(AddBox(scene.level, "Box", { 0.0f, 0.5f, 0.0f }, c_unitSize, true)).linearVelocity.y =
 					std::numeric_limits<float>::quiet_NaN();
 			}); }, "velocity (0, nan, 0)", "a velocity of NaN throws");
+
+		// Character controllers.
+		CheckThrows<std::logic_error>([] { RunSetUp([](TestWorld& scene)
+			{
+				AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f })->AddComponent<Rigidbody>();
+			}); }, "has a CharacterController and a Rigidbody", "a Rigidbody on a game object with a controller throws");
+		CheckThrows<std::logic_error>([] { RunSetUp([](TestWorld& scene)
+			{
+				GameObject* const character = scene.level.CreateGameObject("Character");
+				character->AddComponent<Rigidbody>();
+				character->AddComponent<CharacterController>();
+			}); }, "has a CharacterController and a Rigidbody", "a controller on a game object with a Rigidbody throws");
+		CheckThrows<std::logic_error>([] { RunSetUp([](TestWorld& scene)
+			{
+				AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f })->AddComponent<SphereCollider>();
+			}); }, "second collider", "a controller and another collider on a game object throw");
+		CheckThrows<std::logic_error>([] { RunSetUp([](TestWorld& scene)
+			{
+				AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f })->transform.SetParent(&scene.level.CreateGameObject("Parent")->transform);
+			}); }, "has a parent", "a controller on a game object with a parent throws");
+		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
+			{
+				ControllerOf(AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f })).trigger = true;
+			}); }, "a CharacterController that is a trigger", "a controller that is a trigger throws");
+		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
+			{
+				ControllerOf(AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f })).radius = 0.0f;
+			}); }, "radius 0 is not more than 0", "a controller without a radius throws");
+		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
+			{
+				ControllerOf(AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f })).height = 0.5f;
+			}); }, "height 0.5 is not finite and at least twice its radius 0.4", "a controller lower than its width throws");
+		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
+			{
+				ControllerOf(AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f })).slopeLimit = 90.0f;
+			}); }, "slope limit 90 is not more than 0 and less than 90 degrees", "a slope limit of 90 degrees throws");
+		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
+			{
+				ControllerOf(AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f })).stepOffset = 2.0f;
+			}); }, "step offset 2 is not from 0 to its height 1.8", "a step offset above the height throws");
+		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
+			{
+				ControllerOf(AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f })).skinWidth = 0.0f;
+			}); }, "skin width 0 is not more than 0", "a controller without a skin throws");
+		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
+			{
+				ControllerOf(AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f })).pushSpeed = -1.0f;
+			}); }, "push speed -1 is not 0 or more", "a negative push speed throws");
+		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
+			{
+				ControllerOf(AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f })).height = std::numeric_limits<float>::infinity();
+			}); }, "height inf", "a controller of infinite height throws");
+
+		CheckThrows<std::logic_error>([]
+			{
+				TestWorld scene;
+				ControllerOf(AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f })).Move({ 0.0f, -1.0f, 0.0f });
+			}, "The CharacterController of the game object \"Character\" moves before Start", "a move before Start throws");
+		CheckThrows<std::invalid_argument>([]
+			{
+				TestWorld scene;
+				GameObject* const character = AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f });
+				scene.world.Update(c_step);
+				ControllerOf(character).Move({ std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f });
+			}, "moves by (nan, 0, 0), which is not finite", "a move by NaN throws");
+		CheckThrows<std::logic_error>([]
+			{
+				TestWorld scene;
+				GameObject* const character = AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f });
+				scene.world.Update(c_step);
+				character->transform.SetParent(&scene.level.CreateGameObject("Parent")->transform);
+				ControllerOf(character).Move({ 0.0f, -1.0f, 0.0f });
+			}, "has a parent", "a move of a controller that got a parent throws");
+		CheckThrows<std::invalid_argument>([]
+			{
+				TestWorld scene;
+				GameObject* const character = AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f });
+				scene.world.Update(c_step);
+				ControllerOf(character).slopeLimit = 0.0f;
+				ControllerOf(character).Move({ 0.0f, -1.0f, 0.0f });
+			}, "slope limit 0", "a move of a controller whose property changed to one that it cannot use throws");
 	}
 }
 
@@ -2218,6 +2953,14 @@ int main()
 			TestImpactsSkipLayersAndTriggers();
 			TestImpactEvents();
 			TestManyImpactsInOneStep();
+			TestSweeps();
+			TestControllerFallsStandsAndJumps();
+			TestControllerSlidesAlongWalls();
+			TestControllerSlopes();
+			TestControllerSteps();
+			TestControllerRidesPlatforms();
+			TestControllerPushes();
+			TestControllerInSimulation();
 			TestInvalidSetups();
 			if (g_failures != failures)
 			{
@@ -2247,6 +2990,8 @@ int main()
 		TestSaveAndLoad();
 		TestDistance();
 		TestTimeOfImpact();
+		TestCapsuleShapes();
+		TestCastShape();
 		broadPhaseName = "of each test";
 		TestBroadPhases();
 		TestSameResultsWithEachBroadPhase();

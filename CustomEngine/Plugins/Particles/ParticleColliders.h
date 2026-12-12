@@ -20,7 +20,8 @@ namespace Particles
 
 	// Appends the shapes of the colliders that are not triggers, of the active game objects of the world, where their transforms put
 	// them now (Physics::GetWorldShape, which throws for a collider that physics cannot use): static ones and those of a Rigidbody
-	// alike, in the order of the levels and their game objects.
+	// alike, in the order of the levels and their game objects. Leaves out the capsules of character controllers, which the
+	// particles do not collide with.
 	void CollectColliders(const Scene::World& world, std::vector<Physics::Shape>& shapes);
 
 	// Sets `nearest` to the shapes, or if there are more than c_maxColliders to that many nearest to the point, by the distance to

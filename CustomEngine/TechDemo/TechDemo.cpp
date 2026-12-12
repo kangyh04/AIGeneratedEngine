@@ -3,6 +3,7 @@
 #include "AIDemo.h"
 #include "AnimationDemo.h"
 #include "AudioDemo.h"
+#include "CharacterDemo.h"
 #include "MeshDemo.h"
 #include "ParticleDemo.h"
 #include "PhysicsDemo.h"
@@ -34,7 +35,8 @@ namespace
 	constexpr float c_cubeReach = 0.71f;
 
 	// A camera that the input moves, looking down at a rotating cube, the physics demo around the cube, the animation demo above
-	// it, the sprite demo around and over everything, the fox of the mesh demo moving by the AI demo, music, and a campfire.
+	// it, the sprite demo around and over everything, the fox of the mesh demo moving by the AI demo, music, a campfire, and behind
+	// the camera a character to control on a course of its own.
 	void CreateScene(Scene::World& world, const std::filesystem::path& assetRoot)
 	{
 		Scene::Level& level = world.AddLevel();
@@ -58,6 +60,7 @@ namespace
 		CreateAudioDemo(level);
 		CreateUIDemo(level);
 		CreateParticleDemo(world, assetRoot);
+		CreateCharacterDemo(world, *camera);
 	}
 
 	// Their modules come after the graphics module and before the physics module, in this order.
