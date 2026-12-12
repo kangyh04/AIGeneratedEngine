@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EnvironmentPass.h"
+#include "GraphicsModule.h"
 #include "MeshPass.h"
 #include "SpritePass.h"
 #include "UIPass.h"
@@ -15,6 +16,11 @@
 #include <span>
 #include <vector>
 
+namespace Spatial
+{
+	class SpatialModule;
+}
+
 namespace CustomEngine
 {
 	// Draws the active game objects of a world as the camera of the first active game object with a CameraComponent sees them:
@@ -28,6 +34,8 @@ namespace CustomEngine
 	// cubes and the meshes, and so for a spot light and a point light that cast shadows into the slice and the six faces of theirs
 	// (Scene\SpotPointShadows.h). The world passes and what follows them test the depth of the scene without writing it, so the world
 	// passes can read it. Without such a camera it draws only the screen sprites and the UI, and the world passes do not run.
+	// The camera pass and each shadow pass draw only the game objects whose bounds may meet their view, as the spatial module of the
+	// world finds them (Spatial::SpatialModule), which Render requires: without it Render throws std::logic_error.
 	class WorldRenderer
 	{
 	public:
@@ -42,6 +50,9 @@ namespace CustomEngine
 
 		// Takes the render target in TextureState::Undefined and leaves it in TextureState::Present.
 		void Render(RHI::CommandList& commandList, RHI::Texture& renderTarget, const Scene::World& world);
+
+		// Of the last Render (GraphicsModule.h); all 0 if it had no camera.
+		DrawStats GetDrawStats() const { return m_drawStats; }
 
 	private:
 		// Match the constants of Frame.hlsli. The map of the spot light and the point light has the slice of the spot light first, then
@@ -89,23 +100,35 @@ namespace CustomEngine
 		};
 		static_assert(sizeof(FrameConstants) == 976);
 
-		// Draws a cube for every MeshRenderer without a mesh file of the active game objects, with the pipeline.
-		void DrawCubes(RHI::CommandList& commandList, const Scene::World& world, const RHI::GraphicsPipeline& pipeline, uint32_t frameConstants);
+		// A cube of the frame: the index of its game object in the spatial module and its world matrix transposed for shaders.
+		struct CubeDraw
+		{
+			uint32_t index;
+			Math::Matrix4x4 model;
+		};
+
+		// Finds the cubes, one for every game object whose first MeshRenderer has no mesh file, and the game objects that draw.
+		void Prepare(std::span<Scene::GameObject* const> gameObjects);
+
+		// Draws the cubes of the visible game objects with the pipeline.
+		void DrawCubes(RHI::CommandList& commandList, std::span<const uint32_t> visible, const RHI::GraphicsPipeline& pipeline,
+			uint32_t frameConstants);
 
 		// Draws the cascades of the shadow map of the light that travels in the direction for the view of the camera, before the
 		// main pass, and sets the cascade members of the frame constants.
-		void DrawShadows(RHI::CommandList& commandList, const Scene::World& world, const Scene::Camera& camera, float aspectRatio,
+		void DrawShadows(RHI::CommandList& commandList, Spatial::SpatialModule& spatial, const Scene::Camera& camera, float aspectRatio,
 			const Math::Vector3& lightDirection, FrameConstants& frameConstants);
 
 		// Draws the slices of the spot light and the point light of m_lights that cast shadows, before the main pass, and sets their
 		// members of the frame constants.
-		void DrawSpotPointShadows(RHI::CommandList& commandList, const Scene::World& world, FrameConstants& frameConstants);
+		void DrawSpotPointShadows(RHI::CommandList& commandList, Spatial::SpatialModule& spatial, FrameConstants& frameConstants);
 
-		// Draws the depth of the cubes, the meshes, the opaque world sprites and the world passes that cast shadows of the world into the
-		// slice of the map through the view-projection matrix, with the frame constants of the pass. The light is a direction toward
-		// it with w 0 or its position with w 1, toward which billboards turn.
-		void DrawShadowPass(RHI::CommandList& commandList, const Scene::World& world, RHI::DepthTexture& map, uint32_t slice, uint32_t mapSize,
-			const Math::Matrix4x4& viewProjection, const Math::Vector4& light, uint32_t pass);
+		// Draws the depth of the cubes, the meshes, the opaque world sprites and the world passes that cast shadows into the slice of
+		// the map through the view-projection matrix, with the frame constants of the pass: of the game objects only those whose
+		// bounds may meet its view, as no depth clamp keeps what lies outside it. The light is a direction toward it with w 0 or its
+		// position with w 1, toward which billboards turn.
+		void DrawShadowPass(RHI::CommandList& commandList, Spatial::SpatialModule& spatial, RHI::DepthTexture& map, uint32_t slice,
+			uint32_t mapSize, const Math::Matrix4x4& viewProjection, const Math::Vector4& light, uint32_t pass);
 
 		RHI::Device& m_device;
 		std::unique_ptr<RHI::Buffer> m_vertices;
@@ -128,6 +151,14 @@ namespace CustomEngine
 		std::vector<std::unique_ptr<WorldPass>> m_passes;
 		UIPass m_ui;
 		EnvironmentPass m_environment;
+
+		// Of the frame being drawn, kept so that their memory is reused: the cubes, the game objects that draw, those that the
+		// camera pass sees and those that the shadow pass being drawn sees, all ascending by index.
+		std::vector<CubeDraw> m_cubes;
+		std::vector<uint32_t> m_drawing;
+		std::vector<uint32_t> m_cameraVisible;
+		std::vector<uint32_t> m_shadowVisible;
+		DrawStats m_drawStats = {};
 
 		uint32_t m_width = 0;
 		uint32_t m_height = 0;

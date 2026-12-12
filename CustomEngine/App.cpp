@@ -7,6 +7,7 @@
 #include "Modules\AppModule.h"
 #include "Physics\PhysicsModule.h"
 #include "Scene\PrefabModule.h"
+#include "Spatial\SpatialModule.h"
 #include "UI\UIModule.h"
 
 #include <shellapi.h>
@@ -113,6 +114,7 @@ namespace
 		{ L"tree", Physics::BroadPhaseKind::AabbTree },
 		{ L"sap", Physics::BroadPhaseKind::SweepAndPrune },
 		{ L"allpairs", Physics::BroadPhaseKind::AllPairs },
+		{ L"octree", Physics::BroadPhaseKind::Octree },
 	};
 
 	// -console opens the console in release builds. Debug builds always open it and accept the option.
@@ -359,6 +361,8 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 	}
 	m_world.AddModule(physics.value(broadPhase.value, assetRoot));
 	m_world.AddModule(audio.value(assetRoot));
+	// Last, so that its EndUpdate sees what the EndUpdate of every other module changed before the graphics module draws.
+	m_world.AddModule(Spatial::CreateSpatialModule(m_world, assetRoot));
 
 	ShowWindow(m_window.get(), showCommand);
 	RECT clientRect = {};

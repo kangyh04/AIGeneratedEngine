@@ -5,12 +5,13 @@
 #include "Scene\World.h"
 
 #include <map>
+#include <span>
 #include <vector>
 
 namespace CustomEngine
 {
-	// Draws the Scene::MeshRenderer components with a mesh file (Meshes\MeshFile.h) and the Scene::SkinnedMeshRenderer components
-	// of the active game objects of a world, one mesh shader group per meshlet, lit by the lights and the environment of the frame
+	// Draws the first Scene::MeshRenderer component with a mesh file (Meshes\MeshFile.h) and the first Scene::SkinnedMeshRenderer
+	// component of game objects, one mesh shader group per meshlet, lit by the lights and the environment of the frame
 	// (Lighting.hlsli); a skinned mesh in the pose of its joints, or in the bind pose while the component has no poses for its mesh.
 	// Loads each mesh and each texture once, when a frame first needs it, so a new device needs a new pass. Throws
 	// std::runtime_error for a mesh or a texture that cannot be loaded, or a mesh without a skeleton in a SkinnedMeshRenderer.
@@ -21,16 +22,18 @@ namespace CustomEngine
 		MeshPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::Format shadowFormat,
 			const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
 
-		// Finds the meshes of the world and poses the skinned ones for the frame. Once per frame, before Draw and DrawShadows.
-		void Prepare(const Scene::World& world);
+		// Finds the meshes of the game objects, the active ones of the world in order (Spatial::SpatialModule::GetGameObjects), and
+		// poses the skinned ones for the frame. Once per frame, before Draw and DrawShadows.
+		void Prepare(std::span<Scene::GameObject* const> gameObjects);
 
-		// Between BeginRendering and EndRendering with the opaque meshes, testing and writing depth. frameConstants is the bindless
-		// index of the camera and the lights of the frame (FrameConstants of Frame.hlsli).
-		void Draw(RHI::CommandList& commandList, uint32_t frameConstants);
+		// Between BeginRendering and EndRendering with the opaque meshes of the visible game objects, indices into those of Prepare
+		// ascending, testing and writing depth. frameConstants is the bindless index of the camera and the lights of the frame
+		// (FrameConstants of Frame.hlsli).
+		void Draw(RHI::CommandList& commandList, uint32_t frameConstants, std::span<const uint32_t> visible);
 
-		// Between BeginRendering and EndRendering of a slice of a shadow map: only the depth of the meshes, through the view and
-		// projection of the frame constants.
-		void DrawShadows(RHI::CommandList& commandList, uint32_t frameConstants);
+		// Between BeginRendering and EndRendering of a slice of a shadow map: only the depth of the meshes of the visible game
+		// objects, through the view and projection of the frame constants.
+		void DrawShadows(RHI::CommandList& commandList, uint32_t frameConstants, std::span<const uint32_t> visible);
 
 	private:
 		struct LoadedSubmesh
@@ -51,17 +54,18 @@ namespace CustomEngine
 			Meshes::Skeleton skeleton;
 		};
 
-		// A mesh of the frame, its world matrix transposed for shaders and, for a skinned mesh, the bindless index of its joint
-		// matrices in the frame.
+		// A mesh of the frame, the index of its game object in Prepare, its world matrix transposed for shaders and, for a skinned
+		// mesh, the bindless index of its joint matrices in the frame.
 		struct MeshDraw
 		{
+			uint32_t index;
 			const LoadedMesh* mesh;
 			Math::Matrix4x4 model;
 			uint32_t jointMatrices;
 		};
 
-		void Draw(RHI::CommandList& commandList, uint32_t frameConstants, const RHI::GraphicsPipeline& pipeline,
-			const RHI::GraphicsPipeline& skinnedPipeline);
+		void Draw(RHI::CommandList& commandList, uint32_t frameConstants, std::span<const uint32_t> visible,
+			const RHI::GraphicsPipeline& pipeline, const RHI::GraphicsPipeline& skinnedPipeline);
 		const LoadedMesh& GetMesh(const std::string& path);
 		// The bindless index of the texture of the PNG file at the path in the format, or the index for no texture if the path is
 		// empty.

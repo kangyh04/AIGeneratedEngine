@@ -88,7 +88,7 @@ namespace CustomEngine
 
 		// Creates the device, the swap chain and the renderer again when the device is lost or the default GPU changes, without
 		// touching the world: the components hold no GPU objects.
-		class RhiGraphics final : public Scene::Module, public AppModule
+		class RhiGraphics final : public GraphicsModule, public AppModule
 		{
 		public:
 			// The window must outlive the module.
@@ -166,8 +166,15 @@ namespace CustomEngine
 					return;
 				}
 				m_renderer->Render(*m_commandList, *backBuffer, world);
+				// Kept here, as the renderer goes with a lost device.
+				m_drawStats = m_renderer->GetDrawStats();
 				m_device->SubmitFrame();
 				m_swapChain->Present();
+			}
+
+			DrawStats GetDrawStats() const override
+			{
+				return m_drawStats;
 			}
 
 			void Shutdown() override
@@ -207,6 +214,7 @@ namespace CustomEngine
 			std::unique_ptr<RHI::Device> m_device;
 			std::unique_ptr<RHI::SwapChain> m_swapChain;
 			std::unique_ptr<WorldRenderer> m_renderer;
+			DrawStats m_drawStats = {};
 
 			// The image and the commands of the frame from BeginFrame to Render, if the swap chain gave an image.
 			RHI::Texture* m_backBuffer = nullptr;

@@ -16,6 +16,7 @@
 #include <array>
 #include <cassert>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -56,7 +57,8 @@ namespace Physics
 		// How far the squared length of a ray direction can be from 1, far above the rounding of Math::Normalize.
 		constexpr float c_unitDirectionTolerance = 1e-3f;
 
-		// The bounds of a shape reach this far beyond it, so that their rounding never drops a pair that Collide finds touching.
+		// The bounds of a shape reach this far beyond it, so that their rounding never drops a pair that Collide finds touching or a
+		// collider that a query hits.
 		// shortcut: a fixed length covers the rounding only within a few kilometers of the origin; scale it with the coordinates if
 		// worlds grow larger.
 		constexpr float c_boundsMargin = 1e-3f;	// Meters.
@@ -91,6 +93,12 @@ namespace Physics
 		constexpr Math::Quaternion c_noRotation = { 0.0f, 0.0f, 0.0f, 1.0f };
 		constexpr Math::Vector3 c_up = { 0.0f, 1.0f, 0.0f };
 
+		// The values that ReadQueryInputs reads: the position, rotation and scale, whether the collider is a trigger, and the properties
+		// of its shape, at most those of a CharacterController.
+		constexpr size_t c_commonInputCount = 11;
+		constexpr size_t c_maxShapeInputs = 6;
+		constexpr size_t c_queryInputCount = c_commonInputCount + c_maxShapeInputs;
+
 		struct Motion
 		{
 			Math::Vector3 linear;
@@ -105,7 +113,12 @@ namespace Physics
 			Rigidbody* rigidbody = nullptr;
 			Collider* collider = nullptr;
 			ShapeType shapeType = ShapeType::Box;
-			int32_t proxy = c_noProxy;	// In the broad phase while it has a collider and its game object was active in the last step.
+			// In the broad phase while it has a collider and its game object was active in the last step or in a query that tested it
+			// since. Queries update it.
+			mutable int32_t proxy = c_noProxy;
+			// What GetWorldShape read (ReadQueryInputs) when the proxy was last made to hold the shape of the collider; the swept bounds
+			// that a step can give it since hold that shape too.
+			mutable std::array<float, c_queryInputCount> queryInputs = {};
 
 			// Of a kinematic body in the last step, which give its velocity.
 			Math::Vector3 lastPosition = {};
@@ -497,11 +510,11 @@ namespace Physics
 		}
 
 		// The axis-aligned box around the shape, widened by c_boundsMargin.
-		Bounds ShapeBounds(const Shape& shape)
+		Spatial::Bounds ShapeBounds(const Shape& shape)
 		{
 			if (shape.type == ShapeType::ConvexHull || shape.type == ShapeType::TriangleMesh)
 			{
-				const Bounds bounds = GetBounds(shape);
+				const Spatial::Bounds bounds = GetBounds(shape);
 				const Math::Vector3 margin = { c_boundsMargin, c_boundsMargin, c_boundsMargin };
 				return { bounds.min - margin, bounds.max + margin };
 			}
@@ -522,6 +535,45 @@ namespace Physics
 			}
 			extent = extent + Math::Vector3{ c_boundsMargin, c_boundsMargin, c_boundsMargin };
 			return { shape.center - extent, shape.center + extent };
+		}
+
+		// What GetWorldShape reads of the collider of the body and its game object, apart from the path of a mesh, which ReadMesh
+		// compares with the mesh that it loaded: while these stay, so do the shape, its bounds and whether physics can use it.
+		std::array<float, c_queryInputCount> ReadQueryInputs(const Body& body)
+		{
+			const Scene::Transform& transform = body.gameObject->transform;
+			const Collider& collider = *body.collider;
+			std::array<float, c_queryInputCount> inputs = { transform.position.x, transform.position.y, transform.position.z,
+				transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w, transform.scale.x, transform.scale.y,
+				transform.scale.z, collider.trigger ? 1.0f : 0.0f };
+			const auto properties = [&](std::initializer_list<float> values)
+			{
+				assert(values.size() <= c_maxShapeInputs && "the properties fit");
+				std::ranges::copy(values, inputs.begin() + c_commonInputCount);
+			};
+			switch (body.shapeType)
+			{
+			case ShapeType::Box:
+			{
+				const Math::Vector3& size = static_cast<const BoxCollider&>(collider).size;
+				properties({ size.x, size.y, size.z });
+				break;
+			}
+			case ShapeType::Sphere:
+				properties({ static_cast<const SphereCollider&>(collider).radius });
+				break;
+			case ShapeType::Capsule:
+			{
+				const CharacterController& controller = static_cast<const CharacterController&>(collider);
+				properties({ controller.radius, controller.height, controller.slopeLimit, controller.stepOffset, controller.skinWidth,
+					controller.pushSpeed });
+				break;
+			}
+			default:
+				properties({ static_cast<const MeshCollider&>(collider).convex ? 1.0f : 0.0f });
+				break;
+			}
+			return inputs;
 		}
 
 		// Two unit vectors that make a right-handed basis with the unit normal.
@@ -554,9 +606,15 @@ namespace Physics
 		public:
 			ImpulsePhysics(BroadPhaseKind broadPhase, const std::filesystem::path& assetRoot) :
 				m_broadPhase(CreateBroadPhase(broadPhase)),
-				m_assetRoot(assetRoot)
+				m_assetRoot(assetRoot),
+				m_stats{ broadPhase, 0, 0.0f }
 			{
 				m_layerMasks.fill(c_allLayers);
+			}
+
+			PhysicsStats GetStats() const override
+			{
+				return m_stats;
 			}
 
 			void SetGravity(const Math::Vector3& gravity) override
@@ -584,11 +642,15 @@ namespace Physics
 				assert(deltaSeconds >= 0.0f && "the time of a frame cannot be negative");
 				m_events.clear();
 				m_unsimulatedSeconds += deltaSeconds;
-				for (int step = 0; step < c_maxStepsPerFrame && m_unsimulatedSeconds >= c_fixedStepSeconds; step++)
+				const auto start = std::chrono::steady_clock::now();
+				int steps = 0;
+				for (; steps < c_maxStepsPerFrame && m_unsimulatedSeconds >= c_fixedStepSeconds; steps++)
 				{
 					Step();
 					m_unsimulatedSeconds -= c_fixedStepSeconds;
 				}
+				m_stats.steps = static_cast<uint32_t>(steps);
+				m_stats.stepMilliseconds = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
 				// Drops the whole steps that the cap left and keeps the part of a step.
 				m_unsimulatedSeconds = std::fmod(m_unsimulatedSeconds, c_fixedStepSeconds);
 				SendEvents();
@@ -599,9 +661,12 @@ namespace Physics
 			{
 				CheckStart("ray", origin);
 				CheckPath("ray", direction, maxDistance);
+				UpdateQueryBounds(layerMask, nullptr, QueryBodies::All);
+				m_broadPhase->FindAlong({ origin, origin }, direction, maxDistance, m_queryIds);
 				std::optional<RaycastHit> nearest;
-				for (const Body& body : m_bodies)
+				for (const uint32_t id : m_queryIds)
 				{
+					const Body& body = BodyWithId(id);
 					if (!IsQueried(body, layerMask, nullptr))
 					{
 						continue;
@@ -621,14 +686,10 @@ namespace Physics
 				uint32_t layerMask, const Collider* ignored) const override
 			{
 				CheckStart("sweep", center);
-				CheckRadius(radius);
+				CheckRadius("sweep", radius);
 				CheckPath("sweep", direction, maxDistance);
-				Shape sphere = {};
-				sphere.type = ShapeType::Sphere;
-				sphere.center = center;
-				sphere.axes = Axes(c_noRotation);
-				sphere.radius = radius;
-				return FindNearestHit(sphere, direction, maxDistance, 0.0f, layerMask, ignored);
+				UpdateQueryBounds(layerMask, ignored, QueryBodies::All);
+				return FindNearestHit(SphereShape(center, radius), direction, maxDistance, 0.0f, layerMask, ignored);
 			}
 
 			std::optional<SweepHit> SweepCapsule(const Math::Vector3& pointA, const Math::Vector3& pointB, float radius,
@@ -636,46 +697,44 @@ namespace Physics
 			{
 				CheckStart("sweep", pointA);
 				CheckStart("sweep", pointB);
-				CheckRadius(radius);
+				CheckRadius("sweep", radius);
 				CheckPath("sweep", direction, maxDistance);
-				Shape capsule = {};
-				capsule.type = ShapeType::Capsule;
-				capsule.center = (pointA + pointB) * 0.5f;
-				capsule.axes = Axes(c_noRotation);
-				capsule.radius = radius;
-				const Math::Vector3 segment = pointB - pointA;
-				const float length = Math::Length(segment);
-				if (length > 0.0f)
-				{
-					// Any axes across the segment: a capsule is round around it.
-					capsule.axes[1] = segment / length;
-					Tangents(capsule.axes[1], capsule.axes[2], capsule.axes[0]);
-					capsule.halfHeight = 0.5f * length;
-				}
-				return FindNearestHit(capsule, direction, maxDistance, 0.0f, layerMask, ignored);
+				UpdateQueryBounds(layerMask, ignored, QueryBodies::All);
+				return FindNearestHit(CapsuleShape(pointA, pointB, radius), direction, maxDistance, 0.0f, layerMask, ignored);
 			}
 
 			std::optional<SweepHit> SweepBox(const Math::Vector3& center, const Math::Vector3& halfExtents, const Math::Quaternion& rotation,
 				const Math::Vector3& direction, float maxDistance, uint32_t layerMask, const Collider* ignored) const override
 			{
 				CheckStart("sweep", center);
-				if (!IsPositive(halfExtents.x) || !IsPositive(halfExtents.y) || !IsPositive(halfExtents.z))
-				{
-					throw std::invalid_argument(std::format("The sweep has the half extents ({}, {}, {}) instead of more than 0 on each axis.",
-						halfExtents.x, halfExtents.y, halfExtents.z));
-				}
-				if (!IsUnit(rotation))
-				{
-					throw std::invalid_argument(std::format("The sweep has the rotation ({}, {}, {}, {}), which is not of length 1.",
-						rotation.x, rotation.y, rotation.z, rotation.w));
-				}
+				CheckBox("sweep", halfExtents, rotation);
 				CheckPath("sweep", direction, maxDistance);
-				Shape box = {};
-				box.type = ShapeType::Box;
-				box.center = center;
-				box.axes = Axes(rotation);
-				box.halfExtents = { halfExtents.x, halfExtents.y, halfExtents.z };
-				return FindNearestHit(box, direction, maxDistance, 0.0f, layerMask, ignored);
+				UpdateQueryBounds(layerMask, ignored, QueryBodies::All);
+				return FindNearestHit(BoxShape(center, halfExtents, rotation), direction, maxDistance, 0.0f, layerMask, ignored);
+			}
+
+			void OverlapSphere(const Math::Vector3& center, float radius, uint32_t layerMask, std::vector<Collider*>& colliders) const override
+			{
+				CheckOverlapPoint("center", center);
+				CheckRadius("overlap", radius);
+				FindOverlaps(SphereShape(center, radius), layerMask, colliders);
+			}
+
+			void OverlapBox(const Math::Vector3& center, const Math::Vector3& halfExtents, const Math::Quaternion& rotation,
+				uint32_t layerMask, std::vector<Collider*>& colliders) const override
+			{
+				CheckOverlapPoint("center", center);
+				CheckBox("overlap", halfExtents, rotation);
+				FindOverlaps(BoxShape(center, halfExtents, rotation), layerMask, colliders);
+			}
+
+			void OverlapCapsule(const Math::Vector3& pointA, const Math::Vector3& pointB, float radius, uint32_t layerMask,
+				std::vector<Collider*>& colliders) const override
+			{
+				CheckOverlapPoint("point", pointA);
+				CheckOverlapPoint("point", pointB);
+				CheckRadius("overlap", radius);
+				FindOverlaps(CapsuleShape(pointA, pointB, radius), layerMask, colliders);
 			}
 
 		private:
@@ -700,16 +759,78 @@ namespace Physics
 				}
 			}
 
-			static void CheckRadius(float radius)
+			static void CheckOverlapPoint(const char* name, const Math::Vector3& point)
 			{
-				if (!IsPositive(radius))
+				if (!IsFinite(point))
 				{
-					throw std::invalid_argument(std::format("The sweep has the radius {} instead of more than 0.", radius));
+					throw std::invalid_argument(std::format("The overlap has the {} ({}, {}, {}), which is not finite.", name, point.x, point.y,
+						point.z));
 				}
 			}
 
-			// Whether rays and sweeps with the layer mask test the collider of the body (PhysicsModule::Raycast). Throws like a step
-			// for a game object with a parent or a collider on a layer that does not exist.
+			static void CheckRadius(const char* query, float radius)
+			{
+				if (!IsPositive(radius))
+				{
+					throw std::invalid_argument(std::format("The {} has the radius {} instead of more than 0.", query, radius));
+				}
+			}
+
+			static void CheckBox(const char* query, const Math::Vector3& halfExtents, const Math::Quaternion& rotation)
+			{
+				if (!IsPositive(halfExtents.x) || !IsPositive(halfExtents.y) || !IsPositive(halfExtents.z))
+				{
+					throw std::invalid_argument(std::format("The {} has the half extents ({}, {}, {}) instead of more than 0 on each axis.", query,
+						halfExtents.x, halfExtents.y, halfExtents.z));
+				}
+				if (!IsUnit(rotation))
+				{
+					throw std::invalid_argument(std::format("The {} has the rotation ({}, {}, {}, {}), which is not of length 1.", query,
+						rotation.x, rotation.y, rotation.z, rotation.w));
+				}
+			}
+
+			static Shape SphereShape(const Math::Vector3& center, float radius)
+			{
+				Shape sphere = {};
+				sphere.type = ShapeType::Sphere;
+				sphere.center = center;
+				sphere.axes = Axes(c_noRotation);
+				sphere.radius = radius;
+				return sphere;
+			}
+
+			static Shape CapsuleShape(const Math::Vector3& pointA, const Math::Vector3& pointB, float radius)
+			{
+				Shape capsule = {};
+				capsule.type = ShapeType::Capsule;
+				capsule.center = (pointA + pointB) * 0.5f;
+				capsule.axes = Axes(c_noRotation);
+				capsule.radius = radius;
+				const Math::Vector3 segment = pointB - pointA;
+				const float length = Math::Length(segment);
+				if (length > 0.0f)
+				{
+					// Any axes across the segment: a capsule is round around it.
+					capsule.axes[1] = segment / length;
+					Tangents(capsule.axes[1], capsule.axes[2], capsule.axes[0]);
+					capsule.halfHeight = 0.5f * length;
+				}
+				return capsule;
+			}
+
+			static Shape BoxShape(const Math::Vector3& center, const Math::Vector3& halfExtents, const Math::Quaternion& rotation)
+			{
+				Shape box = {};
+				box.type = ShapeType::Box;
+				box.center = center;
+				box.axes = Axes(rotation);
+				box.halfExtents = { halfExtents.x, halfExtents.y, halfExtents.z };
+				return box;
+			}
+
+			// Whether rays, sweeps and overlaps with the layer mask test the collider of the body (PhysicsModule::Raycast). Throws like a
+			// step for a game object with a parent or a collider on a layer that does not exist.
 			static bool IsQueried(const Body& body, uint32_t layerMask, const Collider* ignored)
 			{
 				if (body.collider == nullptr || body.collider == ignored || body.collider->trigger || !body.gameObject->IsActiveInHierarchy())
@@ -720,15 +841,87 @@ namespace Physics
 				return HasLayer(layerMask, ReadLayer(body));
 			}
 
-			// The nearest collider that the shape moving along the unit direction comes within the skin of (CastShape).
-			// shortcut: tests every collider, as Raycast does; ask the broad phase for those in the swept bounds if worlds with many
-			// colliders make queries or character controllers slow.
+			// Which bodies UpdateQueryBounds updates.
+			enum class QueryBodies
+			{
+				All,
+				NotDynamic,
+				Dynamic,
+			};
+
+			// Makes the bounds in the broad phase of each collider that a query with the layer mask tests hold its shape where its
+			// transform puts it now, so that the query finds it there. Throws for a collider that physics cannot use, of the colliders
+			// in the order of the bodies, as a query that tests each in that order does. The bounds of a collider whose transform and
+			// properties stayed since they were made to hold it are kept, so steady colliders cost little.
+			// shortcut: each query reads every collider that it tests, which is most of the time of a query in worlds of thousands of
+			// colliders; have Scene mark the transforms and properties that change if such worlds make queries slow.
+			void UpdateQueryBounds(uint32_t layerMask, const Collider* ignored, QueryBodies bodies) const
+			{
+				for (const Body& body : m_bodies)
+				{
+					if (!IsQueried(body, layerMask, ignored) || (bodies == QueryBodies::NotDynamic && IsDynamic(body)) ||
+						(bodies == QueryBodies::Dynamic && !IsDynamic(body)))
+					{
+						continue;
+					}
+					const std::array<float, c_queryInputCount> inputs = ReadQueryInputs(body);
+					// NaN differs from itself, so GetWorldShape below throws for it as it would for a query.
+					if (body.proxy != c_noProxy && inputs == body.queryInputs && KeepsMesh(body))
+					{
+						continue;
+					}
+					SetProxy(body, ShapeBounds(GetWorldShape(*body.collider)));
+					body.queryInputs = inputs;
+				}
+			}
+
+			// Whether a MeshCollider has the path from which it loaded its mesh, as ReadMesh asks; other colliders have no path.
+			static bool KeepsMesh(const Body& body)
+			{
+				if (body.shapeType != ShapeType::ConvexHull && body.shapeType != ShapeType::TriangleMesh)
+				{
+					return true;
+				}
+				const MeshCollider& collider = static_cast<const MeshCollider&>(*body.collider);
+				const CollisionMesh* const mesh = collider.GetCollisionMesh();
+				return mesh != nullptr && mesh->path == collider.mesh;
+			}
+
+			void SetProxy(const Body& body, const Spatial::Bounds& bounds) const
+			{
+				if (body.proxy == c_noProxy)
+				{
+					body.proxy = m_broadPhase->Add(body.id, bounds);
+				}
+				else
+				{
+					m_broadPhase->Move(body.proxy, bounds);
+				}
+			}
+
+			// Of an id from the broad phase, which holds only bodies with colliders.
+			const Body& BodyWithId(uint32_t id) const
+			{
+				const auto found = std::ranges::lower_bound(m_bodies, id, {}, &Body::id);
+				assert(found != m_bodies.end() && found->id == id && "the broad phase holds only bodies that physics has");
+				return *found;
+			}
+
+			// The nearest collider that the shape moving along the unit direction comes within the skin of (CastShape), of the ones whose
+			// bounds in the broad phase, which UpdateQueryBounds made hold them, the bounds of the shape reach on the way. The others
+			// cannot be hit, so the colliders are tested in the order of the bodies as if all were.
 			std::optional<SweepHit> FindNearestHit(const Shape& shape, const Math::Vector3& direction, float maxDistance, float skin,
 				uint32_t layerMask, const Collider* ignored) const
 			{
+				// CastShape stops up to its tolerance beyond the skin.
+				const float reach = skin + c_castTolerance;
+				const Spatial::Bounds bounds = ShapeBounds(shape);
+				const Math::Vector3 grow = { reach, reach, reach };
+				m_broadPhase->FindAlong({ bounds.min - grow, bounds.max + grow }, direction, maxDistance, m_queryIds);
 				std::optional<SweepHit> nearest;
-				for (const Body& body : m_bodies)
+				for (const uint32_t id : m_queryIds)
 				{
+					const Body& body = BodyWithId(id);
 					if (!IsQueried(body, layerMask, ignored))
 					{
 						continue;
@@ -741,6 +934,23 @@ namespace Physics
 					}
 				}
 				return nearest;
+			}
+
+			// The colliders that the shape touches or holds or that hold it (Overlap), of the ones whose bounds in the broad phase, which
+			// UpdateQueryBounds made hold them, overlap the bounds of the shape, in the order of the bodies.
+			void FindOverlaps(const Shape& shape, uint32_t layerMask, std::vector<Collider*>& colliders) const
+			{
+				UpdateQueryBounds(layerMask, nullptr, QueryBodies::All);
+				m_broadPhase->FindOverlapping(ShapeBounds(shape), m_queryIds);
+				colliders.clear();
+				for (const uint32_t id : m_queryIds)
+				{
+					const Body& body = BodyWithId(id);
+					if (IsQueried(body, layerMask, nullptr) && Overlap(shape, GetWorldShape(*body.collider)))
+					{
+						colliders.push_back(body.collider);
+					}
+				}
 			}
 
 			void AddRigidbody(Rigidbody& rigidbody) override
@@ -927,6 +1137,7 @@ namespace Physics
 				size_t endSideHit = 0;
 				Collider* ground = nullptr;
 				bool steep = false;	// Whether it came down onto something that it cannot stand on.
+				bool dynamicBoundsUpdated = false;	// For FindMoveHit.
 			};
 
 			ControllerCollisions MoveController(CharacterController& controller, const Math::Vector3& displacement) override
@@ -948,6 +1159,7 @@ namespace Physics
 					.skin = controller.skinWidth,
 					.minGroundNormal = std::cos(controller.slopeLimit * c_radiansPerDegree) };
 				FollowPlatform(body, capsule);
+				UpdateQueryBounds(move.layerMask, &controller, QueryBodies::NotDynamic);
 				Depenetrate(move, capsule);
 				// An edge as high as the step offset above the ground that the controller stands on, the skin below its bottom.
 				move.maxGroundEdge = capsule.center.y - capsule.halfHeight - capsule.radius - move.skin + controller.stepOffset + c_castTolerance;
@@ -1033,8 +1245,9 @@ namespace Physics
 				}
 			}
 
-			// Pushes the capsule out of the colliders that do not get out of its way, deepest first, to the skin away from them. The
-			// steps push dynamic bodies out of it instead.
+			// Pushes the capsule out of the colliders that do not get out of its way, deepest first, to the skin away from them, of the
+			// ones whose bounds in the broad phase, which MoveController made hold them, overlap its bounds. The steps push dynamic bodies
+			// out of it instead.
 			void Depenetrate(const ControllerMove& move, Shape& capsule) const
 			{
 				std::vector<ContactManifold> contacts;
@@ -1042,8 +1255,10 @@ namespace Physics
 				{
 					float deepest = 0.0f;
 					Math::Vector3 normal = {};
-					for (const Body& other : m_bodies)
+					m_broadPhase->FindOverlapping(ShapeBounds(capsule), m_queryIds);
+					for (const uint32_t id : m_queryIds)
 					{
+						const Body& other = BodyWithId(id);
 						if (!IsQueried(other, move.layerMask, move.controller) || IsDynamic(other) ||
 							!FindContacts(capsule, GetWorldShape(*other.collider), false, 0.0f, contacts))
 						{
@@ -1088,7 +1303,7 @@ namespace Physics
 				{
 					return 0.0f;
 				}
-				const std::optional<SweepHit> hit = FindNearestHit(capsule, c_up, distance, move.skin, move.layerMask, move.controller);
+				const std::optional<SweepHit> hit = FindMoveHit(move, capsule, c_up, distance);
 				const float moved = hit ? hit->distance : distance;
 				capsule.center = capsule.center + c_up * moved;
 				if (hit && asked)
@@ -1112,7 +1327,7 @@ namespace Physics
 						return;
 					}
 					const Math::Vector3 direction = remaining / length;
-					const std::optional<SweepHit> hit = FindNearestHit(capsule, direction, length, move.skin, move.layerMask, move.controller);
+					const std::optional<SweepHit> hit = FindMoveHit(move, capsule, direction, length);
 					if (!hit)
 					{
 						capsule.center = capsule.center + remaining;
@@ -1149,7 +1364,7 @@ namespace Physics
 						return;
 					}
 					const Math::Vector3 direction = remaining / length;
-					const std::optional<SweepHit> hit = FindNearestHit(capsule, direction, length, move.skin, move.layerMask, move.controller);
+					const std::optional<SweepHit> hit = FindMoveHit(move, capsule, direction, length);
 					if (!hit)
 					{
 						capsule.center = capsule.center + remaining;
@@ -1168,6 +1383,19 @@ namespace Physics
 					remaining = direction * (length - hit->distance);
 					remaining = remaining - hit->normal * std::min(Math::Dot(remaining, hit->normal), 0.0f);
 				}
+			}
+
+			// FindNearestHit for a part of the move. The first one makes the bounds of the dynamic bodies hold them: MoveController made
+			// those of the others hold them before it pushed the capsule out of them, so that each throws where a test of all colliders
+			// would.
+			std::optional<SweepHit> FindMoveHit(ControllerMove& move, const Shape& capsule, const Math::Vector3& direction, float distance) const
+			{
+				if (!move.dynamicBoundsUpdated)
+				{
+					UpdateQueryBounds(move.layerMask, move.controller, QueryBodies::Dynamic);
+					move.dynamicBoundsUpdated = true;
+				}
+				return FindNearestHit(capsule, direction, distance, move.skin, move.layerMask, move.controller);
 			}
 
 			static void AddHit(ControllerMove& move, const SweepHit& hit, const Math::Vector3& direction)
@@ -1319,15 +1547,9 @@ namespace Physics
 					if (step.collides)
 					{
 						ReadCollider(body, step);
-						const Bounds bounds = ShapeBounds(step.shape);
-						if (body.proxy == c_noProxy)
-						{
-							body.proxy = m_broadPhase->Add(body.id, bounds);
-						}
-						else
-						{
-							m_broadPhase->Move(body.proxy, bounds);
-						}
+						// The shape of GetWorldShape: queries keep its bounds while the transform and the properties stay.
+						SetProxy(body, ShapeBounds(step.shape));
+						body.queryInputs = ReadQueryInputs(body);
 					}
 					if (step.dynamic)
 					{
@@ -1905,11 +2127,11 @@ namespace Physics
 
 			// The bounds of the shape of a moving step body for the rest of the step: from the start of the step, or from the sweep
 			// time of a dynamic body, which an impact moves.
-			static Bounds SweptBounds(const StepBody& body)
+			static Spatial::Bounds SweptBounds(const StepBody& body)
 			{
 				const Sweep sweep = SweepOf(body);
 				const float start = body.dynamic ? body.sweepTime : 0.0f;
-				const Bounds bounds = Union(ShapeBounds(Advance(sweep, start - body.sweepTime).shape),
+				const Spatial::Bounds bounds = Union(ShapeBounds(Advance(sweep, start - body.sweepTime).shape),
 					ShapeBounds(Advance(sweep, c_fixedStepSeconds - body.sweepTime).shape));
 				// Turning by an angle moves a point at a distance r from the center at most r (1 - cos(angle / 2)) off the line
 				// between where it starts and ends, which is at most r angle^2 / 8, and never further than r from the center.
@@ -2041,6 +2263,7 @@ namespace Physics
 			uint32_t m_nextBodyId = 0;
 			std::unique_ptr<BroadPhase> m_broadPhase;
 			std::filesystem::path m_assetRoot;
+			PhysicsStats m_stats;
 			// By asset path and whether convex.
 			std::map<std::pair<std::string, bool>, std::shared_ptr<const CollisionMesh>> m_meshes;
 			std::array<uint32_t, c_layerCount> m_layerMasks;	// The layers that each layer collides with.
@@ -2064,6 +2287,8 @@ namespace Physics
 			std::vector<Pair> m_impacts;		// The pairs whose impacts SolveImpacts solved, until FindEvents.
 			std::vector<ContactManifold> m_contacts;	// Of the pair being tested.
 			std::vector<bool> m_taken;		// Which kept points of the pair being added a point took.
+
+			mutable std::vector<uint32_t> m_queryIds;	// Of the bodies that the broad phase gave the query being made.
 		};
 	}
 

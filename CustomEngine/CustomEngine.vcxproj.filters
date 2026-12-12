@@ -46,6 +46,9 @@
     <Filter Include="Scene">
       <UniqueIdentifier>c41e7b52-9a3d-4f68-8e15-2b7d0c93a6f4</UniqueIdentifier>
     </Filter>
+    <Filter Include="Spatial">
+      <UniqueIdentifier>30a0520a-edc4-43b6-ac24-1c7f77b6e113</UniqueIdentifier>
+    </Filter>
     <ClInclude Include="Animation\Curve.h">
       <Filter>Animation</Filter>
     </ClInclude>
@@ -139,6 +142,12 @@
     <ClInclude Include="Renderer\MeshPass.h">
       <Filter>Renderer</Filter>
     </ClInclude>
+    <ClInclude Include="Renderer\GraphicsModule.h">
+      <Filter>Renderer</Filter>
+    </ClInclude>
+    <ClInclude Include="Renderer\VisibleDraws.h">
+      <Filter>Renderer</Filter>
+    </ClInclude>
     <ClInclude Include="Audio\AudioListener.h">
       <Filter>Audio</Filter>
     </ClInclude>
@@ -191,9 +200,6 @@
       <Filter>Modules</Filter>
     </ClInclude>
     <ClInclude Include="Physics\BroadPhase.h">
-      <Filter>Physics</Filter>
-    </ClInclude>
-    <ClInclude Include="Physics\Bounds.h">
       <Filter>Physics</Filter>
     </ClInclude>
     <ClInclude Include="Physics\CharacterController.h">
@@ -276,6 +282,15 @@
     </ClInclude>
     <ClInclude Include="Scene\World.h">
       <Filter>Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="Spatial\Bounds.h">
+      <Filter>Spatial</Filter>
+    </ClInclude>
+    <ClInclude Include="Spatial\Octree.h">
+      <Filter>Spatial</Filter>
+    </ClInclude>
+    <ClInclude Include="Spatial\SpatialModule.h">
+      <Filter>Spatial</Filter>
     </ClInclude>
     <ClCompile Include="Animation\Curve.cpp">
       <Filter>Animation</Filter>
@@ -432,6 +447,12 @@
     </ClCompile>
     <ClCompile Include="Scene\World.cpp">
       <Filter>Scene</Filter>
+    </ClCompile>
+    <ClCompile Include="Spatial\Octree.cpp">
+      <Filter>Spatial</Filter>
+    </ClCompile>
+    <ClCompile Include="Spatial\SpatialModule.cpp">
+      <Filter>Spatial</Filter>
     </ClCompile>
     <FxCompile Include="Renderer\CubeMeshShader.hlsl">
       <Filter>Renderer</Filter>

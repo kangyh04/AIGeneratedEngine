@@ -7,6 +7,8 @@
 #include "Sprites\SpriteSheet.h"
 
 #include <map>
+#include <span>
+#include <vector>
 
 namespace Sprites
 {
@@ -17,8 +19,8 @@ namespace Sprites
 
 namespace CustomEngine
 {
-	// Draws the Sprites::SpriteRenderer and Sprites::ScreenSprite components of the active game objects of a world, each with one
-	// mesh shader group. Loads each sheet and each image once, on the first draw or GetSheet that needs it, so a new device needs a
+	// Draws the Sprites::SpriteRenderer components of game objects and the Sprites::ScreenSprite components of the active game
+	// objects of a world, each with one mesh shader group. Loads each sheet and each image once, on the first draw or GetSheet that needs it, so a new device needs a
 	// new pass. Throws std::runtime_error for a sheet or an image that cannot be loaded, a frame that the sheet lacks, and a
 	// pixelsPerUnit that is not finite and more than 0.
 	class SpritePass
@@ -28,15 +30,20 @@ namespace CustomEngine
 		SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::Format shadowFormat,
 			const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
 
+		// Finds the world sprites of the game objects, the active ones of the world in order (Spatial::SpatialModule::GetGameObjects).
+		// Once per frame, before DrawShadows and DrawWorld, which draw those of the visible game objects: indices into these,
+		// ascending.
+		void Prepare(std::span<Scene::GameObject* const> gameObjects);
+
 		// Between BeginRendering and EndRendering of a slice of a shadow map: only the depth of the opaque world sprites, cut out as
 		// DrawWorld cuts them out, through the view-projection matrix. Billboards turn toward the light, a direction toward it with
 		// w 0 or its position with w 1 (Sprites\Billboard.h).
-		void DrawShadows(RHI::CommandList& commandList, const Scene::World& world, const Math::Vector4& light,
+		void DrawShadows(RHI::CommandList& commandList, std::span<const uint32_t> visible, const Math::Vector4& light,
 			const Math::Matrix4x4& viewProjection);
 
 		// After the opaque meshes: the opaque world sprites, which test and write depth, then the translucent ones from far to
 		// near, which only test it. The camera looks along -z of its rotation in world space.
-		void DrawWorld(RHI::CommandList& commandList, const Scene::World& world, const Math::Matrix4x4& view,
+		void DrawWorld(RHI::CommandList& commandList, std::span<const uint32_t> visible, const Math::Matrix4x4& view,
 			const Math::Matrix4x4& viewProjection, const Math::Quaternion& cameraRotation);
 
 		// Last: the screen sprites by order, without depth, at pixels of a window of this client size, whatever the size of the
@@ -61,6 +68,14 @@ namespace CustomEngine
 		const LoadedSheet& GetSheet(const std::string& path);
 
 	private:
+		// A world sprite of the frame: the index of its game object in Prepare and its world matrix.
+		struct WorldSprite
+		{
+			uint32_t index;
+			const Sprites::SpriteRenderer* sprite;
+			Math::Matrix4x4 world;
+		};
+
 		struct WorldDraw
 		{
 			const Sprites::SpriteRenderer* sprite;
@@ -94,6 +109,7 @@ namespace CustomEngine
 		std::map<std::string, LoadedSheet, std::less<>> m_sheets;
 
 		// Of the frame being drawn, kept so that their memory is reused.
+		std::vector<WorldSprite> m_worldSprites;
 		std::vector<WorldDraw> m_opaque;
 		std::vector<WorldDraw> m_translucent;
 		std::vector<ScreenDraw> m_screen;

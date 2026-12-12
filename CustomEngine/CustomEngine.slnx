@@ -28,6 +28,7 @@
   <Project Path="ReflectionGenerator/ReflectionGenerator.vcxproj" />
   <Project Path="ReflectionTests/ReflectionTests.vcxproj" />
   <Project Path="SceneTests/SceneTests.vcxproj" />
+  <Project Path="SpatialTests/SpatialTests.vcxproj" />
   <Project Path="SpriteTests/SpriteTests.vcxproj" />
   <Project Path="TechDemo/TechDemo.vcxproj" />
   <Project Path="UITests/UITests.vcxproj" />

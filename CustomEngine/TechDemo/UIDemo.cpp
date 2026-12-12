@@ -4,6 +4,8 @@
 #include "PhysicsDemo.h"
 
 #include "..\Audio\AudioModule.h"
+#include "..\Physics\PhysicsModule.h"
+#include "..\Renderer\GraphicsModule.h"
 #include "..\Scene\World.h"
 #include "..\UI\Button.h"
 #include "..\UI\ScreenRect.h"
@@ -24,10 +26,10 @@ namespace CustomEngine
 
 		// In pixels of the window. The stats sit below the panel of the sprite demo, which ends 120 pixels from the top.
 		constexpr Math::Vector2 c_statsOffset = { 24.0f, 132.0f };
-		constexpr Math::Vector2 c_statsBox = { 320.0f, 28.0f };
+		constexpr Math::Vector2 c_statsBox = { 640.0f, 28.0f };
 		constexpr float c_statsSize = 20.0f;
 		constexpr Math::Vector2 c_guideOffset = { 16.0f, -16.0f };
-		constexpr Math::Vector2 c_guideBox = { 640.0f, 258.0f };
+		constexpr Math::Vector2 c_guideBox = { 640.0f, 282.0f };
 		constexpr float c_guideSize = 16.0f;
 		constexpr Math::Vector2 c_muteOffset = { -16.0f, 16.0f };
 		constexpr Math::Vector2 c_dropOffset = { -16.0f, 72.0f };
@@ -52,7 +54,8 @@ namespace CustomEngine
 		constexpr char c_dropLabel[] = "상자 다시 떨어뜨리기";
 
 		// The controls of Input\CameraControls.h, the key of MusicMuteToggle (AudioDemo.h), the buttons, the keys of CharacterDriver
-		// (CharacterDemo.h), the hill next to its course (HillDemo.h) and what the fox of the AI demo does (AIDemo.cpp).
+		// (CharacterDemo.h), the hill next to its course (HillDemo.h), the views of the culling demo (CullingDemo.h) and what the fox
+		// of the AI demo does (AIDemo.cpp).
 		constexpr char c_guide[] =
 			"조작\n"
 			"이동: W A S D, 왼쪽 스틱\n"
@@ -64,6 +67,7 @@ namespace CustomEngine
 			"오른쪽 위 버튼: 마우스 왼쪽 버튼으로 누른다\n"
 			"캐릭터(카메라 뒤쪽): C로 조작을 켜고 끈다. 이동과 둘러보기는 같고, Space로 뛴다\n"
 			"언덕(캐릭터 코스 오른쪽): 걸어 오르내리고, 가파른 둔덕은 못 오른다. 고리를 드나들면 콘솔에 남는다\n"
+			"G: 물체 900개 장면을 켜고 안쪽을 보고, 바깥쪽을 보고, 끄고 돌아온다. 그린 물체 수와 물리 시간은 콘솔에도 남는다\n"
 			"여우: 순찰하다가 앞쪽 1.5 m 안의 카메라를 보면 쫓아오고, 놓치면 마지막에 본 곳에 간다";
 
 		constexpr char c_statsStart[] = "FPS --";
@@ -127,15 +131,20 @@ namespace CustomEngine
 
 	void FrameStats::Update(float deltaSeconds)
 	{
+		const Scene::World& world = GetGameObject().GetLevel().GetWorld();
 		m_seconds += deltaSeconds;
 		m_frames++;
+		m_physicsMilliseconds += world.GetModule<Physics::PhysicsModule>().GetStats().stepMilliseconds;
 		if (m_seconds >= c_statsPeriodSeconds)
 		{
 			const float frames = static_cast<float>(m_frames);
-			GetGameObject().GetComponent<UI::Text>()->text =
-				std::format("FPS {:.0f}  {:.2f} ms", frames / m_seconds, c_millisecondsPerSecond * m_seconds / frames);
+			const DrawStats draws = world.GetModule<GraphicsModule>().GetDrawStats();
+			GetGameObject().GetComponent<UI::Text>()->text = std::format("FPS {:.0f}  {:.2f} ms  그린 물체 {}/{}  물리 {:.2f} ms",
+				frames / m_seconds, c_millisecondsPerSecond * m_seconds / frames, draws.drawnGameObjects, draws.gameObjects,
+				m_physicsMilliseconds / frames);
 			m_seconds = 0.0f;
 			m_frames = 0;
+			m_physicsMilliseconds = 0.0f;
 		}
 	}
 

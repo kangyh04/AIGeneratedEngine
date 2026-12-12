@@ -102,6 +102,8 @@
     <ClInclude Include="Renderer\WorldRenderer.h" />
     <ClInclude Include="Renderer\EnvironmentPass.h" />
     <ClInclude Include="Renderer\MeshPass.h" />
+    <ClInclude Include="Renderer\GraphicsModule.h" />
+    <ClInclude Include="Renderer\VisibleDraws.h" />
     <ClInclude Include="Input\CameraControls.h" />
     <ClInclude Include="Input\FreeCameraController.h" />
     <ClInclude Include="Input\Gamepad.h" />
@@ -122,7 +124,6 @@
     <ClInclude Include="Meshes\Skeleton.h" />
     <ClInclude Include="Modules\AppModule.h" />
     <ClInclude Include="pch.h" />
-    <ClInclude Include="Physics\Bounds.h" />
     <ClInclude Include="Physics\BroadPhase.h" />
     <ClInclude Include="Physics\CharacterController.h" />
     <ClInclude Include="Physics\Collider.h" />
@@ -151,6 +152,9 @@
     <ClInclude Include="Scene\SkinnedMeshRenderer.h" />
     <ClInclude Include="Scene\Transform.h" />
     <ClInclude Include="Scene\World.h" />
+    <ClInclude Include="Spatial\Bounds.h" />
+    <ClInclude Include="Spatial\Octree.h" />
+    <ClInclude Include="Spatial\SpatialModule.h" />
     <ClInclude Include="Sprites\Billboard.h" />
     <ClInclude Include="Sprites\Png.h" />
     <ClInclude Include="Sprites\ScreenTransform.h" />
@@ -281,6 +285,12 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Scene\World.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Spatial\Octree.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Spatial\SpatialModule.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Sprites\Png.cpp">

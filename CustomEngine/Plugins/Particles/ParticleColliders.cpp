@@ -19,7 +19,7 @@ namespace Particles
 			}
 			if (shape.type != Physics::ShapeType::Box)
 			{
-				const Physics::Bounds bounds = Physics::GetBounds(shape);
+				const Spatial::Bounds bounds = Physics::GetBounds(shape);
 				const Math::Vector3 outside = { std::max({ bounds.min.x - point.x, 0.0f, point.x - bounds.max.x }),
 					std::max({ bounds.min.y - point.y, 0.0f, point.y - bounds.max.y }), std::max({ bounds.min.z - point.z, 0.0f, point.z - bounds.max.z }) };
 				return Math::Length(outside);
@@ -66,12 +66,22 @@ namespace Particles
 
 	void SelectNearest(std::span<const Collider> colliders, const Math::Vector3& point, std::vector<Collider>& nearest)
 	{
-		nearest.assign(colliders.begin(), colliders.end());
-		if (nearest.size() <= c_maxColliders)
+		if (colliders.size() <= c_maxColliders)
 		{
+			nearest.assign(colliders.begin(), colliders.end());
 			return;
 		}
-		std::ranges::stable_sort(nearest, {}, [&](const Collider& collider) { return Distance(collider.shape, point); });
-		nearest.resize(c_maxColliders);
+		// Each distance once; the index after it keeps colliders at the same distance in their order.
+		std::vector<std::pair<float, size_t>> distances(colliders.size());
+		for (size_t i = 0; i < colliders.size(); i++)
+		{
+			distances[i] = { Distance(colliders[i].shape, point), i };
+		}
+		std::ranges::partial_sort(distances, distances.begin() + c_maxColliders);
+		nearest.clear();
+		for (size_t i = 0; i < c_maxColliders; i++)
+		{
+			nearest.push_back(colliders[distances[i].second]);
+		}
 	}
 }

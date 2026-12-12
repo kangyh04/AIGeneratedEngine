@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace Physics
+namespace Spatial
 {
 	// An axis-aligned box.
 	struct Bounds

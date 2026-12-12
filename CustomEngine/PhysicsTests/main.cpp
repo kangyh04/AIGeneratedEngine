@@ -1,9 +1,10 @@
 // Tests the physics modules through worlds that use them: falling, resting, stacking, bouncing, friction, kinematic bodies, inactive
 // game objects, the lifetime of the components, fixed steps, determinism, the null module, rays, triggers, contact events, layers,
 // continuous bodies, saving and loading, and invalid setups; the tests in which pairs start and end run with every broad phase.
-// Also tests the distance and the time of impact of shapes, the broad phases themselves and that they give the same results, and
-// mesh colliders: convex hulls and their mass, triangle meshes and their tree, one-sided triangles, queries, controllers,
-// continuous bodies and triggers on meshes, and loading mesh files.
+// Also tests the distance and the time of impact of shapes, the broad phases themselves and that they give the same results, mesh
+// colliders: convex hulls and their mass, triangle meshes and their tree, one-sided triangles, queries, controllers,
+// continuous bodies and triggers on meshes, and loading mesh files, and overlap queries and that rays, sweeps and overlaps find
+// what tests of each collider find.
 // Prints every failed check and returns 1 if there is one.
 
 #include "TestListener.h"
@@ -16,6 +17,7 @@
 #include "..\Physics\Rigidbody.h"
 #include "..\Meshes\MeshFile.h"
 #include "..\Scene\LevelFile.h"
+#include "..\Spatial\Octree.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -150,6 +152,7 @@ namespace
 		{ Physics::BroadPhaseKind::AabbTree, "tree" },
 		{ Physics::BroadPhaseKind::SweepAndPrune, "sweep and prune" },
 		{ Physics::BroadPhaseKind::AllPairs, "all pairs" },
+		{ Physics::BroadPhaseKind::Octree, "octree" },
 	};
 
 	// Of the worlds that the tests make. Mesh tests write their mesh files under the asset root.
@@ -561,6 +564,8 @@ namespace
 		CountingPhysics(int& count, int& countAtDestruction) : m_count(count), m_countAtDestruction(countAtDestruction) {}
 		~CountingPhysics() override { m_countAtDestruction = m_count; }
 
+		Physics::PhysicsStats GetStats() const override { return {}; }
+
 		void SetGravity(const Vector3&) override {}
 		void SetLayersCollide(int32_t, int32_t, bool) override {}
 		std::optional<Physics::RaycastHit> Raycast(const Vector3&, const Vector3&, float, uint32_t) const override { return std::nullopt; }
@@ -578,6 +583,15 @@ namespace
 			const Physics::Collider*) const override
 		{
 			return std::nullopt;
+		}
+		void OverlapSphere(const Vector3&, float, uint32_t, std::vector<Physics::Collider*>& colliders) const override { colliders.clear(); }
+		void OverlapBox(const Vector3&, const Vector3&, const Math::Quaternion&, uint32_t, std::vector<Physics::Collider*>& colliders) const override
+		{
+			colliders.clear();
+		}
+		void OverlapCapsule(const Vector3&, const Vector3&, float, uint32_t, std::vector<Physics::Collider*>& colliders) const override
+		{
+			colliders.clear();
 		}
 
 	private:
@@ -762,6 +776,34 @@ namespace
 		Check(run() == run(), "the same scene gives the same positions and rotations to the bit");
 	}
 
+	void TestStats()
+	{
+		for (const BroadPhaseName& broadPhase : c_broadPhases)
+		{
+			g_broadPhase = broadPhase.kind;
+			TestWorld scene;
+			AddFloor(scene.level);
+			AddBox(scene.level, "Box", { 0.0f, 3.0f, 0.0f }, c_unitSize, true);
+			const Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+			Physics::PhysicsStats stats = physics.GetStats();
+			Check(stats.broadPhase == broadPhase.kind && stats.steps == 0 && stats.stepMilliseconds == 0.0f,
+				std::format("before the first frame the stats show the broad phase {} and no steps", broadPhase.name));
+			scene.world.Update(2.0f * Physics::c_fixedStepSeconds);
+			stats = physics.GetStats();
+			Check(stats.broadPhase == broadPhase.kind && stats.steps == 2 && stats.stepMilliseconds >= 0.0f,
+				std::format("a frame of two fixed steps shows two steps with {}", broadPhase.name));
+			scene.world.Update(0.25f * Physics::c_fixedStepSeconds);
+			Check(physics.GetStats().steps == 0, "a frame shorter than a step shows no steps");
+
+			TestWorld null(Physics::CreateNullPhysicsModule);
+			null.Run(1.0f);
+			stats = null.world.GetModule<Physics::PhysicsModule>().GetStats();
+			Check(stats.broadPhase == broadPhase.kind && stats.steps == 0 && stats.stepMilliseconds == 0.0f,
+				std::format("the null module shows the broad phase {} and no steps", broadPhase.name));
+		}
+		g_broadPhase = c_broadPhases[0].kind;
+	}
+
 	void TestNullModule()
 	{
 		TestWorld scene(Physics::CreateNullPhysicsModule);
@@ -786,6 +828,13 @@ namespace
 			!physics.SweepCapsule({ 0.0f, 5.0f, 0.0f }, { 0.0f, 6.0f, 0.0f }, 0.5f, c_down, 10.0f, Physics::c_allLayers, nullptr) &&
 			!physics.SweepBox({ 0.0f, 5.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, c_noRotation, c_down, 10.0f, Physics::c_allLayers, nullptr),
 			"the null physics module sweeps into nothing");
+		std::vector<Physics::Collider*> sphere = { box->GetComponent<BoxCollider>() };
+		std::vector<Physics::Collider*> boxes = { box->GetComponent<BoxCollider>() };
+		std::vector<Physics::Collider*> capsule = { box->GetComponent<BoxCollider>() };
+		physics.OverlapSphere(box->transform.position, 0.5f, Physics::c_allLayers, sphere);
+		physics.OverlapBox(box->transform.position, { 0.5f, 0.5f, 0.5f }, c_noRotation, Physics::c_allLayers, boxes);
+		physics.OverlapCapsule(box->transform.position, box->transform.position + Vector3{ 0.0f, 1.0f, 0.0f }, 0.5f, Physics::c_allLayers, capsule);
+		Check(sphere.empty() && boxes.empty() && capsule.empty(), "the null physics module overlaps nothing");
 	}
 
 	// ------------------------------------------------------------------------------------------------------------- Rays
@@ -2155,6 +2204,35 @@ namespace
 		return AddBox(level, name, center, { length, c_thickness, c_floorWidth }, false, Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, angle));
 	}
 
+	// A controller meets colliders where code moved them since the last step: a static wall stops it and pushes it out, and so does
+	// a dynamic crate in its way.
+	void TestControllerAfterCodeMoves()
+	{
+		TestWorld scene;
+		AddFloor(scene.level);
+		GameObject* const wall = AddBox(scene.level, "Wall", { 10.0f, 1.5f, 0.0f }, { 1.0f, 3.0f, 4.0f }, false);
+		GameObject* const crate = AddBox(scene.level, "Crate", { -10.0f, 0.5f, 0.0f }, c_unitSize, true);
+		GameObject* const character = AddController(scene.level, "Character", { 0.0f, c_standingHeight, 0.0f });
+		CharacterController& controller = ControllerOf(character);
+		scene.world.Update(c_step);
+
+		// Its face at x = 1.5.
+		wall->transform.position.x = 2.0f;
+		controller.Move({ 3.0f, 0.0f, 0.0f });
+		CheckNear("x of a controller stopped by a wall that code put in its way", character->transform.position.x, 1.5 - 0.4 - c_defaultSkin,
+			c_skinTolerance);
+		// Its face at x = 1.1, into the controller.
+		wall->transform.position.x = 1.6f;
+		controller.Move({ 0.0f, 0.0f, 0.0f });
+		CheckNear("x of a controller pushed out of a wall that code moved into it", character->transform.position.x, 1.1 - 0.4 - c_defaultSkin,
+			c_skinTolerance);
+		// Its face at x = -1.
+		crate->transform.position = { -1.5f, 0.5f, 0.0f };
+		controller.Move({ -3.0f, 0.0f, 0.0f });
+		CheckNear("x of a controller stopped by a crate that code put in its way", character->transform.position.x, -1.0 + 0.4 + c_defaultSkin,
+			c_skinTolerance);
+	}
+
 	void TestControllerSlopes()
 	{
 		constexpr float c_start = 2.0f;
@@ -2445,19 +2523,81 @@ namespace
 	{
 		uint32_t id;
 		int32_t proxy;
-		Physics::Bounds bounds;
+		Spatial::Bounds bounds;
 	};
 
-	// Checks that the broad phase finds the pairs of the proxies whose bounds overlap or touch, each once, and no others.
+	// The ids of the proxies whose bounds meet, ascending, found by testing each.
+	template <typename TMeets>
+	std::vector<uint32_t> ProxiesThatMeet(const std::vector<TestProxy>& proxies, const TMeets& meets)
+	{
+		std::vector<uint32_t> ids;
+		for (const TestProxy& proxy : proxies)
+		{
+			if (meets(proxy.bounds))
+			{
+				ids.push_back(proxy.id);
+			}
+		}
+		std::ranges::sort(ids);
+		return ids;
+	}
+
+	// Checks that the queries of the broad phase find the proxies that the bounds of each proxy, rays along the axes and a diagonal
+	// through the middle of the proxies, and a box moving along that diagonal reach, ascending, and no others.
+	void CheckQueries(Physics::BroadPhase& broadPhase, const std::vector<TestProxy>& proxies, const std::string& when,
+		const std::source_location& location)
+	{
+		std::vector<uint32_t> found;
+		bool overlapping = true;
+		for (const TestProxy& query : proxies)
+		{
+			broadPhase.FindOverlapping(query.bounds, found);
+			overlapping = overlapping && found == ProxiesThatMeet(proxies, [&](const Spatial::Bounds& bounds) { return Spatial::Overlap(query.bounds, bounds); });
+		}
+		Check(overlapping, when + ": the proxies that the bounds of each proxy overlap", location);
+
+		constexpr float c_halfBox = 0.3f;
+		constexpr float c_distance = 20.0f;
+		const Vector3 diagonal = Math::Normalize(Vector3{ 1.0f, 0.4f, -0.7f });
+		const Vector3 start = { -9.9f, -3.8f, 7.3f };
+		const Spatial::Bounds point = { start, start };
+		const Spatial::Bounds box = { start - Vector3{ c_halfBox, c_halfBox, c_halfBox }, start + Vector3{ c_halfBox, c_halfBox, c_halfBox } };
+		const std::tuple<Spatial::Bounds, Vector3, float> paths[] = {
+			{ point, diagonal, std::numeric_limits<float>::infinity() },
+			{ point, diagonal, c_distance },
+			{ box, diagonal, c_distance },
+			{ box, diagonal * -1.0f, c_distance },
+			{ { Vector3{ 0.0f, 0.1f, 0.2f }, Vector3{ 0.0f, 0.1f, 0.2f } }, { 1.0f, 0.0f, 0.0f }, std::numeric_limits<float>::infinity() },
+			{ { Vector3{ 0.1f, -50.0f, 0.2f }, Vector3{ 0.1f, -50.0f, 0.2f } }, { 0.0f, 1.0f, 0.0f }, std::numeric_limits<float>::infinity() },
+			{ { Vector3{ 0.1f, 0.2f, 0.0f }, Vector3{ 0.1f, 0.2f, 0.0f } }, { 0.0f, 0.0f, -1.0f }, c_distance },
+		};
+		bool reached = proxies.empty();
+		for (const auto& [from, direction, distance] : paths)
+		{
+			broadPhase.FindAlong(from, direction, distance, found);
+			const std::vector<uint32_t> expected = ProxiesThatMeet(proxies, [&](const Spatial::Bounds& bounds)
+				{
+					return Spatial::OverlapAlong(from, direction, distance, bounds);
+				});
+			Check(found == expected, std::format("{}: the {} proxies found along a path are the {} that it reaches", when, found.size(),
+				expected.size()), location);
+			reached = reached || !expected.empty();
+		}
+		Check(reached, when + ": some path reaches a proxy", location);
+	}
+
+	// Checks that the broad phase finds the pairs of the proxies whose bounds overlap or touch, each once, and no others, and that
+	// its queries find what they reach (CheckQueries).
 	void CheckPairs(Physics::BroadPhase& broadPhase, const std::vector<TestProxy>& proxies, const std::string& when,
 		const std::source_location& location = std::source_location::current())
 	{
+		CheckQueries(broadPhase, proxies, when, location);
 		std::vector<uint64_t> expected;
 		for (size_t i = 0; i < proxies.size(); i++)
 		{
 			for (size_t j = i + 1; j < proxies.size(); j++)
 			{
-				if (Physics::Overlap(proxies[i].bounds, proxies[j].bounds))
+				if (Spatial::Overlap(proxies[i].bounds, proxies[j].bounds))
 				{
 					expected.push_back(Physics::PairKey(proxies[i].id, proxies[j].id));
 				}
@@ -2472,7 +2612,7 @@ namespace
 			location);
 	}
 
-	Physics::Bounds Moved(const Physics::Bounds& bounds, const Vector3& offset)
+	Spatial::Bounds Moved(const Spatial::Bounds& bounds, const Vector3& offset)
 	{
 		return { bounds.min + offset, bounds.max + offset };
 	}
@@ -2503,7 +2643,7 @@ namespace
 			const auto randomBounds = [&](const Vector3& center)
 			{
 				const Vector3 half = Vector3{ uniform(c_minSize, c_maxSize), uniform(c_minSize, c_maxSize), uniform(c_minSize, c_maxSize) } * 0.5f;
-				return Physics::Bounds{ center - half, center + half };
+				return Spatial::Bounds{ center - half, center + half };
 			};
 			const auto randomOffset = [&](float length)
 			{
@@ -2512,12 +2652,12 @@ namespace
 
 			std::vector<TestProxy> proxies;
 			int32_t peak = 0;
-			const auto add = [&](uint32_t id, const Physics::Bounds& bounds)
+			const auto add = [&](uint32_t id, const Spatial::Bounds& bounds)
 			{
 				proxies.push_back({ id, broadPhase->Add(id, bounds), bounds });
 				peak = std::max(peak, static_cast<int32_t>(proxies.size()));
 			};
-			const auto move = [&](TestProxy& proxy, const Physics::Bounds& bounds)
+			const auto move = [&](TestProxy& proxy, const Spatial::Bounds& bounds)
 			{
 				proxy.bounds = bounds;
 				broadPhase->Move(proxy.proxy, bounds);
@@ -2616,6 +2756,19 @@ namespace
 			add(c_firstNewId, { { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } });
 			CheckPairs(*broadPhase, proxies, name + " with one proxy");
 		}
+	}
+
+	// ------------------------------------------------------------------------------------------------------------- Random values
+
+	float Uniform(std::minstd_rand& random, float low, float high)
+	{
+		return low + (high - low) * static_cast<float>(random() - std::minstd_rand::min()) /
+			static_cast<float>(std::minstd_rand::max() - std::minstd_rand::min());
+	}
+
+	Vector3 UniformVector(std::minstd_rand& random, float length)
+	{
+		return { Uniform(random, -length, length), Uniform(random, -length, length), Uniform(random, -length, length) };
 	}
 
 	// Bodies that tumble, stack, roll and pass through triggers on layers that partly collide, while one is deactivated, one moved
@@ -3574,14 +3727,14 @@ namespace
 			for (uint32_t i = node.first; i < node.first + node.count; i++)
 			{
 				leaves[mesh.order[i]]++;
-				const Physics::Bounds grown = Physics::Union(node.bounds, Physics::TriangleBounds(mesh, mesh.order[i]));
+				const Spatial::Bounds grown = Spatial::Union(node.bounds, Physics::TriangleBounds(mesh, mesh.order[i]));
 				contained = contained && SameBits(grown.min, node.bounds.min) && SameBits(grown.max, node.bounds.max);
 			}
 		}
 		Check(std::ranges::all_of(leaves, [](int count) { return count == 1; }), "each triangle is in one leaf of the tree");
 		Check(small, "each leaf of the tree has at most c_maxLeafTriangles triangles");
 		Check(contained, "the bounds of each leaf hold its triangles");
-		const Physics::Bounds& root = mesh.nodes[0].bounds;
+		const Spatial::Bounds& root = mesh.nodes[0].bounds;
 		Check(SameBits(root.min, { -8.0f, *std::ranges::min_element(heights), -8.0f }) &&
 			SameBits(root.max, { 8.0f, *std::ranges::max_element(heights), 8.0f }), "the root of the tree holds the mesh");
 
@@ -3592,12 +3745,12 @@ namespace
 		{
 			const Vector3 a = { across(random), unit(random) * 1.2f - 0.1f, across(random) };
 			const Vector3 size = Vector3{ unit(random), unit(random), unit(random) } * 3.0f;
-			const Physics::Bounds bounds = { a, a + size };
+			const Spatial::Bounds bounds = { a, a + size };
 			Physics::FindTriangles(mesh, bounds, found);
 			std::vector<uint32_t> expected;
 			for (uint32_t triangle = 0; triangle < mesh.triangles.size(); triangle++)
 			{
-				if (Physics::Overlap(Physics::TriangleBounds(mesh, triangle), bounds))
+				if (Spatial::Overlap(Physics::TriangleBounds(mesh, triangle), bounds))
 				{
 					expected.push_back(triangle);
 				}
@@ -4373,6 +4526,534 @@ namespace
 		}
 	}
 
+	// ------------------------------------------------------------------------------------------------------------- Overlaps
+
+	std::string NamesOf(const std::vector<Physics::Collider*>& colliders)
+	{
+		std::string names;
+		for (const Physics::Collider* collider : colliders)
+		{
+			names += (names.empty() ? "\"" : ", \"") + collider->GetGameObject().name + "\"";
+		}
+		return names.empty() ? "none" : names;
+	}
+
+	void CheckColliders(const std::vector<Physics::Collider*>& actual, std::initializer_list<GameObject*> expected, const std::string& query,
+		const std::source_location& location = std::source_location::current())
+	{
+		std::vector<Physics::Collider*> colliders;
+		for (GameObject* gameObject : expected)
+		{
+			colliders.push_back(ColliderOf(gameObject));
+		}
+		Check(actual == colliders, std::format("{} finds {} instead of {}", query, NamesOf(actual), NamesOf(colliders)), location);
+	}
+
+	// A query shape of each kind, placed by the lowest point of its surface below the middle of its top.
+	struct OverlapShape
+	{
+		const char* name;
+		float below;	// From the lowest point to the middle.
+		std::function<void(const Physics::PhysicsModule&, const Vector3&, std::vector<Physics::Collider*>&)> overlap;	// At the middle.
+	};
+
+	void TestOverlaps()
+	{
+		constexpr float c_sphereRadius = 0.3f;
+		constexpr Vector3 c_boxHalf = { 0.3f, 0.2f, 0.25f };
+		constexpr float c_capsuleRadius = 0.2f;
+		constexpr float c_capsuleHalfLength = 0.2f;
+		constexpr float c_holdingRadius = 3.0f;
+		constexpr float c_gap = 0.05f;	// How far the shapes reach into the colliders or stay apart from them.
+		const Quaternion aroundY = Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, 0.5f);
+		const OverlapShape shapes[] = {
+			{ "a sphere", c_sphereRadius, [&](const Physics::PhysicsModule& physics, const Vector3& at, std::vector<Physics::Collider*>& found)
+				{
+					physics.OverlapSphere(at, c_sphereRadius, Physics::c_allLayers, found);
+				} },
+			// Turned around y, which keeps its height.
+			{ "a box", c_boxHalf.y, [&](const Physics::PhysicsModule& physics, const Vector3& at, std::vector<Physics::Collider*>& found)
+				{
+					physics.OverlapBox(at, c_boxHalf, aroundY, Physics::c_allLayers, found);
+				} },
+			{ "a capsule", c_capsuleHalfLength + c_capsuleRadius, [&](const Physics::PhysicsModule& physics, const Vector3& at,
+				std::vector<Physics::Collider*>& found)
+				{
+					physics.OverlapCapsule(at - Vector3{ 0.0f, c_capsuleHalfLength, 0.0f }, at + Vector3{ 0.0f, c_capsuleHalfLength, 0.0f },
+						c_capsuleRadius, Physics::c_allLayers, found);
+				} },
+		};
+
+		const std::string cube = WriteMesh("OverlapCube", BoxMesh({ 0.5f, 0.5f, 0.5f }));
+		const std::string ground = WriteMesh("OverlapGround", GridMesh(-2.0f, 2.0f, -2.0f, 2.0f, 2, Flat));
+		const std::string room = WriteMesh("OverlapRoom", BoxMesh({ 1.0f, 1.0f, 1.0f }));
+		TestWorld scene;
+		const Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+		struct Target
+		{
+			GameObject* gameObject;
+			float top;		// Of its middle.
+			bool hasInside;	// Whether a small shape in its middle is inside it.
+		};
+		// Ten meters apart, so that each shape below reaches one at most.
+		const Target targets[] = {
+			{ AddBox(scene.level, "Box", { 0.0f, 0.0f, 0.0f }, { 2.0f, 1.0f, 1.0f }, false), 0.5f, true },
+			{ AddStaticBall(scene.level, "Ball", { 10.0f, 0.0f, 0.0f }, 0.5f), 0.5f, true },
+			{ AddController(scene.level, "Character", { 20.0f, 0.0f, 0.0f }), 0.9f, true },
+			{ AddMesh(scene.level, "Hull", cube, true, { 30.0f, 0.0f, 0.0f }, false), 0.5f, true },
+			{ AddMesh(scene.level, "Ground", ground, false, { 40.0f, 0.0f, 0.0f }, false), 0.0f, false },
+			{ AddMesh(scene.level, "Room", room, false, { 50.0f, 0.0f, 0.0f }, false), 1.0f, true },
+		};
+		GameObject* const late = AddBox(scene.level, "Late", { 80.0f, 0.0f, 0.0f }, c_unitSize, false);
+		std::vector<Physics::Collider*> found = { ColliderOf(late) };
+		physics.OverlapSphere({ 80.0f, 0.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, {}, "a sphere in a collider that has not started");
+		scene.world.Update(c_step);
+
+		for (const OverlapShape& shape : shapes)
+		{
+			for (const Target& target : targets)
+			{
+				const Vector3 middle = target.gameObject->transform.position;
+				const std::string name = std::format("{} at \"{}\"", shape.name, target.gameObject->name);
+				shape.overlap(physics, { middle.x, target.top - c_gap + shape.below, middle.z }, found);
+				CheckColliders(found, { target.gameObject }, name + " that reaches into its top");
+				shape.overlap(physics, { middle.x, target.top + c_gap + shape.below, middle.z }, found);
+				CheckColliders(found, {}, name + " just above it");
+				if (target.hasInside)
+				{
+					shape.overlap(physics, middle, found);
+					CheckColliders(found, { target.gameObject }, name + " inside it");
+				}
+				else
+				{
+					// Triangles count from either side.
+					shape.overlap(physics, { middle.x, target.top + c_gap - shape.below, middle.z }, found);
+					CheckColliders(found, { target.gameObject }, name + " that reaches into the triangles from below");
+					shape.overlap(physics, { middle.x, target.top - c_gap - shape.below, middle.z }, found);
+					CheckColliders(found, {}, name + " just below the triangles");
+				}
+			}
+		}
+		for (const Target& target : targets)
+		{
+			const Vector3 middle = target.gameObject->transform.position;
+			const std::string name = std::format("\"{}\"", target.gameObject->name);
+			physics.OverlapSphere(middle, c_holdingRadius, Physics::c_allLayers, found);
+			CheckColliders(found, { target.gameObject }, "a sphere around " + name);
+			physics.OverlapBox(middle, { c_holdingRadius, c_holdingRadius, c_holdingRadius }, aroundY, Physics::c_allLayers, found);
+			CheckColliders(found, { target.gameObject }, "a box around " + name);
+			physics.OverlapCapsule(middle, middle + Vector3{ 0.0f, 0.1f, 0.0f }, c_holdingRadius, Physics::c_allLayers, found);
+			CheckColliders(found, { target.gameObject }, "a capsule around " + name);
+		}
+
+		// A cube turned onto its edge reaches 0.21 m lower than one that is not.
+		GameObject* const box = targets[0].gameObject;
+		const Vector3 aboveBox = { 0.0f, 0.5f + 0.65f, 0.0f };
+		physics.OverlapBox(aboveBox, { 0.5f, 0.5f, 0.5f }, c_noRotation, Physics::c_allLayers, found);
+		CheckColliders(found, {}, "a cube above the box");
+		physics.OverlapBox(aboveBox, { 0.5f, 0.5f, 0.5f }, Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, std::numbers::pi_v<float> / 4.0f),
+			Physics::c_allLayers, found);
+		CheckColliders(found, { box }, "a cube on its edge above the box");
+
+		// What a query skips.
+		GameObject* const sensor = AddBox(scene.level, "Sensor", { 60.0f, 0.0f, 0.0f }, c_unitSize, false);
+		sensor->GetComponent<BoxCollider>()->trigger = true;
+		GameObject* const layered = AddBox(scene.level, "Layered", { 70.0f, 0.0f, 0.0f }, c_unitSize, false);
+		constexpr int32_t c_layer = 3;
+		ColliderOf(layered)->layer = c_layer;
+		scene.world.Update(c_step);
+		physics.OverlapSphere({ 60.0f, 0.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, {}, "a sphere in a trigger");
+		physics.OverlapSphere({ 70.0f, 0.0f, 0.0f }, c_sphereRadius, ~(1u << c_layer), found);
+		CheckColliders(found, {}, "a sphere in a collider on a layer outside the mask");
+		physics.OverlapSphere({ 70.0f, 0.0f, 0.0f }, c_sphereRadius, 1u << c_layer, found);
+		CheckColliders(found, { layered }, "a sphere in a collider on the layer of the mask");
+		physics.OverlapSphere({ 80.0f, 0.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, { late }, "a sphere in a collider that started");
+		box->active = false;
+		physics.OverlapSphere({ 0.0f, 0.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, {}, "a sphere in the box while its game object is inactive");
+		box->active = true;
+		physics.OverlapSphere({ 0.0f, 0.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, { box }, "a sphere in the box after its game object is active again, without a step between");
+
+		// Code that moves and resizes colliders between steps.
+		GameObject* const ball = targets[1].gameObject;
+		ball->transform.position = { 10.0f, 5.0f, 0.0f };
+		physics.OverlapSphere({ 10.0f, 0.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, {}, "a sphere where the ball was before code moved it");
+		physics.OverlapSphere({ 10.0f, 5.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, { ball }, "a sphere where code moved the ball");
+		box->GetComponent<BoxCollider>()->size = { 2.0f, 3.0f, 1.0f };
+		physics.OverlapSphere({ 0.0f, 1.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, { box }, "a sphere above the box where code made it taller");
+		box->GetComponent<BoxCollider>()->size = { 2.0f, 1.0f, 1.0f };
+		ball->transform.position = { 10.0f, 0.0f, 0.0f };
+
+		// Several in one place go in the order in which the module took their game objects, which a game object keeps while it has a
+		// Rigidbody or a collider.
+		TestWorld stack;
+		const Physics::PhysicsModule& stackPhysics = stack.world.GetModule<Physics::PhysicsModule>();
+		SetNoGravity(stack);
+		GameObject* const first = AddBox(stack.level, "First", { 0.0f, 0.0f, 0.0f }, c_unitSize, false);
+		GameObject* const second = AddBox(stack.level, "Second", { 0.0f, 0.0f, 0.0f }, c_unitSize, false);
+		GameObject* const third = AddBox(stack.level, "Third", { 0.0f, 0.0f, 0.0f }, c_unitSize, false);
+		third->AddComponent<Rigidbody>()->kinematic = true;
+		stack.world.Update(c_step);
+		GameObject* const fourth = AddBox(stack.level, "Fourth", { 0.0f, 0.0f, 0.0f }, c_unitSize, false);
+		stack.world.Update(c_step);
+		stackPhysics.OverlapSphere({ 0.0f, 0.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, { first, second, third, fourth }, "a sphere in four colliders");
+		second->GetComponent<BoxCollider>()->Destroy();
+		third->GetComponent<BoxCollider>()->Destroy();
+		stackPhysics.OverlapSphere({ 0.0f, 0.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, { first, second, third, fourth }, "a sphere in colliders destroyed in this frame");
+		stack.world.Update(c_step);
+		stackPhysics.OverlapSphere({ 0.0f, 0.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, { first, fourth }, "a sphere where two colliders were destroyed");
+		second->AddComponent<BoxCollider>();
+		third->AddComponent<BoxCollider>();
+		stack.world.Update(c_step);
+		stackPhysics.OverlapSphere({ 0.0f, 0.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, { first, third, fourth, second }, "a sphere in colliders added again, one to a game object with a Rigidbody");
+
+		// Arguments.
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		const float infinity = std::numeric_limits<float>::infinity();
+		CheckThrows<std::invalid_argument>([&] { physics.OverlapSphere({ nan, 0.0f, 0.0f }, 1.0f, Physics::c_allLayers, found); },
+			"The overlap has the center (nan, 0, 0), which is not finite.", "a sphere at NaN throws");
+		CheckThrows<std::invalid_argument>([&] { physics.OverlapSphere({ 0.0f, 0.0f, 0.0f }, 0.0f, Physics::c_allLayers, found); },
+			"The overlap has the radius 0 instead of more than 0.", "a sphere of radius 0 throws");
+		CheckThrows<std::invalid_argument>([&] { physics.OverlapSphere({ 0.0f, 0.0f, 0.0f }, nan, Physics::c_allLayers, found); },
+			"radius nan", "a sphere of radius NaN throws");
+		CheckThrows<std::invalid_argument>([&] { physics.OverlapBox({ 0.0f, infinity, 0.0f }, c_boxHalf, c_noRotation, Physics::c_allLayers, found); },
+			"The overlap has the center (0, inf, 0), which is not finite.", "a box at infinity throws");
+		CheckThrows<std::invalid_argument>([&] { physics.OverlapBox({ 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 1.0f }, c_noRotation, Physics::c_allLayers,
+			found); }, "The overlap has the half extents (1, 0, 1) instead of more than 0 on each axis.", "a flat box throws");
+		CheckThrows<std::invalid_argument>([&] { physics.OverlapBox({ 0.0f, 0.0f, 0.0f }, c_boxHalf, { 0.0f, 0.0f, 0.0f, 2.0f }, Physics::c_allLayers,
+			found); }, "The overlap has the rotation (0, 0, 0, 2), which is not of length 1.", "a box with a rotation of length 2 throws");
+		CheckThrows<std::invalid_argument>([&] { physics.OverlapCapsule({ 0.0f, 0.0f, 0.0f }, { 0.0f, nan, 0.0f }, 1.0f, Physics::c_allLayers, found); },
+			"The overlap has the point (0, nan, 0), which is not finite.", "a capsule to NaN throws");
+		CheckThrows<std::invalid_argument>([&] { physics.OverlapCapsule({ 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, -1.0f, Physics::c_allLayers, found); },
+			"The overlap has the radius -1 instead of more than 0.", "a capsule of a negative radius throws");
+		ball->transform.SetParent(&box->transform);
+		CheckThrows<std::logic_error>([&] { physics.OverlapSphere({ 100.0f, 0.0f, 0.0f }, 1.0f, Physics::c_allLayers, found); }, "has a parent",
+			"an overlap throws for a collider with a parent, as a step does");
+		ball->transform.SetParent(nullptr);
+		ball->transform.position = { 10.0f, 0.0f, 0.0f };
+		box->GetComponent<BoxCollider>()->size = { 2.0f, -1.0f, 1.0f };
+		CheckThrows<std::invalid_argument>([&] { physics.OverlapSphere({ 100.0f, 0.0f, 0.0f }, 1.0f, Physics::c_allLayers, found); },
+			"size (2, -1, 1)", "an overlap throws for a collider that it cannot use, even far from it, as a step does");
+		box->GetComponent<BoxCollider>()->size = { 2.0f, 1.0f, 1.0f };
+		MeshOf(targets[3].gameObject).mesh = room;
+		CheckThrows<std::logic_error>([&] { physics.OverlapSphere({ 100.0f, 0.0f, 0.0f }, 1.0f, Physics::c_allLayers, found); }, "changed its mesh",
+			"an overlap throws for a MeshCollider whose mesh changed after it started, even far from it, as a step does");
+		MeshOf(targets[3].gameObject).mesh = cube;
+		physics.OverlapSphere({ 0.0f, 0.0f, 0.0f }, c_sphereRadius, Physics::c_allLayers, found);
+		CheckColliders(found, { box }, "a sphere in the box after its size is valid again");
+	}
+
+	// ------------------------------------------------------------------------------------------------------------- Queries against tests of each collider
+
+	// The queries of the module done by testing each collider, in the order in which the module took their game objects: here, the
+	// order in which the game objects were made, all with one collider, none removed and each started by the frame after it.
+	struct EachCollider
+	{
+		const std::vector<GameObject*>& gameObjects;
+		size_t started;
+
+		static bool Queried(const Physics::Collider* collider, uint32_t layerMask, const Physics::Collider* ignored)
+		{
+			return collider != ignored && !collider->trigger && collider->GetGameObject().IsActiveInHierarchy() &&
+				(layerMask & (1u << collider->layer)) != 0;
+		}
+
+		std::optional<Physics::RaycastHit> Raycast(const Vector3& origin, const Vector3& direction, float maxDistance, uint32_t layerMask) const
+		{
+			std::optional<Physics::RaycastHit> nearest;
+			for (size_t i = 0; i < started; i++)
+			{
+				Physics::Collider* const collider = ColliderOf(gameObjects[i]);
+				Physics::RayHit hit;
+				if (Queried(collider, layerMask, nullptr) &&
+					Physics::CastRay(Physics::GetWorldShape(*collider), origin, direction, nearest ? nearest->distance : maxDistance, hit))
+				{
+					nearest = Physics::RaycastHit{ collider, origin + direction * hit.distance, hit.normal, hit.distance };
+				}
+			}
+			return nearest;
+		}
+
+		std::optional<Physics::SweepHit> Sweep(const Physics::Shape& shape, const Vector3& direction, float maxDistance, uint32_t layerMask,
+			const Physics::Collider* ignored) const
+		{
+			std::optional<Physics::SweepHit> nearest;
+			for (size_t i = 0; i < started; i++)
+			{
+				Physics::Collider* const collider = ColliderOf(gameObjects[i]);
+				Physics::CastHit hit;
+				if (Queried(collider, layerMask, ignored) &&
+					Physics::CastShape(shape, Physics::GetWorldShape(*collider), direction, nearest ? nearest->distance : maxDistance, 0.0f, hit))
+				{
+					nearest = Physics::SweepHit{ collider, hit.point, hit.normal, hit.distance };
+				}
+			}
+			return nearest;
+		}
+
+		std::vector<Physics::Collider*> Overlap(const Physics::Shape& shape, uint32_t layerMask) const
+		{
+			std::vector<Physics::Collider*> colliders;
+			for (size_t i = 0; i < started; i++)
+			{
+				Physics::Collider* const collider = ColliderOf(gameObjects[i]);
+				if (Queried(collider, layerMask, nullptr) && Physics::Overlap(shape, Physics::GetWorldShape(*collider)))
+				{
+					colliders.push_back(collider);
+				}
+			}
+			return colliders;
+		}
+	};
+
+	// The shapes of the queries as the module makes them.
+	std::array<Vector3, 3> QueryAxes(const Quaternion& rotation)
+	{
+		const Math::Matrix4x4 matrix = Math::ToMatrix(rotation);
+		return { Vector3{ matrix.m[0][0], matrix.m[0][1], matrix.m[0][2] }, Vector3{ matrix.m[1][0], matrix.m[1][1], matrix.m[1][2] },
+			Vector3{ matrix.m[2][0], matrix.m[2][1], matrix.m[2][2] } };
+	}
+
+	Physics::Shape QuerySphere(const Vector3& center, float radius)
+	{
+		Physics::Shape shape = {};
+		shape.type = Physics::ShapeType::Sphere;
+		shape.center = center;
+		shape.axes = QueryAxes(c_noRotation);
+		shape.radius = radius;
+		return shape;
+	}
+
+	Physics::Shape QueryBox(const Vector3& center, const Vector3& halfExtents, const Quaternion& rotation)
+	{
+		Physics::Shape shape = {};
+		shape.type = Physics::ShapeType::Box;
+		shape.center = center;
+		shape.axes = QueryAxes(rotation);
+		shape.halfExtents = { halfExtents.x, halfExtents.y, halfExtents.z };
+		return shape;
+	}
+
+	Physics::Shape QueryCapsule(const Vector3& pointA, const Vector3& pointB, float radius)
+	{
+		Physics::Shape shape = {};
+		shape.type = Physics::ShapeType::Capsule;
+		shape.center = (pointA + pointB) * 0.5f;
+		shape.axes = QueryAxes(c_noRotation);
+		shape.radius = radius;
+		const Vector3 segment = pointB - pointA;
+		const float length = Math::Length(segment);
+		if (length > 0.0f)
+		{
+			constexpr float c_minElement = 0.57735f;
+			const Vector3 axis = segment / length;
+			shape.axes[1] = axis;
+			shape.axes[2] = Math::Normalize(std::abs(axis.x) >= c_minElement ? Vector3{ axis.y, -axis.x, 0.0f } : Vector3{ 0.0f, axis.z, -axis.y });
+			shape.axes[0] = Math::Cross(axis, shape.axes[2]);
+			shape.halfHeight = 0.5f * length;
+		}
+		return shape;
+	}
+
+	bool SameHit(const std::optional<Physics::RaycastHit>& a, const std::optional<Physics::RaycastHit>& b)
+	{
+		return a.has_value() == b.has_value() && (!a || (a->collider == b->collider && SameBits(a->point, b->point) &&
+			SameBits(a->normal, b->normal) && std::bit_cast<uint32_t>(a->distance) == std::bit_cast<uint32_t>(b->distance)));
+	}
+
+	bool SameHit(const std::optional<Physics::SweepHit>& a, const std::optional<Physics::SweepHit>& b)
+	{
+		return a.has_value() == b.has_value() && (!a || (a->collider == b->collider && SameBits(a->point, b->point) &&
+			SameBits(a->normal, b->normal) && std::bit_cast<uint32_t>(a->distance) == std::bit_cast<uint32_t>(b->distance)));
+	}
+
+	// Rays, sweeps and overlaps through a scene of every kind of collider, some moving, some triggers, on several layers, while code
+	// moves, resizes, deactivates and adds colliders between the steps, give the same results to the bit as tests of each collider.
+	void TestQueriesMatchEachCollider()
+	{
+		constexpr float c_half = 12.0f;		// Of the cube that the colliders start in.
+		constexpr int c_colliders = 150;
+		constexpr int c_frames = 4;
+		constexpr int c_queries = 40;		// Of each kind, each time.
+		constexpr int c_edits = 25;			// Each frame.
+		constexpr int c_added = 5;			// Each frame.
+		constexpr int c_layers = 4;
+		constexpr float c_maxDistance = 60.0f;
+		const std::string cube = WriteMesh("QueryCube", BoxMesh({ 0.5f, 0.7f, 0.4f }));
+		const std::string room = WriteMesh("QueryRoom", BoxMesh({ 1.5f, 1.0f, 2.0f }));
+		const std::string hills = WriteMesh("QueryHills", GridMesh(-6.0f, 6.0f, -6.0f, 6.0f, 6, [](float x, float z) { return std::sin(x) * std::cos(z); }));
+
+		TestWorld scene;
+		const Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+		std::minstd_rand random(11);
+		const auto uniform = [&](float low, float high) { return Uniform(random, low, high); };
+		const auto randomRotation = [&] { return Math::QuaternionFromAxisAngle(Math::Normalize(UniformVector(random, 1.0f)), uniform(0.0f, 3.0f)); };
+		std::vector<GameObject*> gameObjects;
+		const auto addCollider = [&]
+		{
+			const std::string name = std::format("Collider {}", gameObjects.size());
+			const Vector3 position = UniformVector(random, c_half);
+			GameObject* gameObject = nullptr;
+			constexpr int c_kinds = 9;
+			switch (random() % c_kinds)
+			{
+			case 0:
+			case 1:
+				gameObject = AddBox(scene.level, name.c_str(), position, { uniform(0.2f, 3.0f), uniform(0.2f, 3.0f), uniform(0.2f, 3.0f) }, random() % 2 == 0,
+					randomRotation());
+				break;
+			case 2:
+				gameObject = AddStaticBall(scene.level, name.c_str(), position, uniform(0.1f, 1.5f));
+				break;
+			case 3:
+				gameObject = AddBall(scene.level, name.c_str(), position, uniform(0.1f, 1.5f));
+				break;
+			case 4:
+				gameObject = AddController(scene.level, name.c_str(), position);
+				break;
+			case 5:
+				gameObject = AddMesh(scene.level, name.c_str(), cube, true, position, random() % 2 == 0, randomRotation());
+				break;
+			case 6:
+				gameObject = AddMesh(scene.level, name.c_str(), hills, false, position, false, randomRotation());
+				break;
+			case 7:
+				gameObject = AddMesh(scene.level, name.c_str(), room, false, position, false, randomRotation());
+				break;
+			default:
+				gameObject = AddBox(scene.level, name.c_str(), position, c_unitSize, false, randomRotation());
+				ColliderOf(gameObject)->trigger = true;
+				break;
+			}
+			ColliderOf(gameObject)->layer = static_cast<int32_t>(random() % c_layers);
+			gameObjects.push_back(gameObject);
+		};
+		for (int i = 0; i < c_colliders; i++)
+		{
+			addCollider();
+		}
+		EachCollider each = { gameObjects, 0 };
+
+		const auto randomMask = [&] { return random() % 3 == 0 ? Physics::c_allLayers : static_cast<uint32_t>(random() % (1u << c_layers)); };
+		const auto randomDistance = [&] { return random() % 4 == 0 ? std::numeric_limits<float>::infinity() : uniform(0.0f, c_maxDistance); };
+		int queries = 0;
+		int differences = 0;
+		int hits = 0;
+		int overlaps = 0;
+		const auto compare = [&](bool same, bool found)
+		{
+			queries++;
+			differences += same ? 0 : 1;
+			hits += found ? 1 : 0;
+		};
+		const auto query = [&]
+		{
+			std::vector<Physics::Collider*> found;
+			for (int i = 0; i < c_queries; i++)
+			{
+				const Vector3 origin = UniformVector(random, c_half * 1.2f);
+				const Vector3 direction = Math::Normalize(UniformVector(random, 1.0f));
+				const float distance = randomDistance();
+				const uint32_t mask = randomMask();
+				const std::optional<Physics::RaycastHit> ray = physics.Raycast(origin, direction, distance, mask);
+				compare(SameHit(ray, each.Raycast(origin, direction, distance, mask)), ray.has_value());
+
+				const Physics::Collider* const ignored = random() % 2 == 0 ? nullptr : ColliderOf(gameObjects[random() % each.started]);
+				const float radius = uniform(0.1f, 1.0f);
+				const std::optional<Physics::SweepHit> sphere = physics.SweepSphere(origin, radius, direction, distance, mask, ignored);
+				compare(SameHit(sphere, each.Sweep(QuerySphere(origin, radius), direction, distance, mask, ignored)), sphere.has_value());
+				const Vector3 end = origin + Math::Normalize(UniformVector(random, 1.0f)) * uniform(0.0f, 2.0f);
+				const std::optional<Physics::SweepHit> capsule = physics.SweepCapsule(origin, end, radius, direction, distance, mask, ignored);
+				compare(SameHit(capsule, each.Sweep(QueryCapsule(origin, end, radius), direction, distance, mask, ignored)), capsule.has_value());
+				const Vector3 half = { uniform(0.1f, 1.0f), uniform(0.1f, 1.0f), uniform(0.1f, 1.0f) };
+				const Quaternion rotation = randomRotation();
+				const std::optional<Physics::SweepHit> box = physics.SweepBox(origin, half, rotation, direction, distance, mask, ignored);
+				compare(SameHit(box, each.Sweep(QueryBox(origin, half, rotation), direction, distance, mask, ignored)), box.has_value());
+
+				const float overlapRadius = uniform(0.1f, 3.0f);
+				physics.OverlapSphere(origin, overlapRadius, mask, found);
+				compare(found == each.Overlap(QuerySphere(origin, overlapRadius), mask), !found.empty());
+				overlaps += static_cast<int>(found.size());
+				const Vector3 overlapHalf = half * 3.0f;
+				physics.OverlapBox(origin, overlapHalf, rotation, mask, found);
+				compare(found == each.Overlap(QueryBox(origin, overlapHalf, rotation), mask), !found.empty());
+				overlaps += static_cast<int>(found.size());
+				physics.OverlapCapsule(origin, end, overlapRadius, mask, found);
+				compare(found == each.Overlap(QueryCapsule(origin, end, overlapRadius), mask), !found.empty());
+				overlaps += static_cast<int>(found.size());
+			}
+		};
+
+		for (int frame = 0; frame < c_frames; frame++)
+		{
+			scene.world.Update(c_step);
+			each.started = gameObjects.size();
+			query();
+			for (int edit = 0; edit < c_edits; edit++)
+			{
+				GameObject* const gameObject = gameObjects[random() % gameObjects.size()];
+				Physics::Collider* const collider = ColliderOf(gameObject);
+				constexpr int c_kinds = 6;
+				switch (random() % c_kinds)
+				{
+				case 0:
+					gameObject->transform.position = gameObject->transform.position + UniformVector(random, 0.05f);
+					break;
+				case 1:
+					gameObject->transform.position = UniformVector(random, c_half);
+					break;
+				case 2:
+					if (BoxCollider* const boxCollider = gameObject->GetComponent<BoxCollider>())
+					{
+						boxCollider->size = { uniform(0.2f, 3.0f), uniform(0.2f, 3.0f), uniform(0.2f, 3.0f) };
+					}
+					else if (SphereCollider* const sphereCollider = gameObject->GetComponent<SphereCollider>())
+					{
+						sphereCollider->radius = uniform(0.1f, 1.5f);
+					}
+					else
+					{
+						gameObject->transform.rotation = randomRotation();
+					}
+					break;
+				case 3:
+					gameObject->active = !gameObject->active;
+					break;
+				case 4:
+					collider->layer = static_cast<int32_t>(random() % c_layers);
+					break;
+				default:
+					// Boxes and balls can be triggers, unlike controllers and open triangle meshes.
+					if (gameObject->GetComponent<BoxCollider>() != nullptr || gameObject->GetComponent<SphereCollider>() != nullptr)
+					{
+						collider->trigger = !collider->trigger;
+					}
+					break;
+				}
+			}
+			query();
+			for (int i = 0; i < c_added; i++)
+			{
+				addCollider();
+			}
+			query();
+		}
+		Check(differences == 0, std::format("{} of {} queries differ from tests of each collider", differences, queries));
+		CheckAbove("the queries that hit or overlap something", hits, queries / 4);
+		CheckAbove("the colliders that overlaps find", overlaps, queries / 4);
+	}
+
 	void TestNullModuleWithMeshes()
 	{
 		TestWorld scene(Physics::CreateNullPhysicsModule);
@@ -4429,6 +5110,7 @@ int main()
 			TestSweeps();
 			TestControllerFallsStandsAndJumps();
 			TestControllerSlidesAlongWalls();
+			TestControllerAfterCodeMoves();
 			TestControllerSlopes();
 			TestControllerSteps();
 			TestControllerRidesPlatforms();
@@ -4442,6 +5124,8 @@ int main()
 			TestMeshTunneling();
 			TestMeshTriggers();
 			TestMeshLoading();
+			TestOverlaps();
+			TestQueriesMatchEachCollider();
 			if (g_failures != failures)
 			{
 				std::printf("The failures above are with the broad phase \"%s\".\n", broadPhaseName);
@@ -4465,6 +5149,7 @@ int main()
 		TestFixedSteps();
 		TestDeterminism();
 		TestNullModule();
+		TestStats();
 		TestEventDeterminism();
 		TestRestingContinuous();
 		TestSaveAndLoad();

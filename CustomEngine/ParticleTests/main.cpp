@@ -22,6 +22,7 @@
 #include <windows.h>
 #include <process.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -34,6 +35,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <random>
 #include <source_location>
 #include <stdexcept>
 #include <string>
@@ -746,6 +748,111 @@ namespace
 		Check(stable, "shapes at the same distance keep their order");
 	}
 
+	// The distance that SelectNearest orders by, as ParticleColliders.h gives it: to the surface of a box or a sphere and to the
+	// bounds of a mesh, 0 inside.
+	float ReferenceDistance(const Shape& shape, const Math::Vector3& point)
+	{
+		const Math::Vector3 offset = point - shape.center;
+		if (shape.type == ShapeType::Sphere)
+		{
+			return std::max(Math::Length(offset) - shape.radius, 0.0f);
+		}
+		if (shape.type == ShapeType::Box)
+		{
+			float squared = 0.0f;
+			for (size_t axis = 0; axis < shape.axes.size(); axis++)
+			{
+				const float outside = std::abs(Math::Dot(offset, shape.axes[axis])) - shape.halfExtents[axis];
+				if (outside > 0.0f)
+				{
+					squared += outside * outside;
+				}
+			}
+			return std::sqrt(squared);
+		}
+		const Spatial::Bounds bounds = Physics::GetBounds(shape);
+		const Math::Vector3 outside = { std::max({ bounds.min.x - point.x, 0.0f, point.x - bounds.max.x }),
+			std::max({ bounds.min.y - point.y, 0.0f, point.y - bounds.max.y }), std::max({ bounds.min.z - point.z, 0.0f, point.z - bounds.max.z }) };
+		return Math::Length(outside);
+	}
+
+	// Random spheres, boxes and meshes, with copies of each other and some that hold the point so that many are at the same
+	// distance, against a stable sort of all of them by distance: the same colliders in the same order.
+	void TestSelectNearestMatchesSort()
+	{
+		constexpr uint32_t c_seed = 11;
+		constexpr int c_rounds = 300;
+		constexpr size_t c_maxCount = 4 * Particles::c_maxColliders;
+		constexpr uint32_t c_kinds = 4;		// Sphere, box, mesh, copy.
+		constexpr float c_reach = 12.0f;		// Of the centers from the origin.
+		constexpr float c_pointReach = 3.0f;
+		constexpr float c_maxSize = 3.0f;
+		constexpr float c_minSize = 0.1f;
+
+		const std::vector<Math::Vector3> corners = { { -1.0f, 0.0f, -1.0f }, { 1.0f, 0.0f, -1.0f }, { 1.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 1.0f } };
+		const std::vector<std::array<uint32_t, 3>> quad = { { 0, 2, 1 }, { 0, 3, 2 } };
+		const Physics::TriangleMesh quadMesh = Physics::BuildTriangleMesh(corners, quad);
+
+		std::minstd_rand random(c_seed);
+		const auto uniform = [&](float low, float high) { return std::uniform_real_distribution<float>(low, high)(random); };
+		const auto position = [&](float reach) { return Math::Vector3{ uniform(-reach, reach), uniform(-reach, reach), uniform(-reach, reach) }; };
+		int differing = 0;
+		int tiedAcrossLimit = 0;
+		std::vector<Collider> nearest;
+		for (int round = 0; round < c_rounds; round++)
+		{
+			const size_t count = std::uniform_int_distribution<size_t>(0, c_maxCount)(random);
+			const Math::Vector3 point = position(c_pointReach);
+			std::vector<Collider> colliders;
+			for (size_t i = 0; i < count; i++)
+			{
+				const uint32_t kind = random() % c_kinds;
+				Shape shape;
+				if (kind == 0)
+				{
+					shape = MakeSphere(position(c_reach), uniform(0.0f, c_maxSize));
+				}
+				else if (kind == 1 || colliders.empty())
+				{
+					shape = MakeBox(position(c_reach), { uniform(c_minSize, c_maxSize), uniform(c_minSize, c_maxSize), uniform(c_minSize, c_maxSize) },
+						uniform(0.0f, 2.0f * std::numbers::pi_v<float>));
+				}
+				else if (kind == 2)
+				{
+					shape = MakeBox(position(c_reach), {}, uniform(0.0f, 2.0f * std::numbers::pi_v<float>));
+					shape.type = ShapeType::TriangleMesh;
+					shape.triangleMesh = &quadMesh;
+					shape.meshAxes = { Math::Vector3{ uniform(c_minSize, c_maxSize), 0.0f, 0.0f }, Math::Vector3{ 0.0f, 1.0f, 0.0f },
+						Math::Vector3{ 0.0f, 0.0f, uniform(c_minSize, c_maxSize) } };
+				}
+				else
+				{
+					shape = colliders[random() % colliders.size()].shape;
+				}
+				shape.halfHeight = static_cast<float>(i);	// Marks the order; spheres, boxes and meshes do not use it.
+				colliders.push_back({ shape, nullptr });
+			}
+
+			std::vector<Collider> expected = colliders;
+			if (expected.size() > Particles::c_maxColliders)
+			{
+				std::ranges::stable_sort(expected, {}, [&](const Collider& collider) { return ReferenceDistance(collider.shape, point); });
+				const float last = ReferenceDistance(expected[Particles::c_maxColliders - 1].shape, point);
+				tiedAcrossLimit += ReferenceDistance(expected[Particles::c_maxColliders].shape, point) == last ? 1 : 0;
+				expected.resize(Particles::c_maxColliders);
+			}
+			Particles::SelectNearest(colliders, point, nearest);
+			bool same = nearest.size() == expected.size();
+			for (size_t i = 0; same && i < nearest.size(); i++)
+			{
+				same = nearest[i].shape.halfHeight == expected[i].shape.halfHeight;
+			}
+			differing += same ? 0 : 1;
+		}
+		Check(differing == 0, std::format("random colliders: the nearest and their order as by a stable sort, in {} of {} rounds not", differing, c_rounds));
+		Check(tiedAcrossLimit > 0, std::format("random colliders: in {} rounds a collider past the limit is as near as the last taken", tiedAcrossLimit));
+	}
+
 	constexpr float c_frameSeconds = 0.25f;
 
 	// A rate of 10 per second that does not loop, in 1 second, so 2 or 3 particles a frame of c_frameSeconds.
@@ -971,6 +1078,7 @@ int main()
 		TestCollectColliders();
 		TestMeshColliders();
 		TestSelectNearest();
+		TestSelectNearestMatchesSort();
 
 		const TemporaryFolder folder;
 		WriteFile(folder.path / "Particles" / "Test.json", c_testEffect);

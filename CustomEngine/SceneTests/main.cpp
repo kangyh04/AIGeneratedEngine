@@ -522,6 +522,55 @@ namespace
 		Check(Contains(level, gameObject) && kept.updates == 2 && kept.destroys == 0, "the game object and its other components stay");
 	}
 
+	void TestDeleteCount()
+	{
+		Calls calls;
+		World world;
+		Level& level = world.AddLevel();
+		GameObject* const gameObject = level.CreateGameObject("A");
+		Probe* const component = AddProbe(gameObject, calls);
+		AddProbe(gameObject, calls);
+		world.Update(c_deltaSeconds);
+		uint64_t count = world.GetDeleteCount();
+		world.Update(c_deltaSeconds);
+		Check(world.GetDeleteCount() == count, "a frame that deletes nothing keeps the delete count");
+
+		component->Destroy();
+		world.Update(c_deltaSeconds);
+		Check(world.GetDeleteCount() > count, "deleting a component raises the delete count");
+		count = world.GetDeleteCount();
+		gameObject->Destroy();
+		world.Update(c_deltaSeconds);
+		Check(world.GetDeleteCount() > count, "deleting a game object raises the delete count");
+		count = world.GetDeleteCount();
+		Level& removed = world.AddLevel();
+		world.Update(c_deltaSeconds);
+		world.RemoveLevel(removed);
+		world.Update(c_deltaSeconds);
+		Check(world.GetDeleteCount() > count, "removing a level raises the delete count");
+
+		// The second game object is destroyed by OnDestroy of the first, so it goes in a second pass after the first is deleted.
+		GameObject* const first = level.CreateGameObject("First");
+		GameObject* const second = level.CreateGameObject("Second");
+		Probe* const firstProbe = AddProbe(first, calls);
+		Probe* const secondProbe = AddProbe(second, calls);
+		world.Update(c_deltaSeconds);
+		count = world.GetDeleteCount();
+		uint64_t inFirstPass = 0;
+		uint64_t inSecondPass = 0;
+		firstProbe->onDestroy = [&]
+		{
+			inFirstPass = world.GetDeleteCount();
+			second->Destroy();
+		};
+		secondProbe->onDestroy = [&] { inSecondPass = world.GetDeleteCount(); };
+		first->Destroy();
+		world.Update(c_deltaSeconds);
+		Check(inFirstPass == count, "OnDestroy sees the delete count before its own game object is deleted");
+		Check(inSecondPass > inFirstPass, "OnDestroy of a later pass sees the delete count raised by the deletes of the pass before");
+		Check(world.GetDeleteCount() > inSecondPass, "the deletes of the last pass raise the delete count again");
+	}
+
 	void TestOnDestroy()
 	{
 		{
@@ -2973,6 +3022,7 @@ int main(int argumentCount, char* arguments[])
 		TestDestroyGameObject();
 		TestDestroyComponent();
 		TestOnDestroy();
+		TestDeleteCount();
 		TestWorldMatrix();
 		TestSetParent();
 		TestReflection();

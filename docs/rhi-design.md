@@ -12,7 +12,7 @@
 | `RHI` | 정적 라이브러리 | 인터페이스와 공통 타입 | 없음 |
 | `RHID3D12` | 정적 라이브러리 | RHI의 DirectX 12 구현 | `d3d12.h`, `dxgi*.h` |
 | `RHIVulkan` | 정적 라이브러리 | RHI의 Vulkan 구현 | `vulkan/*.h` |
-| `RHID3D12Tests` | 콘솔 실행 파일 | 창 없이 도는 DirectX 12 백엔드 시험 | 없음 |
+| `RHID3D12Tests` | 콘솔 실행 파일 | 창 없이 도는 DirectX 12 백엔드 시험과, 엔진 라이브러리를 링크한 렌더러 시험(렌더 컬링·그림자 컬링 그림 비교 포함) | 없음 |
 | `MathTests` | 콘솔 실행 파일 | 수학 라이브러리([math-design.md](math-design.md))와 카메라 시험 | 없음 |
 | `InputTests` | 콘솔 실행 파일 | 입력 상태, 마우스 포인터, 게임패드 데드존, 카메라 조작 시험 | 없음 |
 | `ReflectionGenerator` | 콘솔 실행 파일 | 리플렉션 코드 생성기([engine-architecture.md](engine-architecture.md) §4) | 없음 |
@@ -27,7 +27,8 @@
 | `mikktspace` | 정적 라이브러리 | `ThirdParty\mikktspace`의 외부 C 소스(zlib 형식 고지). 변환 도구와 `MeshTests`만 링크한다 | 없음 |
 | `SpriteTests` | 콘솔 실행 파일 | PNG 디코드·스프라이트 시트·화면 변환·그리기 순서·그림자 빌보드 회전·스프라이트 Level 저장 시험(GPU 없이, [usage/sprites.md](usage/sprites.md)) | 없음 |
 | `SceneTests` | 콘솔 실행 파일 | 게임오브젝트·컴포넌트·World·Level 저장·불러오기·조명 모으기 시험([engine-architecture.md](engine-architecture.md)) | 없음 |
-| `PhysicsTests` | 콘솔 실행 파일 | 물리 모듈·컴포넌트·이벤트·레이캐스트·넓은 단계·충돌 레이어·CCD 시험([usage/physics.md](usage/physics.md)) | 없음 |
+| `PhysicsTests` | 콘솔 실행 파일 | 물리 모듈·컴포넌트·이벤트·레이캐스트·쓸기·겹침 질의·넓은 단계(네 방식)·충돌 레이어·CCD 시험([usage/physics.md](usage/physics.md)) | 없음 |
+| `SpatialTests` | 콘솔 실행 파일 | 옥트리, 상자·이동 상자·절두체 판정, 공간 모듈의 경계(메시·스킨·스프라이트·콜라이더·부모)·질의·갱신 시점·Null 그래픽스, CPU 컬링 보수성 시험(GPU 없이, [usage/spatial.md](usage/spatial.md)) | 없음 |
 | `miniaudio` | 정적 라이브러리 | `ThirdParty\miniaudio`의 외부 소스(miniaudio는 public domain 또는 MIT No Attribution, 함께 든 stb_vorbis는 public domain 또는 MIT). 엔진과 `AudioTests`가 링크한다 | 없음 |
 | `AudioTests` | 콘솔 실행 파일 | 오디오 모듈·`AudioSource`·`AudioListener`·그룹·스트리밍·3D 감쇠·패닝·도플러·비활성·손상 파일·Level 저장 시험(장치 없이, [usage/audio.md](usage/audio.md)) | 없음 |
 | `FontConverter` | 콘솔 실행 파일 | 빌드 때 TrueType·OpenType 글꼴을 SDF 아틀라스 글꼴 파일로 바꾸는 변환 도구. `ThirdParty\stb_truetype`(public domain 또는 MIT)을 소스로 포함한다([usage/ui.md](usage/ui.md)) | 없음 |

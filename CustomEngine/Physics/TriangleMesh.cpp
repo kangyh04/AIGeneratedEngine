@@ -109,12 +109,12 @@ namespace Physics
 		}
 
 		// Builds the subtree of the triangles order[first] to order[first + count - 1] and returns its root.
-		uint32_t BuildNode(TriangleMesh& mesh, const std::vector<Bounds>& bounds, const std::vector<Math::Vector3>& centroids, uint32_t first,
+		uint32_t BuildNode(TriangleMesh& mesh, const std::vector<Spatial::Bounds>& bounds, const std::vector<Math::Vector3>& centroids, uint32_t first,
 			uint32_t count)
 		{
 			const uint32_t node = static_cast<uint32_t>(mesh.nodes.size());
 			mesh.nodes.push_back({ bounds[mesh.order[first]], first, count });
-			Bounds centroidBounds = { centroids[mesh.order[first]], centroids[mesh.order[first]] };
+			Spatial::Bounds centroidBounds = { centroids[mesh.order[first]], centroids[mesh.order[first]] };
 			for (uint32_t i = first + 1; i < first + count; i++)
 			{
 				mesh.nodes[node].bounds = Union(mesh.nodes[node].bounds, bounds[mesh.order[i]]);
@@ -231,7 +231,7 @@ namespace Physics
 		}
 		Connect(mesh);
 
-		std::vector<Bounds> bounds(mesh.triangles.size());
+		std::vector<Spatial::Bounds> bounds(mesh.triangles.size());
 		std::vector<Math::Vector3> centroids(mesh.triangles.size());
 		mesh.order.resize(mesh.triangles.size());
 		for (uint32_t triangle = 0; triangle < mesh.triangles.size(); triangle++)
@@ -245,17 +245,17 @@ namespace Physics
 		return mesh;
 	}
 
-	Bounds TriangleBounds(const TriangleMesh& mesh, uint32_t triangle)
+	Spatial::Bounds TriangleBounds(const TriangleMesh& mesh, uint32_t triangle)
 	{
 		const std::array<uint32_t, 3>& corners = mesh.triangles[triangle].vertices;
-		const Bounds bounds = { mesh.vertices[corners[0]], mesh.vertices[corners[0]] };
+		const Spatial::Bounds bounds = { mesh.vertices[corners[0]], mesh.vertices[corners[0]] };
 		return Union(Union(bounds, mesh.vertices[corners[1]]), mesh.vertices[corners[2]]);
 	}
 
-	void FindTriangles(const TriangleMesh& mesh, const Bounds& bounds, std::vector<uint32_t>& found)
+	void FindTriangles(const TriangleMesh& mesh, const Spatial::Bounds& bounds, std::vector<uint32_t>& found)
 	{
 		found.clear();
-		Walk(mesh, [&](const Bounds& node) { return Overlap(node, bounds); }, [&](const TriangleMesh::Node& leaf)
+		Walk(mesh, [&](const Spatial::Bounds& node) { return Overlap(node, bounds); }, [&](const TriangleMesh::Node& leaf)
 			{
 				for (uint32_t i = leaf.first; i < leaf.first + leaf.count; i++)
 				{
@@ -273,7 +273,7 @@ namespace Physics
 		std::vector<uint32_t>& found)
 	{
 		found.clear();
-		const auto crosses = [&](const Bounds& bounds)
+		const auto crosses = [&](const Spatial::Bounds& bounds)
 		{
 			float entry = 0.0f;
 			float exit = maxDistance;

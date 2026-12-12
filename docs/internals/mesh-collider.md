@@ -9,7 +9,7 @@
 | 컴포넌트 | `Collider.h`의 `MeshCollider` | `mesh`·`convex` 속성과 물리가 넣어 준 `CollisionMesh`(공유 포인터) |
 | 불러오기 | `ImpulsePhysics.cpp`의 `LoadCollisionMesh` | `.mesh`를 읽어 껍질이나 삼각형 메시를 만들고 (경로, 방식)으로 모듈 수명 동안 캐시 |
 | 볼록 껍질 | `ConvexHull.*` | quickhull, 면·모서리, 부피·중심·공분산, 질량 중심·주축(`ComputeMassFrame`) |
-| 삼각형 메시 | `TriangleMesh.*`, `Bounds.h` | 정점 합치기, 이웃·모서리 종류, 닫힘, 경계 트리(BVH)와 질의 |
+| 삼각형 메시 | `TriangleMesh.*`, `Spatial\Bounds.h` | 정점 합치기, 이웃·모서리 종류, 닫힘, 경계 트리(BVH)와 질의 |
 | 충돌 기하 | `Collision.*` | `ShapeType::ConvexHull`·`Triangle`·`TriangleMesh`의 접촉·광선·쓸기·거리·TOI·겹침, 다른 모듈용 `MeshMap`·`GetWorldTriangle` |
 | 소비자 | `Plugins\AI\NavMesh.*`, `Plugins\Particles\ParticleSimulation.*`·`ParticleSimulateComputeShader.hlsl` | 내비 메시 표면 복셀화, 파티클 GPU 충돌 |
 
@@ -73,7 +73,7 @@
 
 ## 결정성
 
-- 후보 삼각형은 오름차순, 메시 캐시는 `std::map`이고 메시 하나의 접촉도 같은 순서로 만든다. `TestMeshSameResultsWithEachBroadPhase`가 넓은 단계 세 방식의 결과가 같은지 본다.
+- 후보 삼각형은 오름차순, 메시 캐시는 `std::map`이고 메시 하나의 접촉도 같은 순서로 만든다. `TestMeshSameResultsWithEachBroadPhase`가 넓은 단계 네 방식의 결과가 같은지 본다.
 - 상자·구·캡슐 쌍은 이전 코드 경로를 그대로 탄다.
 
 ## 한계

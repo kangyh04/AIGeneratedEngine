@@ -9,8 +9,8 @@
 | 인터페이스 | `PhysicsModule.h` | 모듈 추상 클래스, 레이캐스트 결과, 상수, 생성 함수 |
 | 컴포넌트 | `Rigidbody`, `Collider`(`BoxCollider`·`SphereCollider`·`MeshCollider`·`CharacterController`) | 속성만 들고 `Start`·`OnDestroy`에서 모듈에 들어가고 빠진다 |
 | 충돌 기하 | `Collision.*` | 월드 모양(`Shape`), 접촉 생성, 광선, 거리, 이동하는 모양(`Sweep`)과 처음 닿는 시각(`TimeOfImpact`), 모양 쓸기(`CastShape`). 모양은 상자·구·캡슐(캐릭터 컨트롤러 전용)·볼록 껍질·삼각형 메시 |
-| 메시 | `ConvexHull.*`, `TriangleMesh.*`, `Bounds.h` | 메시 콜라이더의 볼록 껍질·삼각형 메시와 경계 트리, 불러오기는 `ImpulsePhysics.cpp`([internals/mesh-collider.md](mesh-collider.md)) |
-| 넓은 단계 | `BroadPhase.*` | 경계 상자가 겹치는 쌍 찾기. 모든 쌍·정렬 훑기(sweep and prune)·AABB 트리 |
+| 메시 | `ConvexHull.*`, `TriangleMesh.*`, `Spatial\Bounds.h` | 메시 콜라이더의 볼록 껍질·삼각형 메시와 경계 트리, 불러오기는 `ImpulsePhysics.cpp`([internals/mesh-collider.md](mesh-collider.md)) |
+| 넓은 단계 | `BroadPhase.*` | 경계 상자가 겹치는 쌍 찾기와 상자·이동 상자 질의. 모든 쌍·정렬 훑기(sweep and prune)·AABB 트리·옥트리([internals/spatial.md](spatial.md)) |
 | 시뮬레이션 | `ImpulsePhysics.cpp` | 스텝, 접촉 풀기, CCD, 이벤트, 레이캐스트·쓸기 질의, 캐릭터 컨트롤러 이동([internals/character-controller.md](character-controller.md)) |
 | Null | `NullPhysics.cpp` | 컴포넌트 규칙만 검사하고 아무것도 움직이지 않는다 |
 
@@ -36,8 +36,8 @@
 
 같은 입력에 같은 결과가 나도록 순서를 고정한다.
 
-- 넓은 단계가 준 쌍 키(작은 id가 위 32비트)를 정렬해 쓰므로, 방식이 달라도 같은 쌍을 같은 순서로 푼다. `PhysicsTests`의 `TestSameResultsWithEachBroadPhase`가 세 방식의 결과가 같은지 본다.
-- 레이캐스트와 쓸기 질의는 물체 목록을 넣은 순서대로 훑고, 같은 거리면 나중에 넣은 물체를 돌려준다.
+- 넓은 단계가 준 쌍 키(작은 id가 위 32비트)를 정렬해 쓰므로, 방식이 달라도 같은 쌍을 같은 순서로 푼다. `PhysicsTests`의 `TestSameResultsWithEachBroadPhase`가 네 방식의 결과가 같은지 본다.
+- 레이캐스트와 쓸기 질의는 넓은 단계가 준 후보를 물체 목록 순서대로 시험하고, 같은 거리면 나중에 넣은 물체를 돌려준다. 모든 물체를 시험할 때와 결과가 같다.
 
 ## 이벤트
 
@@ -46,5 +46,5 @@
 ## 한계
 
 - 물체를 찾을 때 목록을 훑으므로 물체 n개를 넣는 데 n²이 든다(`ImpulsePhysics.cpp`의 `shortcut:`).
-- 레이캐스트, 쓸기 질의, 캐릭터 컨트롤러 이동은 넓은 단계 없이 모든 콜라이더를 검사한다(`FindNearestHit`의 `shortcut:`).
+- 질의 전에 질의 대상 콜라이더를 모두 읽어 바뀐 것의 넓은 단계 상자를 새로 고친다(`UpdateQueryBounds`의 `shortcut:`). 질의 가속은 [internals/spatial.md](spatial.md) "물리 질의 가속".
 - 경계 여백이 고정 길이라 원점에서 수 km 안에서만 반올림을 덮는다(`shortcut:`).

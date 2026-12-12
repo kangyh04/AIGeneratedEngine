@@ -5,6 +5,7 @@
 
 #include <array>
 #include <concepts>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <type_traits>
@@ -77,6 +78,10 @@ namespace Scene
 		// inactive or destroyed. For modules that call components outside Update.
 		static bool CanTick(const Component& component);
 
+		// Grows each time the world deletes game objects, components or levels, before any code runs that could find them gone, so
+		// that a module that keeps pointers to them between frames can tell when those may no longer be valid.
+		uint64_t GetDeleteCount() const { return m_deleteCount; }
+
 	private:
 		friend class LevelFile;
 
@@ -94,6 +99,7 @@ namespace Scene
 		std::array<std::vector<Component*>, c_tickGroupCount> m_ticking;
 		std::vector<Component*> m_destroying;
 
+		uint64_t m_deleteCount = 0;
 		bool m_updating = false;
 	};
 }

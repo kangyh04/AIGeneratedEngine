@@ -1,5 +1,5 @@
-// Tests the Direct3D 12 backend without a window, and the particle simulation on it. Needs a GPU that the backend supports.
-// Prints every failed check and returns 1 if there is one.
+// Tests the Direct3D 12 backend without a window, and the particle simulation and the world renderer on it. Needs a GPU that the
+// backend supports. Prints every failed check and returns 1 if there is one.
 
 #include "..\RHID3D12\BindlessIndexAllocator.h"
 #include "..\RHID3D12\CreateD3D12Device.h"
@@ -9,6 +9,12 @@
 #include "..\Plugins\Particles\ParticleSimulation.h"
 #include "..\Physics\TriangleMesh.h"
 #include "..\Environments\Half.h"
+#include "..\Renderer\WorldRenderer.h"
+#include "..\Scene\CameraComponent.h"
+#include "..\Scene\LightComponents.h"
+#include "..\Scene\MeshRenderer.h"
+#include "..\Scene\World.h"
+#include "..\Spatial\SpatialModule.h"
 
 #include "BufferQuadMeshShader.h"
 #include "DepthReadPixelShader.h"
@@ -33,6 +39,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <format>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -2388,6 +2395,186 @@ namespace
 		Check(PixelsAre(ReadTexture(native, *target.Resource.Get()), expected),
 			"particles draw their depth into a shadow map, without the pixels whose alpha is below the cutoff");
 	}
+
+	// ------------------------------------------------------------------------------------------------------------- World renderer
+
+	constexpr uint32_t c_worldImageSize = 128;
+	constexpr float c_frameSeconds = 1.0f / 60.0f;
+	// Matches c_backgroundColor in WorldRenderer.cpp, which the renderer clears the render target to.
+	constexpr RHI::Color c_worldBackgroundColor = { 0.127437681f, 0.300543785f, 0.846873224f, 1.0f };
+
+	struct RenderedWorld
+	{
+		std::vector<std::byte> pixels;
+		CustomEngine::DrawStats stats;
+	};
+
+	// A world with the spatial module, which the renderer requires, and a camera that looks along -z from where a test puts it.
+	struct RendererWorld
+	{
+		Scene::World world;
+		Scene::Level& level;
+		Scene::GameObject& camera;
+
+		explicit RendererWorld(const Math::Vector3& cameraPosition) : level(world.AddLevel()), camera(*level.CreateGameObject("Camera"))
+		{
+			// The scenes load no files.
+			world.AddModule(Spatial::CreateSpatialModule(world, {}));
+			camera.transform.position = cameraPosition;
+			camera.AddComponent<Scene::CameraComponent>();
+		}
+
+		void AddCube(const Math::Vector3& position, const Math::Vector3& scale)
+		{
+			Scene::GameObject& cube = *level.CreateGameObject("Cube");
+			cube.transform.position = position;
+			cube.transform.scale = scale;
+			cube.AddComponent<Scene::MeshRenderer>();
+		}
+	};
+
+	// Updates the world, which refreshes its spatial module, then draws it as the app does and reads the image back.
+	RenderedWorld RenderWorld(RHI::Device& device, CustomEngine::WorldRenderer& renderer, Scene::World& world)
+	{
+		world.Update(c_frameSeconds);
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const TestRenderTarget target = CreateRenderTarget(native, c_worldImageSize, c_worldImageSize, c_worldBackgroundColor);
+		RHI::CommandList& commandList = device.BeginFrame();
+		renderer.Render(commandList, *target.Texture, world);
+		device.SubmitFrame();
+		return { ReadTexture(native, *target.Resource.Get()), renderer.GetDrawStats() };
+	}
+
+	// The number of pixels whose red, green or blue differ, and of those how many are darker in the first image: lower in the sum.
+	std::pair<size_t, size_t> CountDifferentPixels(std::span<const std::byte> first, std::span<const std::byte> second)
+	{
+		constexpr size_t c_colorChannels = 3;
+		size_t different = 0;
+		size_t darker = 0;
+		for (size_t pixel = 0; pixel + c_bytesPerPixel <= first.size(); pixel += c_bytesPerPixel)
+		{
+			int firstSum = 0;
+			int secondSum = 0;
+			for (size_t channel = 0; channel < c_colorChannels; channel++)
+			{
+				firstSum += static_cast<int>(first[pixel + channel]);
+				secondSum += static_cast<int>(second[pixel + channel]);
+			}
+			const bool differs = !std::equal(first.begin() + pixel, first.begin() + pixel + c_colorChannels, second.begin() + pixel);
+			different += differs ? 1 : 0;
+			darker += differs && firstSum < secondSum ? 1 : 0;
+		}
+		return { different, darker };
+	}
+
+	// Cubes around the view of a camera at the origin: those outside it change nothing in the image and the camera pass does not
+	// draw them, while one whose center lies outside but a part inside is drawn.
+	void TestRendererCulling(RHI::Device& device, CustomEngine::WorldRenderer& renderer)
+	{
+		constexpr Math::Vector3 c_origin = { 0.0f, 0.0f, 0.0f };
+		constexpr Math::Vector3 c_unit = { 1.0f, 1.0f, 1.0f };
+		constexpr Math::Vector3 c_center = { 0.0f, 0.0f, -5.0f };
+		// The view reaches 3.5 to each side at distance 5 (a vertical field of view of 70 degrees, a square image), so this cube from
+		// x = 3.3 to 4.3 shows its left side at the right edge.
+		constexpr Math::Vector3 c_edge = { 3.8f, 0.0f, -5.0f };
+		const auto build = [&](RendererWorld& scene, bool outside, bool edge)
+		{
+			if (outside)
+			{
+				scene.AddCube({ 0.0f, 0.0f, 5.0f }, c_unit);		// Behind the camera.
+			}
+			scene.AddCube(c_center, c_unit);
+			if (outside)
+			{
+				scene.AddCube({ -50.0f, 0.0f, -5.0f }, c_unit);	// Far to the left.
+				scene.AddCube({ 0.0f, 30.0f, -5.0f }, c_unit);		// High above.
+				scene.level.CreateGameObject("Empty")->transform.position = { 1.0f, 0.0f, -3.0f };
+			}
+			if (edge)
+			{
+				scene.AddCube(c_edge, c_unit);
+			}
+			if (outside)
+			{
+				scene.AddCube({ 0.0f, 0.0f, -150.0f }, c_unit);	// Beyond the far plane at 100.
+			}
+		};
+		RendererWorld all(c_origin);
+		build(all, true, true);
+		RendererWorld inView(c_origin);
+		build(inView, false, true);
+		RendererWorld withoutEdge(c_origin);
+		build(withoutEdge, false, false);
+		const RenderedWorld allImage = RenderWorld(device, renderer, all.world);
+		const RenderedWorld inViewImage = RenderWorld(device, renderer, inView.world);
+		const RenderedWorld withoutEdgeImage = RenderWorld(device, renderer, withoutEdge.world);
+
+		Check(allImage.pixels == inViewImage.pixels, "cubes outside the view change nothing in the image");
+		const size_t edgePixels = CountDifferentPixels(inViewImage.pixels, withoutEdgeImage.pixels).first;
+		Check(edgePixels > 0, std::format("a cube whose center lies outside the view but a part inside is drawn: {} pixels", edgePixels).c_str());
+		Check(allImage.stats.gameObjects == 6 && allImage.stats.drawnGameObjects == 2, std::format("of the 6 cubes the camera pass draws "
+			"the 2 in view: {} of {}", allImage.stats.drawnGameObjects, allImage.stats.gameObjects).c_str());
+		Check(inViewImage.stats.gameObjects == 2 && inViewImage.stats.drawnGameObjects == 2, "the camera pass draws both cubes in view");
+		Check(withoutEdgeImage.stats.gameObjects == 1 && withoutEdgeImage.stats.drawnGameObjects == 1, "the camera pass draws the cube in view");
+	}
+
+	// A cube above the view of the camera casts its shadow onto ground in view, for a directional light and for a point light: the
+	// image with the cube is darker where the shadow falls than without it, and the camera pass does not draw the cube.
+	void TestRendererShadowCulling(RHI::Device& device, CustomEngine::WorldRenderer& renderer)
+	{
+		// The top of the view at distance 5.5 is 2 + 5.5 tan 35 degrees = 5.85, below both cubes.
+		constexpr Math::Vector3 c_cameraPosition = { 0.0f, 2.0f, 0.0f };
+		constexpr Math::Vector3 c_groundPosition = { 0.0f, -1.0f, -6.0f };
+		constexpr Math::Vector3 c_groundScale = { 20.0f, 0.2f, 20.0f };
+		constexpr Math::Vector3 c_directionalCaster = { 0.0f, 8.0f, -6.0f };
+		constexpr Math::Vector3 c_pointCaster = { 0.0f, 9.0f, -6.0f };
+		constexpr Math::Vector3 c_pointLight = { 0.0f, 14.0f, -6.0f };
+		constexpr float c_pointRange = 40.0f;
+		constexpr float c_pointIntensity = 300.0f;
+		// Turns -z, along which a directional light shines, down and a little away from the camera.
+		constexpr float c_downAngle = -80.0f * std::numbers::pi_v<float> / 180.0f;
+		// The shadow of the unit cube near distance 7 covers some dozens of pixels.
+		constexpr size_t c_minShadowPixels = 20;
+
+		for (const bool point : { false, true })
+		{
+			const char* const light = point ? "a point light" : "a directional light";
+			const auto build = [&](RendererWorld& scene, bool caster)
+			{
+				scene.AddCube(c_groundPosition, c_groundScale);
+				if (caster)
+				{
+					scene.AddCube(point ? c_pointCaster : c_directionalCaster, { 1.0f, 1.0f, 1.0f });
+				}
+				Scene::GameObject& lightObject = *scene.level.CreateGameObject("Light");
+				if (point)
+				{
+					lightObject.transform.position = c_pointLight;
+					Scene::PointLightComponent& component = *lightObject.AddComponent<Scene::PointLightComponent>();
+					component.range = c_pointRange;
+					component.intensity = c_pointIntensity;
+					component.castShadows = true;
+				}
+				else
+				{
+					lightObject.transform.rotation = Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 0.0f }, c_downAngle);
+					lightObject.AddComponent<Scene::DirectionalLightComponent>()->castShadows = true;
+				}
+			};
+			RendererWorld withCaster(c_cameraPosition);
+			build(withCaster, true);
+			RendererWorld withoutCaster(c_cameraPosition);
+			build(withoutCaster, false);
+			const RenderedWorld shadowed = RenderWorld(device, renderer, withCaster.world);
+			const RenderedWorld unshadowed = RenderWorld(device, renderer, withoutCaster.world);
+
+			const auto [different, darker] = CountDifferentPixels(shadowed.pixels, unshadowed.pixels);
+			Check(different >= c_minShadowPixels && darker == different, std::format("with {} a cube outside the view casts its shadow "
+				"into it: {} pixels differ, {} darker", light, different, darker).c_str());
+			Check(shadowed.stats.gameObjects == 2 && shadowed.stats.drawnGameObjects == 1, std::format("with {} the camera pass draws "
+				"the ground and not the cube: {} of {}", light, shadowed.stats.drawnGameObjects, shadowed.stats.gameObjects).c_str());
+		}
+	}
 }
 
 int main()
@@ -2434,6 +2621,12 @@ int main()
 			TestParticleMeshCollision(*device, particlePipelines);
 			TestParticleDepthFade(*device, particlePipelines);
 			TestParticleShadow(*device, particlePipelines);
+		}
+		{
+			CustomEngine::WorldRenderer renderer(*device, c_testTargetFormat, {}, {});
+			renderer.SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
+			TestRendererCulling(*device, renderer);
+			TestRendererShadowCulling(*device, renderer);
 		}
 
 		Check(!device->IsLost(), "the device is not lost");

@@ -1,8 +1,11 @@
 #include "BroadPhase.h"
 
+#include "..\Spatial\Octree.h"
+
 #include <algorithm>
 #include <cassert>
 #include <stdexcept>
+#include <utility>
 
 namespace Physics
 {
@@ -18,12 +21,12 @@ namespace Physics
 		{
 			struct Proxy
 			{
-				Bounds bounds;
+				Spatial::Bounds bounds;
 				uint32_t id;
 				bool used;
 			};
 
-			int32_t Add(uint32_t id, const Bounds& bounds)
+			int32_t Add(uint32_t id, const Spatial::Bounds& bounds)
 			{
 				int32_t proxy;
 				if (free.empty())
@@ -40,7 +43,7 @@ namespace Physics
 				return proxy;
 			}
 
-			void Move(int32_t proxy, const Bounds& bounds)
+			void Move(int32_t proxy, const Spatial::Bounds& bounds)
 			{
 				assert(proxies[proxy].used && "the proxy is not in use");
 				proxies[proxy].bounds = bounds;
@@ -53,6 +56,21 @@ namespace Physics
 				free.push_back(proxy);
 			}
 
+			// Replaces the ids with those of the proxies in use whose bounds meet, ascending.
+			template <typename TMeets>
+			void Find(const TMeets& meets, std::vector<uint32_t>& ids) const
+			{
+				ids.clear();
+				for (const Proxy& proxy : proxies)
+				{
+					if (proxy.used && meets(proxy.bounds))
+					{
+						ids.push_back(proxy.id);
+					}
+				}
+				std::ranges::sort(ids);
+			}
+
 			std::vector<Proxy> proxies;
 			std::vector<int32_t> free;
 		};
@@ -60,12 +78,12 @@ namespace Physics
 		class AllPairs final : public BroadPhase
 		{
 		public:
-			int32_t Add(uint32_t id, const Bounds& bounds) override
+			int32_t Add(uint32_t id, const Spatial::Bounds& bounds) override
 			{
 				return m_list.Add(id, bounds);
 			}
 
-			void Move(int32_t proxy, const Bounds& bounds) override
+			void Move(int32_t proxy, const Spatial::Bounds& bounds) override
 			{
 				m_list.Move(proxy, bounds);
 			}
@@ -95,6 +113,16 @@ namespace Physics
 				}
 			}
 
+			void FindOverlapping(const Spatial::Bounds& bounds, std::vector<uint32_t>& ids) override
+			{
+				m_list.Find([&](const Spatial::Bounds& other) { return Overlap(bounds, other); }, ids);
+			}
+
+			void FindAlong(const Spatial::Bounds& box, const Math::Vector3& direction, float distance, std::vector<uint32_t>& ids) override
+			{
+				m_list.Find([&](const Spatial::Bounds& other) { return Spatial::OverlapAlong(box, direction, distance, other); }, ids);
+			}
+
 		private:
 			ProxyList m_list;
 		};
@@ -105,14 +133,14 @@ namespace Physics
 		class SweepAndPrune final : public BroadPhase
 		{
 		public:
-			int32_t Add(uint32_t id, const Bounds& bounds) override
+			int32_t Add(uint32_t id, const Spatial::Bounds& bounds) override
 			{
 				const int32_t proxy = m_list.Add(id, bounds);
 				m_order.push_back(proxy);
 				return proxy;
 			}
 
-			void Move(int32_t proxy, const Bounds& bounds) override
+			void Move(int32_t proxy, const Spatial::Bounds& bounds) override
 			{
 				m_list.Move(proxy, bounds);
 			}
@@ -170,6 +198,18 @@ namespace Physics
 				}
 			}
 
+			// shortcut: queries test every proxy, because the order sorts by one end along one axis, which halves a scan at best and
+			// is stale after the proxies move; choose the octree or the tree if worlds with many colliders make queries slow.
+			void FindOverlapping(const Spatial::Bounds& bounds, std::vector<uint32_t>& ids) override
+			{
+				m_list.Find([&](const Spatial::Bounds& other) { return Overlap(bounds, other); }, ids);
+			}
+
+			void FindAlong(const Spatial::Bounds& box, const Math::Vector3& direction, float distance, std::vector<uint32_t>& ids) override
+			{
+				m_list.Find([&](const Spatial::Bounds& other) { return Spatial::OverlapAlong(box, direction, distance, other); }, ids);
+			}
+
 		private:
 			// The axis along which the centers of the bounds have the largest variance, the first of equal ones.
 			int SpreadAxis() const
@@ -178,7 +218,7 @@ namespace Physics
 				double sumOfSquares[3] = {};
 				for (const int32_t proxy : m_order)
 				{
-					const Bounds& bounds = m_list.proxies[proxy].bounds;
+					const Spatial::Bounds& bounds = m_list.proxies[proxy].bounds;
 					for (int axis = 0; axis < 3; axis++)
 					{
 						const double center = 0.5 * (static_cast<double>(Element(bounds.min, axis)) + Element(bounds.max, axis));
@@ -210,13 +250,13 @@ namespace Physics
 		// Room around the bounds of a leaf, Box2D's b2_aabbExtension: a collider that moves less than this changes nothing in the tree.
 		constexpr float c_fatMargin = 0.1f;	// Meters.
 
-		bool Contains(const Bounds& outer, const Bounds& inner)
+		bool Contains(const Spatial::Bounds& outer, const Spatial::Bounds& inner)
 		{
 			return outer.min.x <= inner.min.x && outer.min.y <= inner.min.y && outer.min.z <= inner.min.z && inner.max.x <= outer.max.x &&
 				inner.max.y <= outer.max.y && inner.max.z <= outer.max.z;
 		}
 
-		float SurfaceArea(const Bounds& bounds)
+		float SurfaceArea(const Spatial::Bounds& bounds)
 		{
 			const Math::Vector3 size = bounds.max - bounds.min;
 			return 2.0f * (size.x * size.y + size.y * size.z + size.z * size.x);
@@ -231,7 +271,7 @@ namespace Physics
 		class AabbTree final : public BroadPhase
 		{
 		public:
-			int32_t Add(uint32_t id, const Bounds& bounds) override
+			int32_t Add(uint32_t id, const Spatial::Bounds& bounds) override
 			{
 				const int32_t leaf = AllocateNode();
 				m_exactBounds[leaf] = bounds;
@@ -244,7 +284,7 @@ namespace Physics
 
 			// shortcut: a collider that moves more than the room in a step is inserted again every step; widen the room in the
 			// direction of the move as Box2D does (b2_aabbMultiplier) if fast bodies make steps slow.
-			void Move(int32_t proxy, const Bounds& bounds) override
+			void Move(int32_t proxy, const Spatial::Bounds& bounds) override
 			{
 				assert(m_nodes[proxy].height == c_leafHeight && "the proxy is not a leaf");
 				m_exactBounds[proxy] = bounds;
@@ -304,6 +344,16 @@ namespace Physics
 				}
 			}
 
+			void FindOverlapping(const Spatial::Bounds& bounds, std::vector<uint32_t>& ids) override
+			{
+				Find([&](const Spatial::Bounds& other) { return Overlap(bounds, other); }, ids);
+			}
+
+			void FindAlong(const Spatial::Bounds& box, const Math::Vector3& direction, float distance, std::vector<uint32_t>& ids) override
+			{
+				Find([&](const Spatial::Bounds& other) { return Spatial::OverlapAlong(box, direction, distance, other); }, ids);
+			}
+
 		private:
 			static constexpr int32_t c_null = -1;
 			static constexpr int32_t c_leafHeight = 0;
@@ -311,7 +361,7 @@ namespace Physics
 
 			struct Node
 			{
-				Bounds bounds;	// Of a leaf, those of its collider with room to move; of a branch, those of both children.
+				Spatial::Bounds bounds;	// Of a leaf, those of its collider with room to move; of a branch, those of both children.
 				int32_t parent;	// Of a free node, the next free node.
 				int32_t child1;
 				int32_t child2;
@@ -329,7 +379,7 @@ namespace Physics
 				uint32_t idB;
 			};
 
-			static Bounds Fatten(const Bounds& bounds)
+			static Spatial::Bounds Fatten(const Spatial::Bounds& bounds)
 			{
 				const Math::Vector3 room = { c_fatMargin, c_fatMargin, c_fatMargin };
 				return { bounds.min - room, bounds.max + room };
@@ -380,7 +430,7 @@ namespace Physics
 			// by the one of the smaller index.
 			void FindOverlaps(int32_t leaf)
 			{
-				const Bounds& bounds = m_nodes[leaf].bounds;
+				const Spatial::Bounds& bounds = m_nodes[leaf].bounds;
 				m_stack.clear();
 				m_stack.push_back(m_root);
 				while (!m_stack.empty())
@@ -404,9 +454,42 @@ namespace Physics
 				}
 			}
 
+			// Replaces the ids with those of the leaves whose bounds without room meet, ascending. The bounds of a node hold those of
+			// the leaves below it, with room, so a test that meets a box meets them too.
+			template <typename TMeets>
+			void Find(const TMeets& meets, std::vector<uint32_t>& ids)
+			{
+				ids.clear();
+				m_stack.clear();
+				if (m_root != c_null)
+				{
+					m_stack.push_back(m_root);
+				}
+				while (!m_stack.empty())
+				{
+					const int32_t index = m_stack.back();
+					m_stack.pop_back();
+					const Node& node = m_nodes[index];
+					if (!meets(node.bounds))
+					{
+						continue;
+					}
+					if (node.height != c_leafHeight)
+					{
+						m_stack.push_back(node.child1);
+						m_stack.push_back(node.child2);
+					}
+					else if (meets(m_exactBounds[index]))
+					{
+						ids.push_back(node.id);
+					}
+				}
+				std::ranges::sort(ids);
+			}
+
 			// What going down into the child costs the new leaf: its new bounds for a leaf, which would get a new parent, or how much the
 			// bounds of a branch grow.
-			float DescentCost(int32_t child, const Bounds& leafBounds) const
+			float DescentCost(int32_t child, const Spatial::Bounds& leafBounds) const
 			{
 				const Node& node = m_nodes[child];
 				const float area = SurfaceArea(Union(leafBounds, node.bounds));
@@ -423,7 +506,7 @@ namespace Physics
 				}
 
 				// Goes down while a child costs less than a new parent here.
-				const Bounds leafBounds = m_nodes[leaf].bounds;
+				const Spatial::Bounds leafBounds = m_nodes[leaf].bounds;
 				int32_t sibling = m_root;
 				while (m_nodes[sibling].height != c_leafHeight)
 				{
@@ -557,11 +640,55 @@ namespace Physics
 			int32_t m_free = c_null;
 			std::vector<int32_t> m_inserted;	// Leaves inserted since the last FindPairs, Box2D's move buffer.
 			std::vector<LeafPair> m_pairs;		// Of the last FindPairs.
-			std::vector<Bounds> m_exactBounds;	// Of each leaf, from the last Add or Move; apart from the nodes, which queries walk.
+			std::vector<Spatial::Bounds> m_exactBounds;	// Of each leaf, from the last Add or Move; apart from the nodes, which queries walk.
 
-			// Of FindPairs, kept so that their memory is reused.
+			// Of FindPairs and the queries, kept so that their memory is reused.
 			std::vector<LeafPair> m_nextPairs;
 			std::vector<int32_t> m_stack;
+		};
+
+		// Spatial::Octree, whose items are the proxies.
+		class OctreeBroadPhase final : public BroadPhase
+		{
+		public:
+			int32_t Add(uint32_t id, const Spatial::Bounds& bounds) override
+			{
+				return m_octree.Add(id, bounds);
+			}
+
+			void Move(int32_t proxy, const Spatial::Bounds& bounds) override
+			{
+				m_octree.Move(proxy, bounds);
+			}
+
+			void Remove(int32_t proxy) override
+			{
+				m_octree.Remove(proxy);
+			}
+
+			void FindPairs(std::vector<uint64_t>& keys) override
+			{
+				m_octree.FindPairs(m_pairs);
+				keys.clear();
+				for (const auto& [a, b] : m_pairs)
+				{
+					keys.push_back(PairKey(a, b));
+				}
+			}
+
+			void FindOverlapping(const Spatial::Bounds& bounds, std::vector<uint32_t>& ids) override
+			{
+				m_octree.FindOverlapping(bounds, ids);
+			}
+
+			void FindAlong(const Spatial::Bounds& box, const Math::Vector3& direction, float distance, std::vector<uint32_t>& ids) override
+			{
+				m_octree.FindAlong(box, direction, distance, ids);
+			}
+
+		private:
+			Spatial::Octree m_octree;
+			std::vector<std::pair<uint32_t, uint32_t>> m_pairs;	// Of FindPairs, kept so that its memory is reused.
 		};
 	}
 
@@ -575,6 +702,8 @@ namespace Physics
 			return std::make_unique<SweepAndPrune>();
 		case BroadPhaseKind::AabbTree:
 			return std::make_unique<AabbTree>();
+		case BroadPhaseKind::Octree:
+			return std::make_unique<OctreeBroadPhase>();
 		}
 		throw std::invalid_argument("The broad phase kind is not one of BroadPhaseKind.");
 	}

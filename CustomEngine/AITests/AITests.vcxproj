@@ -87,9 +87,10 @@
     <ClInclude Include="..\Meshes\MeshFile.h" />
     <ClInclude Include="..\Meshes\Skeleton.h" />
     <ClInclude Include="..\Physics\BroadPhase.h" />
+    <ClInclude Include="..\Spatial\Bounds.h" />
+    <ClInclude Include="..\Spatial\Octree.h" />
     <ClInclude Include="..\Physics\CharacterController.h" />
     <ClInclude Include="..\Physics\Collider.h" />
-    <ClInclude Include="..\Physics\Bounds.h" />
     <ClInclude Include="..\Physics\Collision.h" />
     <ClInclude Include="..\Physics\ConvexHull.h" />
     <ClInclude Include="..\Physics\TriangleMesh.h" />
@@ -124,6 +125,7 @@
     <ClCompile Include="..\Physics\Collision.cpp" />
     <ClCompile Include="..\Physics\ConvexHull.cpp" />
     <ClCompile Include="..\Physics\TriangleMesh.cpp" />
+    <ClCompile Include="..\Spatial\Octree.cpp" />
     <ClCompile Include="..\Physics\ImpulsePhysics.cpp" />
     <ClCompile Include="..\Physics\NullPhysics.cpp" />
     <ClCompile Include="..\Physics\Rigidbody.cpp" />

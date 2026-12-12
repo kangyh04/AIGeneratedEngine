@@ -70,13 +70,13 @@
 
 ## 결정성
 
-`Move`와 쓸기 질의는 물체 목록을 넣은 순서대로 훑고, 넓은 단계를 쓰지 않는다. 같은 거리의 닿음은 나중에 넣은 물체가 이긴다(레이캐스트와 같다). `PhysicsTests`가 넓은 단계 세 방식에서 컨트롤러가 있는 장면의 결과가 같은지 본다.
+`Move`와 쓸기 질의는 넓은 단계가 준 후보를 물체 목록 순서대로 시험한다([internals/spatial.md](spatial.md) "물리 질의 가속"). 같은 거리의 닿음은 나중에 넣은 물체가 이긴다(레이캐스트와 같다). `PhysicsTests`가 넓은 단계 네 방식에서 컨트롤러가 있는 장면의 결과가 같은지 본다.
 
 ## 한계
 
 `shortcut:` 주석이 있는 곳:
 - `ImpulsePhysics.cpp`의 `MoveController`: 긴 옆 이동은 오르기 높이가 커져 더 높은 계단을 오른다.
-- `ImpulsePhysics.cpp`의 `FindNearestHit`: 쓸기가 모든 콜라이더를 검사한다.
+- `ImpulsePhysics.cpp`의 `UpdateQueryBounds`: 질의마다 대상 콜라이더를 모두 읽는다.
 - `Collision.cpp`의 `CastShape`: 반복 상한.
 - `Collision.cpp`의 `SphereOfCapsule`: 캡슐끼리 정밀도.
 - `ParticleColliders.cpp`: 파티클이 캡슐을 무시한다.

@@ -88,7 +88,7 @@ rock->AddComponent<Physics::Rigidbody>()->continuous = true;
 |---|---|---|
 | `Physics\Collider.h` | `MeshCollider` 컴포넌트 | `PhysicsTests` |
 | `Physics\ConvexHull.*` | 볼록 껍질, 질량 중심·주축 | `PhysicsTests`(`TestQuickhull`, `TestHullMass`, `TestHullContacts`) |
-| `Physics\TriangleMesh.*`, `Bounds.h` | 삼각형 메시, 경계 트리, 이웃·닫힘 | `PhysicsTests`(`TestTriangleMeshes`, `TestOneSidedMeshes`, `TestConcaveGround`, `TestConcaveRules`) |
+| `Physics\TriangleMesh.*`, `Spatial\Bounds.h` | 삼각형 메시, 경계 트리, 이웃·닫힘 | `PhysicsTests`(`TestTriangleMeshes`, `TestOneSidedMeshes`, `TestConcaveGround`, `TestConcaveRules`) |
 | `Physics\Collision.*`, `ImpulsePhysics.cpp` | 접촉, 광선·쓸기, CCD, 트리거, 불러오기 | `PhysicsTests`(`TestMeshQueries`, `TestControllerOnMeshes`, `TestMeshTunneling`, `TestMeshTriggers`, `TestMeshLoading`, `TestMeshSameResultsWithEachBroadPhase`, `TestMeshSurfaceForOtherModules`, `TestNullModuleWithMeshes`) |
 | `Plugins\AI\NavMesh.*`, `AIModule.cpp` | 내비 메시 재료 | `NavigationTests`(`TestTriangles`), `AITests`(`TestNavMeshFromMeshColliders`) |
 | `Plugins\Particles\ParticleColliders.*`, `ParticleSimulation.*`, `ParticleSimulateComputeShader.hlsl` | 파티클 충돌 | `ParticleTests`(`TestMeshColliders`), `RHID3D12Tests`(`TestParticleMeshCollision`) |

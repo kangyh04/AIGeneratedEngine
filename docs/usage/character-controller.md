@@ -114,7 +114,7 @@ void PlayerSounds::OnControllerColliderHit(const Physics::ControllerColliderHit&
 - **상자·메시 모서리:** 모서리 위 면이 땅이고, 모서리가 서 있던 높이 + `stepOffset` 이하이면 상자 모서리 위에 선다.
 - **밀린 상자의 회전:** 캡슐과 상자는 한 점으로 닿아서 밀린 상자가 돌 수 있다.
 - **콜백 안의 접지:** `OnControllerColliderHit` 안의 `IsGrounded()`는 이전 `Move`의 값이다.
-- **성능:** `Move`와 쓸기 질의는 모든 콜라이더를 검사한다(넓은 단계를 쓰지 않음, `shortcut:`).
+- **성능:** `Move`와 쓸기 질의는 넓은 단계로 후보를 줄인다. 정렬 훑기·모든 쌍 방식(`-broadphase=`)에서는 모든 콜라이더를 시험한다. 어느 방식이든 질의마다 콜라이더를 모두 읽어 바뀐 것을 확인한다(`shortcut:`).
 - **Null 물리:** `-physics=null`에서 `Move`는 움직이지 않고 모든 닿음이 false다.
 
 ## 프레임 시점

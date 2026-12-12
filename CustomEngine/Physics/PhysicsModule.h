@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace Physics
 {
@@ -37,6 +38,7 @@ namespace Physics
 		AllPairs,		// Tests the bounds of every pair.
 		SweepAndPrune,	// Sorts the bounds along one axis and tests the pairs that overlap on it.
 		AabbTree,		// A tree of bounds with room to move, which it updates only for colliders that leave their room.
+		Octree,			// A loose octree on a grid of cubes (Spatial::Octree), which moves a collider only when it leaves the room of its cube.
 	};
 
 	// Where a ray hit a collider.
@@ -57,11 +59,21 @@ namespace Physics
 		float distance;			// How far the shape moved along the direction until it touched the collider.
 	};
 
+	// What the last Simulate did, for showing how long physics takes.
+	struct PhysicsStats
+	{
+		BroadPhaseKind broadPhase;	// The one that the module was created with.
+		uint32_t steps;				// Fixed steps, 0 before the first Simulate.
+		float stepMilliseconds;		// Of the steps together, without sending the contact events.
+	};
+
 	// The physics of a world, as its components see it: World::GetModule<Physics::PhysicsModule>(). Moves the game objects that
 	// have a Rigidbody and collides the ones that have a collider (Collider.h).
 	class PhysicsModule : public Scene::Module
 	{
 	public:
+		virtual PhysicsStats GetStats() const = 0;
+
 		virtual void SetGravity(const Math::Vector3& gravity) = 0;
 
 		// Whether colliders on the two layers collide, trigger and make events, both ways round; rays take a mask instead. Every
@@ -94,6 +106,21 @@ namespace Physics
 			const Math::Quaternion& rotation, const Math::Vector3& direction, float maxDistance, uint32_t layerMask,
 			const Collider* ignored) const = 0;
 
+		// Replace the colliders with those that the shape touches or holds or that hold it: the sphere around the center, the box with
+		// the half extents along the axes that the rotation turns, or the capsule of the spheres around the two points and the segment
+		// between them. A triangle MeshCollider counts if the shape touches one of its triangles from either side or, for a closed
+		// mesh, lies inside it, as for a trigger. The colliders go in the order in which the module took the first Rigidbody or
+		// collider of their game objects, which a game object keeps while it has either. Read the transforms as Raycast does and
+		// skip triggers, colliders on layers outside the mask, colliders that have not started and colliders of inactive game
+		// objects; a collider destroyed in this frame counts until World deletes it at the end of the frame. Throw
+		// std::invalid_argument for a center or point that is not finite, a radius or half extent that is not more than 0 or a
+		// rotation that is not of length 1, and like a step for a collider they cannot use.
+		virtual void OverlapSphere(const Math::Vector3& center, float radius, uint32_t layerMask, std::vector<Collider*>& colliders) const = 0;
+		virtual void OverlapBox(const Math::Vector3& center, const Math::Vector3& halfExtents, const Math::Quaternion& rotation,
+			uint32_t layerMask, std::vector<Collider*>& colliders) const = 0;
+		virtual void OverlapCapsule(const Math::Vector3& pointA, const Math::Vector3& pointB, float radius, uint32_t layerMask,
+			std::vector<Collider*>& colliders) const = 0;
+
 	protected:
 		// Gives the collider what AddCollider loaded for it.
 		static void SetCollisionMesh(MeshCollider& collider, std::shared_ptr<const CollisionMesh> mesh);
@@ -120,8 +147,8 @@ namespace Physics
 	// Rigid bodies with boxes, spheres and meshes, solved with impulses.
 	std::unique_ptr<PhysicsModule> CreateImpulsePhysicsModule(BroadPhaseKind broadPhase, const std::filesystem::path& assetRoot);
 
-	// Moves nothing, collides nothing and hits nothing with rays or sweeps; character controllers stay where they are, touch
-	// nothing and are never grounded. The broad phase, the layers and the asset root change nothing, and mesh colliders load
-	// nothing.
+	// Moves nothing, collides nothing, hits nothing with rays or sweeps and overlaps nothing; character controllers stay where they
+	// are, touch nothing and are never grounded. The broad phase, the layers and the asset root change nothing but the stats, which
+	// show no steps, and mesh colliders load nothing.
 	std::unique_ptr<PhysicsModule> CreateNullPhysicsModule(BroadPhaseKind broadPhase, const std::filesystem::path& assetRoot);
 }

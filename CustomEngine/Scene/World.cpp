@@ -223,6 +223,7 @@ namespace Scene
 				std::erase_if(level->m_gameObjects, [](const std::unique_ptr<GameObject>& gameObject) { return gameObject->m_dying; });
 			}
 			std::erase_if(m_levels, [](const std::unique_ptr<Level>& level) { return level->m_dying; });
+			m_deleteCount++;
 		}
 	}
 }

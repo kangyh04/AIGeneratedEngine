@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Bounds.h"
+#include "..\Spatial\Bounds.h"
 
 #include <array>
 #include <cstdint>
@@ -38,7 +38,7 @@ namespace Physics
 
 		struct Node
 		{
-			Bounds bounds;
+			Spatial::Bounds bounds;
 			uint32_t first;	// Of a leaf, into order; of an inner node, its second child, which follows the subtree of the first.
 			uint32_t count;	// The triangles of a leaf; 0 for an inner node, whose first child follows it.
 		};
@@ -63,10 +63,10 @@ namespace Physics
 	// finite, or no triangle left.
 	TriangleMesh BuildTriangleMesh(std::span<const Math::Vector3> positions, std::span<const std::array<uint32_t, 3>> triangles);
 
-	Bounds TriangleBounds(const TriangleMesh& mesh, uint32_t triangle);
+	Spatial::Bounds TriangleBounds(const TriangleMesh& mesh, uint32_t triangle);
 
 	// Replaces `found` with the triangles whose bounds overlap or touch the bounds, ascending.
-	void FindTriangles(const TriangleMesh& mesh, const Bounds& bounds, std::vector<uint32_t>& found);
+	void FindTriangles(const TriangleMesh& mesh, const Spatial::Bounds& bounds, std::vector<uint32_t>& found);
 
 	// Replaces `found` with the triangles of the leaves whose bounds the ray from the origin along the direction crosses within the
 	// distance, ascending; the direction need not be of length 1, and the distance counts in its lengths.

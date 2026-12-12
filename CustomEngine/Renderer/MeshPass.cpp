@@ -7,6 +7,7 @@
 #include "..\Scene\MeshRenderer.h"
 #include "..\Scene\SkinnedMeshRenderer.h"
 #include "..\Sprites\Png.h"
+#include "VisibleDraws.h"
 
 #include <array>
 #include <iterator>
@@ -103,93 +104,85 @@ namespace CustomEngine
 			.Bias = shadowBias }, "Skinned mesh shadow pipeline");
 	}
 
-	// shortcut: every frame walks all game objects to find the meshes, as WorldRenderer does for the cubes; keep lists that the
-	// components register in when scenes grow to many game objects.
-	void MeshPass::Prepare(const Scene::World& world)
+	// shortcut: poses every skinned mesh of the game objects in every frame, also those that no pass draws; pose only those that
+	// a view holds if many skinned meshes stand outside the views.
+	void MeshPass::Prepare(std::span<Scene::GameObject* const> gameObjects)
 	{
 		m_staticDraws.clear();
 		m_skinnedDraws.clear();
 		std::vector<Meshes::JointPose> bindPoses;
-		for (const std::unique_ptr<Scene::Level>& level : world.GetLevels())
+		for (uint32_t index = 0; index < gameObjects.size(); index++)
 		{
-			for (const std::unique_ptr<Scene::GameObject>& gameObject : level->GetGameObjects())
+			Scene::GameObject& gameObject = *gameObjects[index];
+			const Scene::MeshRenderer* const renderer = gameObject.GetComponent<Scene::MeshRenderer>();
+			if (renderer != nullptr && !renderer->mesh.empty())
 			{
-				if (!gameObject->IsActiveInHierarchy())
-				{
-					continue;
-				}
-				const Scene::MeshRenderer* const renderer = gameObject->GetComponent<Scene::MeshRenderer>();
-				if (renderer != nullptr && !renderer->mesh.empty())
-				{
-					m_staticDraws.push_back({ &GetMesh(renderer->mesh), Math::Transpose(gameObject->transform.GetWorldMatrix()), 0 });
-				}
+				m_staticDraws.push_back({ index, &GetMesh(renderer->mesh), Math::Transpose(gameObject.transform.GetWorldMatrix()), 0 });
 			}
 		}
 
-		for (const std::unique_ptr<Scene::Level>& level : world.GetLevels())
+		for (uint32_t index = 0; index < gameObjects.size(); index++)
 		{
-			for (const std::unique_ptr<Scene::GameObject>& gameObject : level->GetGameObjects())
+			Scene::GameObject& gameObject = *gameObjects[index];
+			const Scene::SkinnedMeshRenderer* const renderer = gameObject.GetComponent<Scene::SkinnedMeshRenderer>();
+			if (renderer == nullptr || renderer->mesh.empty())
 			{
-				const Scene::SkinnedMeshRenderer* const renderer = gameObject->GetComponent<Scene::SkinnedMeshRenderer>();
-				if (renderer == nullptr || renderer->mesh.empty() || !gameObject->IsActiveInHierarchy())
-				{
-					continue;
-				}
-				const LoadedMesh& mesh = GetMesh(renderer->mesh);
-				const std::vector<Meshes::Joint>& joints = mesh.skeleton.joints;
-				if (joints.empty())
-				{
-					throw std::runtime_error(std::format("The mesh {} of a SkinnedMeshRenderer has no skeleton.", renderer->mesh));
-				}
-				std::span<const Meshes::JointPose> poses = renderer->poses;
-				if (renderer->poseMesh != renderer->mesh || poses.size() != joints.size())
-				{
-					bindPoses.clear();
-					std::ranges::transform(joints, std::back_inserter(bindPoses), &Meshes::Joint::bind);
-					poses = bindPoses;
-				}
-				// shortcut: writes all c_maxJoints matrices (16 KiB) of every skinned mesh in every frame, whatever its joint count; size
-				// the buffers by the skeleton when many skinned meshes draw.
-				JointMatrices matrices = {};
-				const std::span<Math::Matrix4x4> jointMatrices = std::span(matrices).first(joints.size());
-				Meshes::ComputeJointMatrices(mesh.skeleton, poses, jointMatrices);
-				for (Math::Matrix4x4& matrix : jointMatrices)
-				{
-					matrix = Math::Transpose(matrix);
-				}
-
-				const size_t skinnedCount = m_skinnedDraws.size();
-				if (skinnedCount == m_jointBuffers.size())
-				{
-					m_jointBuffers.push_back(m_device.CreatePerFrameBuffer(sizeof(Math::Matrix4x4), Meshes::c_maxJoints,
-						std::format("Joint matrices {}", skinnedCount).c_str()));
-				}
-				m_skinnedDraws.push_back({ &mesh, Math::Transpose(gameObject->transform.GetWorldMatrix()),
-					m_jointBuffers[skinnedCount]->Write(std::as_bytes(std::span(matrices))) });
+				continue;
 			}
+			const LoadedMesh& mesh = GetMesh(renderer->mesh);
+			const std::vector<Meshes::Joint>& joints = mesh.skeleton.joints;
+			if (joints.empty())
+			{
+				throw std::runtime_error(std::format("The mesh {} of a SkinnedMeshRenderer has no skeleton.", renderer->mesh));
+			}
+			std::span<const Meshes::JointPose> poses = renderer->poses;
+			if (renderer->poseMesh != renderer->mesh || poses.size() != joints.size())
+			{
+				bindPoses.clear();
+				std::ranges::transform(joints, std::back_inserter(bindPoses), &Meshes::Joint::bind);
+				poses = bindPoses;
+			}
+			// shortcut: writes all c_maxJoints matrices (16 KiB) of every skinned mesh in every frame, whatever its joint count; size
+			// the buffers by the skeleton when many skinned meshes draw.
+			JointMatrices matrices = {};
+			const std::span<Math::Matrix4x4> jointMatrices = std::span(matrices).first(joints.size());
+			Meshes::ComputeJointMatrices(mesh.skeleton, poses, jointMatrices);
+			for (Math::Matrix4x4& matrix : jointMatrices)
+			{
+				matrix = Math::Transpose(matrix);
+			}
+
+			const size_t skinnedCount = m_skinnedDraws.size();
+			if (skinnedCount == m_jointBuffers.size())
+			{
+				m_jointBuffers.push_back(m_device.CreatePerFrameBuffer(sizeof(Math::Matrix4x4), Meshes::c_maxJoints,
+					std::format("Joint matrices {}", skinnedCount).c_str()));
+			}
+			m_skinnedDraws.push_back({ index, &mesh, Math::Transpose(gameObject.transform.GetWorldMatrix()),
+				m_jointBuffers[skinnedCount]->Write(std::as_bytes(std::span(matrices))) });
 		}
 	}
 
-	void MeshPass::Draw(RHI::CommandList& commandList, uint32_t frameConstants)
+	void MeshPass::Draw(RHI::CommandList& commandList, uint32_t frameConstants, std::span<const uint32_t> visible)
 	{
 		commandList.BeginEvent("Draw meshes");
-		Draw(commandList, frameConstants, *m_pipeline, *m_skinnedPipeline);
+		Draw(commandList, frameConstants, visible, *m_pipeline, *m_skinnedPipeline);
 		commandList.EndEvent();
 	}
 
-	void MeshPass::DrawShadows(RHI::CommandList& commandList, uint32_t frameConstants)
+	void MeshPass::DrawShadows(RHI::CommandList& commandList, uint32_t frameConstants, std::span<const uint32_t> visible)
 	{
 		commandList.BeginEvent("Draw meshes into the shadow map");
-		Draw(commandList, frameConstants, *m_shadowPipeline, *m_skinnedShadowPipeline);
+		Draw(commandList, frameConstants, visible, *m_shadowPipeline, *m_skinnedShadowPipeline);
 		commandList.EndEvent();
 	}
 
-	void MeshPass::Draw(RHI::CommandList& commandList, uint32_t frameConstants, const RHI::GraphicsPipeline& pipeline,
-		const RHI::GraphicsPipeline& skinnedPipeline)
+	void MeshPass::Draw(RHI::CommandList& commandList, uint32_t frameConstants, std::span<const uint32_t> visible,
+		const RHI::GraphicsPipeline& pipeline, const RHI::GraphicsPipeline& skinnedPipeline)
 	{
 		const auto drawMeshes = [&](std::span<const MeshDraw> draws, bool skinned)
 		{
-			for (const MeshDraw& draw : draws)
+			ForEachVisible(draws, visible, [&](const MeshDraw& draw)
 			{
 				const LoadedMesh& mesh = *draw.mesh;
 				MeshDrawConstants constants =
@@ -217,7 +210,7 @@ namespace CustomEngine
 						commandList.DispatchMesh(std::min(submesh.meshletCount - drawn, RHI::c_maxMeshGroupCount));
 					}
 				}
-			}
+			});
 		};
 
 		commandList.SetPipeline(pipeline);

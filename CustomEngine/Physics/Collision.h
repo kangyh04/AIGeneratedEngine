@@ -1,10 +1,10 @@
 #pragma once
 
-#include "Bounds.h"
 #include "ConvexHull.h"
 #include "TriangleMesh.h"
 
 #include "..\Math\Quaternion.h"
+#include "..\Spatial\Bounds.h"
 
 #include <array>
 #include <cstdint>
@@ -171,7 +171,7 @@ namespace Physics
 	std::optional<float> TimeOfImpact(const Sweep& a, const Sweep& b, float seconds, float slop);
 
 	// The world bounds of the shape.
-	Bounds GetBounds(const Shape& shape);
+	Spatial::Bounds GetBounds(const Shape& shape);
 
 	// How far the farthest point of a convex hull or a triangle mesh is from its center: turning moves none of its points faster than
 	// this times the angular speed.

@@ -8,6 +8,7 @@
 #include "..\Sprites\ScreenTransform.h"
 #include "..\Sprites\Sprite.h"
 #include "..\Sprites\SpriteOrder.h"
+#include "VisibleDraws.h"
 
 namespace CustomEngine
 {
@@ -53,25 +54,6 @@ namespace CustomEngine
 					}
 				}
 			}
-		}
-
-		// Calls `draw` with each world sprite with a sheet and its game object, as ForEachActive does.
-		template <typename TFunction>
-		void ForEachWorldSprite(const Scene::World& world, TFunction draw)
-		{
-			ForEachActive<Sprites::SpriteRenderer>(world, [&](const Sprites::SpriteRenderer& sprite, const Scene::GameObject& gameObject)
-			{
-				if (sprite.sheet.empty())
-				{
-					return;
-				}
-				if (!(sprite.pixelsPerUnit > 0.0f && sprite.pixelsPerUnit <= FLT_MAX))
-				{
-					throw std::runtime_error(std::format("The SpriteRenderer of the game object \"{}\" has the pixelsPerUnit {}, which is not "
-						"finite and more than 0.", gameObject.name, sprite.pixelsPerUnit));
-				}
-				draw(sprite, gameObject);
-			});
 		}
 
 		// From a corner of the frame to units around its pivot, y up.
@@ -131,18 +113,41 @@ namespace CustomEngine
 			.Bias = shadowBias }, "Sprite shadow pipeline");
 	}
 
-	// shortcut: every frame walks all game objects and casts their components to find the sprites, and draws each with its own
-	// DispatchMesh and draw constants; keep lists that the components register in, and draw the sprites of a frame from an instance
-	// buffer with one dispatch, when scenes have many sprites.
-	void SpritePass::DrawWorld(RHI::CommandList& commandList, const Scene::World& world, const Math::Matrix4x4& view,
+	void SpritePass::Prepare(std::span<Scene::GameObject* const> gameObjects)
+	{
+		m_worldSprites.clear();
+		for (uint32_t index = 0; index < gameObjects.size(); index++)
+		{
+			Scene::GameObject& gameObject = *gameObjects[index];
+			for (const std::unique_ptr<Scene::Component>& component : gameObject.GetComponents())
+			{
+				const auto* const sprite = dynamic_cast<const Sprites::SpriteRenderer*>(component.get());
+				if (sprite == nullptr || sprite->sheet.empty())
+				{
+					continue;
+				}
+				if (!(sprite->pixelsPerUnit > 0.0f && sprite->pixelsPerUnit <= FLT_MAX))
+				{
+					throw std::runtime_error(std::format("The SpriteRenderer of the game object \"{}\" has the pixelsPerUnit {}, which is not "
+						"finite and more than 0.", gameObject.name, sprite->pixelsPerUnit));
+				}
+				m_worldSprites.push_back({ index, sprite, gameObject.transform.GetWorldMatrix() });
+			}
+		}
+	}
+
+	// shortcut: draws each sprite with its own DispatchMesh and draw constants; draw the sprites of a frame from an instance buffer
+	// with one dispatch when scenes have many sprites in view.
+	void SpritePass::DrawWorld(RHI::CommandList& commandList, std::span<const uint32_t> visible, const Math::Matrix4x4& view,
 		const Math::Matrix4x4& viewProjection, const Math::Quaternion& cameraRotation)
 	{
 		m_opaque.clear();
 		m_translucent.clear();
 		uint32_t sequence = 0;
-		ForEachWorldSprite(world, [&](const Sprites::SpriteRenderer& sprite, const Scene::GameObject& gameObject)
+		ForEachVisible(std::span<const WorldSprite>(m_worldSprites), visible, [&](const WorldSprite& worldSprite)
 		{
-			Math::Matrix4x4 matrix = gameObject.transform.GetWorldMatrix();
+			const Sprites::SpriteRenderer& sprite = *worldSprite.sprite;
+			Math::Matrix4x4 matrix = worldSprite.world;
 			const Math::Vector3 position = Row(matrix, 3);
 			if (sprite.billboard)
 			{
@@ -172,18 +177,18 @@ namespace CustomEngine
 		commandList.EndEvent();
 	}
 
-	// shortcut: each shadow pass walks the game objects again; collect the opaque sprites once a frame when that shows in frame time.
-	void SpritePass::DrawShadows(RHI::CommandList& commandList, const Scene::World& world, const Math::Vector4& light,
+	void SpritePass::DrawShadows(RHI::CommandList& commandList, std::span<const uint32_t> visible, const Math::Vector4& light,
 		const Math::Matrix4x4& viewProjection)
 	{
 		commandList.SetPipeline(*m_shadowPipeline);
-		ForEachWorldSprite(world, [&](const Sprites::SpriteRenderer& sprite, const Scene::GameObject& gameObject)
+		ForEachVisible(std::span<const WorldSprite>(m_worldSprites), visible, [&](const WorldSprite& worldSprite)
 		{
+			const Sprites::SpriteRenderer& sprite = *worldSprite.sprite;
 			if (sprite.translucent)
 			{
 				return;
 			}
-			Math::Matrix4x4 matrix = gameObject.transform.GetWorldMatrix();
+			Math::Matrix4x4 matrix = worldSprite.world;
 			if (sprite.billboard)
 			{
 				matrix = Sprites::Billboard(matrix, Sprites::ShadowBillboardRotation(Row(matrix, 3), light));

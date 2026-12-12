@@ -343,30 +343,30 @@ namespace Physics
 			return Math::Normalize(map.determinant < 0.0f ? mapped * -1.0f : mapped);
 		}
 
-		Bounds MapBounds(const Bounds& bounds, auto&& map)
+		Spatial::Bounds MapBounds(const Spatial::Bounds& bounds, auto&& map)
 		{
-			Bounds result = {};
+			Spatial::Bounds result = {};
 			for (int corner = 0; corner < 8; corner++)
 			{
 				const Math::Vector3 point = map(Math::Vector3{ corner & 1 ? bounds.max.x : bounds.min.x, corner & 2 ? bounds.max.y : bounds.min.y,
 					corner & 4 ? bounds.max.z : bounds.min.z });
-				result = corner == 0 ? Bounds{ point, point } : Union(result, point);
+				result = corner == 0 ? Spatial::Bounds{ point, point } : Union(result, point);
 			}
 			return result;
 		}
 
 		// The bounds of the corners of the bounds in the other space.
-		Bounds ToMeshBounds(const MeshMap& map, const Bounds& bounds)
+		Spatial::Bounds ToMeshBounds(const MeshMap& map, const Spatial::Bounds& bounds)
 		{
 			return MapBounds(bounds, [&](const Math::Vector3& point) { return ToMesh(map, point); });
 		}
 
-		Bounds ToWorldBounds(const MeshMap& map, const Bounds& bounds)
+		Spatial::Bounds ToWorldBounds(const MeshMap& map, const Spatial::Bounds& bounds)
 		{
 			return MapBounds(bounds, [&](const Math::Vector3& point) { return ToWorld(map, point); });
 		}
 
-		Bounds Widen(const Bounds& bounds, float margin)
+		Spatial::Bounds Widen(const Spatial::Bounds& bounds, float margin)
 		{
 			const Math::Vector3 grow = { margin, margin, margin };
 			return { bounds.min - grow, bounds.max + grow };
@@ -1483,7 +1483,7 @@ namespace Physics
 			return ToContact(triangle.normal * -1.0f, points, contact);
 		}
 
-		float FurthestCorner(const Bounds& bounds, const Math::Vector3& point)
+		float FurthestCorner(const Spatial::Bounds& bounds, const Math::Vector3& point)
 		{
 			float furthest = 0.0f;
 			for (int corner = 0; corner < 8; corner++)
@@ -1561,7 +1561,7 @@ namespace Physics
 			const Sweep endB = Advance(b, seconds);
 			const float angleA = Math::Length(a.angularVelocity) * seconds;
 			const float angleB = Math::Length(b.angularVelocity) * seconds;
-			Bounds swept = Union(GetBounds(a.shape), GetBounds(endA.shape));
+			Spatial::Bounds swept = Union(GetBounds(a.shape), GetBounds(endA.shape));
 			const float meshReach = std::max(FurthestCorner(swept, b.shape.center), FurthestCorner(swept, endB.shape.center));
 			// shortcut: for a mesh that turns while it moves, widens by the arc of the turn but not by how the turn bends the path of
 			// the move in the space of the mesh; widen by the move times the angle too if fast bodies pass through such meshes.
@@ -2004,7 +2004,7 @@ namespace Physics
 		}
 		if (target.type == ShapeType::TriangleMesh)
 		{
-			const Bounds start = GetBounds(shape);
+			const Spatial::Bounds start = GetBounds(shape);
 			// Beyond the furthest corner of the mesh the sweep meets nothing, which keeps the swept bounds finite.
 			const float reachable = std::min(maxDistance, FurthestCorner(GetBounds(target), shape.center) + Math::Length(start.max - start.min));
 			Shape moved = shape;
@@ -2155,7 +2155,7 @@ namespace Physics
 		return std::nullopt;
 	}
 
-	Bounds GetBounds(const Shape& shape)
+	Spatial::Bounds GetBounds(const Shape& shape)
 	{
 		if (shape.type == ShapeType::TriangleMesh)
 		{
@@ -2164,13 +2164,13 @@ namespace Physics
 		if (shape.type == ShapeType::ConvexHull || shape.type == ShapeType::Triangle)
 		{
 			const MeshMap map = GetMeshMap(shape);
-			Bounds bounds = {};
+			Spatial::Bounds bounds = {};
 			const size_t count = shape.type == ShapeType::Triangle ? shape.corners.size() : shape.hull->vertices.size();
 			for (size_t i = 0; i < count; i++)
 			{
 				const Math::Vector3 point = shape.type == ShapeType::Triangle ? shape.center + AlongAxes(shape, shape.corners[i]) :
 					ToWorld(map, shape.hull->vertices[i]);
-				bounds = i == 0 ? Bounds{ point, point } : Union(bounds, point);
+				bounds = i == 0 ? Spatial::Bounds{ point, point } : Union(bounds, point);
 			}
 			return bounds;
 		}
@@ -2254,7 +2254,7 @@ namespace Physics
 			return false;
 		}
 		std::vector<uint32_t> found;
-		FindTriangles(*shape.triangleMesh, ToMeshBounds(GetMeshMap(shape), Widen(Bounds{ point, point }, tolerance + c_meshQueryMargin)), found);
+		FindTriangles(*shape.triangleMesh, ToMeshBounds(GetMeshMap(shape), Widen(Spatial::Bounds{ point, point }, tolerance + c_meshQueryMargin)), found);
 		for (const uint32_t index : found)
 		{
 			WorldTriangle triangle;

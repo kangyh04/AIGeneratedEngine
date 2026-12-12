@@ -11,7 +11,8 @@ namespace CustomEngine
 	// (MusicMuteButton) and one that drops the falling boxes again (BoxDropButton). Font: Assets\Fonts.
 	void CreateUIDemo(Scene::Level& level);
 
-	// Shows the frames per second and the mean frame time in the UI::Text of its game object, over each half second.
+	// Shows the frames per second, the mean frame time and the mean physics time per frame over each half second in the UI::Text of
+	// its game object, and of the game objects that draw how many the camera pass of the last frame drew.
 	CLASS()
 	class FrameStats : public Scene::Component
 	{
@@ -22,6 +23,7 @@ namespace CustomEngine
 	private:
 		float m_seconds = 0.0f;	// Since the text last changed.
 		int m_frames = 0;
+		float m_physicsMilliseconds = 0.0f;
 	};
 
 	// Mutes the music group on a click of the button of its game object and unmutes it on the next, and labels the button with

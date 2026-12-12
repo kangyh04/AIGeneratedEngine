@@ -28,6 +28,8 @@ if (const std::optional<Physics::RaycastHit> hit = physics.Raycast(origin, direc
 - `SetLayersCollide(a, b, collide)`: 레이어 쌍마다 충돌 여부. 처음에는 모든 쌍이 충돌한다. Level 파일에 저장하지 않으므로 Level을 읽은 뒤 코드로 정한다.
 - `Raycast(origin, direction, maxDistance, layerMask)`: 단위 방향. 가장 가까운 콜라이더를 돌려준다. 맞히지 않는 콜라이더(트리거 등), 마스크, Transform을 읽는 시점은 `Physics\PhysicsModule.h`가 정본이다.
 - `SweepSphere`·`SweepCapsule`·`SweepBox(..., direction, maxDistance, layerMask, ignored)`: 모양을 돌리지 않고 단위 방향으로 밀어, 처음 닿는 콜라이더(`SweepHit`: 콜라이더, 대상 표면의 점, 대상 바깥 법선, 거리)를 돌려준다. 시작에 겹친 콜라이더와 `ignored`(없으면 `nullptr`)는 맞지 않는다. 그 밖의 규칙은 `Raycast`와 같고, 정본은 `Physics\PhysicsModule.h`다.
+- `OverlapSphere`·`OverlapBox`(회전 포함)·`OverlapCapsule(..., layerMask, colliders)`: 모양에 닿거나 안에 들거나 모양을 품은 콜라이더로 벡터를 바꿔 채운다. 순서는 물체를 넣은 순서다. 트리거와 마스크 밖 레이어는 빠진다. 삼각형 `MeshCollider`는 트리거 겹침과 같은 규칙(삼각형에 닿음, 닫힌 메시면 안에 듦)이다.
+- `GetStats()`: 마지막 `Simulate`의 스텝 수와 시간, 넓은 단계 방식([usage/spatial.md](spatial.md)).
 
 ### 컴포넌트
 
@@ -75,7 +77,7 @@ public:
 - **이벤트 조건:** 쌍의 한쪽에 `Rigidbody`가 있거나 캐릭터 컨트롤러여야 이벤트가 난다. 정적 콜라이더끼리는 이벤트가 없다. 충돌 이벤트는 한쪽이 동적이고 둘 다 트리거가 아닐 때다.
 - **레이어:** 충돌하지 않는 레이어끼리는 밀지도 이벤트를 만들지도 않는다. 레이캐스트는 레이어 표 대신 마스크를 받는다.
 - **CCD:** 트리거는 CCD 대상이 아니라서 빠른 물체가 트리거를 지나칠 수 있다. 쌍당 충돌 횟수 상한, 빠른 회전, 아주 얇은 모양의 한계는 `Physics\Collision.h`의 `TimeOfImpact`와 `Physics\ImpulsePhysics.cpp`의 상수가 정본이다.
-- **Null 물리:** `-physics=null`은 아무것도 움직이지 않고 광선·쓸기에 아무것도 맞지 않는다. 캐릭터 컨트롤러도 움직이지 않는다. 메시 콜라이더는 메시를 읽지 않는다.
+- **Null 물리:** `-physics=null`은 아무것도 움직이지 않고 광선·쓸기에 아무것도 맞지 않으며 겹침 질의는 빈 결과다. 캐릭터 컨트롤러도 움직이지 않는다. 메시 콜라이더는 메시를 읽지 않는다.
 
 ## 프레임 시점
 
@@ -92,4 +94,4 @@ public:
 | 위치 | 내용 | 시험 |
 |---|---|---|
 | `Physics\PhysicsModule.h`, `Rigidbody.h`, `Collider.h`, `CharacterController.h`, `ContactListener.h` | 모듈 인터페이스, 컴포넌트, 이벤트 | `PhysicsTests` |
-| `Physics\ImpulsePhysics.cpp`, `Collision.*`, `ConvexHull.*`, `TriangleMesh.*`, `Bounds.h`, `BroadPhase.*`, `NullPhysics.cpp` | 구현([internals/physics.md](../internals/physics.md)) | `PhysicsTests` |
+| `Physics\ImpulsePhysics.cpp`, `Collision.*`, `ConvexHull.*`, `TriangleMesh.*`, `BroadPhase.*`, `NullPhysics.cpp`, `Spatial\Bounds.h`, `Spatial\Octree.*` | 구현([internals/physics.md](../internals/physics.md)) | `PhysicsTests` |

@@ -10,6 +10,13 @@ namespace Physics
 		class NullPhysics : public PhysicsModule
 		{
 		public:
+			explicit NullPhysics(BroadPhaseKind broadPhase) : m_broadPhase(broadPhase) {}
+
+			PhysicsStats GetStats() const override
+			{
+				return { m_broadPhase, 0, 0.0f };
+			}
+
 			void SetGravity(const Math::Vector3&) override {}
 			void SetLayersCollide(int32_t, int32_t, bool) override {}
 
@@ -35,6 +42,21 @@ namespace Physics
 				return std::nullopt;
 			}
 
+			void OverlapSphere(const Math::Vector3&, float, uint32_t, std::vector<Collider*>& colliders) const override
+			{
+				colliders.clear();
+			}
+
+			void OverlapBox(const Math::Vector3&, const Math::Vector3&, const Math::Quaternion&, uint32_t, std::vector<Collider*>& colliders) const override
+			{
+				colliders.clear();
+			}
+
+			void OverlapCapsule(const Math::Vector3&, const Math::Vector3&, float, uint32_t, std::vector<Collider*>& colliders) const override
+			{
+				colliders.clear();
+			}
+
 		private:
 			void AddRigidbody(Rigidbody&) override {}
 			void RemoveRigidbody(Rigidbody&) override {}
@@ -45,11 +67,13 @@ namespace Physics
 			{
 				return {};
 			}
+
+			BroadPhaseKind m_broadPhase;
 		};
 	}
 
-	std::unique_ptr<PhysicsModule> CreateNullPhysicsModule(BroadPhaseKind, const std::filesystem::path&)
+	std::unique_ptr<PhysicsModule> CreateNullPhysicsModule(BroadPhaseKind broadPhase, const std::filesystem::path&)
 	{
-		return std::make_unique<NullPhysics>();
+		return std::make_unique<NullPhysics>(broadPhase);
 	}
 }

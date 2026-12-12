@@ -94,6 +94,7 @@
     <ClInclude Include="AnimationDemo.h" />
     <ClInclude Include="AudioDemo.h" />
     <ClInclude Include="CharacterDemo.h" />
+    <ClInclude Include="CullingDemo.h" />
     <ClInclude Include="HillDemo.h" />
     <ClInclude Include="MeshDemo.h" />
     <ClInclude Include="ParticleDemo.h" />
@@ -108,6 +109,7 @@
     <ClCompile Include="AnimationDemo.cpp" />
     <ClCompile Include="AudioDemo.cpp" />
     <ClCompile Include="CharacterDemo.cpp" />
+    <ClCompile Include="CullingDemo.cpp" />
     <ClCompile Include="HillDemo.cpp" />
     <ClCompile Include="MeshDemo.cpp" />
     <ClCompile Include="ParticleDemo.cpp" />
