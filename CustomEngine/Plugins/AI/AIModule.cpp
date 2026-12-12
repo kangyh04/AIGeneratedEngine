@@ -5,6 +5,7 @@
 
 #include "..\..\Json\Json.h"
 #include "..\..\Physics\Collider.h"
+#include "..\..\Physics\Collision.h"
 #include "..\..\Physics\Rigidbody.h"
 #include "..\..\Scene\AssetPath.h"
 #include "..\..\Scene\Level.h"
@@ -63,7 +64,7 @@ namespace AI
 				m_leafTypes(std::move(leafTypes))
 			{
 				// Checks the settings now rather than when the first agent starts.
-				static_cast<void>(Navigation::NavMesh(m_settings, {}, {}));
+				static_cast<void>(Navigation::NavMesh(m_settings, {}, {}, {}));
 			}
 
 			std::shared_ptr<const TreeAsset> LoadTree(std::string_view path) override
@@ -129,7 +130,7 @@ namespace AI
 				if (!m_navMeshes.contains(&level))
 				{
 					const NavMeshShapes shapes = CollectNavMeshShapes(level);
-					m_navMeshes.try_emplace(&level, m_settings, shapes.boxes, shapes.spheres);
+					m_navMeshes.try_emplace(&level, m_settings, shapes.boxes, shapes.spheres, shapes.triangles);
 				}
 				m_agents.push_back(&agent);
 			}
@@ -198,6 +199,25 @@ namespace AI
 				{
 					const float largestScale = std::max({ std::abs(scale.x), std::abs(scale.y), std::abs(scale.z) });
 					shapes.spheres.push_back({ transform.position, sphere->radius * largestScale, gameObject->name });
+				}
+				else if (const Physics::MeshCollider* const mesh = dynamic_cast<const Physics::MeshCollider*>(collider))
+				{
+					if (!mesh->HasStarted())
+					{
+						throw std::logic_error(std::format("The MeshCollider of the game object \"{}\" has no mesh for the nav mesh of its level: "
+							"it starts after the first NavAgent of the level.", gameObject->name));
+					}
+					// The null physics module loads no meshes and collides nothing.
+					if (mesh->GetCollisionMesh() == nullptr)
+					{
+						continue;
+					}
+					const Physics::MeshMap map = Physics::GetMeshMap(Physics::GetWorldShape(*mesh));
+					const Physics::TriangleMesh& triangles = mesh->GetCollisionMesh()->triangles;
+					for (uint32_t triangle = 0; triangle < triangles.triangles.size(); triangle++)
+					{
+						shapes.triangles.push_back({ Physics::GetWorldTriangle(map, triangles, triangle), gameObject->name });
+					}
 				}
 			}
 		}

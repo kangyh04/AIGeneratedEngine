@@ -7,6 +7,7 @@
 #include "..\RHID3D12\D3D12Resources.h"
 
 #include "..\Plugins\Particles\ParticleSimulation.h"
+#include "..\Physics\TriangleMesh.h"
 #include "..\Environments\Half.h"
 
 #include "BufferQuadMeshShader.h"
@@ -1931,7 +1932,7 @@ namespace
 	// One particle that spawns at rest at the start, falls under standard gravity and bounces off the colliders over frames of
 	// c_fallSeconds; returns the particle after each frame.
 	std::vector<GpuParticle> Fall(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines, const Math::Vector3& start,
-		std::span<const Physics::Shape> colliders, float restitution, float friction)
+		std::span<const CustomEngine::FrameCollider> colliders, float restitution, float friction)
 	{
 		constexpr float c_lifetime = 100.0f;
 		const std::shared_ptr<Particles::ParticleEffect> effect = TestEffect(1, Particles::Blend::Additive);
@@ -1959,6 +1960,18 @@ namespace
 			path.push_back(ReadElements<GpuParticle>(native, instance.GetParticles()).at(0));
 		}
 		return path;
+	}
+
+	// The same with boxes and spheres.
+	std::vector<GpuParticle> Fall(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines, const Math::Vector3& start,
+		std::span<const Physics::Shape> shapes, float restitution, float friction)
+	{
+		std::vector<CustomEngine::FrameCollider> colliders;
+		for (const Physics::Shape& shape : shapes)
+		{
+			colliders.push_back({ shape, nullptr });
+		}
+		return Fall(device, pipelines, start, colliders, restitution, friction);
 	}
 
 	bool StaysOutside(const std::vector<GpuParticle>& path, const Physics::Shape& shape)
@@ -2049,7 +2062,7 @@ namespace
 			const std::vector<GpuParticle> path = Fall(device, pipelines, above, most, c_restitution, c_friction);
 			Check(StaysOutside(path, flat) && FirstBounce(path).has_value(), "the last of the most colliders that an instance takes counts");
 
-			const std::vector<Physics::Shape> tooMany(Particles::c_maxColliders + 1, flat);
+			const std::vector<CustomEngine::FrameCollider> tooMany(Particles::c_maxColliders + 1, { flat, nullptr });
 			const std::shared_ptr<Particles::ParticleEffect> effect = TestEffect(1, Particles::Blend::Additive);
 			effect->collision = true;
 			CustomEngine::ParticleInstance instance(device, effect, "Test particles with too many colliders");
@@ -2061,6 +2074,125 @@ namespace
 					*samples);
 			}, "more colliders than an instance takes throw");
 			device.SubmitFrame();
+		}
+	}
+
+	// A grid of 8 x 8 squares over x and z from -1 to 1 at y = 0, two triangles each, facing up.
+	Physics::TriangleMesh GridMesh()
+	{
+		constexpr uint32_t c_squares = 8;
+		constexpr float c_side = 2.0f / static_cast<float>(c_squares);
+		std::vector<Math::Vector3> positions;
+		for (uint32_t row = 0; row <= c_squares; row++)
+		{
+			for (uint32_t column = 0; column <= c_squares; column++)
+			{
+				positions.push_back({ -1.0f + c_side * static_cast<float>(column), 0.0f, -1.0f + c_side * static_cast<float>(row) });
+			}
+		}
+		std::vector<std::array<uint32_t, 3>> triangles;
+		for (uint32_t row = 0; row < c_squares; row++)
+		{
+			for (uint32_t column = 0; column < c_squares; column++)
+			{
+				const uint32_t corner = row * (c_squares + 1) + column;
+				const uint32_t next = corner + c_squares + 1;
+				triangles.push_back({ corner, next, corner + 1 });
+				triangles.push_back({ corner + 1, next, next + 1 });
+			}
+		}
+		return Physics::BuildTriangleMesh(positions, triangles);
+	}
+
+	// The mesh at the center, turned by the angle about z and scaled along its own axes.
+	Physics::Shape MeshShape(const Physics::TriangleMesh& mesh, const Math::Vector3& center, float angleZ, const Math::Vector3& scale)
+	{
+		Physics::Shape shape = TestBox(center, {}, angleZ);
+		shape.type = Physics::ShapeType::TriangleMesh;
+		shape.triangleMesh = &mesh;
+		shape.meshAxes = { Math::Vector3{ scale.x, 0.0f, 0.0f }, Math::Vector3{ 0.0f, scale.y, 0.0f }, Math::Vector3{ 0.0f, 0.0f, scale.z } };
+		return shape;
+	}
+
+	// A particle falls onto a mesh, also from high enough to move more than its size in a frame, and bounces off it as off the top
+	// of a box, turned, scaled and mirrored; it passes through the back of the triangles, and a box beside the mesh still counts.
+	void TestParticleMeshCollision(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines)
+	{
+		constexpr float c_restitution = 0.5f;
+		constexpr float c_friction = 0.5f;
+		constexpr float c_slope = std::numbers::pi_v<float> / 6.0f;
+		constexpr float c_tolerance = c_fallTolerance;
+		constexpr float c_high = 3.0f;	// Lands at about 7.6 m/s, 0.13 m in a frame, more than the size of the particle.
+		const Physics::TriangleMesh mesh = GridMesh();
+		const CustomEngine::ParticleMesh gpuMesh(device, CustomEngine::PackMesh(mesh, "Test grid"), "Test grid");
+		const auto colliders = [&](const Math::Vector3& center, float angleZ, const Math::Vector3& scale)
+		{
+			return std::vector<CustomEngine::FrameCollider>{ { MeshShape(mesh, center, angleZ, scale), &gpuMesh } };
+		};
+		const Math::Vector3 above = { 0.0f, 1.0f, 0.0f };
+		const Math::Vector3 unit = { 1.0f, 1.0f, 1.0f };
+
+		const Physics::Shape placed = MeshShape(mesh, { 1.0f, 2.0f, 3.0f }, c_slope, { -2.0f, 1.0f, 0.5f });
+		const CustomEngine::GpuCollider gpu = CustomEngine::ToGpu({ placed, &gpuMesh });
+		const Physics::MeshMap map = Physics::GetMeshMap(placed);
+		const auto same = [](const Math::Vector3& a, const Math::Vector3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+		Check(gpu.shape == static_cast<uint32_t>(Physics::ShapeType::TriangleMesh) && same(gpu.center, map.origin) &&
+			same(gpu.axisX, map.columns[0]) && same(gpu.axisY, map.columns[1]) && same(gpu.axisZ, map.columns[2]) &&
+			gpu.meshNodes == gpuMesh.GetNodes() && gpu.meshTriangles == gpuMesh.GetTriangles(),
+			"a mesh collider goes to the GPU with the map of physics and the buffers of its mesh");
+		CheckThrows<std::invalid_argument>([&] { CustomEngine::ToGpu({ placed, nullptr }); }, "a mesh collider without its mesh throws");
+
+		const auto staysAbove = [&](const std::vector<GpuParticle>& path, float height)
+		{
+			return std::ranges::all_of(path, [&](const GpuParticle& particle) { return particle.position[1] >= height + c_fallRadius - c_tolerance; });
+		};
+
+		{
+			const std::vector<GpuParticle> path = Fall(device, pipelines, above, colliders({}, 0.0f, unit), c_restitution, c_friction);
+			const std::optional<size_t> bounce = FirstBounce(path);
+			Check(staysAbove(path, 0.0f), "a particle that falls onto a mesh stays above it");
+			Check(bounce.has_value() && *bounce > 0 && std::abs(path[*bounce].position[1] - c_fallRadius) < c_tolerance &&
+				Near(path[*bounce].velocity[1], -c_restitution * (path[*bounce - 1].velocity[1] + Particles::c_standardGravity * c_fallSeconds)),
+				"it lands on the mesh and bounces up with the restitution of its speed into it, as off a box");
+		}
+		{
+			const std::vector<GpuParticle> path = Fall(device, pipelines, { 0.1f, c_high, 0.2f }, colliders({}, 0.0f, unit), 0.0f, 0.0f);
+			Check(staysAbove(path, 0.0f) && std::abs(path.back().position[1] - c_fallRadius) < c_tolerance && AtRest(path.back()),
+				"a particle that moves more than its size in a frame lands on the mesh and rests on it without a restitution");
+		}
+		{
+			// Mirrored along x and stretched, the grid still faces up; mirrored along y it faces down.
+			const std::vector<GpuParticle> mirrored = Fall(device, pipelines, { 0.3f, c_high, 0.0f }, colliders({ 0.0f, -0.2f, 0.0f }, 0.0f,
+				{ -2.0f, 1.0f, 0.5f }), c_restitution, c_friction);
+			Check(staysAbove(mirrored, -0.2f) && FirstBounce(mirrored).has_value(), "a mesh mirrored along x and scaled still faces up");
+			const std::vector<GpuParticle> back = Fall(device, pipelines, above, colliders({}, 0.0f, { 1.0f, -1.0f, 1.0f }), c_restitution,
+				c_friction);
+			const std::vector<GpuParticle> free = Fall(device, pipelines, above, std::span<const CustomEngine::FrameCollider>(), c_restitution,
+				c_friction);
+			// Through the plane its center is in front within its radius, and moves out as from the front, as in physics.
+			Check(!FirstBounce(back).has_value() && std::ranges::equal(back, free, [&](const GpuParticle& a, const GpuParticle& b)
+				{ return std::abs(a.position[1] - b.position[1]) <= c_fallRadius + c_tolerance; }) && back.back().position[1] < -1.0f,
+				"a particle passes through the back of the triangles, moved by at most its radius from where it would fall without them");
+		}
+		{
+			const std::vector<GpuParticle> path = Fall(device, pipelines, above, colliders({}, c_slope, unit), c_restitution, c_friction);
+			const std::optional<size_t> bounce = FirstBounce(path);
+			// Above the turned grid, or past its edge along its x axis.
+			const auto aboveSlope = [&](const GpuParticle& particle)
+			{
+				const float alongX = particle.position[0] * std::cos(c_slope) + particle.position[1] * std::sin(c_slope);
+				const float height = -particle.position[0] * std::sin(c_slope) + particle.position[1] * std::cos(c_slope);
+				return height >= c_fallRadius - c_tolerance || std::abs(alongX) > 1.0f;
+			};
+			Check(std::ranges::all_of(path, aboveSlope) && bounce.has_value() && path[*bounce].velocity[0] < -c_tolerance,
+				"it bounces off a turned mesh toward the low side, down the slope");
+		}
+		{
+			std::vector<CustomEngine::FrameCollider> both = colliders({}, 0.0f, unit);
+			const Physics::Shape box = TestBox({ 3.0f, 0.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, 0.0f);
+			both.push_back({ box, nullptr });
+			const std::vector<GpuParticle> path = Fall(device, pipelines, { 3.0f, 1.0f, 0.0f }, both, c_restitution, c_friction);
+			Check(StaysOutside(path, box) && FirstBounce(path).has_value(), "a box after a mesh in the colliders still counts");
 		}
 	}
 
@@ -2299,6 +2431,7 @@ int main()
 			TestParticleSort(*device, particlePipelines);
 			TestParticleDraw(*device, particlePipelines);
 			TestParticleCollision(*device, particlePipelines);
+			TestParticleMeshCollision(*device, particlePipelines);
 			TestParticleDepthFade(*device, particlePipelines);
 			TestParticleShadow(*device, particlePipelines);
 		}

@@ -6,8 +6,13 @@
 #include "..\..\RHI\Device.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <span>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace CustomEngine
 {
@@ -47,6 +52,101 @@ namespace CustomEngine
 	// The samples of the color and size over the life of the effect, which ParticleInstance reads.
 	std::unique_ptr<RHI::Buffer> CreateLifetimeBuffer(RHI::Device& device, const Particles::ParticleEffect& effect, const char* name);
 
+	// The particles collide with meshes of at most this many triangles, so that the triangles and the tree over them each fit in one
+	// buffer that both APIs can view (RHI::c_maxWritableBufferSize): a tree of n triangles has fewer than 2n nodes.
+	constexpr uint32_t c_maxParticleMeshTriangles = 1u << 21;
+
+	// These structures match the ones of the same names in ParticleSimulateComputeShader.hlsl.
+
+	// A node of the tree of Physics::TriangleMesh::nodes, its bounds in the space of the mesh.
+	struct GpuMeshNode
+	{
+		Math::Vector3 min;
+		uint32_t first;	// Of a leaf, its first triangle in GpuMesh::triangles; of an inner node, its second child.
+		Math::Vector3 max;
+		uint32_t count;	// The triangles of a leaf; 0 for an inner node, whose first child follows it.
+	};
+
+	// The corners of a triangle in the space of the mesh, counterclockwise seen from the side that it faces.
+	struct GpuMeshTriangle
+	{
+		Math::Vector3 a;
+		// Bit i is set where a neighbor covers the edge from corner i to the next, flat or bending towards the front
+		// (Physics::EdgeKind::Inner): only the faces push there.
+		uint32_t innerEdges;
+		Math::Vector3 b;
+		float paddingB;
+		Math::Vector3 c;
+		float paddingC;
+	};
+
+	struct GpuMesh
+	{
+		std::vector<GpuMeshNode> nodes;			// Physics::TriangleMesh::nodes, in their order.
+		std::vector<GpuMeshTriangle> triangles;	// In the order of the leaves (Physics::TriangleMesh::order).
+	};
+
+	// The triangles and the tree of the mesh as the particle shader reads them. Throws std::invalid_argument for a mesh of more than
+	// c_maxParticleMeshTriangles triangles.
+	GpuMesh PackMesh(const Physics::TriangleMesh& mesh, const std::string& path);
+
+	// A box, or a sphere whose radius is halfX, or a mesh: then the center and the axes are those of Physics::MeshMap, which puts its
+	// point p at center + axisX p.x + axisY p.y + axisZ p.z, and meshNodes and meshTriangles are the bindless indices of its GpuMesh.
+	struct GpuCollider
+	{
+		Math::Vector3 center;
+		uint32_t shape;	// Physics::ShapeType: Box, Sphere or TriangleMesh, also for a convex hull.
+		Math::Vector3 axisX;
+		float halfX;
+		Math::Vector3 axisY;
+		float halfY;
+		Math::Vector3 axisZ;
+		float halfZ;
+		uint32_t meshNodes;
+		uint32_t meshTriangles;
+		uint32_t padding[2];
+	};
+
+	// A GpuMesh in buffers that ParticleInstance reads.
+	class ParticleMesh
+	{
+	public:
+		// The device must outlive the mesh.
+		ParticleMesh(RHI::Device& device, const GpuMesh& mesh, const std::string& name);
+
+		uint32_t GetNodes() const { return m_nodes->GetBindlessIndex(); }
+		uint32_t GetTriangles() const { return m_triangles->GetBindlessIndex(); }
+
+	private:
+		std::unique_ptr<RHI::Buffer> m_nodes;
+		std::unique_ptr<RHI::Buffer> m_triangles;
+	};
+
+	// The ParticleMesh of each mesh file and kind that particles collide with, uploaded when first asked for and kept while this lives.
+	class ParticleMeshes
+	{
+	public:
+		// The device must outlive the meshes.
+		explicit ParticleMeshes(RHI::Device& device) : m_device(device) {}
+
+		// The triangles of the collision mesh (Physics::CollisionMesh::triangles). Throws as PackMesh.
+		const ParticleMesh& Get(const Physics::CollisionMesh& mesh);
+
+	private:
+		RHI::Device& m_device;
+		std::map<std::pair<std::string, bool>, std::unique_ptr<ParticleMesh>> m_meshes;	// By path and convex.
+	};
+
+	// A collider that the particles of an instance bounce off.
+	struct FrameCollider
+	{
+		Physics::Shape shape;		// A box, a sphere, a convex hull or a triangle mesh.
+		const ParticleMesh* mesh;	// The triangles of a convex hull or a triangle mesh; nullptr for a box or a sphere.
+	};
+
+	// The collider as the particle shader reads it. Throws std::invalid_argument for a convex hull or a triangle mesh without a mesh.
+	GpuCollider ToGpu(const FrameCollider& collider);
+
 	// What moves the particles of an instance in a frame.
 	struct ParticleFrame
 	{
@@ -56,8 +156,8 @@ namespace CustomEngine
 		Math::Matrix4x4 emitter;		// World matrix of the emitter, where particles spawn.
 		Math::Vector3 cameraPosition;	// For sorting.
 		Math::Vector3 cameraForward;
-		// For an effect with collision, at most Particles::c_maxColliders shapes that the particles bounce off.
-		std::span<const Physics::Shape> colliders;
+		// For an effect with collision, at most Particles::c_maxColliders colliders that the particles bounce off.
+		std::span<const FrameCollider> colliders;
 	};
 
 	// How the particles are drawn.

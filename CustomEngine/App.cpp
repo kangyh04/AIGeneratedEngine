@@ -357,7 +357,7 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 			m_world.AddModule(plugin.createModule(m_world, assetRoot));
 		}
 	}
-	m_world.AddModule(physics.value(broadPhase.value));
+	m_world.AddModule(physics.value(broadPhase.value, assetRoot));
 	m_world.AddModule(audio.value(assetRoot));
 
 	ShowWindow(m_window.get(), showCommand);

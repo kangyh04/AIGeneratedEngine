@@ -8,8 +8,10 @@
 #include "..\Plugins\Particles\ParticleColliders.h"
 #include "..\Plugins\Particles\ParticleEffect.h"
 #include "..\Plugins\Particles\ParticleModule.h"
+#include "..\Plugins\Particles\ParticleSimulation.h"
 #include "..\Plugins\Particles\ParticleSystem.h"
 #include "..\Physics\Collider.h"
+#include "..\Physics\PhysicsModule.h"
 #include "..\Scene\AssetPath.h"
 #include "..\Scene\LevelFile.h"
 #include "..\Scene\World.h"
@@ -21,6 +23,7 @@
 #include <process.h>
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -485,13 +488,31 @@ namespace
 		Check(Advance(effect, wrapping, 0.1f).sequence == 0xFFFFFFFEu && wrapping.sequence == 4, "the sequence counts modulo 2^32");
 	}
 
+	using Particles::Collider;
 	using Physics::Shape;
 	using Physics::ShapeType;
+
+	// The assets that the build converts, beside the test program in x64\<configuration>.
+	std::filesystem::path BuiltAssets()
+	{
+		std::wstring path(MAX_PATH, L'\0');
+		const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+		path.resize(length);
+		return std::filesystem::path(path).parent_path() / "Assets";
+	}
+
+	constexpr char c_capsuleMesh[] = "Meshes/Capsule/Capsule.mesh";
+	constexpr char c_pedestalMesh[] = "Meshes/Pedestal.mesh";	// Of few enough vertices for a convex hull.
 
 	bool Near(const Math::Vector3& a, const Math::Vector3& b)
 	{
 		constexpr float c_tolerance = 1e-6f;
 		return std::abs(a.x - b.x) < c_tolerance && std::abs(a.y - b.y) < c_tolerance && std::abs(a.z - b.z) < c_tolerance;
+	}
+
+	bool Same(const Math::Vector3& a, const Math::Vector3& b)
+	{
+		return a.x == b.x && a.y == b.y && a.z == b.z;
 	}
 
 	template <typename TCollider>
@@ -517,31 +538,123 @@ namespace
 		Physics::SphereCollider& sphere = AddCollider<Physics::SphereCollider>(second, "Sphere", { -1.0f, 0.0f, 0.0f });
 		sphere.GetGameObject().transform.scale = { 1.0f, -3.0f, 2.0f };
 
-		std::vector<Shape> shapes;
-		Particles::CollectColliders(world, shapes);
-		Check(shapes.size() == 2, "the box and the sphere, without the trigger, the inactive one and the game object without a collider");
-		if (shapes.size() != 2)
+		std::vector<Collider> colliders;
+		Particles::CollectColliders(world, colliders);
+		Check(colliders.size() == 2 && colliders[0].mesh == nullptr && colliders[1].mesh == nullptr,
+			"the box and the sphere, without the trigger, the inactive one and the game object without a collider");
+		if (colliders.size() != 2)
 		{
 			return;
 		}
-		const Shape& boxShape = shapes[0];
+		const Shape& boxShape = colliders[0].shape;
 		Check(boxShape.type == ShapeType::Box && Near(boxShape.center, { 1.0f, 2.0f, 3.0f }), "the box first, at its position");
 		Check(boxShape.halfExtents[0] == 1.0f && boxShape.halfExtents[1] == 1.0f && boxShape.halfExtents[2] == 0.75f,
 			"half the size of the box times the absolute scale of each axis");
 		Check(Near(boxShape.axes[0], { 0.0f, 0.0f, -1.0f }) && Near(boxShape.axes[1], { 0.0f, 1.0f, 0.0f }) && Near(boxShape.axes[2], { 1.0f, 0.0f, 0.0f }),
 			"the axes of the box turned with its game object");
-		Check(shapes[1].type == ShapeType::Sphere && Near(shapes[1].center, { -1.0f, 0.0f, 0.0f }) && shapes[1].radius == 1.5f,
+		const Shape& sphereShape = colliders[1].shape;
+		Check(sphereShape.type == ShapeType::Sphere && Near(sphereShape.center, { -1.0f, 0.0f, 0.0f }) && sphereShape.radius == 1.5f,
 			"the sphere of the next level, its radius times the largest absolute scale");
 
 		// A Rigidbody moves its game object between frames; each collection reads where it is then.
 		sphere.GetGameObject().transform.position = { -1.0f, -2.0f, 0.0f };
-		shapes.clear();
-		Particles::CollectColliders(world, shapes);
-		Check(shapes.size() == 2 && Near(shapes[1].center, { -1.0f, -2.0f, 0.0f }), "a collider that moved is collected where it is now");
+		colliders.clear();
+		Particles::CollectColliders(world, colliders);
+		Check(colliders.size() == 2 && Near(colliders[1].shape.center, { -1.0f, -2.0f, 0.0f }), "a collider that moved is collected where it is now");
+
+		AddCollider<Physics::MeshCollider>(first, "Mesh", {}).mesh = "Meshes/Rock.mesh";
+		colliders.clear();
+		Particles::CollectColliders(world, colliders);
+		Check(colliders.size() == 2, "a mesh collider that has not started gives nothing, as physics does not collide it yet");
 
 		box.size = { 0.0f, 2.0f, 3.0f };
-		CheckThrows<std::invalid_argument>([&] { Particles::CollectColliders(world, shapes); }, { "\"Box\"", "BoxCollider" },
+		CheckThrows<std::invalid_argument>([&] { Particles::CollectColliders(world, colliders); }, { "\"Box\"", "BoxCollider" },
 			"a collider that physics cannot use throws as in physics, naming its game object");
+	}
+
+	// Mesh colliders that started give their shapes and collision meshes, whose triangles and tree the particle shader takes as
+	// physics built them: the triangles of the mesh, or of the faces of the hull of a convex one.
+	void TestMeshColliders()
+	{
+		const std::filesystem::path built = BuiltAssets();
+		for (const char* const path : { c_capsuleMesh, c_pedestalMesh })
+		{
+			if (!std::filesystem::exists(built / path))
+			{
+				Check(false, std::format("the converted mesh is at {}", (built / path).string()));
+				return;
+			}
+		}
+		World world;
+		Level& level = world.AddLevel();
+		world.AddModule(Physics::CreateImpulsePhysicsModule(Physics::BroadPhaseKind::AabbTree, built));
+		Physics::MeshCollider& triangles = AddCollider<Physics::MeshCollider>(level, "Triangles", { 1.0f, 0.0f, 0.0f });
+		triangles.mesh = c_capsuleMesh;
+		triangles.GetGameObject().transform.scale = { 2.0f, -1.0f, 0.5f };
+		Physics::MeshCollider& hull = AddCollider<Physics::MeshCollider>(level, "Hull", { -1.0f, 0.0f, 0.0f });
+		hull.mesh = c_pedestalMesh;
+		hull.convex = true;
+		world.Update(Physics::c_fixedStepSeconds);
+
+		std::vector<Collider> colliders;
+		Particles::CollectColliders(world, colliders);
+		Check(colliders.size() == 2 && colliders[0].mesh == triangles.GetCollisionMesh() && colliders[1].mesh == hull.GetCollisionMesh() &&
+			colliders[0].shape.type == ShapeType::TriangleMesh && colliders[1].shape.type == ShapeType::ConvexHull,
+			"started mesh colliders give their shapes and collision meshes");
+		if (colliders.size() != 2 || colliders[0].mesh == nullptr || colliders[1].mesh == nullptr)
+		{
+			return;
+		}
+		const Physics::MeshMap map = Physics::GetMeshMap(colliders[0].shape);
+		Check(Near(map.origin, { 1.0f, 0.0f, 0.0f }) && Near(map.columns[0], { 2.0f, 0.0f, 0.0f }) && Near(map.columns[1], { 0.0f, -1.0f, 0.0f }) &&
+			Near(map.columns[2], { 0.0f, 0.0f, 0.5f }) && map.determinant < 0.0f, "the shape puts the mesh where its game object is, scaled and mirrored");
+
+		for (const Collider& collider : colliders)
+		{
+			const Physics::TriangleMesh& mesh = collider.mesh->triangles;
+			const CustomEngine::GpuMesh packed = CustomEngine::PackMesh(mesh, collider.mesh->path);
+			bool sameNodes = packed.nodes.size() == mesh.nodes.size();
+			for (size_t i = 0; sameNodes && i < mesh.nodes.size(); i++)
+			{
+				const Physics::TriangleMesh::Node& node = mesh.nodes[i];
+				const CustomEngine::GpuMeshNode& gpu = packed.nodes[i];
+				sameNodes = Same(gpu.min, node.bounds.min) && Same(gpu.max, node.bounds.max) && gpu.first == node.first && gpu.count == node.count;
+			}
+			bool sameTriangles = packed.triangles.size() == mesh.triangles.size() && mesh.order.size() == mesh.triangles.size();
+			int innerCount = 0;
+			for (size_t i = 0; sameTriangles && i < mesh.order.size(); i++)
+			{
+				const Physics::TriangleMesh::Triangle& triangle = mesh.triangles[mesh.order[i]];
+				const std::array<uint32_t, 3>& corners = triangle.vertices;
+				const CustomEngine::GpuMeshTriangle& gpu = packed.triangles[i];
+				uint32_t innerEdges = 0;
+				for (uint32_t edge = 0; edge < 3; edge++)
+				{
+					innerEdges |= triangle.edges[edge] == Physics::EdgeKind::Inner ? 1u << edge : 0u;
+				}
+				sameTriangles = Same(gpu.a, mesh.vertices[corners[0]]) && Same(gpu.b, mesh.vertices[corners[1]]) &&
+					Same(gpu.c, mesh.vertices[corners[2]]) && gpu.innerEdges == innerEdges;
+				innerCount += std::popcount(innerEdges);
+			}
+			const bool convex = collider.mesh->convex;
+			Check(sameNodes && sameTriangles && innerCount > 0, std::format("the packed {} has the nodes of the tree of physics and the "
+				"triangles of its leaves in their order, each with its corners in their order and the edges that neighbors cover: {} of them",
+				convex ? "convex pedestal" : "triangle capsule", innerCount));
+			if (convex)
+			{
+				size_t faceTriangles = 0;
+				for (const Physics::ConvexHull::Face& face : collider.mesh->hull.faces)
+				{
+					faceTriangles += face.vertexCount - 2;
+				}
+				Check(mesh.triangles.size() == faceTriangles, "a convex collider gives the triangles of the faces of its hull");
+			}
+		}
+
+		Physics::TriangleMesh tooLarge;
+		tooLarge.triangles.resize(size_t{ CustomEngine::c_maxParticleMeshTriangles } + 1);
+		CheckThrows<std::invalid_argument>([&] { CustomEngine::PackMesh(tooLarge, "Meshes/Large.mesh"); },
+			{ "at most 2097152 triangles", "2097153", "\"Meshes/Large.mesh\"" }, "a mesh of more triangles than particles take throws");
 	}
 
 	Shape MakeSphere(const Math::Vector3& center, float radius)
@@ -568,52 +681,67 @@ namespace
 	{
 		constexpr Math::Vector3 c_point = { 0.0f, 0.0f, 0.0f };
 		constexpr size_t c_extra = 8;
-		std::vector<Shape> nearest;
+		std::vector<Collider> nearest;
 
-		std::vector<Shape> few;
+		std::vector<Collider> few;
 		for (size_t i = 0; i < Particles::c_maxColliders; i++)
 		{
-			few.push_back(MakeSphere({ 100.0f - static_cast<float>(i), 0.0f, 0.0f }, 0.5f));
+			few.push_back({ MakeSphere({ 100.0f - static_cast<float>(i), 0.0f, 0.0f }, 0.5f), nullptr });
 		}
 		Particles::SelectNearest(few, c_point, nearest);
-		Check(nearest.size() == Particles::c_maxColliders && nearest.front().center.x == 100.0f && nearest.back().center.x == few.back().center.x,
-			"up to the limit, every shape in its order");
+		Check(nearest.size() == Particles::c_maxColliders && nearest.front().shape.center.x == 100.0f &&
+			nearest.back().shape.center.x == few.back().shape.center.x, "up to the limit, every shape in its order");
 
 		// Spheres of radius 0.5 at x = 1 + i, given farthest first.
-		std::vector<Shape> many;
+		std::vector<Collider> many;
 		for (size_t i = Particles::c_maxColliders + c_extra; i-- > 0;)
 		{
-			many.push_back(MakeSphere({ 1.0f + static_cast<float>(i), 0.0f, 0.0f }, 0.5f));
+			many.push_back({ MakeSphere({ 1.0f + static_cast<float>(i), 0.0f, 0.0f }, 0.5f), nullptr });
 		}
+		const std::vector<Collider> spheres = many;
 		Particles::SelectNearest(many, c_point, nearest);
 		bool ordered = nearest.size() == Particles::c_maxColliders;
 		for (size_t i = 0; ordered && i < nearest.size(); i++)
 		{
-			ordered = nearest[i].center.x == 1.0f + static_cast<float>(i);
+			ordered = nearest[i].shape.center.x == 1.0f + static_cast<float>(i);
 		}
 		Check(ordered, "past the limit, the nearest spheres, nearest first, without the farthest");
 
 		// The surface of a long box is near while its center is the farthest; a rotated box reaches the point only with its rotation.
-		many.push_back(MakeBox({ 100.0f, 0.0f, 0.0f }, { 99.75f, 1.0f, 1.0f }));
-		many.push_back(MakeBox({ 0.0f, -1.3f, 0.0f }, { 1.0f, 1.0f, 1.0f }, std::numbers::pi_v<float> / 4.0f));
+		many.push_back({ MakeBox({ 100.0f, 0.0f, 0.0f }, { 99.75f, 1.0f, 1.0f }), nullptr });
+		many.push_back({ MakeBox({ 0.0f, -1.3f, 0.0f }, { 1.0f, 1.0f, 1.0f }, std::numbers::pi_v<float> / 4.0f), nullptr });
 		Particles::SelectNearest(many, c_point, nearest);
-		Check(nearest.size() == Particles::c_maxColliders && nearest[0].type == ShapeType::Box && nearest[0].center.y == -1.3f,
+		Check(nearest.size() == Particles::c_maxColliders && nearest[0].shape.type == ShapeType::Box && nearest[0].shape.center.y == -1.3f,
 			"the rotated box that holds the point, at the distance 0, first");
-		Check(nearest.size() == Particles::c_maxColliders && nearest[1].type == ShapeType::Box && nearest[1].center.x == 100.0f,
+		Check(nearest.size() == Particles::c_maxColliders && nearest[1].shape.type == ShapeType::Box && nearest[1].shape.center.x == 100.0f,
 			"the long box by the distance 0.25 to its surface, before the nearest sphere at 0.5");
-		Check(nearest.size() == Particles::c_maxColliders && nearest.back().center.x == static_cast<float>(Particles::c_maxColliders) - 2.0f,
-			"the boxes push the two farthest of the spheres out");
+		Check(nearest.size() == Particles::c_maxColliders &&
+			nearest.back().shape.center.x == static_cast<float>(Particles::c_maxColliders) - 2.0f, "the boxes push the two farthest of the spheres out");
 
-		std::vector<Shape> ties(Particles::c_maxColliders + 1, MakeSphere({ 2.0f, 0.0f, 0.0f }, 1.0f));
+		// A mesh by the distance to its bounds, here 0.3 to a long quad whose center is far.
+		const std::vector<Math::Vector3> corners = { { -1.0f, 0.0f, -1.0f }, { 1.0f, 0.0f, -1.0f }, { 1.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 1.0f } };
+		const std::vector<std::array<uint32_t, 3>> quad = { { 0, 2, 1 }, { 0, 3, 2 } };
+		const Physics::TriangleMesh quadMesh = Physics::BuildTriangleMesh(corners, quad);
+		Shape meshShape = MakeBox({ 50.15f, 0.0f, 0.0f }, {});
+		meshShape.type = ShapeType::TriangleMesh;
+		meshShape.triangleMesh = &quadMesh;
+		meshShape.meshAxes = { Math::Vector3{ 49.85f, 0.0f, 0.0f }, Math::Vector3{ 0.0f, 1.0f, 0.0f }, Math::Vector3{ 0.0f, 0.0f, 1.0f } };
+		std::vector<Collider> withMesh = spheres;
+		withMesh.push_back({ meshShape, nullptr });
+		Particles::SelectNearest(withMesh, c_point, nearest);
+		Check(nearest.size() == Particles::c_maxColliders && nearest[0].shape.type == ShapeType::TriangleMesh &&
+			nearest[1].shape.center.x == 1.0f, "a mesh 0.3 from its bounds before the nearest sphere at 0.5, though its center is far");
+
+		std::vector<Collider> ties(Particles::c_maxColliders + 1, { MakeSphere({ 2.0f, 0.0f, 0.0f }, 1.0f), nullptr });
 		for (size_t i = 0; i < ties.size(); i++)
 		{
-			ties[i].axes[0].x = static_cast<float>(i);	// Marks the order; spheres do not use their axes.
+			ties[i].shape.axes[0].x = static_cast<float>(i);	// Marks the order; spheres do not use their axes.
 		}
 		Particles::SelectNearest(ties, c_point, nearest);
 		bool stable = nearest.size() == Particles::c_maxColliders;
 		for (size_t i = 0; stable && i < nearest.size(); i++)
 		{
-			stable = nearest[i].axes[0].x == static_cast<float>(i);
+			stable = nearest[i].shape.axes[0].x == static_cast<float>(i);
 		}
 		Check(stable, "shapes at the same distance keep their order");
 	}
@@ -841,6 +969,7 @@ int main()
 		TestLoop();
 		TestRing();
 		TestCollectColliders();
+		TestMeshColliders();
 		TestSelectNearest();
 
 		const TemporaryFolder folder;

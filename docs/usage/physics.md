@@ -1,8 +1,8 @@
 # 물리 (사용법)
 
-엔진이 직접 구현한 강체 물리다. 상자·구 콜라이더, 동적·키네마틱 강체, 트리거, 충돌 레이어, 레이캐스트와 쓸기 질의, 연속 충돌 감지(CCD)가 있다. 같은 장면에 같은 프레임 시간을 주면 결과가 비트 단위로 같다.
+엔진이 직접 구현한 강체 물리다. 상자·구·메시 콜라이더, 동적·키네마틱 강체, 트리거, 충돌 레이어, 레이캐스트와 쓸기 질의, 연속 충돌 감지(CCD)가 있다. 같은 장면에 같은 프레임 시간을 주면 결과가 비트 단위로 같다.
 
-캐릭터 컨트롤러는 [usage/character-controller.md](character-controller.md)에 있다.
+캐릭터 컨트롤러는 [usage/character-controller.md](character-controller.md), 메시 콜라이더는 [usage/mesh-collider.md](mesh-collider.md)에 있다.
 
 엔진 내부 구조는 [internals/physics.md](../internals/physics.md)에 있다.
 
@@ -36,6 +36,7 @@ if (const std::optional<Physics::RaycastHit> hit = physics.Raycast(origin, direc
 | `Physics::Rigidbody` | `mass`(kg, > 0), `kinematic`, `continuous` | 있으면 움직인다. 동적 물체는 중력과 접촉으로, 키네마틱 물체는 코드가 옮긴 Transform을 따라가며 동적 물체를 민다(밀리지 않는다). `continuous`는 동적 물체의 CCD. 코드 전용 `linearVelocity`·`angularVelocity`(월드, m/s·rad/s) |
 | `Physics::BoxCollider` | `size`(변 길이, m) | 상자 |
 | `Physics::SphereCollider` | `radius`(m) | 구 |
+| `Physics::MeshCollider` | `mesh`(에셋 경로), `convex` | 메시 파일의 볼록 껍질 또는 삼각형([usage/mesh-collider.md](mesh-collider.md)) |
 | `Physics::CharacterController` | `radius`, `height`, `slopeLimit`, `stepOffset`, `skinWidth`, `pushSpeed` | 게임 코드가 `Move`로 움직이는 키네마틱 캡슐([usage/character-controller.md](character-controller.md)) |
 | 콜라이더 공통(`Physics::Collider`) | `friction`, `restitution`(0~1), `trigger`, `layer`(0~`c_layerCount`−1) | 트리거는 밀지 않고 겹침만 알린다 |
 
@@ -74,7 +75,7 @@ public:
 - **이벤트 조건:** 쌍의 한쪽에 `Rigidbody`가 있거나 캐릭터 컨트롤러여야 이벤트가 난다. 정적 콜라이더끼리는 이벤트가 없다. 충돌 이벤트는 한쪽이 동적이고 둘 다 트리거가 아닐 때다.
 - **레이어:** 충돌하지 않는 레이어끼리는 밀지도 이벤트를 만들지도 않는다. 레이캐스트는 레이어 표 대신 마스크를 받는다.
 - **CCD:** 트리거는 CCD 대상이 아니라서 빠른 물체가 트리거를 지나칠 수 있다. 쌍당 충돌 횟수 상한, 빠른 회전, 아주 얇은 모양의 한계는 `Physics\Collision.h`의 `TimeOfImpact`와 `Physics\ImpulsePhysics.cpp`의 상수가 정본이다.
-- **Null 물리:** `-physics=null`은 아무것도 움직이지 않고 광선·쓸기에 아무것도 맞지 않는다. 캐릭터 컨트롤러도 움직이지 않는다.
+- **Null 물리:** `-physics=null`은 아무것도 움직이지 않고 광선·쓸기에 아무것도 맞지 않는다. 캐릭터 컨트롤러도 움직이지 않는다. 메시 콜라이더는 메시를 읽지 않는다.
 
 ## 프레임 시점
 
@@ -84,11 +85,11 @@ public:
 
 ## 데모
 
-`TechDemo\PhysicsDemo.cpp`가 바닥과 떨어지는 상자 프리팹(`Assets\Prefabs\FallingBox.json`)을 만든다. 상자의 충돌음은 `TechDemo\AudioDemo.h`의 `HitSound`가 `ContactListener`로 낸다. 캐릭터 컨트롤러 데모는 `TechDemo\CharacterDemo.cpp`다.
+`TechDemo\PhysicsDemo.cpp`가 바닥과 떨어지는 상자 프리팹(`Assets\Prefabs\FallingBox.json`)을 만든다. 상자의 충돌음은 `TechDemo\AudioDemo.h`의 `HitSound`가 `ContactListener`로 낸다. 캐릭터 컨트롤러 데모는 `TechDemo\CharacterDemo.cpp`, 메시 콜라이더 데모는 `TechDemo\HillDemo.cpp`다.
 
 ## 관련 소스와 시험
 
 | 위치 | 내용 | 시험 |
 |---|---|---|
 | `Physics\PhysicsModule.h`, `Rigidbody.h`, `Collider.h`, `CharacterController.h`, `ContactListener.h` | 모듈 인터페이스, 컴포넌트, 이벤트 | `PhysicsTests` |
-| `Physics\ImpulsePhysics.cpp`, `Collision.*`, `BroadPhase.*`, `NullPhysics.cpp` | 구현([internals/physics.md](../internals/physics.md)) | `PhysicsTests` |
+| `Physics\ImpulsePhysics.cpp`, `Collision.*`, `ConvexHull.*`, `TriangleMesh.*`, `Bounds.h`, `BroadPhase.*`, `NullPhysics.cpp` | 구현([internals/physics.md](../internals/physics.md)) | `PhysicsTests` |

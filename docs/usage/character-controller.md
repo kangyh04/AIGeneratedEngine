@@ -99,6 +99,7 @@ void PlayerSounds::OnControllerColliderHit(const Physics::ControllerColliderHit&
 
 - **동적 강체:** 캐릭터에 부딪혀 밀려난다. 떨어지는 상자는 머리 위에 얹힌다. 동적 강체와는 충돌 이벤트가 난다.
 - **트리거:** 키네마틱 `Rigidbody`처럼 트리거 이벤트를 낸다.
+- **메시 콜라이더:** 볼록·삼각형 방식 위를 걷는다. 경사 한도는 삼각형 면의 기울기로 보고, 삼각형 뒷면 쪽에서는 지나간다([usage/mesh-collider.md](mesh-collider.md)).
 - **레이캐스트·쓸기:** `Raycast`와 쓸기 질의는 캐릭터에 맞는다. 자기 캡슐을 빼려면 쓸기의 `ignored`에 컨트롤러를 넘긴다.
 - **컨트롤러끼리:** `Move`에서 서로 막는다. 키네마틱끼리라서 시뮬레이션 접촉은 없다.
 - **레이어:** `Move`는 컨트롤러 레이어와 충돌하지 않는 레이어(`SetLayersCollide`)의 콜라이더를 지나간다.
@@ -110,7 +111,7 @@ void PlayerSounds::OnControllerColliderHit(const Physics::ControllerColliderHit&
 - **캡슐 자세:** 캡슐은 월드 y축으로 서고, 게임오브젝트 위치가 캡슐 중심이다. Transform의 회전·크기는 캡슐에 쓰지 않는다. 메시만 돈다.
 - **긴 이동과 계단:** 한 번의 `Move`가 옆으로 `stepOffset / tan(slopeLimit)`보다 멀리 가면, 그만큼 높은 계단도 오른다. 프레임이 길어 이동이 길면 여러 번 나눠 부른다(`ImpulsePhysics.cpp`의 `shortcut:`).
 - **계단 높이 경계:** 높이가 `stepOffset`과 거의 같은 계단은 오르지 못할 수 있다. 쓸기 허용 오차(`Physics\Collision.h`의 `c_castTolerance`) 때문이다.
-- **상자 모서리:** 모서리 위 면이 땅이고, 모서리가 서 있던 높이 + `stepOffset` 이하이면 상자 모서리 위에 선다.
+- **상자·메시 모서리:** 모서리 위 면이 땅이고, 모서리가 서 있던 높이 + `stepOffset` 이하이면 상자 모서리 위에 선다.
 - **밀린 상자의 회전:** 캡슐과 상자는 한 점으로 닿아서 밀린 상자가 돌 수 있다.
 - **콜백 안의 접지:** `OnControllerColliderHit` 안의 `IsGrounded()`는 이전 `Move`의 값이다.
 - **성능:** `Move`와 쓸기 질의는 모든 콜라이더를 검사한다(넓은 단계를 쓰지 않음, `shortcut:`).

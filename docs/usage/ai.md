@@ -35,8 +35,8 @@ constexpr Plugin c_plugins[] = { { .createModule = CreateMyAIModule }, /* ... */
 | `maxClimb` | 이어지는 계단 높이 |
 | `maxSlopeDegrees` | 걷는 면의 최대 기울기 |
 
-- **재료:** Level의 갱신 대상 `BoxCollider`·`SphereCollider` 중 트리거가 아니고 Rigidbody가 없는 것(물리가 움직이지 않는 콜라이더)이다.
-- **만드는 때:** 그 Level의 첫 `NavAgent`가 시작할 때 한 번 만든다. 그 뒤 콜라이더를 바꿔도 메시는 그대로다.
+- **재료:** Level의 갱신 대상 `BoxCollider`·`SphereCollider`·`MeshCollider` 중 트리거가 아니고 Rigidbody가 없는 것(물리가 움직이지 않는 콜라이더)이다. 메시 콜라이더는 삼각형(볼록 방식은 껍질 면)을 표면으로 넣는다([usage/mesh-collider.md](mesh-collider.md)).
+- **만드는 때:** 그 Level의 첫 `NavAgent`가 시작할 때 한 번 만든다. 그 뒤 콜라이더를 바꿔도 메시는 그대로다. 그때 아직 시작하지 않은 `MeshCollider`가 있으면 `std::logic_error`이므로 메시 콜라이더를 `NavAgent`보다 먼저 만든다.
 - **양자화:** 반지름·키는 칸 단위로 올림하고, `maxClimb`는 내림한다. 이웃 칸과 높이가 `maxClimb`보다 크게 다른 곳도 가파른 면으로 본다.
 
 ### NavAgent

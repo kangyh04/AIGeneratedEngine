@@ -4,6 +4,7 @@
 #include "AnimationDemo.h"
 #include "AudioDemo.h"
 #include "CharacterDemo.h"
+#include "HillDemo.h"
 #include "MeshDemo.h"
 #include "ParticleDemo.h"
 #include "PhysicsDemo.h"
@@ -36,7 +37,7 @@ namespace
 
 	// A camera that the input moves, looking down at a rotating cube, the physics demo around the cube, the animation demo above
 	// it, the sprite demo around and over everything, the fox of the mesh demo moving by the AI demo, music, a campfire, and behind
-	// the camera a character to control on a course of its own.
+	// the camera a character to control on a course of its own, with a hill of one mesh on its right.
 	void CreateScene(Scene::World& world, const std::filesystem::path& assetRoot)
 	{
 		Scene::Level& level = world.AddLevel();
@@ -61,6 +62,7 @@ namespace
 		CreateUIDemo(level);
 		CreateParticleDemo(world, assetRoot);
 		CreateCharacterDemo(world, *camera);
+		CreateHillDemo(world);
 	}
 
 	// Their modules come after the graphics module and before the physics module, in this order.

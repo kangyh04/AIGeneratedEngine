@@ -16,8 +16,9 @@ namespace CustomEngine
 	// of each system in a ring of its own: in every frame in which the world would update the system (Scene::World::CanTick), as the
 	// particle module moved its emitter, and not at all in the others. Effects with collision bounce off the colliders of the world
 	// nearest to their emitter (Particles::SelectNearest). A system that leaves the world loses its particles. Loads each texture
-	// once, when a frame first needs it, and keeps the rings, so a new device needs a new pass, which starts without particles.
-	// Throws std::runtime_error for a texture that cannot be loaded.
+	// and the triangles of each collision mesh once, when a frame first needs them, and keeps the rings, so a new device needs a new
+	// pass, which starts without particles. Throws std::runtime_error for a texture that cannot be loaded, and as
+	// ParticleMeshes::Get for a collision mesh that particles cannot take.
 	class ParticlePass final : public WorldPass
 	{
 	public:
@@ -75,8 +76,10 @@ namespace CustomEngine
 		std::map<uint64_t, Instance> m_instances;	// By the instance number of the system.
 		// Of the frame, kept so that their memory is reused.
 		std::vector<DrawItem> m_draws;
-		std::vector<Physics::Shape> m_colliders;
-		std::vector<Physics::Shape> m_nearest;
+		std::vector<Particles::Collider> m_colliders;
+		std::vector<Particles::Collider> m_nearest;
+		std::vector<FrameCollider> m_frameColliders;
+		ParticleMeshes m_meshes;
 		bool m_updated = false;	// Update ran since the last Draw.
 	};
 

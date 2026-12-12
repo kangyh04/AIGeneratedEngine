@@ -1,7 +1,9 @@
 // Tests the physics modules through worlds that use them: falling, resting, stacking, bouncing, friction, kinematic bodies, inactive
 // game objects, the lifetime of the components, fixed steps, determinism, the null module, rays, triggers, contact events, layers,
 // continuous bodies, saving and loading, and invalid setups; the tests in which pairs start and end run with every broad phase.
-// Also tests the distance and the time of impact of shapes, the broad phases themselves and that they give the same results.
+// Also tests the distance and the time of impact of shapes, the broad phases themselves and that they give the same results, and
+// mesh colliders: convex hulls and their mass, triangle meshes and their tree, one-sided triangles, queries, controllers,
+// continuous bodies and triggers on meshes, and loading mesh files.
 // Prints every failed check and returns 1 if there is one.
 
 #include "TestListener.h"
@@ -12,7 +14,16 @@
 #include "..\Physics\Collision.h"
 #include "..\Physics\PhysicsModule.h"
 #include "..\Physics\Rigidbody.h"
+#include "..\Meshes\MeshFile.h"
 #include "..\Scene\LevelFile.h"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 #include <algorithm>
 #include <bit>
@@ -20,7 +31,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -28,6 +41,7 @@
 #include <optional>
 #include <random>
 #include <source_location>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -138,8 +152,9 @@ namespace
 		{ Physics::BroadPhaseKind::AllPairs, "all pairs" },
 	};
 
-	// Of the worlds that the tests make.
+	// Of the worlds that the tests make. Mesh tests write their mesh files under the asset root.
 	Physics::BroadPhaseKind g_broadPhase = c_broadPhases[0].kind;
+	std::filesystem::path g_assetRoot;
 
 	constexpr float c_step = Physics::c_fixedStepSeconds;
 	constexpr Quaternion c_noRotation = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -153,7 +168,7 @@ namespace
 
 		explicit TestWorld(Physics::CreatePhysicsFunction createPhysics = Physics::CreateImpulsePhysicsModule) : level(world.AddLevel())
 		{
-			world.AddModule(createPhysics(g_broadPhase));
+			world.AddModule(createPhysics(g_broadPhase, g_assetRoot));
 		}
 
 		void Run(float seconds)
@@ -2920,11 +2935,1469 @@ namespace
 				ControllerOf(character).Move({ 0.0f, -1.0f, 0.0f });
 			}, "slope limit 0", "a move of a controller whose property changed to one that it cannot use throws");
 	}
+
+	// ------------------------------------------------------------------------------------------------------------- Meshes
+
+	using Physics::MeshCollider;
+	using Corners = std::array<uint32_t, 3>;
+
+	constexpr std::array<Vector3, 3> c_unitAxes = { Vector3{ 1.0f, 0.0f, 0.0f }, Vector3{ 0.0f, 1.0f, 0.0f }, Vector3{ 0.0f, 0.0f, 1.0f } };
+	constexpr Vector3 c_upward = { 0.0f, 1.0f, 0.0f };
+	constexpr Vector3 c_downward = { 0.0f, -1.0f, 0.0f };
+
+	// The triangles of a test mesh, each counterclockwise seen from its front: Cross(b - a, c - a) points out of its front.
+	struct TestMesh
+	{
+		std::vector<Vector3> positions;
+		std::vector<Corners> triangles;
+	};
+
+	Vector3 FrontNormal(const TestMesh& mesh, const Corners& triangle)
+	{
+		const Vector3& a = mesh.positions[triangle[0]];
+		return Math::Normalize(Math::Cross(mesh.positions[triangle[1]] - a, mesh.positions[triangle[2]] - a));
+	}
+
+	// The mesh as the mesh converter writes it: each triangle with three vertices of its own, whose normal is that of its front, and
+	// its corners clockwise seen from its front, in meshlets of at most c_maxMeshletVertices vertices.
+	Meshes::MeshData ToMeshData(const TestMesh& mesh)
+	{
+		constexpr uint32_t c_trianglesPerMeshlet = Meshes::c_maxMeshletVertices / Meshes::c_cornersPerTriangle;
+		static_assert(c_trianglesPerMeshlet <= Meshes::c_maxMeshletTriangles);
+		Meshes::MeshData data;
+		for (size_t first = 0; first < mesh.triangles.size(); first += c_trianglesPerMeshlet)
+		{
+			const uint32_t count = static_cast<uint32_t>(std::min<size_t>(c_trianglesPerMeshlet, mesh.triangles.size() - first));
+			data.meshlets.push_back({ static_cast<uint32_t>(data.meshletVertices.size()), count * Meshes::c_cornersPerTriangle,
+				static_cast<uint32_t>(data.triangles.size()), count });
+			for (uint32_t i = 0; i < count; i++)
+			{
+				const Corners& triangle = mesh.triangles[first + i];
+				const Vector3 normal = FrontNormal(mesh, triangle);
+				for (const uint32_t corner : { triangle[0], triangle[2], triangle[1] })
+				{
+					data.meshletVertices.push_back(static_cast<uint32_t>(data.vertices.size()));
+					data.vertices.push_back({ mesh.positions[corner], { 0.0f, 0.0f }, normal, { 1.0f, 0.0f, 0.0f, 1.0f } });
+				}
+				const uint32_t local = i * Meshes::c_cornersPerTriangle;
+				data.triangles.push_back(Meshes::PackTriangle(local, local + 1, local + 2));
+			}
+		}
+		data.submeshes.push_back({ .firstMeshlet = 0, .meshletCount = static_cast<uint32_t>(data.meshlets.size()),
+			.baseColor = { 1.0f, 1.0f, 1.0f, 1.0f }, .metallic = 0.0f, .roughness = 1.0f, .normalScale = 1.0f, .occlusionStrength = 1.0f,
+			.emissive = { 0.0f, 0.0f, 0.0f } });
+		return data;
+	}
+
+	void WriteAsset(const std::string& assetPath, std::span<const std::byte> bytes)
+	{
+		const std::filesystem::path path = g_assetRoot / std::filesystem::path(assetPath);
+		std::filesystem::create_directories(path.parent_path());
+		std::ofstream file(path, std::ios::binary | std::ios::trunc);
+		file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+		if (!file)
+		{
+			throw std::runtime_error("Cannot write a test mesh file.");
+		}
+	}
+
+	// Writes the mesh under the asset root and returns its asset path.
+	std::string WriteMesh(const std::string& name, const TestMesh& mesh)
+	{
+		const std::string path = "Meshes/" + name + ".mesh";
+		WriteAsset(path, Meshes::SaveMesh(ToMeshData(mesh)));
+		return path;
+	}
+
+	// Sets the asset root of the worlds made while it lives.
+	struct AssetRootFor
+	{
+		explicit AssetRootFor(const std::filesystem::path& root) : previous(g_assetRoot)
+		{
+			g_assetRoot = root;
+		}
+
+		~AssetRootFor()
+		{
+			g_assetRoot = previous;
+		}
+
+		const std::filesystem::path previous;
+	};
+
+	// The assets that the build converts, beside the test program in x64\<configuration>.
+	std::filesystem::path BuiltAssets()
+	{
+		std::wstring path(MAX_PATH, L'\0');
+		const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+		path.resize(length);
+		return std::filesystem::path(path).parent_path() / "Assets";
+	}
+
+	// Two triangles of the corners, which go around the quad, facing the side that `front` points to.
+	void AddQuad(TestMesh& mesh, const std::array<Vector3, 4>& corners, const Vector3& front)
+	{
+		const uint32_t first = static_cast<uint32_t>(mesh.positions.size());
+		mesh.positions.insert(mesh.positions.end(), corners.begin(), corners.end());
+		for (Corners triangle : { Corners{ first, first + 1, first + 2 }, Corners{ first, first + 2, first + 3 } })
+		{
+			if (Math::Dot(FrontNormal(mesh, triangle), front) < 0.0f)
+			{
+				std::swap(triangle[1], triangle[2]);
+			}
+			mesh.triangles.push_back(triangle);
+		}
+	}
+
+	// Turns each triangle to face away from the point inside the convex mesh.
+	void FaceOut(TestMesh& mesh, const Vector3& inside)
+	{
+		for (Corners& triangle : mesh.triangles)
+		{
+			if (Math::Dot(FrontNormal(mesh, triangle), mesh.positions[triangle[0]] - inside) < 0.0f)
+			{
+				std::swap(triangle[1], triangle[2]);
+			}
+		}
+	}
+
+	// A closed box of the half extents around the origin, its faces split into two triangles each.
+	TestMesh BoxMesh(const Vector3& half)
+	{
+		constexpr float c_around[4][2] = { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f } };
+		const std::array<float, 3> extents = { half.x, half.y, half.z };
+		TestMesh mesh;
+		for (int axis = 0; axis < 3; axis++)
+		{
+			for (const float side : { -1.0f, 1.0f })
+			{
+				std::array<Vector3, 4> corners;
+				for (int i = 0; i < 4; i++)
+				{
+					std::array<float, 3> coordinates;
+					coordinates[axis] = side * extents[axis];
+					coordinates[(axis + 1) % 3] = c_around[i][0] * extents[(axis + 1) % 3];
+					coordinates[(axis + 2) % 3] = c_around[i][1] * extents[(axis + 2) % 3];
+					corners[i] = { coordinates[0], coordinates[1], coordinates[2] };
+				}
+				AddQuad(mesh, corners, c_unitAxes[axis] * side);
+			}
+		}
+		return mesh;
+	}
+
+	// The tetrahedron of the origin and the three unit points on the axes.
+	TestMesh TetrahedronMesh()
+	{
+		TestMesh mesh = { { { 0.0f, 0.0f, 0.0f }, c_unitAxes[0], c_unitAxes[1], c_unitAxes[2] }, { { 0, 1, 2 }, { 0, 1, 3 }, { 0, 2, 3 }, { 1, 2, 3 } } };
+		FaceOut(mesh, { 0.25f, 0.25f, 0.25f });
+		return mesh;
+	}
+
+	// The regular icosahedron whose vertices are at the radius from the origin.
+	TestMesh Icosahedron(float radius)
+	{
+		constexpr float c_golden = std::numbers::phi_v<float>;
+		const float scale = radius / std::sqrt(1.0f + c_golden * c_golden);
+		TestMesh mesh;
+		for (const float a : { -1.0f, 1.0f })
+		{
+			for (const float b : { -1.0f, 1.0f })
+			{
+				mesh.positions.push_back(Vector3{ 0.0f, a, b * c_golden } * scale);
+				mesh.positions.push_back(Vector3{ a, b * c_golden, 0.0f } * scale);
+				mesh.positions.push_back(Vector3{ b * c_golden, 0.0f, a } * scale);
+			}
+		}
+		// Its faces are the triples of vertices an edge apart from each other.
+		const float edge = 2.0f * scale;
+		const auto adjacent = [&](uint32_t i, uint32_t j) { return std::abs(Math::Length(mesh.positions[i] - mesh.positions[j]) - edge) < 1e-3f * edge; };
+		const uint32_t count = static_cast<uint32_t>(mesh.positions.size());
+		for (uint32_t i = 0; i < count; i++)
+		{
+			for (uint32_t j = i + 1; j < count; j++)
+			{
+				for (uint32_t k = j + 1; k < count; k++)
+				{
+					if (adjacent(i, j) && adjacent(j, k) && adjacent(i, k))
+					{
+						mesh.triangles.push_back({ i, j, k });
+					}
+				}
+			}
+		}
+		FaceOut(mesh, { 0.0f, 0.0f, 0.0f });
+		return mesh;
+	}
+
+	// Points spread evenly over the sphere of the radius around the origin (a Fibonacci lattice).
+	std::vector<Vector3> SpherePoints(int count, float radius)
+	{
+		const float goldenAngle = std::numbers::pi_v<float> * (3.0f - std::sqrt(5.0f));
+		std::vector<Vector3> points;
+		for (int i = 0; i < count; i++)
+		{
+			const float y = 1.0f - 2.0f * (static_cast<float>(i) + 0.5f) / static_cast<float>(count);
+			const float ring = std::sqrt(1.0f - y * y);
+			const float angle = goldenAngle * static_cast<float>(i);
+			points.push_back(Vector3{ ring * std::cos(angle), y, ring * std::sin(angle) } * radius);
+		}
+		return points;
+	}
+
+	// A height field over x and z, with the cells along each split into two triangles that face up.
+	TestMesh GridMesh(float minX, float maxX, float minZ, float maxZ, int cells, const std::function<float(float, float)>& height)
+	{
+		TestMesh mesh;
+		const auto vertex = [&](int i, int j) { return static_cast<uint32_t>(i * (cells + 1) + j); };
+		for (int i = 0; i <= cells; i++)
+		{
+			for (int j = 0; j <= cells; j++)
+			{
+				const float x = minX + (maxX - minX) * static_cast<float>(i) / static_cast<float>(cells);
+				const float z = minZ + (maxZ - minZ) * static_cast<float>(j) / static_cast<float>(cells);
+				mesh.positions.push_back({ x, height(x, z), z });
+			}
+		}
+		for (int i = 0; i < cells; i++)
+		{
+			for (int j = 0; j < cells; j++)
+			{
+				mesh.triangles.push_back({ vertex(i, j), vertex(i, j + 1), vertex(i + 1, j) });
+				mesh.triangles.push_back({ vertex(i + 1, j), vertex(i, j + 1), vertex(i + 1, j + 1) });
+			}
+		}
+		return mesh;
+	}
+
+	float Flat(float, float)
+	{
+		return 0.0f;
+	}
+
+	// A square of the half width in the plane x = `x`, facing -x.
+	TestMesh WallMesh(float x, float halfWidth)
+	{
+		TestMesh mesh;
+		AddQuad(mesh, { Vector3{ x, -halfWidth, -halfWidth }, Vector3{ x, halfWidth, -halfWidth }, Vector3{ x, halfWidth, halfWidth },
+			Vector3{ x, -halfWidth, halfWidth } }, { -1.0f, 0.0f, 0.0f });
+		return mesh;
+	}
+
+	GameObject* AddMesh(Level& level, const char* name, const std::string& mesh, bool convex, const Vector3& position, bool dynamic,
+		const Quaternion& rotation = c_noRotation)
+	{
+		GameObject* const gameObject = level.CreateGameObject(name);
+		gameObject->transform.position = position;
+		gameObject->transform.rotation = rotation;
+		MeshCollider* const collider = gameObject->AddComponent<MeshCollider>();
+		collider->mesh = mesh;
+		collider->convex = convex;
+		if (dynamic)
+		{
+			gameObject->AddComponent<Rigidbody>();
+		}
+		return gameObject;
+	}
+
+	MeshCollider& MeshOf(GameObject* gameObject)
+	{
+		return *gameObject->GetComponent<MeshCollider>();
+	}
+
+	// The lowest point of the vertices of the mesh where the game object has it.
+	float LowestPoint(const GameObject* gameObject, const TestMesh& mesh)
+	{
+		const Scene::Transform& transform = gameObject->transform;
+		float lowest = FLT_MAX;
+		for (const Vector3& position : mesh.positions)
+		{
+			const Vector3 scaled = { position.x * transform.scale.x, position.y * transform.scale.y, position.z * transform.scale.z };
+			lowest = std::min(lowest, (transform.position + Math::Rotate(scaled, transform.rotation)).y);
+		}
+		return lowest;
+	}
+
+	// Checks that every point is inside or on each face, that each face is flat and convex and turns counterclockwise seen from
+	// outside, that the vertices are some of the points and that the faces, edges and vertices make a sphere (V - E + F = 2).
+	void CheckHull(const Physics::ConvexHull& hull, std::span<const Vector3> points, const std::string& name)
+	{
+		constexpr float c_tolerance = 1e-4f;
+		bool unit = true;
+		bool inside = true;
+		bool flat = true;
+		bool convex = true;
+		for (const Physics::ConvexHull::Face& face : hull.faces)
+		{
+			unit = unit && std::abs(Math::Length(face.normal) - 1.0f) < c_tolerance;
+			for (const Vector3& point : points)
+			{
+				inside = inside && Math::Dot(face.normal, point) - face.offset <= c_tolerance;
+			}
+			for (uint32_t i = 0; i < face.vertexCount; i++)
+			{
+				const auto corner = [&](uint32_t k) { return hull.vertices[hull.faceVertices[face.firstVertex + (i + k) % face.vertexCount]]; };
+				flat = flat && std::abs(Math::Dot(face.normal, corner(0)) - face.offset) <= c_tolerance;
+				convex = convex && Math::Dot(Math::Cross(corner(1) - corner(0), corner(2) - corner(1)), face.normal) > 0.0f;
+			}
+		}
+		const bool fromPoints = std::ranges::all_of(hull.vertices, [&](const Vector3& vertex)
+			{
+				return std::ranges::any_of(points, [&](const Vector3& point) { return SameBits(point, vertex); });
+			});
+		Check(unit, name + ": the normals of the faces have the length 1");
+		Check(inside, name + ": every point is inside or on every face");
+		Check(flat, name + ": the corners of each face are on its plane");
+		Check(convex, name + ": each face is convex and counterclockwise seen from outside");
+		Check(fromPoints, name + ": the vertices are some of the points");
+		const int euler = static_cast<int>(hull.vertices.size()) - static_cast<int>(hull.edges.size()) + static_cast<int>(hull.faces.size());
+		Check(euler == 2, std::format("{}: {} vertices - {} edges + {} faces is 2", name, hull.vertices.size(), hull.edges.size(),
+			hull.faces.size()));
+	}
+
+	void TestQuickhull()
+	{
+		// A cube, each corner twice, with points inside.
+		std::vector<Vector3> cube;
+		for (int corner = 0; corner < 8; corner++)
+		{
+			const Vector3 point = { corner & 1 ? 1.0f : -1.0f, corner & 2 ? 1.0f : -1.0f, corner & 4 ? 1.0f : -1.0f };
+			cube.push_back(point);
+			cube.push_back(point);
+		}
+		cube.push_back({ 0.0f, 0.0f, 0.0f });
+		cube.push_back({ 0.5f, -0.2f, 0.1f });
+		const Physics::ConvexHull cubeHull = Physics::BuildConvexHull(cube);
+		CheckHull(cubeHull, cube, "the hull of a cube");
+		Check(cubeHull.vertices.size() == 8 && cubeHull.faces.size() == 6 && cubeHull.edges.size() == 12,
+			std::format("the hull of a cube with each corner twice has 8 vertices ({}), 6 faces ({}) and 12 edges ({})", cubeHull.vertices.size(),
+				cubeHull.faces.size(), cubeHull.edges.size()));
+		CheckNear("the volume of the hull of a cube", cubeHull.volume, 8.0, 1e-5);
+		CheckNear("the centroid of the hull of a cube", cubeHull.centroid, { 0.0f, 0.0f, 0.0f }, 1e-6);
+
+		const TestMesh icosahedron = Icosahedron(1.0f);
+		const Physics::ConvexHull icosahedronHull = Physics::BuildConvexHull(icosahedron.positions);
+		CheckHull(icosahedronHull, icosahedron.positions, "the hull of an icosahedron");
+		Check(icosahedronHull.vertices.size() == 12 && icosahedronHull.faces.size() == 20 && icosahedronHull.edges.size() == 30,
+			"the hull of an icosahedron has 12 vertices, 20 faces and 30 edges");
+		const double edge = 2.0 / std::sqrt(1.0 + std::numbers::phi * std::numbers::phi);
+		CheckNear("the volume of the hull of an icosahedron", icosahedronHull.volume, 5.0 / 12.0 * (3.0 + std::sqrt(5.0)) * edge * edge * edge, 1e-5);
+
+		std::mt19937 random(7);
+		std::uniform_real_distribution<float> coordinate(-1.0f, 1.0f);
+		std::vector<Vector3> cloud;
+		for (int i = 0; i < 300; i++)
+		{
+			cloud.push_back({ coordinate(random), coordinate(random), coordinate(random) });
+		}
+		CheckHull(Physics::BuildConvexHull(cloud), cloud, "the hull of a random cloud");
+
+		const auto throws = [](std::vector<Vector3> points, const char* part, const std::string& what)
+		{
+			CheckThrows<std::invalid_argument>([&] { Physics::BuildConvexHull(points); }, part, what);
+		};
+		throws({}, "0 different points, fewer than 4", "the hull of no points throws");
+		throws({ { 1.0f, 2.0f, 3.0f } }, "1 different points, fewer than 4", "the hull of one point throws");
+		throws(std::vector<Vector3>(10, { 1.0f, 2.0f, 3.0f }), "1 different points, fewer than 4", "the hull of one point ten times throws");
+		throws({ { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } }, "3 different points, fewer than 4",
+			"the hull of four points of which two are the same throws");
+		throws({ { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }, { 2.0f, 2.0f, 2.0f }, { 3.0f, 3.0f, 3.0f }, { -1.0f, -1.0f, -1.0f } }, "lie on one line",
+			"the hull of points on a line throws");
+		std::vector<Vector3> plane;
+		for (int i = 0; i < 25; i++)
+		{
+			plane.push_back({ static_cast<float>(i % 5), static_cast<float>(i / 5), 2.0f });
+		}
+		throws(plane, "lie in one plane", "the hull of points in one plane throws");
+		throws(SpherePoints(300, 1.0f), "has more than 255 vertices, more than the limit of 255 vertices and 255 faces. Make a simpler mesh for collision.",
+			"the hull of 300 points on a sphere throws");
+		throws(SpherePoints(200, 1.0f), "faces, more than the limit of 255 vertices and 255 faces. Make a simpler mesh for collision.",
+			"the hull of 200 points on a sphere, which has more than 255 faces, throws");
+		throws({ { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, std::numeric_limits<float>::infinity() } },
+			"is not finite", "the hull of a point that is not finite throws");
+	}
+
+	// Checks that the mass frame is that of a box of the size around the origin, for the mass 1: each principal axis along an axis
+	// of the box with the moment of inertia of the box around it.
+	void CheckBoxMass(const Physics::MassFrame& frame, const Vector3& size, const std::string& name)
+	{
+		const std::array<float, 3> sizes = { size.x, size.y, size.z };
+		CheckNear(name + ": the center of mass", frame.center, { 0.0f, 0.0f, 0.0f }, 1e-5);
+		for (int i = 0; i < 3; i++)
+		{
+			const Vector3 axis = Math::Rotate(c_unitAxes[i], frame.rotation);
+			const std::array<float, 3> components = { std::abs(axis.x), std::abs(axis.y), std::abs(axis.z) };
+			const int along = static_cast<int>(std::ranges::max_element(components) - components.begin());
+			CheckNear(std::format("{}: principal axis {} along an axis of the box", name, i), components[along], 1.0, 1e-5);
+			const float a = sizes[(along + 1) % 3];
+			const float b = sizes[(along + 2) % 3];
+			CheckNear(std::format("{}: the moment of inertia around principal axis {}", name, i), frame.inertia[i], (a * a + b * b) / 12.0f, 1e-5);
+		}
+	}
+
+	void TestHullMass()
+	{
+		const Physics::ConvexHull brick = Physics::BuildConvexHull(BoxMesh({ 1.0f, 0.5f, 0.25f }).positions);
+		CheckBoxMass(Physics::ComputeMassFrame(brick, c_unitSize), { 2.0f, 1.0f, 0.5f }, "a box-shaped hull");
+		const Physics::ConvexHull cube = Physics::BuildConvexHull(BoxMesh({ 0.5f, 0.5f, 0.5f }).positions);
+		CheckBoxMass(Physics::ComputeMassFrame(cube, { 2.0f, 1.0f, 0.5f }), { 2.0f, 1.0f, 0.5f }, "a cube hull scaled to a box");
+		CheckBoxMass(Physics::ComputeMassFrame(cube, { -2.0f, 1.0f, -0.5f }), { 2.0f, 1.0f, 0.5f }, "a cube hull scaled to a mirrored box");
+
+		// The tetrahedron of the origin and the unit points has its center of mass at a quarter of each; around it, its moments of
+		// inertia are 1/16 twice and 1/10 around (1, 1, 1).
+		const Physics::ConvexHull tetrahedron = Physics::BuildConvexHull(TetrahedronMesh().positions);
+		CheckNear("the volume of the tetrahedron hull", tetrahedron.volume, 1.0 / 6.0, 1e-6);
+		for (const Vector3& scale : { Vector3{ 1.0f, 1.0f, 1.0f }, Vector3{ -1.0f, 1.0f, 1.0f }, Vector3{ 2.0f, 1.0f, 1.0f } })
+		{
+			const Physics::MassFrame frame = Physics::ComputeMassFrame(tetrahedron, scale);
+			const std::string name = std::format("the tetrahedron hull scaled by ({}, {}, {})", scale.x, scale.y, scale.z);
+			CheckNear(name + ": the center of mass", frame.center, scale * 0.25f, 1e-6);
+			if (scale.x == 2.0f)
+			{
+				continue;
+			}
+			std::array<float, 3> moments = frame.inertia;
+			std::ranges::sort(moments);
+			CheckNear(name + ": the smallest moment", moments[0], 1.0 / 16.0, 1e-6);
+			CheckNear(name + ": the middle moment", moments[1], 1.0 / 16.0, 1e-6);
+			CheckNear(name + ": the largest moment", moments[2], 1.0 / 10.0, 1e-6);
+			const int largest = static_cast<int>(std::ranges::max_element(frame.inertia) - frame.inertia.begin());
+			const Vector3 axis = Math::Rotate(c_unitAxes[largest], frame.rotation);
+			CheckNear(name + ": the axis of the largest moment along (1, 1, 1)", std::abs(Math::Dot(axis, scale * (1.0f / std::sqrt(3.0f)))), 1.0, 1e-5);
+		}
+
+		// A spinning box-shaped hull turns as a box of its size does.
+		{
+			TestWorld scene;
+			SetNoGravity(scene);
+			const std::string mesh = WriteMesh("Brick", BoxMesh({ 1.0f, 0.5f, 0.25f }));
+			const Quaternion tilt = Math::QuaternionFromAxisAngle(Math::Normalize(Vector3{ 1.0f, 0.5f, 0.2f }), 0.7f);
+			GameObject* const hull = AddMesh(scene.level, "Hull", mesh, true, { 0.0f, 0.0f, 0.0f }, true, tilt);
+			GameObject* const box = AddBox(scene.level, "Box", { 10.0f, 0.0f, 0.0f }, { 2.0f, 1.0f, 0.5f }, true, tilt);
+			const Vector3 spin = Math::Rotate({ 0.2f, 0.3f, 2.0f }, tilt);
+			RigidbodyOf(hull).angularVelocity = spin;
+			RigidbodyOf(box).angularVelocity = spin;
+			scene.Run(1.0f);
+			for (int axis = 0; axis < 3; axis++)
+			{
+				CheckNear(std::format("axis {} of a spinning box-shaped hull against a spinning box", axis),
+					Math::Rotate(c_unitAxes[axis], hull->transform.rotation), Math::Rotate(c_unitAxes[axis], box->transform.rotation), 1e-3);
+			}
+			CheckNear("the angular velocity of a spinning box-shaped hull against a spinning box", RigidbodyOf(hull).angularVelocity,
+				RigidbodyOf(box).angularVelocity, 1e-3);
+			CheckNear("where a spinning box-shaped hull is", hull->transform.position, { 0.0f, 0.0f, 0.0f }, 1e-5);
+		}
+
+		// A tetrahedron turns around its center of mass, which moves at the linear velocity of the Rigidbody.
+		{
+			TestWorld scene;
+			SetNoGravity(scene);
+			const std::string mesh = WriteMesh("Tetrahedron", TetrahedronMesh());
+			const Vector3 start = { 0.0f, 5.0f, 0.0f };
+			const Vector3 centroid = { 0.25f, 0.25f, 0.25f };
+			constexpr Vector3 c_velocity = { 1.0f, 0.0f, 0.0f };
+			GameObject* const body = AddMesh(scene.level, "Tetrahedron", mesh, true, start, true);
+			RigidbodyOf(body).linearVelocity = c_velocity;
+			RigidbodyOf(body).angularVelocity = { 0.0f, 0.0f, 3.0f };
+			scene.Run(1.0f);
+			const Scene::Transform& transform = body->transform;
+			CheckNear("the center of mass of a turning tetrahedron hull", transform.position + Math::Rotate(centroid, transform.rotation),
+				start + centroid + c_velocity, 1e-4);
+			CheckAbove("how far the origin of a turning tetrahedron hull left the path of its center of mass",
+				Math::Length(transform.position - (start + c_velocity)), 0.1);
+			CheckNear("the velocity of a turning tetrahedron hull", RigidbodyOf(body).linearVelocity, c_velocity, 1e-5);
+		}
+
+		// Dropped on a corner, a tetrahedron comes to rest on a face.
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			const TestMesh tetrahedronMesh = TetrahedronMesh();
+			const std::string mesh = WriteMesh("Tetrahedron", tetrahedronMesh);
+			GameObject* const body = AddMesh(scene.level, "Tetrahedron", mesh, true, { 0.0f, 2.0f, 0.0f }, true,
+				Math::QuaternionFromAxisAngle(Math::Normalize(Vector3{ 1.0f, 0.3f, -0.6f }), 2.0f));
+			scene.Run(5.0f);
+			CheckBelow("the speed of a tetrahedron hull after it settled", Math::Length(RigidbodyOf(body).linearVelocity), c_restSpeed);
+			CheckBelow("the angular speed of a tetrahedron hull after it settled", Math::Length(RigidbodyOf(body).angularVelocity), c_restAngularSpeed);
+			CheckAbove("the lowest point of a resting tetrahedron hull", LowestPoint(body, tetrahedronMesh), -c_restingOverlap);
+			int down = 0;
+			const float lowest = LowestPoint(body, tetrahedronMesh);
+			for (const Vector3& position : tetrahedronMesh.positions)
+			{
+				down += (body->transform.position + Math::Rotate(position, body->transform.rotation)).y < lowest + c_restingOverlap ? 1 : 0;
+			}
+			Check(down == 3, std::format("a resting tetrahedron hull lies on a face: {} corners are at the bottom", down));
+		}
+	}
+
+	void TestHullContacts()
+	{
+		const TestMesh cubeMesh = BoxMesh({ 0.5f, 0.5f, 0.5f });
+		const std::string cube = WriteMesh("Cube", cubeMesh);
+		const std::string slab = WriteMesh("Slab", BoxMesh({ 5.0f, 0.5f, 5.0f }));
+
+		// A stack of hulls on a box floor, as TestStack.
+		{
+			constexpr float c_offsets[] = { 0.0f, 0.15f, 0.3f };
+			TestWorld scene;
+			AddFloor(scene.level);
+			std::vector<GameObject*> hulls;
+			for (size_t i = 0; i < std::size(c_offsets); i++)
+			{
+				hulls.push_back(AddMesh(scene.level, "Stacked", cube, true, { c_offsets[i], 0.5f + static_cast<float>(i), 0.0f }, true));
+			}
+			scene.Run(10.0f);
+			for (size_t i = 0; i < hulls.size(); i++)
+			{
+				const Vector3 expected = { c_offsets[i], 0.5f + static_cast<float>(i), 0.0f };
+				CheckBelow(std::format("how far hull {} of a stack moved in 10 s", i), Math::Length(hulls[i]->transform.position - expected), 0.05);
+				CheckBelow(std::format("the angle hull {} of a stack turned in 10 s", i), Angle(hulls[i]->transform.rotation), 0.05);
+			}
+		}
+
+		// Tipped hulls land on a box floor and on a hull slab and settle on a face; a box and a ball land on the slab.
+		for (const bool onSlab : { false, true })
+		{
+			TestWorld scene;
+			if (onSlab)
+			{
+				AddMesh(scene.level, "Slab", slab, true, { 0.0f, -0.5f, 0.0f }, false);
+			}
+			else
+			{
+				AddFloor(scene.level);
+			}
+			const std::string floor = onSlab ? "a hull slab" : "a box floor";
+			GameObject* const hull = AddMesh(scene.level, "Hull", cube, true, { 0.0f, 2.0f, 0.0f }, true,
+				Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 1.0f }, 0.6f));
+			GameObject* const box = AddBox(scene.level, "Box", { 2.5f, 2.0f, 0.0f }, c_unitSize, true,
+				Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 1.0f }, 0.5f));
+			GameObject* const ball = AddBall(scene.level, "Ball", { -2.5f, 2.0f, 0.0f }, 0.5f);
+			scene.Run(4.0f);
+			for (GameObject* const body : { hull, box, ball })
+			{
+				const std::string name = std::format("{} on {}", body->name, floor);
+				CheckBelow("the speed of a settled " + name, Math::Length(RigidbodyOf(body).linearVelocity), c_restSpeed);
+				CheckBelow("the angular speed of a settled " + name, Math::Length(RigidbodyOf(body).angularVelocity), c_restAngularSpeed);
+				CheckNear("the height of a resting " + name, body->transform.position.y, 0.5, c_restingOverlap);
+			}
+			CheckAbove("the lowest point of a resting hull on " + floor, LowestPoint(hull, cubeMesh), -c_restingOverlap);
+			const Vector3 settled = hull->transform.position;
+			scene.Run(1.0f);
+			CheckBelow("how far a resting hull on " + floor + " moves in a second", Math::Length(hull->transform.position - settled), 1e-3);
+		}
+	}
+
+	void TestTriangleMeshes()
+	{
+		// Edges: open around a grid, inner between its cells; a ridge is convex, a valley is inner; a box is closed.
+		const TestMesh grid = GridMesh(-1.0f, 1.0f, -1.0f, 1.0f, 2, Flat);
+		const Physics::TriangleMesh gridMesh = Physics::BuildTriangleMesh(grid.positions, grid.triangles);
+		int open = 0;
+		int inner = 0;
+		for (const Physics::TriangleMesh::Triangle& triangle : gridMesh.triangles)
+		{
+			for (const Physics::EdgeKind kind : triangle.edges)
+			{
+				open += kind == Physics::EdgeKind::Open ? 1 : 0;
+				inner += kind == Physics::EdgeKind::Inner ? 1 : 0;
+			}
+		}
+		Check(gridMesh.triangles.size() == 8 && gridMesh.vertices.size() == 9 && open == 8 && inner == 16 && !gridMesh.closed,
+			std::format("a grid of 2 x 2 cells has 8 triangles, 9 vertices, 8 open and 16 inner edges and is open: {}, {}, {}, {}",
+				gridMesh.triangles.size(), gridMesh.vertices.size(), open, inner));
+		for (const bool ridge : { true, false })
+		{
+			const TestMesh fold = GridMesh(-1.0f, 1.0f, -1.0f, 1.0f, 2, [&](float x, float) { return ridge ? -std::abs(x) : std::abs(x); });
+			const Physics::TriangleMesh foldMesh = Physics::BuildTriangleMesh(fold.positions, fold.triangles);
+			bool kinds = true;
+			for (const Physics::TriangleMesh::Triangle& triangle : foldMesh.triangles)
+			{
+				for (int edge = 0; edge < 3; edge++)
+				{
+					const Vector3& a = foldMesh.vertices[triangle.vertices[edge]];
+					const Vector3& b = foldMesh.vertices[triangle.vertices[(edge + 1) % 3]];
+					if (a.x == 0.0f && b.x == 0.0f && triangle.edges[edge] != Physics::EdgeKind::Open)
+					{
+						kinds = kinds && triangle.edges[edge] == (ridge ? Physics::EdgeKind::Convex : Physics::EdgeKind::Inner);
+					}
+				}
+			}
+			Check(kinds, ridge ? "the fold of a ridge is a convex edge" : "the fold of a valley is an inner edge");
+		}
+		const TestMesh box = BoxMesh({ 0.5f, 1.0f, 2.0f });
+		const Physics::TriangleMesh boxMesh = Physics::BuildTriangleMesh(box.positions, box.triangles);
+		int convex = 0;
+		for (const Physics::TriangleMesh::Triangle& triangle : boxMesh.triangles)
+		{
+			for (const Physics::EdgeKind kind : triangle.edges)
+			{
+				convex += kind == Physics::EdgeKind::Convex ? 1 : 0;
+			}
+		}
+		Check(boxMesh.closed && boxMesh.vertices.size() == 8 && convex == 24, std::format("a box of triangles is closed, with 8 vertices and "
+			"24 convex edges, 2 for each edge of the box: {}, {}", boxMesh.vertices.size(), convex));
+		TestMesh openBox = box;
+		openBox.triangles.pop_back();
+		Check(!Physics::BuildTriangleMesh(openBox.positions, openBox.triangles).closed, "a box without one triangle is open");
+		TestMesh flipped = box;
+		std::swap(flipped.triangles[0][1], flipped.triangles[0][2]);
+		Check(!Physics::BuildTriangleMesh(flipped.positions, flipped.triangles).closed, "a box with a triangle the wrong way round is open");
+		CheckThrows<std::invalid_argument>([&] { Physics::BuildTriangleMesh(box.positions, std::vector<Corners>{ { 0, 1, 99 } }); },
+			"The triangle 0 has the corner 99, outside the", "a triangle with a corner outside the positions throws");
+		CheckThrows<std::invalid_argument>([&] { Physics::BuildTriangleMesh(box.positions, std::vector<Corners>{ { 0, 0, 1 } }); },
+			"None of the 1 triangles has three corners at different positions", "a mesh with no triangle left throws");
+
+		// The tree finds what checking every triangle finds.
+		std::mt19937 random(11);
+		std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+		std::vector<float> heights(17 * 17);
+		for (float& height : heights)
+		{
+			height = unit(random);
+		}
+		const TestMesh terrain = GridMesh(-8.0f, 8.0f, -8.0f, 8.0f, 16, [&](float x, float z)
+			{
+				return heights[static_cast<size_t>(std::lround(x + 8.0f) * 17 + std::lround(z + 8.0f))];
+			});
+		const Physics::TriangleMesh mesh = Physics::BuildTriangleMesh(terrain.positions, terrain.triangles);
+		std::vector<int> leaves(mesh.triangles.size(), 0);
+		bool small = true;
+		bool contained = true;
+		for (const Physics::TriangleMesh::Node& node : mesh.nodes)
+		{
+			if (node.count == 0)
+			{
+				continue;
+			}
+			small = small && node.count <= Physics::c_maxLeafTriangles;
+			for (uint32_t i = node.first; i < node.first + node.count; i++)
+			{
+				leaves[mesh.order[i]]++;
+				const Physics::Bounds grown = Physics::Union(node.bounds, Physics::TriangleBounds(mesh, mesh.order[i]));
+				contained = contained && SameBits(grown.min, node.bounds.min) && SameBits(grown.max, node.bounds.max);
+			}
+		}
+		Check(std::ranges::all_of(leaves, [](int count) { return count == 1; }), "each triangle is in one leaf of the tree");
+		Check(small, "each leaf of the tree has at most c_maxLeafTriangles triangles");
+		Check(contained, "the bounds of each leaf hold its triangles");
+		const Physics::Bounds& root = mesh.nodes[0].bounds;
+		Check(SameBits(root.min, { -8.0f, *std::ranges::min_element(heights), -8.0f }) &&
+			SameBits(root.max, { 8.0f, *std::ranges::max_element(heights), 8.0f }), "the root of the tree holds the mesh");
+
+		std::uniform_real_distribution<float> across(-9.0f, 9.0f);
+		std::vector<uint32_t> found;
+		bool sameBounds = true;
+		for (int query = 0; query < 200; query++)
+		{
+			const Vector3 a = { across(random), unit(random) * 1.2f - 0.1f, across(random) };
+			const Vector3 size = Vector3{ unit(random), unit(random), unit(random) } * 3.0f;
+			const Physics::Bounds bounds = { a, a + size };
+			Physics::FindTriangles(mesh, bounds, found);
+			std::vector<uint32_t> expected;
+			for (uint32_t triangle = 0; triangle < mesh.triangles.size(); triangle++)
+			{
+				if (Physics::Overlap(Physics::TriangleBounds(mesh, triangle), bounds))
+				{
+					expected.push_back(triangle);
+				}
+			}
+			sameBounds = sameBounds && found == expected;
+		}
+		Check(sameBounds, "the tree finds the triangles whose bounds overlap 200 boxes, as checking each triangle does");
+
+		Physics::Shape shape = {};
+		shape.type = Physics::ShapeType::TriangleMesh;
+		shape.axes = c_unitAxes;
+		shape.triangleMesh = &mesh;
+		shape.meshAxes = c_unitAxes;
+		bool sameRays = true;
+		bool superset = true;
+		int hits = 0;
+		for (int ray = 0; ray < 400; ray++)
+		{
+			const bool fromBelow = ray % 4 == 0;
+			const Vector3 origin = { across(random), fromBelow ? -2.0f : 3.0f, across(random) };
+			const Vector3 direction = Math::Normalize(Vector3{ unit(random) - 0.5f, fromBelow ? 1.0f : -1.0f, unit(random) - 0.5f });
+			constexpr float c_length = 10.0f;
+			Physics::FindTrianglesAlongRay(mesh, origin, direction, c_length, found);
+			// Each triangle that the ray crosses, from either side, and the nearest that it meets from the front.
+			float nearest = c_length;
+			bool front = false;
+			for (uint32_t triangle = 0; triangle < mesh.triangles.size(); triangle++)
+			{
+				const std::array<uint32_t, 3>& corners = mesh.triangles[triangle].vertices;
+				const Vector3 a = mesh.vertices[corners[0]];
+				const Vector3 edge1 = mesh.vertices[corners[1]] - a;
+				const Vector3 edge2 = mesh.vertices[corners[2]] - a;
+				const Vector3 normal = Math::Cross(edge1, edge2);
+				const float speed = Math::Dot(direction, normal);
+				if (speed == 0.0f)
+				{
+					continue;
+				}
+				const float distance = Math::Dot(a - origin, normal) / speed;
+				const Vector3 point = origin + direction * distance - a;
+				const float u = Math::Dot(Math::Cross(point, edge2), normal) / Math::Dot(normal, normal);
+				const float v = Math::Dot(Math::Cross(edge1, point), normal) / Math::Dot(normal, normal);
+				if (distance < 0.0f || distance > c_length || u < 0.0f || v < 0.0f || u + v > 1.0f)
+				{
+					continue;
+				}
+				superset = superset && std::ranges::binary_search(found, triangle);
+				if (speed < 0.0f && distance < nearest)
+				{
+					nearest = distance;
+					front = true;
+				}
+			}
+			Physics::RayHit hit;
+			const bool cast = Physics::CastRay(shape, origin, direction, c_length, hit);
+			hits += cast ? 1 : 0;
+			sameRays = sameRays && cast == front && (!cast || std::abs(hit.distance - nearest) < 1e-4f) && !(fromBelow && cast);
+		}
+		Check(superset, "the tree gives every triangle that 400 rays cross");
+		Check(sameRays, "rays against the tree hit the nearest front face that checking each triangle finds, and rays from below none");
+		CheckAbove("how many of 400 rays hit the terrain", hits, 200);
+	}
+
+	void TestOneSidedMeshes()
+	{
+		// The front of the triangles of a converted model is the side that its vertex normals point to: a ray from beside each
+		// vertex along the normal hits it and one from behind it misses.
+		const std::filesystem::path built = BuiltAssets();
+		const std::string capsulePath = "Meshes/Capsule/Capsule.mesh";
+		if (!std::filesystem::exists(built / capsulePath))
+		{
+			Check(false, std::format("the converted capsule is at {}", (built / capsulePath).string()));
+		}
+		else
+		{
+			constexpr float c_offset = 0.01f;
+			const Meshes::MeshData data = Meshes::LoadMeshFile(built / capsulePath);
+			const AssetRootFor root(built);
+			TestWorld scene;
+			AddMesh(scene.level, "Capsule", capsulePath, false, { 0.0f, 0.0f, 0.0f }, false);
+			scene.world.Update(c_step);
+			const Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+			size_t fronts = 0;
+			size_t backs = 0;
+			for (const Meshes::MeshVertex& vertex : data.vertices)
+			{
+				const std::optional<Physics::RaycastHit> front = physics.Raycast(vertex.position + vertex.normal * c_offset, vertex.normal * -1.0f,
+					2.0f * c_offset, Physics::c_allLayers);
+				fronts += front && Math::Dot(front->normal, vertex.normal) > 0.5f ? 1 : 0;
+				backs += physics.Raycast(vertex.position - vertex.normal * c_offset, vertex.normal, 2.0f * c_offset, Physics::c_allLayers) ? 1 : 0;
+			}
+			Check(fronts == data.vertices.size() && backs == 0, std::format("rays toward the {} vertices of the converted capsule from beside "
+				"their normals hit {} times with the normal on their side, and from behind {} times", data.vertices.size(), fronts, backs));
+		}
+
+		// Through the back of a ground of triangles, shapes and rays pass; on its front they stop. Its mirror image faces the same way.
+		const std::string ground = WriteMesh("OneSidedGround", GridMesh(-5.0f, 5.0f, -5.0f, 5.0f, 2, Flat));
+		const std::string cube = WriteMesh("Cube", BoxMesh({ 0.25f, 0.25f, 0.25f }));
+		for (const Vector3& scale : { Vector3{ 1.0f, 1.0f, 1.0f }, Vector3{ -1.0f, 1.0f, 1.0f }, Vector3{ 1.0f, 1.0f, -2.0f } })
+		{
+			const std::string name = std::format("a ground of triangles scaled by ({}, {}, {})", scale.x, scale.y, scale.z);
+			TestWorld scene;
+			GameObject* const floor = AddMesh(scene.level, "Ground", ground, false, { 0.0f, 0.0f, 0.0f }, false);
+			floor->transform.scale = scale;
+			GameObject* const resting = AddBall(scene.level, "Resting", { -3.0f, 1.0f, 0.0f }, 0.25f);
+			std::vector<GameObject*> rising = { AddBall(scene.level, "Rising ball", { 0.0f, -1.0f, 0.0f }, 0.25f),
+				AddBox(scene.level, "Rising box", { 1.0f, -1.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, true),
+				AddMesh(scene.level, "Rising hull", cube, true, { 2.0f, -1.0f, 0.0f }, true) };
+			for (GameObject* const body : rising)
+			{
+				RigidbodyOf(body).linearVelocity = { 0.0f, 10.0f, 0.0f };
+			}
+			// Their centers behind the ground, which they overlap.
+			const std::vector<GameObject*> falling = { AddBall(scene.level, "Falling ball", { 0.0f, -0.1f, -2.0f }, 0.25f),
+				AddBox(scene.level, "Falling box", { 1.0f, -0.2f, -2.0f }, { 0.5f, 0.5f, 0.5f }, true),
+				AddMesh(scene.level, "Falling hull", cube, true, { 2.0f, -0.2f, -2.0f }, true) };
+			scene.world.Update(c_step);
+			const Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+			CheckHit(physics.Raycast({ -2.0f, 5.0f, 1.5f }, c_downward, 10.0f, Physics::c_allLayers), floor, { -2.0f, 0.0f, 1.5f }, c_upward, 5.0f,
+				"a ray down onto " + name);
+			Check(!physics.Raycast({ -2.0f, -5.0f, 1.5f }, c_upward, 10.0f, Physics::c_allLayers), "a ray up into the back of " + name + " misses");
+			Check(!physics.SweepSphere({ -2.0f, -5.0f, 1.5f }, 0.5f, c_upward, 10.0f, Physics::c_allLayers, nullptr),
+				"a sphere swept up into the back of " + name + " misses");
+			scene.Run(1.0f);
+			for (GameObject* const body : rising)
+			{
+				CheckAbove(std::format("the height of the {} that rose through {}", body->name, name), body->transform.position.y, 1.0);
+			}
+			for (GameObject* const body : falling)
+			{
+				CheckBelow(std::format("the height of the {} that fell from behind {}", body->name, name), body->transform.position.y, -4.0);
+			}
+			CheckNear("the height of a ball resting on " + name, resting->transform.position.y, 0.25, c_restingOverlap);
+		}
+	}
+
+	void TestConcaveGround()
+	{
+		const std::string ground = WriteMesh("Ground", GridMesh(-10.0f, 10.0f, -10.0f, 10.0f, 20, Flat));
+		const TestMesh cubeMesh = BoxMesh({ 0.5f, 0.5f, 0.5f });
+		const std::string cube = WriteMesh("Cube", cubeMesh);
+
+		// Bodies land on a ground of many triangles and settle as on a box.
+		{
+			TestWorld scene;
+			AddMesh(scene.level, "Ground", ground, false, { 0.0f, 0.0f, 0.0f }, false);
+			GameObject* const box = AddBox(scene.level, "Box", { 0.3f, 2.0f, 0.2f }, c_unitSize, true,
+				Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 1.0f }, 0.6f));
+			GameObject* const hull = AddMesh(scene.level, "Hull", cube, true, { 3.3f, 2.0f, -2.6f }, true,
+				Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 1.0f }, 0.8f));
+			GameObject* const ball = AddBall(scene.level, "Ball", { -3.0f, 2.0f, 1.0f }, 0.5f);
+			std::vector<GameObject*> stack;
+			for (int i = 0; i < 3; i++)
+			{
+				const Vector3 position = { -5.0f + 0.15f * static_cast<float>(i), 0.5f + static_cast<float>(i), 5.0f };
+				stack.push_back(AddBox(scene.level, "Stacked", position, c_unitSize, true));
+			}
+			scene.Run(4.0f);
+			for (GameObject* const body : { box, hull, ball })
+			{
+				const std::string name = body->name + " on a ground of triangles";
+				CheckBelow("the speed of a settled " + name, Math::Length(RigidbodyOf(body).linearVelocity), c_restSpeed);
+				CheckBelow("the angular speed of a settled " + name, Math::Length(RigidbodyOf(body).angularVelocity), c_restAngularSpeed);
+				CheckNear("the height of a resting " + name, body->transform.position.y, 0.5, c_restingOverlap);
+			}
+			scene.Run(6.0f);
+			for (size_t i = 0; i < stack.size(); i++)
+			{
+				const Vector3 expected = { -5.0f + 0.15f * static_cast<float>(i), 0.5f + static_cast<float>(i), 5.0f };
+				CheckBelow(std::format("how far box {} of a stack on a ground of triangles moved in 10 s", i),
+					Math::Length(stack[i]->transform.position - expected), 0.05);
+				CheckBelow(std::format("the angle box {} of a stack on a ground of triangles turned in 10 s", i), Angle(stack[i]->transform.rotation), 0.05);
+			}
+		}
+
+		// Without friction, bodies slide across the edges between the triangles without bumps, as across a box floor, once they
+		// settled in a quarter second.
+		for (const bool triangles : { true, false })
+		{
+			const std::string floorName = triangles ? "a ground of triangles" : "a box floor";
+			constexpr Vector3 c_velocity = { 4.0f, 0.0f, 1.5f };
+			TestWorld scene;
+			GameObject* const floor = triangles ? AddMesh(scene.level, "Ground", ground, false, { 0.0f, 0.0f, 0.0f }, false) : AddFloor(scene.level);
+			ColliderOf(floor)->friction = 0.0f;
+			const std::vector<GameObject*> sliders = { AddBox(scene.level, "Box", { -8.0f, 0.5f, -6.0f }, c_unitSize, true),
+				AddMesh(scene.level, "Hull", cube, true, { -8.0f, 0.5f, -3.0f }, true), AddBall(scene.level, "Ball", { -8.0f, 0.5f, 0.0f }, 0.5f) };
+			for (GameObject* const slider : sliders)
+			{
+				ColliderOf(slider)->friction = 0.0f;
+				RigidbodyOf(slider).linearVelocity = c_velocity;
+			}
+			scene.Run(0.25f);
+			float maxRise = 0.0f;
+			float maxTurn = 0.0f;
+			for (long frame = 0; frame < std::lround(3.0f / c_step); frame++)
+			{
+				scene.world.Update(c_step);
+				for (GameObject* const slider : sliders)
+				{
+					maxRise = std::max(maxRise, std::abs(RigidbodyOf(slider).linearVelocity.y));
+					maxTurn = std::max(maxTurn, Math::Length(RigidbodyOf(slider).angularVelocity));
+				}
+			}
+			CheckBelow("the largest vertical speed of bodies sliding across " + floorName, maxRise, 0.05);
+			CheckBelow("the largest angular speed of bodies sliding across " + floorName, maxTurn, 0.05);
+			for (GameObject* const slider : sliders)
+			{
+				CheckNear(std::format("the velocity of the {} that slid across {}", slider->name, floorName), RigidbodyOf(slider).linearVelocity,
+					c_velocity, 0.05);
+			}
+		}
+
+		// On a slope of triangles, friction 1 holds a box and none lets it slide, as SlideDistance on a box.
+		for (const float friction : { 1.0f, 0.0f })
+		{
+			constexpr float c_slopeAngle = std::numbers::pi_v<float> / 9.0f;
+			const float slope = std::tan(c_slopeAngle);
+			const std::string mesh = WriteMesh("Slope", GridMesh(-10.0f, 10.0f, -2.0f, 2.0f, 8, [&](float x, float) { return -x * slope; }));
+			TestWorld scene;
+			ColliderOf(AddMesh(scene.level, "Slope", mesh, false, { 0.0f, 0.0f, 0.0f }, false))->friction = friction;
+			const Quaternion tilt = Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, -c_slopeAngle);
+			GameObject* const box = AddBox(scene.level, "Box", Math::Rotate({ 0.0f, 0.501f, 0.0f }, tilt), c_unitSize, true, tilt);
+			ColliderOf(box)->friction = friction;
+			const Vector3 start = box->transform.position;
+			scene.Run(1.0f);
+			const float slid = Math::Length(box->transform.position - start);
+			if (friction > 0.0f)
+			{
+				CheckBelow("how far a box slides on a slope of triangles of 20 degrees with friction 1", slid, 0.02);
+			}
+			else
+			{
+				CheckAbove("how far a box slides on a slope of triangles of 20 degrees without friction", slid, 1.5);
+			}
+		}
+	}
+
+	void TestConcaveRules()
+	{
+		const std::string plate = WriteMesh("Plate", GridMesh(-2.0f, 2.0f, -2.0f, 2.0f, 4, Flat));
+		const std::string ground = WriteMesh("Ground", GridMesh(-10.0f, 10.0f, -10.0f, 10.0f, 4, Flat));
+
+		// A kinematic plate of triangles carries a box: sideways by friction and up by its contact.
+		{
+			constexpr Vector3 c_sideways = { 1.0f, 0.0f, 0.0f };
+			constexpr Vector3 c_rising = { 0.0f, 0.5f, 0.0f };
+			TestWorld scene;
+			GameObject* const platform = AddMesh(scene.level, "Platform", plate, false, { 0.0f, 1.0f, 0.0f }, true);
+			RigidbodyOf(platform).kinematic = true;
+			GameObject* const box = AddBox(scene.level, "Rider", { 0.0f, 1.6f, 0.0f }, c_unitSize, true);
+			scene.Run(1.0f);
+			CheckNear("the height of a box on a kinematic plate of triangles", box->transform.position.y, 1.5, c_restingOverlap);
+			for (const Vector3& velocity : { c_sideways, c_rising })
+			{
+				for (long frame = 0; frame < std::lround(1.0f / c_step); frame++)
+				{
+					platform->transform.position = platform->transform.position + velocity * c_step;
+					scene.world.Update(c_step);
+				}
+				const std::string name = velocity.y > 0.0f ? "rising" : "moving";
+				CheckNear("the velocity of a box on a " + name + " kinematic plate of triangles", RigidbodyOf(box).linearVelocity, velocity, 0.05);
+				CheckNear("the height of a box on a " + name + " kinematic plate of triangles", box->transform.position.y - platform->transform.position.y,
+					0.5, c_restingOverlap);
+			}
+			CheckAbove("how far a box rode a kinematic plate of triangles", box->transform.position.x, 0.8);
+		}
+
+		// Two triangle meshes do not meet: a kinematic plate passes through a ground and a closed trigger of triangles, without
+		// events.
+		{
+			g_events.clear();
+			const std::string room = WriteMesh("Room", BoxMesh({ 1.0f, 1.0f, 1.0f }));
+			TestWorld scene;
+			Listen(AddMesh(scene.level, "Ground", ground, false, { 0.0f, 0.0f, 0.0f }, false));
+			GameObject* const trigger = AddMesh(scene.level, "Room", room, false, { 0.0f, 0.0f, 0.0f }, false);
+			MeshOf(trigger).trigger = true;
+			Listen(trigger);
+			GameObject* const platform = AddMesh(scene.level, "Platform", plate, false, { 0.0f, 2.0f, 0.0f }, true);
+			RigidbodyOf(platform).kinematic = true;
+			Listen(platform);
+			for (long frame = 0; frame < std::lround(1.0f / c_step); frame++)
+			{
+				platform->transform.position.y -= 4.0f * c_step;
+				scene.world.Update(c_step);
+			}
+			CheckEvents({}, "a kinematic plate of triangles through a ground and a trigger of triangles");
+			CheckNear("where a kinematic plate of triangles went through a ground of triangles", platform->transform.position.y, -2.0, 1e-4);
+		}
+
+		// A controller rides a kinematic plate of triangles.
+		{
+			constexpr Vector3 c_platformVelocity = { 1.0f, 0.5f, -0.5f };
+			TestWorld scene;
+			GameObject* const platform = AddMesh(scene.level, "Platform", plate, false, { 0.0f, 1.0f, 0.0f }, true);
+			RigidbodyOf(platform).kinematic = true;
+			GameObject* const character = AddController(scene.level, "Rider", { 0.5f, 1.0f + c_standingHeight + 0.1f, 0.0f });
+			Walk(scene, character, {}, 0.5f);
+			Check(ControllerOf(character).IsGrounded(), "a controller stands on a kinematic plate of triangles");
+			const Vector3 offset = character->transform.position - platform->transform.position;
+			Walk(scene, character, {}, 1.0f, [&] { platform->transform.position = platform->transform.position + c_platformVelocity * c_step; });
+			Check(ControllerOf(character).IsGrounded(), "a controller on a moving plate of triangles stays on it");
+			CheckNear("where a controller rides a moving plate of triangles", character->transform.position - platform->transform.position, offset,
+				c_skinTolerance);
+		}
+	}
+
+	void TestMeshQueries()
+	{
+		const std::string ground = WriteMesh("QueryGround", GridMesh(-5.0f, 5.0f, -5.0f, 5.0f, 5, Flat));
+		const std::string cube = WriteMesh("Cube", BoxMesh({ 0.5f, 0.5f, 0.5f }));
+		TestWorld scene;
+		GameObject* const floor = AddMesh(scene.level, "Ground", ground, false, { 0.0f, 0.0f, 0.0f }, false);
+		GameObject* const block = AddMesh(scene.level, "Block", cube, true, { 3.0f, 0.5f, 0.0f }, false);
+		scene.world.Update(c_step);
+		const Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+		constexpr uint32_t c_all = Physics::c_allLayers;
+		constexpr Vector3 c_right = { 1.0f, 0.0f, 0.0f };
+		const float diagonal = 0.5f * std::numbers::sqrt2_v<float>;
+
+		CheckHit(physics.Raycast({ -2.0f, 5.0f, 0.3f }, c_downward, 10.0f, c_all), floor, { -2.0f, 0.0f, 0.3f }, c_upward, 5.0f, "a ray down onto triangles");
+		CheckHit(physics.Raycast({ 3.2f, 5.0f, 0.1f }, c_downward, 10.0f, c_all), block, { 3.2f, 1.0f, 0.1f }, c_upward, 4.0f, "a ray down onto a hull");
+		CheckHit(physics.Raycast({ 0.0f, 0.5f, 0.2f }, c_right, 10.0f, c_all), block, { 2.5f, 0.5f, 0.2f }, { -1.0f, 0.0f, 0.0f }, 2.5f,
+			"a ray along the ground into the side of a hull");
+		Check(!physics.Raycast({ -2.0f, -5.0f, 0.3f }, c_upward, 10.0f, c_all), "a ray up into the back of triangles misses");
+		Check(!physics.Raycast({ -2.0f, 5.0f, 0.3f }, c_downward, 4.9f, c_all), "a ray that stops short of triangles misses");
+
+		CheckSweepHit(physics.SweepSphere({ -2.0f, 3.0f, 0.3f }, 0.5f, c_downward, 10.0f, c_all, nullptr), floor, Vector3{ -2.0f, 0.0f, 0.3f }, c_upward,
+			2.5f, "a sphere swept down onto triangles");
+		CheckSweepHit(physics.SweepCapsule({ -2.0f, 3.0f, 0.3f }, { -2.0f, 4.0f, 0.3f }, 0.5f, c_downward, 10.0f, c_all, nullptr), floor,
+			Vector3{ -2.0f, 0.0f, 0.3f }, c_upward, 2.5f, "a capsule swept down onto triangles");
+		CheckSweepHit(physics.SweepBox({ -2.0f, 3.0f, 0.3f }, { 0.5f, 0.5f, 0.5f }, c_noRotation, c_downward, 10.0f, c_all, nullptr), floor,
+			std::nullopt, c_upward, 2.5f, "a box swept down onto triangles");
+		CheckSweepHit(physics.SweepBox({ -2.0f, 3.0f, 0.3f }, { 0.5f, 0.5f, 0.5f }, Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f },
+			std::numbers::pi_v<float> / 4.0f), c_downward, 10.0f, c_all, nullptr), floor, std::nullopt, c_upward, 3.0f - diagonal,
+			"a box on its edge swept down onto triangles");
+		CheckSweepHit(physics.SweepSphere({ 3.0f, 3.0f, 0.0f }, 0.5f, c_downward, 10.0f, c_all, nullptr), block, Vector3{ 3.0f, 1.0f, 0.0f }, c_upward,
+			1.5f, "a sphere swept down onto a hull");
+		CheckSweepHit(physics.SweepCapsule({ 0.0f, 0.5f, 0.0f }, { 0.0f, 1.5f, 0.0f }, 0.4f, c_right, 10.0f, c_all, nullptr), block, std::nullopt,
+			{ -1.0f, 0.0f, 0.0f }, 2.1f, "a capsule swept into the side of a hull");
+		CheckSweepHit(physics.SweepBox({ 3.0f, 3.0f, 0.0f }, { 0.25f, 0.25f, 0.25f }, c_noRotation, c_downward, 10.0f, c_all, nullptr), block,
+			std::nullopt, c_upward, 1.75f, "a box swept down onto a hull");
+		Check(!physics.SweepSphere({ -2.0f, -3.0f, 0.3f }, 0.5f, c_upward, 10.0f, c_all, nullptr), "a sphere swept up into the back of triangles misses");
+		Check(!physics.SweepSphere({ -2.0f, 3.0f, 0.3f }, 0.5f, c_downward, 2.4f, c_all, nullptr), "a sphere swept short of triangles misses");
+
+		const Physics::Shape groundShape = Physics::GetWorldShape(*ColliderOf(floor));
+		const Physics::Shape blockShape = Physics::GetWorldShape(*ColliderOf(block));
+		CheckNear("the distance of a ball from triangles", Physics::Distance(BallShape({ -2.0f, 2.0f, 0.3f }, 0.5f), groundShape), 1.5, 1e-4);
+		CheckNear("the distance of a box from a hull", Physics::Distance(BoxShape({ 3.0f, 3.0f, 0.0f }, c_unitSize), blockShape), 1.5, 1e-4);
+		CheckNear("the distance of a hull from triangles", Physics::Distance(blockShape, groundShape), 0.0, 1e-4);
+		Physics::CastHit cast;
+		Check(Physics::CastShape(BallShape({ -2.0f, 3.0f, 0.3f }, 0.5f), groundShape, c_downward, 10.0f, 0.0f, cast) &&
+			std::abs(cast.distance - 2.5f) < 1e-3f, "CastShape of a ball onto triangles");
+		const std::optional<float> impact = Physics::TimeOfImpact({ BallShape({ -2.0f, 3.0f, 0.3f }, 0.5f), c_noRotation, { 0.0f, -10.0f, 0.0f },
+			{ 0.0f, 0.0f, 0.0f } }, Still(groundShape), 1.0f, c_slop);
+		// The impact of a ball and a triangle is 3 slops deep, as that of a ball and a box.
+		Check(impact && std::abs(*impact - (2.5f + 3.0f * c_slop) / 10.0f) < 0.25f * c_slop / 10.0f,
+			std::format("the time of impact of a ball onto triangles is {}", impact ? *impact : -1.0f));
+	}
+
+	void TestControllerOnMeshes()
+	{
+		constexpr float c_start = 2.0f;
+		constexpr float c_radians = std::numbers::pi_v<float> / 180.0f;
+		constexpr Vector3 c_walk = { 1.5f, 0.0f, 0.0f };
+		const auto slopeMesh = [&](float degrees)
+		{
+			const float rise = std::tan(degrees * c_radians);
+			return WriteMesh(std::format("Slope{}", degrees), GridMesh(c_start, c_start + 8.0f * std::cos(degrees * c_radians), -10.0f, 10.0f, 4,
+				[&](float x, float) { return (x - c_start) * rise; }));
+		};
+
+		// 30 degrees of triangles: it walks up as on the box ramp of TestControllerSlopes.
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			AddMesh(scene.level, "Slope", slopeMesh(30.0f), false, { 0.0f, 0.0f, 0.0f }, false);
+			GameObject* const character = AddController(scene.level, "Character", { 0.0f, c_standingHeight, 0.0f });
+			const Physics::ControllerCollisions walked = Walk(scene, character, c_walk, 2.0f);
+			const Vector3& position = character->transform.position;
+			Check(walked.below && !walked.sides, "a controller on a slope of triangles under the limit stands on it");
+			CheckNear("how far a controller walked up a slope of triangles under the limit", position.x, 3.0, 1e-4);
+			const double sphereHeight = (0.4 + c_defaultSkin + std::sin(30.0f * c_radians) * (position.x - c_start)) / std::cos(30.0f * c_radians);
+			CheckNear("the height of a controller on a slope of triangles under the limit", position.y - 0.5, sphereHeight, 2.0 * c_skinTolerance);
+		}
+		// 60 degrees: it stops at its foot, and dropped onto it, it slides down.
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			AddMesh(scene.level, "Steep", slopeMesh(60.0f), false, { 0.0f, 0.0f, 0.0f }, false);
+			GameObject* const character = AddController(scene.level, "Character", { 0.0f, c_standingHeight, 0.0f });
+			GameObject* const dropped = AddController(scene.level, "Dropped", { c_start + 1.0f, 4.0f, 5.0f });
+			const Physics::ControllerCollisions walked = Walk(scene, character, c_walk, 2.0f);
+			Check(walked.below, "a controller at the foot of a slope of triangles over the limit stands on the floor");
+			const double foot = c_start - 0.44 * (1.0 - std::cos(60.0f * c_radians)) / std::sin(60.0f * c_radians);
+			CheckBelow("how far a controller walked into a slope of triangles over the limit", character->transform.position.x, foot + 0.01);
+			CheckNear("the bottom of a controller at the foot of a slope of triangles over the limit", ControllerBottom(character), c_defaultSkin, 0.005);
+			const Physics::ControllerCollisions slid = Walk(scene, dropped, {}, 3.0f);
+			Check(slid.below, "a controller that slid down a slope of triangles over the limit stands on the floor");
+			CheckBelow("where a controller that slid down a slope of triangles over the limit stands", dropped->transform.position.x, c_start);
+		}
+		// Steps of a convex mesh and of closed triangles: it climbs those lower than its step offset and stops at a higher ledge.
+		for (const bool convex : { true, false })
+		{
+			const std::string kind = convex ? "a convex mesh" : "triangles";
+			TestWorld scene;
+			AddFloor(scene.level);
+			AddMesh(scene.level, "Step", WriteMesh("Step", BoxMesh({ 1.0f, 0.125f, 1.0f })), convex, { 3.0f, 0.125f, 0.0f }, false);
+			AddMesh(scene.level, "Ledge", WriteMesh("Ledge", BoxMesh({ 1.0f, 0.3f, 1.0f })), convex, { 3.0f, 0.3f, 5.0f }, false);
+			GameObject* const climber = AddController(scene.level, "Climber", { 0.0f, c_standingHeight, 0.0f });
+			GameObject* const blocked = AddController(scene.level, "Blocked", { 0.0f, c_standingHeight, 5.0f });
+			const Physics::ControllerCollisions climbed = Walk(scene, climber, c_walk, 2.0f);
+			Check(climbed.below, "a controller that climbed a step of " + kind + " stands on it");
+			CheckNear("how far a controller walked over a step of " + kind, climber->transform.position.x, 3.0, 1e-4);
+			CheckNear("the bottom of a controller on a step of " + kind, ControllerBottom(climber), 0.25 + c_defaultSkin, c_skinTolerance);
+			const Physics::ControllerCollisions stopped = Walk(scene, blocked, c_walk, 2.0f);
+			Check(stopped.below && stopped.sides, "a controller at a ledge of " + kind + " higher than its step offset stands on the floor against it");
+			CheckBelow("how far a controller walked into a ledge of " + kind, blocked->transform.position.x, 2.0f - 0.4f);
+			CheckNear("the bottom of a controller at a ledge of " + kind, ControllerBottom(blocked), c_defaultSkin, c_skinTolerance);
+		}
+		// On a ground of triangles alone it stands and walks.
+		{
+			TestWorld scene;
+			AddMesh(scene.level, "Ground", WriteMesh("Ground", GridMesh(-10.0f, 10.0f, -10.0f, 10.0f, 20, Flat)), false, { 0.0f, 0.0f, 0.0f }, false);
+			GameObject* const character = AddController(scene.level, "Character", { 0.0f, c_standingHeight, 0.3f });
+			const Physics::ControllerCollisions walked = Walk(scene, character, c_walk, 2.0f);
+			Check(walked.below && !walked.sides && ControllerOf(character).IsGrounded(), "a controller walks on a ground of triangles");
+			CheckNear("how far a controller walked on a ground of triangles", character->transform.position.x, 3.0, 1e-4);
+			CheckNear("the bottom of a controller on a ground of triangles", ControllerBottom(character), c_defaultSkin, c_skinTolerance);
+		}
+	}
+
+	// Both walls are in the second step of the bullet, as in TestTunneling.
+	void TestMeshTunneling()
+	{
+		const std::string wall = WriteMesh("ThinWall", WallMesh(c_wallX, 1.0f));
+		const std::string slab = WriteMesh("ThinSlab", BoxMesh({ 0.5f * c_thinWall, 1.0f, 1.0f }));
+		const std::string pellet = WriteMesh("Pellet", BoxMesh({ c_bulletRadius, c_bulletRadius, c_bulletRadius }));
+		for (const bool triangles : { true, false })
+		{
+			const std::string wallName = triangles ? "a wall of triangles" : "a thin convex mesh";
+			const float front = triangles ? c_wallX : c_wallX - 0.5f * c_thinWall;
+			for (int shape = 0; shape < 3; shape++)
+			{
+				const std::string bulletName = shape == 0 ? "ball" : shape == 1 ? "box" : "hull";
+				for (const bool continuous : { false, true })
+				{
+					TestWorld scene;
+					SetNoGravity(scene);
+					if (triangles)
+					{
+						AddMesh(scene.level, "Wall", wall, false, { 0.0f, 0.0f, 0.0f }, false);
+					}
+					else
+					{
+						AddMesh(scene.level, "Wall", slab, true, { c_wallX, 0.0f, 0.0f }, false);
+					}
+					GameObject* const bullet = shape == 2 ? AddMesh(scene.level, "Bullet", pellet, true, { 0.0f, 0.0f, 0.0f }, true) :
+						AddBullet(scene.level, "Bullet", { 0.0f, 0.0f, 0.0f }, c_bulletSpeed, continuous, shape == 1);
+					RigidbodyOf(bullet).linearVelocity = { c_bulletSpeed, 0.0f, 0.0f };
+					RigidbodyOf(bullet).continuous = continuous;
+					scene.Run(2.0f * c_step);
+					const std::string name = std::format("a fast {}{} at {}", continuous ? "continuous " : "", bulletName, wallName);
+					if (!continuous)
+					{
+						CheckAbove("the x of " + name + ", which passes through it", bullet->transform.position.x, c_wallX);
+						continue;
+					}
+					CheckBelow("how deep " + name + " is after the step in which it hit it", bullet->transform.position.x + c_bulletRadius - front,
+						3.0f * c_slop);
+					scene.Run(3.0f * c_step);
+					CheckBelow("how deep " + name + " is three steps later", bullet->transform.position.x + c_bulletRadius - front, 3.0f * c_slop);
+					CheckBelow("the speed of " + name + " three steps later", Math::Length(RigidbodyOf(bullet).linearVelocity), 0.1);
+				}
+			}
+		}
+
+		// A fast continuous ball and hull dropped onto a thin ground of triangles stay on it.
+		{
+			const std::string ground = WriteMesh("Ground", GridMesh(-10.0f, 10.0f, -10.0f, 10.0f, 4, Flat));
+			TestWorld scene;
+			AddMesh(scene.level, "Ground", ground, false, { 0.0f, 0.0f, 0.0f }, false);
+			GameObject* const ball = AddBall(scene.level, "Ball", { 0.0f, 3.0f, 0.0f }, c_bulletRadius);
+			GameObject* const hull = AddMesh(scene.level, "Hull", pellet, true, { 1.0f, 3.0f, 0.0f }, true);
+			for (GameObject* const body : { ball, hull })
+			{
+				RigidbodyOf(body).linearVelocity = { 0.0f, -c_bulletSpeed, 0.0f };
+				RigidbodyOf(body).continuous = true;
+			}
+			scene.Run(0.5f);
+			for (GameObject* const body : { ball, hull })
+			{
+				CheckNear(std::format("the height of a fast continuous {} that fell onto a ground of triangles", body->name), body->transform.position.y,
+					c_bulletRadius, c_restingOverlap);
+			}
+		}
+	}
+
+	void TestMeshTriggers()
+	{
+		g_events.clear();
+		const std::string cube = WriteMesh("TriggerCube", BoxMesh({ 0.5f, 0.5f, 0.5f }));
+		const std::string room = WriteMesh("Room", BoxMesh({ 2.0f, 2.0f, 2.0f }));
+		const std::string small = WriteMesh("SmallCube", BoxMesh({ 0.2f, 0.2f, 0.2f }));
+		for (const bool convex : { true, false })
+		{
+			const std::string kind = convex ? "a convex trigger" : "a trigger of closed triangles";
+			// A ball passes through it without slowing down.
+			{
+				constexpr Vector3 c_velocity = { 3.0f, 0.0f, 0.0f };
+				TestWorld scene;
+				SetNoGravity(scene);
+				GameObject* const gate = AddMesh(scene.level, "Gate", cube, convex, { 2.0f, 0.0f, 0.0f }, false);
+				MeshOf(gate).trigger = true;
+				Listen(gate);
+				GameObject* const ball = AddBall(scene.level, "Ball", { 0.0f, 0.0f, 0.0f }, 0.25f);
+				RigidbodyOf(ball).linearVelocity = c_velocity;
+				Listen(ball);
+				scene.Run(2.0f);
+				CheckEvents({ "Gate TriggerEnter Ball", "Ball TriggerEnter Gate", "Gate TriggerExit Ball", "Ball TriggerExit Gate" }, "a ball through " + kind);
+				Check(SameBits(RigidbodyOf(ball).linearVelocity, c_velocity), kind + " does not change the velocity of what passes through it");
+			}
+			// A ball wholly inside it is in it until it leaves.
+			{
+				TestWorld scene;
+				SetNoGravity(scene);
+				GameObject* const trigger = AddMesh(scene.level, "Room", room, convex, { 0.0f, 0.0f, 0.0f }, false);
+				MeshOf(trigger).trigger = true;
+				Listen(trigger);
+				GameObject* const ball = AddBall(scene.level, "Ball", { 0.0f, 0.3f, -0.4f }, 0.1f);
+				RigidbodyOf(ball).linearVelocity = { 1.0f, 0.0f, 0.0f };
+				Listen(ball);
+				scene.Run(1.0f);
+				CheckEvents({ "Room TriggerEnter Ball", "Ball TriggerEnter Room" }, "a ball wholly inside " + kind);
+				scene.Run(1.5f);
+				CheckEvents({ "Room TriggerExit Ball", "Ball TriggerExit Room" }, "a ball that left " + kind);
+			}
+			// It is in a ball that holds it wholly.
+			{
+				TestWorld scene;
+				SetNoGravity(scene);
+				GameObject* const trigger = AddMesh(scene.level, "Small", small, convex, { 0.0f, 0.0f, 0.0f }, false);
+				MeshOf(trigger).trigger = true;
+				Listen(trigger);
+				Listen(AddBall(scene.level, "Big ball", { 0.3f, 0.0f, 0.1f }, 2.0f));
+				scene.Run(0.5f);
+				CheckEvents({ "Small TriggerEnter Big ball", "Big ball TriggerEnter Small" }, kind + " wholly inside a ball");
+			}
+		}
+	}
+
+	void TestMeshLoading()
+	{
+		const std::string shared = WriteMesh("Shared", BoxMesh({ 0.5f, 0.5f, 0.5f }));
+		{
+			TestWorld scene;
+			GameObject* const a = AddMesh(scene.level, "A", shared, false, { 0.0f, 0.0f, 0.0f }, false);
+			GameObject* const b = AddMesh(scene.level, "B", shared, false, { 5.0f, 0.0f, 0.0f }, false);
+			GameObject* const c = AddMesh(scene.level, "C", shared, true, { 10.0f, 0.0f, 0.0f }, false);
+			Check(MeshOf(a).GetCollisionMesh() == nullptr, "a MeshCollider has no mesh before it starts");
+			CheckThrows<std::logic_error>([&] { Physics::GetWorldShape(MeshOf(a)); }, "The MeshCollider of the game object \"A\" has not started",
+				"the shape of a MeshCollider before it starts throws");
+			scene.world.Update(c_step);
+			const Physics::CollisionMesh* const mesh = MeshOf(a).GetCollisionMesh();
+			Check(mesh != nullptr && mesh == MeshOf(b).GetCollisionMesh() && !mesh->convex && mesh->path == shared,
+				"colliders of the same mesh file and kind share the triangles that physics loaded");
+			Check(MeshOf(c).GetCollisionMesh() != mesh && MeshOf(c).GetCollisionMesh()->convex, "a convex collider of the file has a hull of its own");
+			// The file is read once: a collider that starts after it broke still gets the mesh.
+			WriteAsset(shared, std::vector<std::byte>(16, std::byte{ 0x42 }));
+			GameObject* const d = AddMesh(scene.level, "D", shared, false, { 15.0f, 0.0f, 0.0f }, false);
+			scene.world.Update(c_step);
+			Check(MeshOf(d).GetCollisionMesh() == mesh, "a physics module reads a mesh file once");
+			MeshOf(d).mesh = "Meshes/Other.mesh";
+			CheckThrows<std::logic_error>([&] { scene.world.Update(c_step); }, "The MeshCollider of the game object \"D\" changed its mesh from "
+				"\"Meshes/Shared.mesh\" (triangles) to \"Meshes/Other.mesh\" (triangles) after it started", "changing the mesh after Start throws");
+		}
+		const auto throwsAtStart = [](auto addCollider, const std::string& part, const std::string& expectation, auto exception)
+		{
+			CheckThrows<decltype(exception)>([&] { RunSetUp(addCollider); }, part, expectation);
+		};
+		throwsAtStart([&](TestWorld& scene) { AddMesh(scene.level, "Broken", shared, false, { 0.0f, 2.0f, 0.0f }, false); },
+			"The game object \"Broken\" has a MeshCollider whose mesh \"Meshes/Shared.mesh\" cannot be read: Mesh file", "a broken mesh file throws",
+			std::runtime_error(""));
+		throwsAtStart([&](TestWorld& scene) { AddMesh(scene.level, "Missing", "Meshes/Missing.mesh", false, { 0.0f, 2.0f, 0.0f }, false); },
+			"The game object \"Missing\" has a MeshCollider whose mesh \"Meshes/Missing.mesh\" cannot be read", "a missing mesh file throws",
+			std::runtime_error(""));
+		throwsAtStart([&](TestWorld& scene) { AddMesh(scene.level, "Outside", "../Outside.mesh", false, { 0.0f, 2.0f, 0.0f }, false); },
+			"The game object \"Outside\" has a MeshCollider whose mesh \"../Outside.mesh\" cannot be read", "a mesh path that leaves the asset root throws",
+			std::runtime_error(""));
+		const std::string rock = WriteMesh("Rock", [] {
+			TestMesh mesh;
+			mesh.positions = SpherePoints(300, 1.0f);
+			for (uint32_t i = 0; i + 2 < mesh.positions.size(); i += 3)
+			{
+				mesh.triangles.push_back({ i, i + 1, i + 2 });
+			}
+			return mesh;
+		}());
+		throwsAtStart([&](TestWorld& scene) { AddMesh(scene.level, "Rock", rock, true, { 0.0f, 2.0f, 0.0f }, false); },
+			"The game object \"Rock\" has a MeshCollider of the mesh \"Meshes/Rock.mesh\", which physics cannot use: The convex hull of the points "
+			"has more than 255 vertices", "a convex mesh of too many vertices throws", std::invalid_argument(""));
+		const std::string plate = WriteMesh("Plate", GridMesh(-1.0f, 1.0f, -1.0f, 1.0f, 1, Flat));
+		throwsAtStart([&](TestWorld& scene) { AddMesh(scene.level, "Plate", plate, true, { 0.0f, 2.0f, 0.0f }, false); },
+			"The game object \"Plate\" has a MeshCollider of the mesh \"Meshes/Plate.mesh\", which physics cannot use: The points have no volume",
+			"a flat convex mesh throws", std::invalid_argument(""));
+		throwsAtStart([&](TestWorld& scene) { AddMesh(scene.level, "Falling plate", plate, false, { 0.0f, 2.0f, 0.0f }, true); },
+			"The game object \"Falling plate\" has a MeshCollider that is not convex and a Rigidbody that is not kinematic",
+			"a dynamic body of triangles throws", std::invalid_argument(""));
+		throwsAtStart([&](TestWorld& scene) { MeshOf(AddMesh(scene.level, "Open trigger", plate, false, { 0.0f, 2.0f, 0.0f }, false)).trigger = true; },
+			"The game object \"Open trigger\" has a MeshCollider that is a trigger and not convex, whose mesh \"Meshes/Plate.mesh\" is not closed",
+			"a trigger of open triangles throws", std::invalid_argument(""));
+		throwsAtStart([&](TestWorld& scene)
+			{
+				AddMesh(scene.level, "Flat", plate, false, { 0.0f, 2.0f, 0.0f }, false)->transform.scale = { 1.0f, 0.0f, 1.0f };
+			},
+			"The game object \"Flat\" has a MeshCollider and the scale (1, 0, 1), which is not finite or 0 on an axis", "a mesh scaled by 0 throws",
+			std::invalid_argument(""));
+		const std::filesystem::path built = BuiltAssets();
+		const std::string fox = "Meshes/Fox/Fox.mesh";
+		if (!std::filesystem::exists(built / fox))
+		{
+			Check(false, std::format("the converted Fox is at {}", (built / fox).string()));
+			return;
+		}
+		const AssetRootFor root(built);
+		throwsAtStart([&](TestWorld& scene) { AddMesh(scene.level, "Fox", fox, false, { 0.0f, 2.0f, 0.0f }, false); },
+			"The game object \"Fox\" has a MeshCollider of the skinned mesh \"Meshes/Fox/Fox.mesh\"", "a skinned mesh throws", std::invalid_argument(""));
+	}
+
+	// Meshes of each kind and the bodies that meet them, with a continuous hull, a kinematic plate, a trigger of triangles and a
+	// walking character. Returns the state and the events by frame.
+	std::pair<std::vector<uint32_t>, std::vector<std::string>> RunMeshScene(Physics::BroadPhaseKind broadPhase)
+	{
+		constexpr int c_frames = 120;
+		g_broadPhase = broadPhase;
+		g_events.clear();
+		const std::string terrain = WriteMesh("Terrain", GridMesh(-8.0f, 8.0f, -8.0f, 8.0f, 16, [](float x, float z)
+			{
+				return 0.3f * std::sin(0.7f * x) * std::cos(0.5f * z);
+			}));
+		const std::string cube = WriteMesh("Cube", BoxMesh({ 0.4f, 0.3f, 0.5f }));
+		const std::string icosahedron = WriteMesh("Icosahedron", Icosahedron(0.45f));
+		const std::string room = WriteMesh("Room", BoxMesh({ 1.5f, 1.0f, 1.5f }));
+		const std::string plate = WriteMesh("Plate", GridMesh(-1.0f, 1.0f, -1.0f, 1.0f, 2, Flat));
+		const std::string wall = WriteMesh("ThinWall", WallMesh(6.0f, 2.5f));
+		TestWorld scene;
+		AddMesh(scene.level, "Terrain", terrain, false, { 0.0f, 0.0f, 0.0f }, false);
+		AddMesh(scene.level, "Wall", wall, false, { 0.0f, 2.0f, 0.0f }, false);
+		MeshOf(AddMesh(scene.level, "Room", room, false, { -3.0f, 1.0f, -3.0f }, false)).trigger = true;
+		GameObject* const platform = AddMesh(scene.level, "Platform", plate, false, { 3.0f, 0.8f, -4.0f }, true);
+		RigidbodyOf(platform).kinematic = true;
+		for (int i = 0; i < 12; i++)
+		{
+			const float number = static_cast<float>(i);
+			const Vector3 position = { -4.0f + 1.4f * static_cast<float>(i % 6), 1.5f + 0.8f * static_cast<float>(i % 3),
+				-1.0f + 2.0f * static_cast<float>(i / 6) };
+			const Quaternion rotation = Math::QuaternionFromAxisAngle(Math::Normalize(Vector3{ 1.0f, number, 0.5f }), 0.4f * number);
+			const std::string name = std::format("Body {}", i);
+			GameObject* const body = i % 4 == 0 ? AddMesh(scene.level, name.c_str(), cube, true, position, true, rotation) :
+				i % 4 == 1 ? AddMesh(scene.level, name.c_str(), icosahedron, true, position, true, rotation) :
+				i % 4 == 2 ? AddBox(scene.level, name.c_str(), position, { 0.6f, 0.5f, 0.7f }, true, rotation) :
+				AddBall(scene.level, name.c_str(), position, 0.35f);
+			RigidbodyOf(body).linearVelocity = { 0.4f * static_cast<float>(i % 3) - 0.4f, 0.0f, 0.3f };
+		}
+		// Above the bodies, into the wall.
+		GameObject* const bullet = AddMesh(scene.level, "Bullet", cube, true, { -6.0f, 4.0f, 0.0f }, true);
+		RigidbodyOf(bullet).linearVelocity = { 150.0f, 0.0f, 0.0f };
+		RigidbodyOf(bullet).continuous = true;
+		AddBox(scene.level, "Rider", { 3.0f, 1.5f, -4.0f }, { 0.5f, 0.5f, 0.5f }, true);
+		GameObject* const character = AddController(scene.level, "Character", { -5.0f, 1.5f, -3.0f });
+		for (const std::unique_ptr<GameObject>& gameObject : scene.level.GetGameObjects())
+		{
+			Listen(gameObject.get());
+		}
+		std::vector<std::string> log;
+		for (int frame = 0; frame < c_frames; frame++)
+		{
+			platform->transform.position.x += 0.02f;
+			scene.world.Update(c_step);
+			const bool grounded = ControllerOf(character).IsGrounded();
+			ControllerOf(character).Move(Vector3{ 1.5f, grounded ? -c_groundedFallSpeed : -5.0f, 0.5f } * c_step);
+			for (const std::string& event : g_events)
+			{
+				log.push_back(std::format("{} {}", frame, event));
+			}
+			g_events.clear();
+		}
+		return { State(scene.level), log };
+	}
+
+	void TestMeshSameResultsWithEachBroadPhase()
+	{
+		const auto reference = RunMeshScene(c_broadPhases[0].kind);
+		for (const char* event : { "Wall CollisionEnter Bullet", "Room TriggerEnter Character", "Terrain CollisionEnter Body 0",
+			"Terrain CollisionEnter Body 1", "Platform CollisionEnter Rider" })
+		{
+			Check(std::ranges::any_of(reference.second, [&](const std::string& logged) { return logged.ends_with(event); }),
+				std::format("the mesh scene has the event {}", event));
+		}
+		Check(RunMeshScene(c_broadPhases[0].kind) == reference, "the mesh scene gives the same positions, rotations and events again");
+		for (size_t other = 1; other < std::size(c_broadPhases); other++)
+		{
+			const auto result = RunMeshScene(c_broadPhases[other].kind);
+			Check(result.first == reference.first, std::format("{} gives the mesh scene the same positions and rotations to the bit as {}",
+				c_broadPhases[other].name, c_broadPhases[0].name));
+			Check(result.second == reference.second, std::format("{} gives the mesh scene the same events in the same frames and order as {}",
+				c_broadPhases[other].name, c_broadPhases[0].name));
+		}
+		g_broadPhase = c_broadPhases[0].kind;
+	}
+
+	// What other modules get of the surface of a mesh collider: a convex collider gives the triangles of the faces of its hull, and
+	// the world corners of each triangle, also of a mirrored collider, turn counterclockwise seen from the side that physics hits.
+	void TestMeshSurfaceForOtherModules()
+	{
+		const std::string path = WriteMesh("SurfaceBox", BoxMesh({ 0.5f, 0.5f, 0.5f }));
+		TestWorld scene;
+		const Quaternion turned = Math::QuaternionFromAxisAngle(Math::Normalize(Vector3{ 1.0f, 2.0f, 0.5f }), 0.7f);
+		GameObject* const hull = AddMesh(scene.level, "Hull", path, true, { -3.0f, 1.0f, 0.0f }, false, turned);
+		hull->transform.scale = { 2.0f, 1.0f, -1.0f };
+		GameObject* const triangles = AddMesh(scene.level, "Triangles", path, false, { 3.0f, 1.0f, 0.0f }, false, turned);
+		triangles->transform.scale = { -1.0f, 2.0f, 0.5f };
+		scene.Run(c_step);
+
+		const Physics::CollisionMesh* const hullMesh = MeshOf(hull).GetCollisionMesh();
+		const Physics::CollisionMesh* const triangleMesh = MeshOf(triangles).GetCollisionMesh();
+		if (hullMesh == nullptr || triangleMesh == nullptr)
+		{
+			Check(false, "the mesh colliders loaded their meshes");
+			return;
+		}
+		size_t faceTriangles = 0;
+		for (const Physics::ConvexHull::Face& face : hullMesh->hull.faces)
+		{
+			faceTriangles += face.vertexCount - 2;
+		}
+		const Physics::TriangleMesh& hullTriangles = hullMesh->triangles;
+		Check(hullTriangles.triangles.size() == faceTriangles && faceTriangles == 12 && hullTriangles.closed,
+			std::format("a convex box gives the 12 triangles of the 6 faces of its hull, closed, not {}", hullTriangles.triangles.size()));
+		int alongFaces = 0;
+		for (const Physics::TriangleMesh::Triangle& triangle : hullTriangles.triangles)
+		{
+			const Vector3& a = hullTriangles.vertices[triangle.vertices[0]];
+			const Vector3 normal = Math::Normalize(Math::Cross(hullTriangles.vertices[triangle.vertices[1]] - a,
+				hullTriangles.vertices[triangle.vertices[2]] - a));
+			alongFaces += std::ranges::any_of(hullMesh->hull.faces, [&](const Physics::ConvexHull::Face& face)
+			{
+				return Math::Dot(face.normal, normal) > 0.9999f && std::abs(Math::Dot(face.normal, a) - face.offset) < 1e-5f;
+			}) ? 1 : 0;
+		}
+		Check(alongFaces == 12, "each triangle of the hull lies on a face and faces out of it as the face does");
+
+		for (GameObject* const gameObject : { hull, triangles })
+		{
+			const MeshCollider& collider = MeshOf(gameObject);
+			const Physics::Shape shape = Physics::GetWorldShape(collider);
+			const Physics::MeshMap map = Physics::GetMeshMap(shape);
+			const Physics::TriangleMesh& mesh = collider.GetCollisionMesh()->triangles;
+			size_t outward = 0;
+			size_t hits = 0;
+			for (uint32_t index = 0; index < mesh.triangles.size(); index++)
+			{
+				const std::array<Vector3, 3> corners = Physics::GetWorldTriangle(map, mesh, index);
+				const Vector3 normal = Math::Normalize(Math::Cross(corners[1] - corners[0], corners[2] - corners[0]));
+				const Vector3 middle = (corners[0] + corners[1] + corners[2]) / 3.0f;
+				outward += Math::Dot(normal, middle - gameObject->transform.position) > 0.0f ? 1 : 0;
+				Physics::RayHit hit;
+				hits += Physics::CastRay(shape, middle + normal, normal * -1.0f, 2.0f, hit) && std::abs(hit.distance - 1.0f) < 1e-4f &&
+					Math::Dot(hit.normal, normal) > 0.9999f ? 1 : 0;
+			}
+			Check(outward == mesh.triangles.size() && hits == mesh.triangles.size(), std::format("the world triangles of \"{}\", mirrored "
+				"by its scale, face out of the box, and a ray toward each from its front hits the collider there: {} and {} of {}",
+				gameObject->name, outward, hits, mesh.triangles.size()));
+		}
+	}
+
+	void TestNullModuleWithMeshes()
+	{
+		TestWorld scene(Physics::CreateNullPhysicsModule);
+		GameObject* const body = AddMesh(scene.level, "Hull", "Meshes/Missing.mesh", true, { 0.0f, 3.0f, 0.0f }, true);
+		AddMesh(scene.level, "Ground", "Meshes/Missing.mesh", false, { 0.0f, 0.0f, 0.0f }, false);
+		const std::vector<uint32_t> start = State(scene.level);
+		scene.Run(1.0f);
+		Check(State(scene.level) == start && MeshOf(body).GetCollisionMesh() == nullptr,
+			"the null physics module takes mesh colliders, reads no mesh and moves nothing");
+	}
 }
 
 int main()
 {
 	const char* broadPhaseName = c_broadPhases[0].name;
+	// Mesh files that the tests write, removed when they end.
+	g_assetRoot = std::filesystem::temp_directory_path() / std::format("PhysicsTests-{}", GetCurrentProcessId());
+	struct RemoveAssets
+	{
+		~RemoveAssets()
+		{
+			std::error_code ignored;
+			std::filesystem::remove_all(g_assetRoot, ignored);
+		}
+	} removeAssets;
 	try
 	{
 		// With each broad phase, the tests in which colliders start, stop and leave, and pairs start and end.
@@ -2962,6 +4435,13 @@ int main()
 			TestControllerPushes();
 			TestControllerInSimulation();
 			TestInvalidSetups();
+			TestOneSidedMeshes();
+			TestConcaveRules();
+			TestMeshQueries();
+			TestControllerOnMeshes();
+			TestMeshTunneling();
+			TestMeshTriggers();
+			TestMeshLoading();
 			if (g_failures != failures)
 			{
 				std::printf("The failures above are with the broad phase \"%s\".\n", broadPhaseName);
@@ -2992,9 +4472,17 @@ int main()
 		TestTimeOfImpact();
 		TestCapsuleShapes();
 		TestCastShape();
+		TestQuickhull();
+		TestHullMass();
+		TestHullContacts();
+		TestTriangleMeshes();
+		TestConcaveGround();
+		TestNullModuleWithMeshes();
+		TestMeshSurfaceForOtherModules();
 		broadPhaseName = "of each test";
 		TestBroadPhases();
 		TestSameResultsWithEachBroadPhase();
+		TestMeshSameResultsWithEachBroadPhase();
 	}
 	catch (const std::exception& exception)
 	{

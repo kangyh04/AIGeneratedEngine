@@ -122,13 +122,16 @@
     <ClInclude Include="Meshes\Skeleton.h" />
     <ClInclude Include="Modules\AppModule.h" />
     <ClInclude Include="pch.h" />
+    <ClInclude Include="Physics\Bounds.h" />
     <ClInclude Include="Physics\BroadPhase.h" />
     <ClInclude Include="Physics\CharacterController.h" />
     <ClInclude Include="Physics\Collider.h" />
     <ClInclude Include="Physics\Collision.h" />
+    <ClInclude Include="Physics\ConvexHull.h" />
     <ClInclude Include="Physics\ContactListener.h" />
     <ClInclude Include="Physics\PhysicsModule.h" />
     <ClInclude Include="Physics\Rigidbody.h" />
+    <ClInclude Include="Physics\TriangleMesh.h" />
     <ClInclude Include="Scene\AssetPath.h" />
     <ClInclude Include="Scene\Camera.h" />
     <ClInclude Include="Scene\CameraComponent.h" />
@@ -235,6 +238,9 @@
     <ClCompile Include="Physics\Collision.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Physics\ConvexHull.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Physics\ImpulsePhysics.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -242,6 +248,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Physics\Rigidbody.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Physics\TriangleMesh.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Scene\AssetPath.cpp">

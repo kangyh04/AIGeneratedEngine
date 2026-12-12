@@ -1,6 +1,7 @@
 // Builds a nav mesh in the steps of Recast (github.com/recastnavigation/recastnavigation): solid heightfield, walkable filters,
 // open spans, erosion by the agent radius, regions, contours and convex polygons. The differences from Recast:
-// - Shapes are rasterized as solids, so a span covers all of a shape in its column, not only its surface.
+// - Boxes and spheres are rasterized as solids, so a span covers all of a shape in its column, not only its surface. Triangles are
+//   rasterized as surfaces, as Recast rasterizes them.
 // - Regions are monotone (rcBuildRegionsMonotone), but a row joins the region of the row before only where every pair of cells
 //   that touch is connected. So a region has one cell per column and no holes, and cells of a region that touch are connected.
 // - A contour edge between two regions runs between the corners where the region across changes, which both regions see alike;
@@ -163,6 +164,18 @@ namespace Navigation
 			}
 		}
 
+		void CheckTriangle(const Triangle& triangle)
+		{
+			for (const Math::Vector3& corner : triangle.corners)
+			{
+				if (!IsFinite(corner))
+				{
+					ThrowShape("triangle", triangle.name, std::format("the corner ({}, {}, {}), which is not finite", corner.x, corner.y,
+						corner.z));
+				}
+			}
+		}
+
 		// The cells that cover the length, at least one; throws if they are more than the limit.
 		int32_t CountCells(double length, double cellSize, const char* what, int32_t limit)
 		{
@@ -200,7 +213,8 @@ namespace Navigation
 			return reach;
 		}
 
-		Grid MakeGrid(const Settings& settings, std::span<const Box> boxes, std::span<const Sphere> spheres)
+		Grid MakeGrid(const Settings& settings, std::span<const Box> boxes, std::span<const Sphere> spheres,
+			std::span<const Triangle> triangles)
 		{
 			Grid grid = {};
 			grid.cellSize = settings.cellSize;
@@ -209,7 +223,7 @@ namespace Navigation
 			grid.radius = CountCells(settings.agentRadius, settings.cellSize, "columns for the agent radius", c_maxGridAxisCells);
 			grid.climb = static_cast<int32_t>(std::floor(static_cast<double>(settings.maxClimb) / settings.cellHeight));
 			grid.minNormalY = static_cast<float>(std::cos(settings.maxSlopeDegrees * std::numbers::pi / 180.0));
-			if (boxes.empty() && spheres.empty())
+			if (boxes.empty() && spheres.empty() && triangles.empty())
 			{
 				return grid;
 			}
@@ -228,6 +242,13 @@ namespace Navigation
 			for (const Sphere& sphere : spheres)
 			{
 				include(sphere.center, { sphere.radius, sphere.radius, sphere.radius });
+			}
+			for (const Triangle& triangle : triangles)
+			{
+				for (const Math::Vector3& corner : triangle.corners)
+				{
+					include(corner, { 0.0f, 0.0f, 0.0f });
+				}
 			}
 			if (!IsFinite(low) || !IsFinite(high))
 			{
@@ -463,6 +484,62 @@ namespace Navigation
 					extent.minY = sphere.center.y - halfHeight;
 					extent.maxY = sphere.center.y + halfHeight;
 					if (squaredDistance <= maxWalkableDistance * maxWalkableDistance)
+					{
+						extent.maxWalkableY = extent.maxY;
+					}
+					extent.covered = true;
+					AddExtent(spans, grid, grid.Column(x, z), extent);
+				}
+			}
+		}
+
+		// Fills the surface of a triangle as rasterizeTri does: in each column where it keeps at least three corners after clipping to
+		// the square of the column, from the lowest to the highest of them. So an upright triangle fills the columns it runs through,
+		// and one that only touches a column along an edge does not fill it.
+		void RasterizeTriangle(const Triangle& triangle, const Grid& grid, std::vector<ShapeSpan>& spans)
+		{
+			const std::array<Math::Vector3, 3>& corners = triangle.corners;
+			const Math::Vector3 normal = Math::Cross(corners[1] - corners[0], corners[2] - corners[0]);
+			const float length = Math::Length(normal);
+			const bool walkable = length > 0.0f && normal.y >= grid.minNormalY * length;
+			ClipPolygon polygon;
+			polygon.count = 3;
+			Math::Vector3 low = corners[0];
+			Math::Vector3 high = corners[0];
+			for (int corner = 0; corner < 3; corner++)
+			{
+				const Math::Vector3& point = corners[corner];
+				polygon.points[corner] = point;
+				low = { std::min(low.x, point.x), std::min(low.y, point.y), std::min(low.z, point.z) };
+				high = { std::max(high.x, point.x), std::max(high.y, point.y), std::max(high.z, point.z) };
+			}
+
+			const ColumnRange columns = GetColumns(grid, low, high);
+			ClipPolygon clipped;
+			ClipPolygon temporary;
+			for (int32_t z = columns.firstZ; z <= columns.lastZ; z++)
+			{
+				const float z0 = grid.origin.z + static_cast<float>(z) * grid.cellSize;
+				const float z1 = grid.origin.z + static_cast<float>(z + 1) * grid.cellSize;
+				for (int32_t x = columns.firstX; x <= columns.lastX; x++)
+				{
+					const float x0 = grid.origin.x + static_cast<float>(x) * grid.cellSize;
+					const float x1 = grid.origin.x + static_cast<float>(x + 1) * grid.cellSize;
+					Clip(polygon, false, x0, 1.0f, temporary);
+					Clip(temporary, false, x1, -1.0f, clipped);
+					Clip(clipped, true, z0, 1.0f, temporary);
+					Clip(temporary, true, z1, -1.0f, clipped);
+					if (clipped.count < 3)
+					{
+						continue;
+					}
+					ColumnExtent extent;
+					for (int i = 0; i < clipped.count; i++)
+					{
+						extent.minY = std::min(extent.minY, clipped.points[i].y);
+						extent.maxY = std::max(extent.maxY, clipped.points[i].y);
+					}
+					if (walkable)
 					{
 						extent.maxWalkableY = extent.maxY;
 					}
@@ -1555,7 +1632,8 @@ namespace Navigation
 		}
 	}
 
-	NavMesh::NavMesh(const Settings& settings, std::span<const Box> boxes, std::span<const Sphere> spheres)
+	NavMesh::NavMesh(const Settings& settings, std::span<const Box> boxes, std::span<const Sphere> spheres,
+		std::span<const Navigation::Triangle> triangles)
 		: m_settings(settings)
 	{
 		CheckSettings(settings);
@@ -1567,8 +1645,12 @@ namespace Navigation
 		{
 			CheckSphere(sphere);
 		}
-		const Grid grid = MakeGrid(settings, boxes, spheres);
-		if (boxes.empty() && spheres.empty())
+		for (const Navigation::Triangle& triangle : triangles)
+		{
+			CheckTriangle(triangle);
+		}
+		const Grid grid = MakeGrid(settings, boxes, spheres, triangles);
+		if (boxes.empty() && spheres.empty() && triangles.empty())
 		{
 			return;
 		}
@@ -1584,6 +1666,10 @@ namespace Navigation
 		for (const Sphere& sphere : spheres)
 		{
 			RasterizeSphere(sphere, grid, shapeSpans);
+		}
+		for (const Navigation::Triangle& triangle : triangles)
+		{
+			RasterizeTriangle(triangle, grid, shapeSpans);
 		}
 		Heightfield field = JoinSpans(shapeSpans, grid);
 		shapeSpans = {};

@@ -13,6 +13,7 @@
 #include "..\Plugins\AI\NavigationLeaves.h"
 #include "..\Plugins\AI\Sight.h"
 #include "..\Math\Quaternion.h"
+#include "..\Meshes\MeshFile.h"
 #include "..\Plugins\AI\NavMesh.h"
 #include "..\Physics\Collider.h"
 #include "..\Physics\PhysicsModule.h"
@@ -31,6 +32,7 @@
 #include <process.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1093,15 +1095,16 @@ namespace
 		}
 	}
 
-	// A world with the AI module before an impulse physics module, as the app adds them, and one level.
+	// A world with the AI module before a physics module, impulse physics unless given, as the app adds them, and one level.
 	struct AIWorld
 	{
-		explicit AIWorld(const std::filesystem::path& assetRoot = SourceAssets()) : level(world.AddLevel())
+		explicit AIWorld(const std::filesystem::path& assetRoot = SourceAssets(),
+			Physics::CreatePhysicsFunction createPhysics = Physics::CreateImpulsePhysicsModule) : level(world.AddLevel())
 		{
 			AI::GameObjectLeafTypes leafTypes;
 			AI::RegisterNavigationLeaves(leafTypes);
 			world.AddModule(AI::CreateAIModule(world, assetRoot, c_navMeshSettings, std::move(leafTypes)));
-			world.AddModule(Physics::CreateImpulsePhysicsModule(Physics::BroadPhaseKind::AabbTree));
+			world.AddModule(createPhysics(Physics::BroadPhaseKind::AabbTree, assetRoot));
 		}
 
 		AI::AIModule& GetAI() const
@@ -1223,11 +1226,211 @@ namespace
 				"too");
 		}
 
+		GameObject* const mesh = level.CreateGameObject("Mesh");
+		mesh->AddComponent<Physics::MeshCollider>()->mesh = "Meshes/Rock.mesh";
+		CheckThrows<std::logic_error>([&] { AI::CollectNavMeshShapes(level); }, "\"Mesh\" has no mesh for the nav mesh",
+			"a mesh collider that has not started, here in a world without physics");
+		mesh->Destroy();
+
 		GameObject* const child = level.CreateGameObject("Child");
 		child->transform.SetParent(&both->transform);
 		child->AddComponent<BoxCollider>();
 		CheckThrows<std::logic_error>([&] { AI::CollectNavMeshShapes(level); }, "\"Child\" has a collider but has a parent",
 			"a collider of a game object with a parent");
+	}
+
+	using MeshTriangle = std::array<uint32_t, 3>;
+
+	// Writes the triangles, each counterclockwise seen from its front, as the mesh converter writes them: each with three vertices of
+	// its own, whose normal is that of its front, clockwise seen from its front.
+	void WriteMesh(const std::filesystem::path& path, const std::vector<Vector3>& positions, const std::vector<MeshTriangle>& triangles)
+	{
+		constexpr uint32_t trianglesPerMeshlet = Meshes::c_maxMeshletVertices / Meshes::c_cornersPerTriangle;
+		Meshes::MeshData data;
+		for (size_t first = 0; first < triangles.size(); first += trianglesPerMeshlet)
+		{
+			const uint32_t count = static_cast<uint32_t>(std::min<size_t>(trianglesPerMeshlet, triangles.size() - first));
+			data.meshlets.push_back({ static_cast<uint32_t>(data.meshletVertices.size()), count * Meshes::c_cornersPerTriangle,
+				static_cast<uint32_t>(data.triangles.size()), count });
+			for (uint32_t i = 0; i < count; i++)
+			{
+				const MeshTriangle& triangle = triangles[first + i];
+				const Vector3& a = positions[triangle[0]];
+				const Vector3 normal = Math::Normalize(Math::Cross(positions[triangle[1]] - a, positions[triangle[2]] - a));
+				for (const uint32_t corner : { triangle[0], triangle[2], triangle[1] })
+				{
+					data.meshletVertices.push_back(static_cast<uint32_t>(data.vertices.size()));
+					data.vertices.push_back({ positions[corner], { 0.0f, 0.0f }, normal, { 1.0f, 0.0f, 0.0f, 1.0f } });
+				}
+				const uint32_t local = i * Meshes::c_cornersPerTriangle;
+				data.triangles.push_back(Meshes::PackTriangle(local, local + 1, local + 2));
+			}
+		}
+		data.submeshes.push_back({ .firstMeshlet = 0, .meshletCount = static_cast<uint32_t>(data.meshlets.size()),
+			.baseColor = { 1.0f, 1.0f, 1.0f, 1.0f }, .metallic = 0.0f, .roughness = 1.0f, .normalScale = 1.0f, .occlusionStrength = 1.0f,
+			.emissive = { 0.0f, 0.0f, 0.0f } });
+		std::filesystem::create_directories(path.parent_path());
+		const std::vector<std::byte> bytes = Meshes::SaveMesh(data);
+		WriteText(path, { reinterpret_cast<const char*>(bytes.data()), bytes.size() });
+	}
+
+	// A hill 2 m along x and 1 m along z, as triangles facing up on a grid of 25 cm: from x = -1 up to a crest 15 cm high at x = 0,
+	// 8.5 degrees, and down to x = 1.
+	constexpr float c_hillCrest = 0.15f;
+
+	float HillHeight(float x)
+	{
+		return c_hillCrest * (1.0f - std::abs(x));
+	}
+
+	void WriteHill(const std::filesystem::path& path)
+	{
+		constexpr float step = 0.25f;
+		constexpr uint32_t columns = 8;
+		constexpr uint32_t rows = 4;
+		std::vector<Vector3> positions;
+		for (uint32_t row = 0; row <= rows; row++)
+		{
+			for (uint32_t column = 0; column <= columns; column++)
+			{
+				const float x = -1.0f + step * static_cast<float>(column);
+				positions.push_back({ x, HillHeight(x), -0.5f + step * static_cast<float>(row) });
+			}
+		}
+		std::vector<MeshTriangle> triangles;
+		for (uint32_t row = 0; row < rows; row++)
+		{
+			for (uint32_t column = 0; column < columns; column++)
+			{
+				const uint32_t p00 = row * (columns + 1) + column;
+				const uint32_t p01 = p00 + columns + 1;
+				triangles.push_back({ p00, p01, p00 + 1 });
+				triangles.push_back({ p00 + 1, p01, p01 + 1 });
+			}
+		}
+		WriteMesh(path, positions, triangles);
+	}
+
+	// A closed box 1.2 m by 0.1 m by 0.6 m around the origin.
+	void WriteSlab(const std::filesystem::path& path)
+	{
+		std::vector<Vector3> positions;
+		for (int corner = 0; corner < 8; corner++)
+		{
+			positions.push_back({ corner & 1 ? 0.6f : -0.6f, corner & 2 ? 0.05f : -0.05f, corner & 4 ? 0.3f : -0.3f });
+		}
+		std::vector<MeshTriangle> triangles = { { 0, 1, 3 }, { 0, 3, 2 }, { 4, 6, 7 }, { 4, 7, 5 }, { 0, 4, 5 }, { 0, 5, 1 }, { 2, 3, 7 },
+			{ 2, 7, 6 }, { 0, 2, 6 }, { 0, 6, 4 }, { 1, 5, 7 }, { 1, 7, 3 } };
+		for (MeshTriangle& triangle : triangles)
+		{
+			const Vector3& a = positions[triangle[0]];
+			const Vector3 middle = (a + positions[triangle[1]] + positions[triangle[2]]) / 3.0f;
+			if (Math::Dot(Math::Cross(positions[triangle[1]] - a, positions[triangle[2]] - a), middle) < 0.0f)
+			{
+				std::swap(triangle[1], triangle[2]);
+			}
+		}
+		WriteMesh(path, positions, triangles);
+	}
+
+	GameObject* AddMesh(Level& level, std::string name, const char* mesh, bool convex, const Vector3& position)
+	{
+		GameObject* const gameObject = level.CreateGameObject(std::move(name));
+		gameObject->transform.position = position;
+		Physics::MeshCollider* const collider = gameObject->AddComponent<Physics::MeshCollider>();
+		collider->mesh = mesh;
+		collider->convex = convex;
+		return gameObject;
+	}
+
+	// Mesh colliders give the nav mesh the triangles that physics collides, where physics collides them, and agents walk on them.
+	void TestNavMeshFromMeshColliders()
+	{
+		const TemporaryFolder folder;
+		WriteHill(folder.path / "Meshes" / "Hill.mesh");
+		WriteSlab(folder.path / "Meshes" / "Slab.mesh");
+		{
+			AIWorld world(folder.path);
+			// Turned and mirrored along z, which leaves the hill as it is but turns its triangles around.
+			GameObject* const hill = AddMesh(world.level, "Hill", "Meshes/Hill.mesh", false, { 3.0f, 1.0f, -2.0f });
+			hill->transform.rotation = Math::QuaternionFromAxisAngle(c_up, c_pi);
+			hill->transform.scale = { 2.0f, 1.5f, -1.0f };
+			AddMesh(world.level, "Slab", "Meshes/Slab.mesh", true, { 0.0f, 0.0f, 0.0f });
+			world.Run(1);
+			const AI::NavMeshShapes shapes = AI::CollectNavMeshShapes(world.level);
+			const size_t hillTriangles = 64;
+			const size_t slabTriangles = 12;
+			Check(shapes.triangles.size() == hillTriangles + slabTriangles && shapes.boxes.empty() && shapes.spheres.empty(), std::format(
+				"the hill gives its 64 triangles and the convex slab the 12 of its hull: {}", shapes.triangles.size()));
+			size_t placed = 0;
+			size_t facingUp = 0;
+			for (size_t index = 0; index < std::min(shapes.triangles.size(), hillTriangles); index++)
+			{
+				const Navigation::Triangle& triangle = shapes.triangles[index];
+				for (const Vector3& corner : triangle.corners)
+				{
+					// The hill is symmetric in x and z, so the turn and the mirror leave each corner on the scaled hill.
+					const Vector3 local = corner - Vector3{ 3.0f, 1.0f, -2.0f };
+					placed += triangle.name == "Hill" && Near(local.y, 1.5f * HillHeight(local.x / 2.0f), c_near) &&
+						std::abs(local.x) <= 2.0f + c_near && std::abs(local.z) <= 0.5f + c_near ? 1 : 0;
+				}
+				const std::array<Vector3, 3>& c = triangle.corners;
+				facingUp += Math::Cross(c[1] - c[0], c[2] - c[0]).y > 0.0f ? 1 : 0;
+			}
+			Check(placed == 3 * hillTriangles && facingUp == hillTriangles, std::format("the triangles of the turned and mirrored hill lie "
+				"on it where its game object puts it and face up as physics collides them: {} corners and {} triangles", placed, facingUp));
+		}
+		{
+			AIWorld world(folder.path);
+			AddMesh(world.level, "Hill", "Meshes/Hill.mesh", false, { 0.0f, 0.0f, 0.0f });
+			NavAgent* const agent = AddAgent(world.level, { -0.8f, HillHeight(-0.8f), 0.0f });
+			world.Run(1);
+			const Vector3 destination = { 0.8f, HillHeight(0.8f), 0.0f };
+			const uint64_t request = agent->SetDestination(destination, c_walk);
+			float highest = -std::numeric_limits<float>::infinity();
+			for (int frame = 0; frame < FramesFor(c_maxSeconds) && agent->GetStatus(request) == MoveStatus::Moving; frame++)
+			{
+				world.world.Update(c_step);
+				highest = std::max(highest, agent->GetGameObject().transform.position.y);
+			}
+			Check(agent->GetStatus(request) == MoveStatus::Arrived && GroundDistance(agent->GetGameObject().transform.position,
+				destination) <= c_near, "an agent walks across the hill of a mesh collider");
+			Check(Near(highest, c_hillCrest, 2.0f * c_navMeshSettings.cellHeight), std::format("it walks over the crest {} m high: {} m",
+				c_hillCrest, highest));
+		}
+		{
+			AIWorld world(folder.path);
+			AddMesh(world.level, "Slab", "Meshes/Slab.mesh", true, { 0.0f, -0.05f, 0.0f });
+			NavAgent* const agent = AddAgent(world.level, { -0.4f, 0.0f, 0.0f });
+			world.Run(1);
+			const uint64_t request = agent->SetDestination({ 0.4f, 0.0f, 0.1f }, c_walk);
+			RunUntilDone(world, *agent, request, c_maxSeconds);
+			Check(agent->GetStatus(request) == MoveStatus::Arrived, "an agent walks across a convex mesh collider");
+		}
+		{
+			AIWorld world(folder.path);
+			AddAgent(world.level, { 0.0f, 0.0f, 0.0f });
+			AddMesh(world.level, "Late hill", "Meshes/Hill.mesh", false, { 0.0f, 0.0f, 0.0f });
+			CheckThrows<std::logic_error>([&] { world.Run(1); }, "\"Late hill\" has no mesh for the nav mesh",
+				"a mesh collider that starts after the first agent of its level");
+		}
+		{
+			AIWorld world(folder.path, Physics::CreateNullPhysicsModule);
+			AddMesh(world.level, "Hill", "Meshes/Hill.mesh", false, { 0.0f, 0.0f, 0.0f });
+			AddAgent(world.level, { 0.0f, 0.0f, 0.0f });
+			bool ran = true;
+			try
+			{
+				world.Run(1);
+			}
+			catch (const std::exception& exception)
+			{
+				ran = false;
+				std::printf("  %s\n", exception.what());
+			}
+			Check(ran && AI::CollectNavMeshShapes(world.level).triangles.empty(), "with the null physics module, which loads no meshes, a "
+				"started mesh collider adds nothing to the nav mesh");
+		}
 	}
 
 	// The distance along the ground from the point to the box of TestPathFollowing.
@@ -1415,7 +1618,7 @@ namespace
 		world.Run(1);
 		// The same shapes and settings give the mesh of the AI module to the bit, here without the limit of the agent on its height.
 		const AI::NavMeshShapes shapes = AI::CollectNavMeshShapes(world.level);
-		const Navigation::NavMesh navMesh(settings, shapes.boxes, shapes.spheres);
+		const Navigation::NavMesh navMesh(settings, shapes.boxes, shapes.spheres, shapes.triangles);
 		const Vector3 searchExtents = { settings.cellSize, settings.agentHeight, settings.cellSize };
 		constexpr float rampMiddle = (c_platformRight + c_rampFoot) / 2.0f;
 
@@ -2110,6 +2313,7 @@ int main()
 		TestDeterminism();
 		TestPatrolChaseSearch();
 		TestNavMeshShapes();
+		TestNavMeshFromMeshColliders();
 		TestPathFollowing();
 		TestNoPath();
 		TestHeightContinuity();

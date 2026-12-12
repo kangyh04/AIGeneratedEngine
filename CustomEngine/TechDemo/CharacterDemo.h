@@ -82,12 +82,13 @@ namespace CustomEngine
 		float m_angle = 0.0f;	// Radians of the turn.
 	};
 
-	// Logs the name of what enters the trigger collider of its game object.
+	// Logs the name of what enters and what leaves the trigger collider of its game object.
 	CLASS()
 	class TriggerLog : public Scene::Component, public Physics::ContactListener
 	{
 		GENERATED_BODY()
 	public:
 		void OnTriggerEnter(Physics::Collider& other) override;
+		void OnTriggerExit(Physics::Collider& other) override;
 	};
 }

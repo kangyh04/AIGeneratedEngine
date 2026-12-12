@@ -51,7 +51,8 @@ namespace CustomEngine
 		const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot) :
 		m_device(device),
 		m_assetRoot(std::move(assetRoot)),
-		m_pipelines(CreatePipelines(device, renderTargetFormat, depthFormat, shadowFormat, shadowBias))
+		m_pipelines(CreatePipelines(device, renderTargetFormat, depthFormat, shadowFormat, shadowBias)),
+		m_meshes(device)
 	{
 	}
 
@@ -105,12 +106,17 @@ namespace CustomEngine
 					const Math::Matrix4x4 emitter = gameObject->transform.GetWorldMatrix();
 					const Math::Vector3 position = { emitter.m[3][0], emitter.m[3][1], emitter.m[3][2] };
 					m_nearest.clear();
+					m_frameColliders.clear();
 					if (instance.effect->effect->collision)
 					{
 						Particles::SelectNearest(m_colliders, position, m_nearest);
+						for (const Particles::Collider& collider : m_nearest)
+						{
+							m_frameColliders.push_back({ collider.shape, collider.mesh != nullptr ? &m_meshes.Get(*collider.mesh) : nullptr });
+						}
 					}
 					instance.particles->Update(commandList, m_pipelines, { system->GetSpawn(), system->GetStepSeconds(), Seed(system->GetInstance()),
-						emitter, camera.position, cameraForward, m_nearest }, *instance.effect->lifetimeSamples);
+						emitter, camera.position, cameraForward, m_frameColliders }, *instance.effect->lifetimeSamples);
 					m_draws.push_back({ &instance, Math::Dot(position - camera.position, cameraForward), sequence++ });
 				}
 			}

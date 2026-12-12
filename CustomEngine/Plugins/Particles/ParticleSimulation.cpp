@@ -55,19 +55,10 @@ namespace CustomEngine
 			float shadowAlphaCutoff;
 		};
 
-		// A box, or a sphere whose radius is halfX.
-		struct GpuCollider
-		{
-			Math::Vector3 center;
-			uint32_t shape;
-			Math::Vector3 axisX;
-			float halfX;
-			Math::Vector3 axisY;
-			float halfY;
-			Math::Vector3 axisZ;
-			float halfZ;
-		};
-		static_assert(sizeof(GpuCollider) == 64, "c_maxColliders counts colliders of 64 bytes");
+		static_assert(sizeof(GpuCollider) == 80, "c_maxColliders counts colliders of 80 bytes");
+		static_assert(sizeof(GpuMeshNode) == 32 && sizeof(GpuMeshTriangle) == 48, "Vulkan aligns structured buffer elements to 16 bytes");
+		static_assert(uint64_t{ c_maxParticleMeshTriangles } * sizeof(GpuMeshTriangle) <= RHI::c_maxWritableBufferSize);
+		static_assert(uint64_t{ 2 * c_maxParticleMeshTriangles - 1 } * sizeof(GpuMeshNode) <= RHI::c_maxWritableBufferSize);
 
 		// These match the constants of the shaders of the same names.
 		struct SpawnConstants
@@ -160,20 +151,83 @@ namespace CustomEngine
 			return std::as_bytes(std::span(&value, 1));
 		}
 
-		GpuCollider ToGpu(const Physics::Shape& shape)
+	}
+
+	GpuMesh PackMesh(const Physics::TriangleMesh& mesh, const std::string& path)
+	{
+		if (mesh.triangles.size() > c_maxParticleMeshTriangles)
 		{
-			const bool box = shape.type == Physics::ShapeType::Box;
+			throw std::invalid_argument(std::format("Particles collide with meshes of at most {} triangles, not the {} of \"{}\".",
+				c_maxParticleMeshTriangles, mesh.triangles.size(), path));
+		}
+		GpuMesh packed;
+		packed.nodes.reserve(mesh.nodes.size());
+		for (const Physics::TriangleMesh::Node& node : mesh.nodes)
+		{
+			packed.nodes.push_back({ node.bounds.min, node.first, node.bounds.max, node.count });
+		}
+		packed.triangles.reserve(mesh.order.size());
+		for (const uint32_t triangle : mesh.order)
+		{
+			const Physics::TriangleMesh::Triangle& source = mesh.triangles[triangle];
+			uint32_t innerEdges = 0;
+			for (uint32_t edge = 0; edge < source.edges.size(); edge++)
+			{
+				innerEdges |= source.edges[edge] == Physics::EdgeKind::Inner ? 1u << edge : 0u;
+			}
+			packed.triangles.push_back({ .a = mesh.vertices[source.vertices[0]], .innerEdges = innerEdges, .b = mesh.vertices[source.vertices[1]],
+				.c = mesh.vertices[source.vertices[2]] });
+		}
+		return packed;
+	}
+
+	ParticleMesh::ParticleMesh(RHI::Device& device, const GpuMesh& mesh, const std::string& name) :
+		m_nodes(device.CreateBuffer(std::as_bytes(std::span(mesh.nodes)), sizeof(GpuMeshNode), (name + " nodes").c_str())),
+		m_triangles(device.CreateBuffer(std::as_bytes(std::span(mesh.triangles)), sizeof(GpuMeshTriangle), (name + " triangles").c_str()))
+	{
+	}
+
+	const ParticleMesh& ParticleMeshes::Get(const Physics::CollisionMesh& mesh)
+	{
+		std::unique_ptr<ParticleMesh>& found = m_meshes[{ mesh.path, mesh.convex }];
+		if (found == nullptr)
+		{
+			found = std::make_unique<ParticleMesh>(m_device, PackMesh(mesh.triangles, mesh.path), "Particle collision mesh " + mesh.path);
+		}
+		return *found;
+	}
+
+	GpuCollider ToGpu(const FrameCollider& collider)
+	{
+		const Physics::Shape& shape = collider.shape;
+		if (shape.type == Physics::ShapeType::ConvexHull || shape.type == Physics::ShapeType::TriangleMesh)
+		{
+			if (collider.mesh == nullptr)
+			{
+				throw std::invalid_argument("A mesh collider of particles needs its ParticleMesh.");
+			}
+			const Physics::MeshMap map = Physics::GetMeshMap(shape);
 			return {
-				.center = shape.center,
-				.shape = static_cast<uint32_t>(shape.type),
-				.axisX = shape.axes[0],
-				.halfX = box ? shape.halfExtents[0] : shape.radius,
-				.axisY = shape.axes[1],
-				.halfY = box ? shape.halfExtents[1] : 0.0f,
-				.axisZ = shape.axes[2],
-				.halfZ = box ? shape.halfExtents[2] : 0.0f,
+				.center = map.origin,
+				.shape = static_cast<uint32_t>(Physics::ShapeType::TriangleMesh),
+				.axisX = map.columns[0],
+				.axisY = map.columns[1],
+				.axisZ = map.columns[2],
+				.meshNodes = collider.mesh->GetNodes(),
+				.meshTriangles = collider.mesh->GetTriangles(),
 			};
 		}
+		const bool box = shape.type == Physics::ShapeType::Box;
+		return {
+			.center = shape.center,
+			.shape = static_cast<uint32_t>(shape.type),
+			.axisX = shape.axes[0],
+			.halfX = box ? shape.halfExtents[0] : shape.radius,
+			.axisY = shape.axes[1],
+			.halfY = box ? shape.halfExtents[1] : 0.0f,
+			.axisZ = shape.axes[2],
+			.halfZ = box ? shape.halfExtents[2] : 0.0f,
+		};
 	}
 
 	ParticlePipelines::ParticlePipelines(RHI::Device& device, const ParticleShaders& shaders, RHI::Format renderTargetFormat,

@@ -17,6 +17,13 @@ namespace Particles
 			{
 				return std::max(Math::Length(offset) - shape.radius, 0.0f);
 			}
+			if (shape.type != Physics::ShapeType::Box)
+			{
+				const Physics::Bounds bounds = Physics::GetBounds(shape);
+				const Math::Vector3 outside = { std::max({ bounds.min.x - point.x, 0.0f, point.x - bounds.max.x }),
+					std::max({ bounds.min.y - point.y, 0.0f, point.y - bounds.max.y }), std::max({ bounds.min.z - point.z, 0.0f, point.z - bounds.max.z }) };
+				return Math::Length(outside);
+			}
 			float squared = 0.0f;
 			for (size_t axis = 0; axis < shape.axes.size(); axis++)
 			{
@@ -30,7 +37,7 @@ namespace Particles
 		}
 	}
 
-	void CollectColliders(const Scene::World& world, std::vector<Physics::Shape>& shapes)
+	void CollectColliders(const Scene::World& world, std::vector<Collider>& colliders)
 	{
 		for (const std::unique_ptr<Scene::Level>& level : world.GetLevels())
 		{
@@ -41,24 +48,30 @@ namespace Particles
 				{
 					continue;
 				}
+				const Physics::MeshCollider* const meshCollider = dynamic_cast<const Physics::MeshCollider*>(collider);
+				const Physics::CollisionMesh* const mesh = meshCollider != nullptr ? meshCollider->GetCollisionMesh() : nullptr;
+				if (meshCollider != nullptr && mesh == nullptr)
+				{
+					continue;
+				}
 				const Physics::Shape shape = Physics::GetWorldShape(*collider);
-				// shortcut: the particle shader knows boxes and spheres only; give it capsules if particles should bounce off characters.
+				// shortcut: the particle shader knows no capsules; give it them if particles should bounce off characters.
 				if (shape.type != Physics::ShapeType::Capsule)
 				{
-					shapes.push_back(shape);
+					colliders.push_back({ shape, mesh });
 				}
 			}
 		}
 	}
 
-	void SelectNearest(std::span<const Physics::Shape> shapes, const Math::Vector3& point, std::vector<Physics::Shape>& nearest)
+	void SelectNearest(std::span<const Collider> colliders, const Math::Vector3& point, std::vector<Collider>& nearest)
 	{
-		nearest.assign(shapes.begin(), shapes.end());
+		nearest.assign(colliders.begin(), colliders.end());
 		if (nearest.size() <= c_maxColliders)
 		{
 			return;
 		}
-		std::ranges::stable_sort(nearest, {}, [&](const Physics::Shape& shape) { return Distance(shape, point); });
+		std::ranges::stable_sort(nearest, {}, [&](const Collider& collider) { return Distance(collider.shape, point); });
 		nearest.resize(c_maxColliders);
 	}
 }

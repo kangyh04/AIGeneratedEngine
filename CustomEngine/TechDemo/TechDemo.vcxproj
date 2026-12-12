@@ -94,6 +94,7 @@
     <ClInclude Include="AnimationDemo.h" />
     <ClInclude Include="AudioDemo.h" />
     <ClInclude Include="CharacterDemo.h" />
+    <ClInclude Include="HillDemo.h" />
     <ClInclude Include="MeshDemo.h" />
     <ClInclude Include="ParticleDemo.h" />
     <ClInclude Include="PhysicsDemo.h" />
@@ -107,6 +108,7 @@
     <ClCompile Include="AnimationDemo.cpp" />
     <ClCompile Include="AudioDemo.cpp" />
     <ClCompile Include="CharacterDemo.cpp" />
+    <ClCompile Include="HillDemo.cpp" />
     <ClCompile Include="MeshDemo.cpp" />
     <ClCompile Include="ParticleDemo.cpp" />
     <ClCompile Include="PhysicsDemo.cpp" />
@@ -124,6 +126,9 @@
   <!-- Assets\ goes to $(OutDir)Assets\ with its folders, where the app reads it. -->
   <ItemGroup>
     <CopyFileToFolders Include="Assets\AI\FoxTree.json">
+      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="Assets\AI\HillFoxTree.json">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Animations\DemoController.json">
@@ -248,6 +253,15 @@
     <MeshSource Include="Assets\Meshes\Capsule\Capsule.gltf" />
     <None Include="Assets\Meshes\Capsule\Capsule.bin" />
     <None Include="Assets\Meshes\Capsule\README.md" />
+    <MeshSource Include="Assets\Meshes\Hill\Hill.gltf" />
+    <None Include="Assets\Meshes\Hill\Hill.bin" />
+    <MeshSource Include="Assets\Meshes\Hill\Rock.gltf" />
+    <None Include="Assets\Meshes\Hill\Rock.bin" />
+    <MeshSource Include="Assets\Meshes\Hill\Ball.gltf" />
+    <None Include="Assets\Meshes\Hill\Ball.bin" />
+    <MeshSource Include="Assets\Meshes\Hill\Ring.gltf" />
+    <None Include="Assets\Meshes\Hill\Ring.bin" />
+    <None Include="Assets\Meshes\Hill\README.md" />
   </ItemGroup>
   <!-- Radiance panoramas that the build converts into environment files in $(OutDir)Assets\ (..\Environments\EnvironmentConversion.props). -->
   <ItemGroup>

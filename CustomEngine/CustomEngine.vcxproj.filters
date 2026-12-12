@@ -193,6 +193,9 @@
     <ClInclude Include="Physics\BroadPhase.h">
       <Filter>Physics</Filter>
     </ClInclude>
+    <ClInclude Include="Physics\Bounds.h">
+      <Filter>Physics</Filter>
+    </ClInclude>
     <ClInclude Include="Physics\CharacterController.h">
       <Filter>Physics</Filter>
     </ClInclude>
@@ -202,6 +205,9 @@
     <ClInclude Include="Physics\Collision.h">
       <Filter>Physics</Filter>
     </ClInclude>
+    <ClInclude Include="Physics\ConvexHull.h">
+      <Filter>Physics</Filter>
+    </ClInclude>
     <ClInclude Include="Physics\ContactListener.h">
       <Filter>Physics</Filter>
     </ClInclude>
@@ -209,6 +215,9 @@
       <Filter>Physics</Filter>
     </ClInclude>
     <ClInclude Include="Physics\Rigidbody.h">
+      <Filter>Physics</Filter>
+    </ClInclude>
+    <ClInclude Include="Physics\TriangleMesh.h">
       <Filter>Physics</Filter>
     </ClInclude>
     <ClInclude Include="Scene\AssetPath.h">
@@ -364,6 +373,9 @@
     <ClCompile Include="Physics\Collision.cpp">
       <Filter>Physics</Filter>
     </ClCompile>
+    <ClCompile Include="Physics\ConvexHull.cpp">
+      <Filter>Physics</Filter>
+    </ClCompile>
     <ClCompile Include="Physics\ImpulsePhysics.cpp">
       <Filter>Physics</Filter>
     </ClCompile>
@@ -386,6 +398,9 @@
       <Filter>Audio</Filter>
     </ClCompile>
     <ClCompile Include="Physics\Rigidbody.cpp">
+      <Filter>Physics</Filter>
+    </ClCompile>
+    <ClCompile Include="Physics\TriangleMesh.cpp">
       <Filter>Physics</Filter>
     </ClCompile>
     <ClCompile Include="Scene\AssetPath.cpp">

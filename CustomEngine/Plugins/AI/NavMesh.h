@@ -2,6 +2,7 @@
 
 #include "..\..\Math\Quaternion.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -51,16 +52,24 @@ namespace Navigation
 		std::string_view name;	// Names the sphere in error messages.
 	};
 
+	// A surface without thickness, like a triangle of terrain. It faces the side that Math::Cross(corners[1] - corners[0],
+	// corners[2] - corners[0]) points to and is walkable if that side is up and no steeper than the settings allow.
+	struct Triangle
+	{
+		std::array<Math::Vector3, 3> corners;
+		std::string_view name;	// Names the shape of the triangle in error messages.
+	};
+
 	// Convex polygons on the walkable surfaces of solid shapes, and paths along them. Built once from the shapes; the same shapes and
 	// settings give the same mesh and the same query results to the bit.
 	class NavMesh
 	{
 	public:
-		// Voxelizes the shapes, keeps the walkable cells, shrinks them by the agent radius and turns them into polygons. Throws
-		// std::invalid_argument for a setting outside its range or a shape whose values are not finite, whose size is not more than
-		// 0 or whose rotation is not of length 1, and std::runtime_error if the grid would exceed a limit above. No shapes make an
-		// empty mesh.
-		NavMesh(const Settings& settings, std::span<const Box> boxes, std::span<const Sphere> spheres);
+		// Voxelizes the shapes, boxes and spheres as solids and triangles as surfaces, keeps the walkable cells, shrinks them by the
+		// agent radius and turns them into polygons. Throws std::invalid_argument for a setting outside its range or a shape whose
+		// values are not finite, whose size is not more than 0 or whose rotation is not of length 1, and std::runtime_error if the grid
+		// would exceed a limit above. No shapes make an empty mesh.
+		NavMesh(const Settings& settings, std::span<const Box> boxes, std::span<const Sphere> spheres, std::span<const Triangle> triangles);
 
 		// The point of the mesh nearest to the point, within the box of the half extents around it, or nothing. The height of the
 		// mesh follows the walkable surface to about a cell height; in the half cell around the edge of a step it blends the two

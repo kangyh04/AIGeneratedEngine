@@ -95,7 +95,7 @@ Level·프리팹 파일의 컴포넌트 항목(`Assets\Prefabs\Campfire.json`):
 
 ### 켜고 끄는 기능
 
-- **충돌**: 입자를 크기 절반을 반지름으로 하는 구로 보고, 활성 게임오브젝트의 트리거가 아닌 `BoxCollider`(회전 포함)·`SphereCollider`에 튕긴다. Rigidbody가 있든 없든 된다. 캐릭터 컨트롤러의 캡슐은 무시한다. 시스템마다 이미터에서 가까운 콜라이더 `c_maxColliders`개(`Plugins\Particles\ParticleColliders.h`)만 본다. 입자는 물리 모듈에 힘을 주지 않는다.
+- **충돌**: 입자를 크기 절반을 반지름으로 하는 구로 보고, 활성 게임오브젝트의 트리거가 아닌 `BoxCollider`(회전 포함)·`SphereCollider`와 `MeshCollider`(삼각형 앞면, 볼록 방식은 껍질 면)에 튕긴다. 메시 하나의 삼각형 수 한도는 `c_maxParticleMeshTriangles`(`Plugins\Particles\ParticleSimulation.h`)다. Rigidbody가 있든 없든 된다. 캐릭터 컨트롤러의 캡슐은 무시한다. 시스템마다 이미터에서 가까운 콜라이더 `c_maxColliders`개(`Plugins\Particles\ParticleColliders.h`)만 본다. 입자는 물리 모듈에 힘을 주지 않는다.
 - **깊이 페이드**: 입자 뒤에 있는 장면 표면까지의 거리가 `distance`보다 짧으면 그 비율만큼 흐려진다. 바닥에 닿은 연기·불꽃이 칼로 자른 듯한 선을 남기지 않는다.
 - **그림자**: 방향광 캐스케이드·스포트·점 그림자 맵에 입자를 그린다. 텍스처 알파 × 색 알파가 `c_shadowAlphaCutoff`(`Plugins\Particles\ParticleSimulation.cpp`)보다 작은 픽셀은 그림자를 드리우지 않는다. 반투명 그림자는 없다.
 

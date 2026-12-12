@@ -1,5 +1,5 @@
 // Tests the nav mesh: a flat floor, a box obstacle, slopes, stairs, low obstacles, low ceilings, separate floors, a turned floor, a
-// sphere, a bridge, the funnel at corners, fields of obstacles, random scenes, points off the mesh, an empty mesh, invalid settings and shapes,
+// sphere, triangles, a bridge, the funnel at corners, fields of obstacles, random scenes, points off the mesh, an empty mesh, invalid settings and shapes,
 // the limits and determinism. Every mesh is checked to be convex polygons whose neighbors share their edges, and every path to
 // start and end at its points, turn at distinct points and lie on the mesh. Prints every failed check and returns 1 if there is
 // one.
@@ -19,6 +19,7 @@
 #include <source_location>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -28,6 +29,7 @@ namespace
 	using Navigation::NavMesh;
 	using Navigation::Settings;
 	using Navigation::Sphere;
+	using Navigation::Triangle;
 	using Path = std::vector<Vector3>;
 
 	int g_checks = 0;
@@ -283,7 +285,7 @@ namespace
 	void TestFlatFloor()
 	{
 		const Box floor = MakeBox("Floor", c_floorLow, c_floorHigh);
-		const NavMesh mesh(c_settings, { &floor, 1 }, {});
+		const NavMesh mesh(c_settings, { &floor, 1 }, {}, {});
 		CheckMesh(mesh, "flat floor");
 		Check(mesh.GetPolygonCount() == 1, std::format("a rectangular floor makes {} polygons instead of 1", mesh.GetPolygonCount()));
 
@@ -316,7 +318,7 @@ namespace
 		constexpr Vector3 obstacleLow = { -0.25f, 0.0f, -0.25f };
 		constexpr Vector3 obstacleHigh = { 0.25f, 0.5f, 0.25f };
 		const Box boxes[] = { MakeBox("Floor", c_floorLow, c_floorHigh), MakeBox("Obstacle", obstacleLow, obstacleHigh) };
-		const NavMesh mesh(c_settings, boxes, {});
+		const NavMesh mesh(c_settings, boxes, {}, {});
 		CheckMesh(mesh, "box obstacle");
 
 		const std::optional<Vector3> beside = mesh.FindNearestPoint({ 0.3f, 0.0f, 0.0f }, { 0.5f, 0.1f, 0.01f });
@@ -374,7 +376,7 @@ namespace
 			MakeBox("Platform", { 1.0f, -0.1f, -1.0f }, { 2.0f, platformHeight, 1.0f }),
 			MakeRamp("Ramp", rampStart, 1.0f, platformHeight, 0.3f),
 		};
-		return NavMesh(settings, boxes, {});
+		return NavMesh(settings, boxes, {}, {});
 	}
 
 	void TestSlopes()
@@ -432,7 +434,7 @@ namespace
 			MakeBox("Floor", c_floorLow, c_floorHigh),
 			{ { 0.0f, bottom + halfHeight, 0.0f }, turn, { halfWidth, halfWidth, 1.0f }, "Rod" },
 		};
-		return NavMesh(c_settings, boxes, {});
+		return NavMesh(c_settings, boxes, {}, {});
 	}
 
 	void TestLowObstacles()
@@ -469,7 +471,7 @@ namespace
 			boxes.push_back(MakeBox("Step", { depth * step, -0.05f, -0.4f }, { depth * (step + 1), rise * step, 0.4f }));
 		}
 		boxes.push_back(MakeBox("Landing", { depth * (stepCount + 1), -0.05f, -1.0f }, { 1.8f, rise * (stepCount + 1), 1.0f }));
-		return NavMesh(c_settings, boxes, {});
+		return NavMesh(c_settings, boxes, {}, {});
 	}
 
 	void TestStairs()
@@ -504,7 +506,7 @@ namespace
 			MakeBox("Corridor", { -1.5f, -0.1f, -0.3f }, { 1.5f, 0.0f, 0.3f }),
 			MakeBox("Ceiling", { -0.5f, clearance, -0.5f }, { 0.5f, clearance + 0.05f, 0.5f }),
 		};
-		return NavMesh(c_settings, boxes, {});
+		return NavMesh(c_settings, boxes, {}, {});
 	}
 
 	void TestLowCeiling()
@@ -528,7 +530,7 @@ namespace
 			MakeBox("Left", c_floorLow, { -0.5f, 0.0f, 1.0f }),
 			MakeBox("Right", { 0.5f, -0.1f, -1.0f }, c_floorHigh),
 		};
-		const NavMesh mesh(c_settings, boxes, {});
+		const NavMesh mesh(c_settings, boxes, {}, {});
 		CheckMesh(mesh, "separate floors");
 		Check(!mesh.FindPath({ -1.5f, 0.0f, 0.0f }, { 1.5f, 0.0f, 0.0f }).has_value(), "there is no path between separate floors");
 		Check(FindCheckedPath(mesh, { -1.5f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.5f }, "on the left floor").has_value(), "the left floor is walkable");
@@ -542,7 +544,7 @@ namespace
 		const Box floor = { { 0.0f, -0.05f, 0.0f }, turn, { 1.5f, 0.05f, 1.0f }, "Turned floor" };
 		constexpr float sphereRadius = 0.25f;
 		const Sphere sphere = { { 0.0f, sphereRadius, 0.0f }, sphereRadius, "Ball" };
-		const NavMesh mesh(c_settings, { &floor, 1 }, { &sphere, 1 });
+		const NavMesh mesh(c_settings, { &floor, 1 }, { &sphere, 1 }, {});
 		CheckMesh(mesh, "turned floor with a sphere");
 
 		const Vector3 start = Math::Rotate({ -1.0f, 0.0f, 0.05f }, turn);
@@ -565,13 +567,137 @@ namespace
 	}
 
 	// An obstacle at the front of the floor splits the mesh into polygons; a path at the back crosses several of them straight.
+	// The surface of a ridge along z over x from -2 to 2 and z from -1 to 1, as triangles facing up on a grid of 25 cm. It rises from
+	// x = -2 to a crest 40 cm high at x = 0, 11 degrees, and falls to the ground within the run that follows x = 0: the same way, at
+	// 22 degrees within 1 m, gentle enough for the climb between columns of c_settings, or at 58 degrees within 25 cm.
+	constexpr float c_crest = 0.4f;
+	constexpr float c_gentleRun = 2.0f;
+	constexpr float c_slopedRun = 1.0f;
+	constexpr float c_steepRun = 0.25f;
+
+	float RidgeHeight(float x, float fallRun)
+	{
+		const float run = x > 0.0f ? fallRun : c_gentleRun;
+		return std::max(0.0f, c_crest * (1.0f - std::abs(x) / run));
+	}
+
+	std::vector<Triangle> MakeRidge(float fallRun)
+	{
+		constexpr float step = 0.25f;
+		constexpr int columns = 16;
+		constexpr int rows = 8;
+		std::vector<Triangle> triangles;
+		for (int row = 0; row < rows; row++)
+		{
+			for (int column = 0; column < columns; column++)
+			{
+				const float x0 = -2.0f + step * static_cast<float>(column);
+				const float x1 = x0 + step;
+				const float z0 = -1.0f + step * static_cast<float>(row);
+				const float z1 = z0 + step;
+				const Vector3 p00 = { x0, RidgeHeight(x0, fallRun), z0 };
+				const Vector3 p10 = { x1, RidgeHeight(x1, fallRun), z0 };
+				const Vector3 p01 = { x0, RidgeHeight(x0, fallRun), z1 };
+				const Vector3 p11 = { x1, RidgeHeight(x1, fallRun), z1 };
+				triangles.push_back({ { p00, p01, p10 }, "Ridge" });
+				triangles.push_back({ { p10, p01, p11 }, "Ridge" });
+			}
+		}
+		return triangles;
+	}
+
+	bool SameMesh(const NavMesh& a, const NavMesh& b)
+	{
+		bool same = a.GetPolygonCount() == b.GetPolygonCount();
+		for (size_t polygon = 0; same && polygon < a.GetPolygonCount(); polygon++)
+		{
+			const std::span<const Vector3> va = a.GetPolygonVertices(polygon);
+			const std::span<const Vector3> vb = b.GetPolygonVertices(polygon);
+			const std::span<const int32_t> na = a.GetPolygonNeighbors(polygon);
+			const std::span<const int32_t> nb = b.GetPolygonNeighbors(polygon);
+			same = va.size() == vb.size() && std::memcmp(va.data(), vb.data(), va.size_bytes()) == 0 &&
+				std::memcmp(na.data(), nb.data(), na.size_bytes()) == 0;
+		}
+		return same;
+	}
+
+	void TestTriangles()
+	{
+		constexpr Vector3 west = { -1.6f, 0.08f, 0.0f };
+		constexpr Vector3 east = { 1.6f, 0.08f, 0.0f };
+		const std::vector<Triangle> gentle = MakeRidge(c_gentleRun);
+		const NavMesh mesh(c_settings, {}, {}, gentle);
+		CheckMesh(mesh, "gentle ridge");
+		for (const float x : { -1.5f, -1.0f, -0.5f, 0.5f, 1.0f, 1.5f })
+		{
+			const float surface = RidgeHeight(x, c_gentleRun);
+			const std::optional<Vector3> point = mesh.FindNearestPoint({ x, surface, 0.0f }, { 0.01f, 0.1f, 0.01f });
+			Check(point.has_value(), std::format("the ridge at x = {} is on the mesh", x));
+			if (point)
+			{
+				// As on the ramps, the highest point of a column is half a column up the slope from its middle.
+				CheckNear(std::format("height of the ridge at x = {}", x), point->y, surface, c_heightTolerance + 0.5 * c_cell * 0.2);
+			}
+		}
+		Check(FindCheckedPath(mesh, west, east, "over the gentle ridge").has_value(),
+			"a path crosses the ridge of 11 degrees, which spans the whole width of the triangles");
+
+		std::vector<Triangle> reversed(gentle.rbegin(), gentle.rend());
+		Check(SameMesh(mesh, NavMesh(c_settings, {}, {}, reversed)), "the same triangles in another order make the same polygons to the bit");
+
+		// Only the slope of the triangles, not the climb between columns, keeps the face of 22 degrees off a mesh for slopes up to 15.
+		const std::vector<Triangle> sloped = MakeRidge(c_slopedRun);
+		Check(FindCheckedPath(NavMesh(c_settings, {}, {}, sloped), west, east, "over the ridge of 22 degrees").has_value(),
+			"a path crosses a face of 22 degrees where the slope limit is 40");
+		Settings flatter = c_settings;
+		flatter.maxSlopeDegrees = 15.0f;
+		const NavMesh flatterMesh(flatter, {}, {}, sloped);
+		CheckMesh(flatterMesh, "ridge of 22 degrees for slopes up to 15");
+		Check(!flatterMesh.FindPath(west, east).has_value(), "a face of 22 degrees blocks the way where the slope limit is 15");
+
+		const NavMesh steep(c_settings, {}, {}, MakeRidge(c_steepRun));
+		CheckMesh(steep, "steep ridge");
+		Check(!steep.FindPath(west, east).has_value(), "a face of 58 degrees blocks the way over the ridge");
+		Check(FindCheckedPath(steep, west, { -0.3f, RidgeHeight(-0.3f, c_steepRun), 0.0f }, "up the gentle side of the steep ridge").has_value(),
+			"the gentle side of the steep ridge leads up to near the crest");
+		Check(!steep.FindNearestPoint({ 0.125f, 0.2f, 0.0f }, { 0.03f, 0.05f, 0.03f }).has_value(), "the steep face is off the mesh");
+		Check(FindCheckedPath(steep, east, { 1.6f, 0.0f, 0.8f }, "on the floor below the steep face").has_value(),
+			"the flat ground below the steep face is walkable");
+
+		std::vector<Triangle> down = gentle;
+		for (Triangle& triangle : down)
+		{
+			std::swap(triangle.corners[1], triangle.corners[2]);
+		}
+		Check(NavMesh(c_settings, {}, {}, down).GetPolygonCount() == 0, "the same triangles facing down are not walkable");
+
+		// Two upright triangles across the floor, without area seen from above, inside the column from x = 0 to 0.05.
+		const Box floor = MakeBox("Floor", c_floorLow, c_floorHigh);
+		const Vector3 wall[] = { { 0.02f, -0.05f, -1.1f }, { 0.02f, -0.05f, 1.1f }, { 0.02f, 0.5f, -1.1f }, { 0.02f, 0.5f, 1.1f } };
+		const Triangle upright[] = { { { wall[0], wall[1], wall[2] }, "Wall" }, { { wall[2], wall[1], wall[3] }, "Wall" } };
+		const NavMesh walled(c_settings, { &floor, 1 }, {}, upright);
+		CheckMesh(walled, "floor with an upright wall of triangles");
+		Check(!walled.FindPath({ -1.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }).has_value(), "upright triangles fill the columns they run through");
+		Check(FindCheckedPath(walled, { -1.0f, 0.0f, 0.0f }, { -0.5f, 0.0f, 0.5f }, "beside the wall of triangles").has_value(),
+			"the floor beside the wall is walkable");
+
+		Triangle broken = gentle.front();
+		broken.name = "Broken triangle";
+		for (const float value : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+		{
+			broken.corners[2].y = value;
+			CheckThrows<std::invalid_argument>([&] { NavMesh broke(c_settings, {}, {}, { &broken, 1 }); },
+				"\"Broken triangle\" of the nav mesh has the corner", std::format("a triangle with the corner height {}", value));
+		}
+	}
+
 	void TestStraightAcrossPolygons()
 	{
 		const Box boxes[] = {
 			MakeBox("Floor", c_floorLow, c_floorHigh),
 			MakeBox("Obstacle", { -0.2f, 0.0f, 0.4f }, { 0.2f, 0.5f, 0.8f }),
 		};
-		const NavMesh mesh(c_settings, boxes, {});
+		const NavMesh mesh(c_settings, boxes, {}, {});
 		CheckMesh(mesh, "obstacle at the front");
 		constexpr Vector3 start = { -1.6f, 0.0f, -0.3f };
 		constexpr Vector3 end = { 1.6f, 0.0f, 0.5f };
@@ -591,7 +717,7 @@ namespace
 			MakeBox("Floor", c_floorLow, c_floorHigh),
 			MakeBox("Bridge", { -0.5f, 0.5f, -1.0f }, { 0.5f, 0.55f, 1.0f }),
 		};
-		const NavMesh mesh(c_settings, boxes, {});
+		const NavMesh mesh(c_settings, boxes, {}, {});
 		CheckMesh(mesh, "bridge");
 		const std::optional<Vector3> below = mesh.FindNearestPoint({ 0.0f, 0.05f, 0.0f }, { 0.1f, 0.2f, 0.1f });
 		const std::optional<Vector3> above = mesh.FindNearestPoint({ 0.0f, 0.5f, 0.0f }, { 0.1f, 0.2f, 0.1f });
@@ -643,7 +769,7 @@ namespace
 			MakeBox("Arm along z", { -0.3f, -0.1f, -0.3f }, { 0.3f, 0.0f, 1.5f }),
 		};
 		const Vector3 lCorner[] = { { -0.3f, 0.0f, 0.3f } };
-		const NavMesh lMesh(c_settings, l, {});
+		const NavMesh lMesh(c_settings, l, {}, {});
 		CheckMesh(lMesh, "L");
 		constexpr Vector3 lStart = { -1.2f, 0.0f, 0.0f };
 		constexpr Vector3 lEnd = { 0.0f, 0.0f, 1.2f };
@@ -660,7 +786,7 @@ namespace
 			MakeBox("Upper arm", { -0.3f, -0.1f, 0.4f }, { 1.5f, 0.0f, 1.0f }),
 		};
 		const Vector3 zCorners[] = { { -0.3f, 0.0f, -0.4f }, { 0.3f, 0.0f, 0.4f } };
-		const NavMesh zMesh(c_settings, z, {});
+		const NavMesh zMesh(c_settings, z, {}, {});
 		CheckMesh(zMesh, "Z");
 		const std::optional<Path> zPath = FindCheckedPath(zMesh, { -1.2f, 0.0f, -0.7f }, { 1.2f, 0.0f, 0.7f }, "through the Z");
 		Check(zPath.has_value() && zPath->size() >= 4, std::format("the path through the Z turns at both corners: {} points",
@@ -784,7 +910,7 @@ namespace
 				const Vector3 halfExtents = { random.Uniform(0.03f, 0.3f), 0.25f, random.Uniform(0.03f, 0.3f) };
 				boxes.push_back({ center, Math::QuaternionFromAxisAngle(c_up, angle), halfExtents, "Box" });
 			}
-			const NavMesh mesh(settings, boxes, {});
+			const NavMesh mesh(settings, boxes, {}, {});
 			const std::string scene = std::format("obstacle field {}", field);
 			CheckMesh(mesh, scene);
 			found += CheckRandomPaths(mesh, settings, random, pathCount, scene);
@@ -898,7 +1024,7 @@ namespace
 			const std::string name = std::format("random scene {}", index);
 			try
 			{
-				const NavMesh mesh(scene.settings, scene.boxes, scene.spheres);
+				const NavMesh mesh(scene.settings, scene.boxes, scene.spheres, {});
 				CheckMesh(mesh, name);
 				found += CheckRandomPaths(mesh, scene.settings, random, pathCount, name);
 			}
@@ -913,7 +1039,7 @@ namespace
 	void TestOffMesh()
 	{
 		const Box floor = MakeBox("Floor", c_floorLow, c_floorHigh);
-		const NavMesh mesh(c_settings, { &floor, 1 }, {});
+		const NavMesh mesh(c_settings, { &floor, 1 }, {}, {});
 		constexpr Vector3 onFloor = { 0.0f, 0.0f, 0.0f };
 		Check(!mesh.FindPath({ 0.0f, 1.0f, 0.0f }, onFloor).has_value(), "a start a meter above the floor is off the mesh");
 		Check(!mesh.FindPath(onFloor, { 3.0f, 0.0f, 0.0f }).has_value(), "an end beside the floor is off the mesh");
@@ -926,7 +1052,7 @@ namespace
 		}
 		Check(mesh.FindPath(onFloor, onFloor).has_value(), "a path from a point to itself is found");
 
-		const NavMesh empty(c_settings, {}, {});
+		const NavMesh empty(c_settings, {}, {}, {});
 		Check(empty.GetPolygonCount() == 0, "no shapes make no polygons");
 		Check(!empty.FindPath(onFloor, onFloor).has_value(), "an empty mesh has no path");
 		Check(!empty.FindNearestPoint(onFloor, { 1.0f, 1.0f, 1.0f }).has_value(), "an empty mesh has no nearest point");
@@ -935,7 +1061,7 @@ namespace
 	void TestInvalidInput()
 	{
 		const Box floor = MakeBox("Floor", c_floorLow, c_floorHigh);
-		const auto build = [&](const Settings& settings) { NavMesh mesh(settings, { &floor, 1 }, {}); };
+		const auto build = [&](const Settings& settings) { NavMesh mesh(settings, { &floor, 1 }, {}, {}); };
 		constexpr float nan = std::numeric_limits<float>::quiet_NaN();
 		constexpr float infinity = std::numeric_limits<float>::infinity();
 		for (const float bad : { 0.0f, -1.0f, nan, infinity })
@@ -968,9 +1094,9 @@ namespace
 		Settings zeroClimbFlat = c_settings;
 		zeroClimbFlat.maxClimb = 0.0f;
 		zeroClimbFlat.maxSlopeDegrees = 0.0f;
-		Check(NavMesh(zeroClimbFlat, { &floor, 1 }, {}).GetPolygonCount() == 1, "no climb and no slope still walk on a flat floor");
+		Check(NavMesh(zeroClimbFlat, { &floor, 1 }, {}, {}).GetPolygonCount() == 1, "no climb and no slope still walk on a flat floor");
 
-		const auto buildBox = [&](const Box& box) { NavMesh mesh(c_settings, { &box, 1 }, {}); };
+		const auto buildBox = [&](const Box& box) { NavMesh mesh(c_settings, { &box, 1 }, {}, {}); };
 		Box box = floor;
 		box.name = "Broken box";
 		box.center.y = nan;
@@ -996,14 +1122,14 @@ namespace
 		for (const float bad : { 0.0f, -0.5f, nan, infinity })
 		{
 			const Sphere sphere = { { 0.0f, 0.0f, 0.0f }, bad, "Broken sphere" };
-			CheckThrows<std::invalid_argument>([&] { NavMesh mesh(c_settings, {}, { &sphere, 1 }); }, "\"Broken sphere\" of the nav mesh has the radius",
+			CheckThrows<std::invalid_argument>([&] { NavMesh mesh(c_settings, {}, { &sphere, 1 }, {}); }, "\"Broken sphere\" of the nav mesh has the radius",
 				std::format("a sphere radius of {}", bad));
 		}
 		const Sphere farSphere = { { nan, 0.0f, 0.0f }, 1.0f, "Broken sphere" };
-		CheckThrows<std::invalid_argument>([&] { NavMesh mesh(c_settings, {}, { &farSphere, 1 }); }, "\"Broken sphere\" of the nav mesh has the center",
+		CheckThrows<std::invalid_argument>([&] { NavMesh mesh(c_settings, {}, { &farSphere, 1 }, {}); }, "\"Broken sphere\" of the nav mesh has the center",
 			"a sphere center of NaN");
 
-		const NavMesh mesh(c_settings, { &floor, 1 }, {});
+		const NavMesh mesh(c_settings, { &floor, 1 }, {}, {});
 		constexpr Vector3 origin = { 0.0f, 0.0f, 0.0f };
 		CheckThrows<std::invalid_argument>([&] { (void)mesh.FindPath({ nan, 0.0f, 0.0f }, origin); }, "not finite", "a path from NaN");
 		CheckThrows<std::invalid_argument>([&] { (void)mesh.FindPath(origin, { 0.0f, infinity, 0.0f }); }, "not finite", "a path to infinity");
@@ -1016,7 +1142,7 @@ namespace
 
 	void TestLimits()
 	{
-		const auto buildBox = [](const Box& box) { NavMesh mesh(c_settings, { &box, 1 }, {}); };
+		const auto buildBox = [](const Box& box) { NavMesh mesh(c_settings, { &box, 1 }, {}, {}); };
 		const float axisLength = static_cast<float>(Navigation::c_maxGridAxisCells + 1) * c_cell;
 		CheckThrows<std::runtime_error>([&] { buildBox(MakeBox("Long", { 0.0f, 0.0f, 0.0f }, { axisLength, 0.1f, 1.0f })); }, "columns along x",
 			"a floor longer than the limit along x");
@@ -1032,10 +1158,10 @@ namespace
 			"a box beyond the range of float");
 		Settings tallAgent = c_settings;
 		tallAgent.agentHeight = static_cast<float>(Navigation::c_maxGridHeightCells + 1) * c_cellHeight;
-		CheckThrows<std::runtime_error>([&] { NavMesh mesh(tallAgent, {}, {}); }, "agent height", "an agent taller than the grid limit");
+		CheckThrows<std::runtime_error>([&] { NavMesh mesh(tallAgent, {}, {}, {}); }, "agent height", "an agent taller than the grid limit");
 		Settings wideAgent = c_settings;
 		wideAgent.agentRadius = static_cast<float>(Navigation::c_maxGridAxisCells + 1) * c_cell;
-		CheckThrows<std::runtime_error>([&] { NavMesh mesh(wideAgent, {}, {}); }, "agent radius", "an agent wider than the grid limit");
+		CheckThrows<std::runtime_error>([&] { NavMesh mesh(wideAgent, {}, {}, {}); }, "agent radius", "an agent wider than the grid limit");
 
 		// Slabs 1 cell thick with gaps of 3 cells over 100 by 100 columns: each slab adds a span to every column, even if rounding
 		// grows each slab by a cell at both ends.
@@ -1047,11 +1173,11 @@ namespace
 			const float bottom = static_cast<float>(4 * slab) * c_cellHeight;
 			stack.push_back(MakeBox("Slab", { 0.0f, bottom, 0.0f }, { columns * c_cell, bottom + c_cellHeight, columns * c_cell }));
 		}
-		CheckThrows<std::runtime_error>([&] { NavMesh mesh(c_settings, stack, {}); }, std::format("limit of {} spans", Navigation::c_maxSpans),
+		CheckThrows<std::runtime_error>([&] { NavMesh mesh(c_settings, stack, {}, {}); }, std::format("limit of {} spans", Navigation::c_maxSpans),
 			"more spans than the limit");
 		stack.pop_back();
 		stack.resize(stack.size() / 2);
-		Check(NavMesh(c_settings, stack, {}).GetPolygonCount() > 0, "half as many slabs stay within the limit");
+		Check(NavMesh(c_settings, stack, {}, {}).GetPolygonCount() > 0, "half as many slabs stay within the limit");
 	}
 
 	// The demo floor with a platform reached by a ramp at the left, another reached by stairs at the right, a box and a sphere.
@@ -1082,8 +1208,8 @@ namespace
 		constexpr Settings demoSettings = { 0.025f, 0.01f, 0.1f, 0.3f, 0.06f, 35.0f };
 		const std::vector<Box> boxes = MakeDemoBoxes();
 		const Sphere sphere = { { 0.5f, -0.36f, 0.3f }, 0.15f, "Ball" };
-		const NavMesh first(demoSettings, boxes, { &sphere, 1 });
-		const NavMesh second(demoSettings, boxes, { &sphere, 1 });
+		const NavMesh first(demoSettings, boxes, { &sphere, 1 }, {});
+		const NavMesh second(demoSettings, boxes, { &sphere, 1 }, {});
 		CheckMesh(first, "demo");
 		Check(first.GetPolygonCount() == second.GetPolygonCount(), "the same shapes make the same number of polygons");
 		bool same = first.GetPolygonCount() == second.GetPolygonCount();
@@ -1125,6 +1251,7 @@ int main()
 		TestLowCeiling();
 		TestSeparateFloors();
 		TestTurnedFloorAndSphere();
+		TestTriangles();
 		TestStraightAcrossPolygons();
 		TestBridge();
 		TestFunnelCorners();

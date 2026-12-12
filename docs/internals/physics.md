@@ -7,8 +7,9 @@
 | 층 | 위치 | 하는 일 |
 |---|---|---|
 | 인터페이스 | `PhysicsModule.h` | 모듈 추상 클래스, 레이캐스트 결과, 상수, 생성 함수 |
-| 컴포넌트 | `Rigidbody`, `Collider`(`BoxCollider`·`SphereCollider`·`CharacterController`) | 속성만 들고 `Start`·`OnDestroy`에서 모듈에 들어가고 빠진다 |
-| 충돌 기하 | `Collision.*` | 월드 모양(`Shape`), 접촉 생성, 광선, 거리, 이동하는 모양(`Sweep`)과 처음 닿는 시각(`TimeOfImpact`), 모양 쓸기(`CastShape`). 모양은 상자·구·캡슐(캐릭터 컨트롤러 전용) |
+| 컴포넌트 | `Rigidbody`, `Collider`(`BoxCollider`·`SphereCollider`·`MeshCollider`·`CharacterController`) | 속성만 들고 `Start`·`OnDestroy`에서 모듈에 들어가고 빠진다 |
+| 충돌 기하 | `Collision.*` | 월드 모양(`Shape`), 접촉 생성, 광선, 거리, 이동하는 모양(`Sweep`)과 처음 닿는 시각(`TimeOfImpact`), 모양 쓸기(`CastShape`). 모양은 상자·구·캡슐(캐릭터 컨트롤러 전용)·볼록 껍질·삼각형 메시 |
+| 메시 | `ConvexHull.*`, `TriangleMesh.*`, `Bounds.h` | 메시 콜라이더의 볼록 껍질·삼각형 메시와 경계 트리, 불러오기는 `ImpulsePhysics.cpp`([internals/mesh-collider.md](mesh-collider.md)) |
 | 넓은 단계 | `BroadPhase.*` | 경계 상자가 겹치는 쌍 찾기. 모든 쌍·정렬 훑기(sweep and prune)·AABB 트리 |
 | 시뮬레이션 | `ImpulsePhysics.cpp` | 스텝, 접촉 풀기, CCD, 이벤트, 레이캐스트·쓸기 질의, 캐릭터 컨트롤러 이동([internals/character-controller.md](character-controller.md)) |
 | Null | `NullPhysics.cpp` | 컴포넌트 규칙만 검사하고 아무것도 움직이지 않는다 |
@@ -21,9 +22,9 @@
 
 스텝 하나의 순서:
 
-1. 활성 게임오브젝트의 강체·콜라이더로 스텝 물체를 만든다. 루트 여부, 유한한 값, 단위 회전을 검사한다(Level 파일과 코드가 아무 값이나 넣을 수 있어서다). 키네마틱 물체(캐릭터 컨트롤러 포함)는 이전 스텝과 지금 Transform의 차이로 속도를 얻는다.
+1. 활성 게임오브젝트의 강체·콜라이더로 스텝 물체를 만든다. 루트 여부, 유한한 값, 단위 회전을 검사한다(Level 파일과 코드가 아무 값이나 넣을 수 있어서다). 키네마틱 물체(캐릭터 컨트롤러 포함)는 이전 스텝과 지금 Transform의 차이로 속도를 얻는다. 동적 볼록 메시는 모양을 질량 중심과 주축에 두고, 7에서 게임오브젝트 위치·회전으로 되돌린다.
 2. 넓은 단계에 경계 상자를 넣는다. 상자는 모양보다 `c_boundsMargin`만큼 넓다. 연속 물체는 스텝 동안 쓸고 지나가는 상자를 넣는다.
-3. 겹치는 쌍마다 레이어 표를 보고 접촉을 만든다(`Collide`). 상자-상자는 분리축으로 기준 면을 고르고, 다른 상자의 면을 그 면의 네 변으로 잘라 접촉점을 얻는다. 중력보다 먼저 하므로 반발은 이번 스텝 중력이 더해지지 않은 충돌 속도를 반사한다.
+3. 겹치는 쌍마다 레이어 표를 보고 접촉을 만든다(`Collide`). 상자-상자는 분리축으로 기준 면을 고르고, 다른 상자의 면을 그 면의 네 변으로 잘라 접촉점을 얻는다. 볼록 껍질·삼각형이 낀 쌍은 [internals/mesh-collider.md](mesh-collider.md) "접촉"대로 만든다. 중력보다 먼저 하므로 반발은 이번 스텝 중력이 더해지지 않은 충돌 속도를 반사한다.
 4. 동적 물체에 중력을 더한다.
 5. 순차 충격량(sequential impulses)으로 접촉을 `c_velocityIterations`번 푼다. 이전 스텝의 같은 접촉점(`c_contactMatchDistance` 안)은 충격량을 이어받아 시작한다(warm starting). 겹침은 같은 반복에서 split impulse로 푼다. 의사 속도(pseudo velocity)로 위치만 옮기고 스텝 뒤 버리므로 에너지를 더하지 않는다. 겹침은 `c_allowedOverlap`만큼 남겨 쉬는 접촉이 다음 스텝에도 닿아 있게 한다(warm starting에 필요).
 6. 연속 물체가 있으면 쌍마다 `TimeOfImpact`로 처음 닿는 시각을 구해 그 시각에서 접촉을 푼다(쌍당 `c_maxImpactsPerPair`번까지). 스텝 시작에 이미 닿은 쌍은 5에서 일반 접촉으로 풀고, CCD로 닿은 쌍도 그 스텝에 닿은 것으로 쳐서 이벤트를 만든다.

@@ -1,0 +1,6 @@
+{
+  "format": "CustomEngine.BehaviorTree",
+  "version": 1,
+  "keys": [],
+  "root": { "type": "patrol", "speed": 0.35 }
+}

@@ -8,6 +8,8 @@
 #include "Rigidbody.h"
 
 #include "..\Math\Quaternion.h"
+#include "..\Meshes\MeshFile.h"
+#include "..\Scene\AssetPath.h"
 #include "..\Scene\World.h"
 
 #include <algorithm>
@@ -16,7 +18,10 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <format>
+#include <map>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -61,6 +66,10 @@ namespace Physics
 
 		// An impact removes this part of the overlap beyond c_allowedOverlap in the rest of the step (Box2D's b2_toiBaumgarte).
 		constexpr float c_impactCorrectionRate = 0.75f;
+
+		// An impact of shapes without rounding, convex hulls and triangles, leaves them c_allowedOverlap apart (TimeOfImpact): its
+		// contacts reach this many times that far, with negative depths that let the shapes close the gap in the rest of the step.
+		constexpr float c_impactMarginOverlaps = 2.0f;
 
 		// Impacts later than this in a step are left to the next one, whose contacts see them (Box2D's 10 * b2_epsilon of the step).
 		constexpr float c_lastImpactSeconds = c_fixedStepSeconds * (1.0f - 10.0f * FLT_EPSILON);
@@ -145,6 +154,10 @@ namespace Physics
 			Motion velocity;
 			Motion pseudoVelocity;	// Moves the body out of overlaps in this step and is then dropped.
 			float sweepTime;		// Seconds into the step at which the body is where the shape is. It moves at both velocities around it.
+			// Of a dynamic convex hull, whose shape is centered on its center of mass and turned to its principal axes: the center of
+			// mass and the rotation to those axes in the scaled space of its game object.
+			Math::Vector3 massCenter;
+			Math::Quaternion massRotation;
 
 			Math::Vector3 InverseInertiaTimes(const Math::Vector3& vector) const
 			{
@@ -314,6 +327,10 @@ namespace Physics
 			{
 				return ShapeType::Capsule;
 			}
+			if (const MeshCollider* const mesh = dynamic_cast<const MeshCollider*>(&collider))
+			{
+				return mesh->convex ? ShapeType::ConvexHull : ShapeType::TriangleMesh;
+			}
 			throw std::logic_error(std::format("The game object \"{}\" has a collider of the type {}, which physics does not know.",
 				collider.GetGameObject().name, collider.GetType().name));
 		}
@@ -390,6 +407,58 @@ namespace Physics
 			shape.halfHeight = 0.5f * controller.height - controller.radius;
 		}
 
+		// The faces of the hull cut into triangles from their first corners, counterclockwise seen from outside as the faces.
+		std::vector<std::array<uint32_t, 3>> FaceTriangles(const ConvexHull& hull)
+		{
+			std::vector<std::array<uint32_t, 3>> triangles;
+			for (const ConvexHull::Face& face : hull.faces)
+			{
+				const uint32_t* const corners = hull.faceVertices.data() + face.firstVertex;
+				for (uint32_t corner = 2; corner < face.vertexCount; corner++)
+				{
+					triangles.push_back({ corners[0], corners[corner - 1], corners[corner] });
+				}
+			}
+			return triangles;
+		}
+
+		[[noreturn]] void ThrowOpenTrigger(const Scene::GameObject& gameObject, const std::string& path)
+		{
+			ThrowInvalid(gameObject, std::format("a MeshCollider that is a trigger and not convex, whose mesh \"{}\" is not closed; a triangle "
+				"trigger needs a closed mesh, each edge of which two triangles share, one each way round", path));
+		}
+
+		// The mesh that Start loaded for the collider, scaled by the scale of its game object along each axis.
+		void ReadMesh(const MeshCollider& collider, Shape& shape)
+		{
+			const Scene::GameObject& gameObject = collider.GetGameObject();
+			const CollisionMesh* const mesh = collider.GetCollisionMesh();
+			if (mesh == nullptr)
+			{
+				throw std::logic_error(std::format("The MeshCollider of the game object \"{}\" has not started.", gameObject.name));
+			}
+			if (mesh->path != collider.mesh || mesh->convex != collider.convex)
+			{
+				throw std::logic_error(std::format("The MeshCollider of the game object \"{}\" changed its mesh from \"{}\" ({}) to \"{}\" ({}) "
+					"after it started. Physics reads the mesh only when the collider starts.", gameObject.name, mesh->path,
+					mesh->convex ? "convex" : "triangles", collider.mesh, collider.convex ? "convex" : "triangles"));
+			}
+			const Math::Vector3& scale = gameObject.transform.scale;
+			if (!IsFinite(scale) || scale.x == 0.0f || scale.y == 0.0f || scale.z == 0.0f)
+			{
+				ThrowInvalid(gameObject, std::format("a MeshCollider and the scale ({}, {}, {}), which is not finite or 0 on an axis", scale.x,
+					scale.y, scale.z));
+			}
+			if (!mesh->convex && collider.trigger && !mesh->triangles.closed)
+			{
+				ThrowOpenTrigger(gameObject, mesh->path);
+			}
+			shape.hull = mesh->convex ? &mesh->hull : nullptr;
+			shape.triangleMesh = mesh->convex ? nullptr : &mesh->triangles;
+			shape.meshAxes = { Math::Vector3{ scale.x, 0.0f, 0.0f }, Math::Vector3{ 0.0f, scale.y, 0.0f }, Math::Vector3{ 0.0f, 0.0f, scale.z } };
+			shape.meshOffset = { 0.0f, 0.0f, 0.0f };
+		}
+
 		// The size of the collider of the type times the scale of its game object.
 		void ReadShape(const Collider& collider, ShapeType type, Shape& shape)
 		{
@@ -412,6 +481,10 @@ namespace Physics
 			{
 				ReadCapsule(static_cast<const CharacterController&>(collider), shape);
 			}
+			else if (type == ShapeType::ConvexHull || type == ShapeType::TriangleMesh)
+			{
+				ReadMesh(static_cast<const MeshCollider&>(collider), shape);
+			}
 			else
 			{
 				const float radius = static_cast<const SphereCollider&>(collider).radius;
@@ -426,6 +499,12 @@ namespace Physics
 		// The axis-aligned box around the shape, widened by c_boundsMargin.
 		Bounds ShapeBounds(const Shape& shape)
 		{
+			if (shape.type == ShapeType::ConvexHull || shape.type == ShapeType::TriangleMesh)
+			{
+				const Bounds bounds = GetBounds(shape);
+				const Math::Vector3 margin = { c_boundsMargin, c_boundsMargin, c_boundsMargin };
+				return { bounds.min - margin, bounds.max + margin };
+			}
 			Math::Vector3 extent = { shape.radius, shape.radius, shape.radius };
 			if (shape.type == ShapeType::Capsule)
 			{
@@ -473,8 +552,9 @@ namespace Physics
 		class ImpulsePhysics : public PhysicsModule
 		{
 		public:
-			explicit ImpulsePhysics(BroadPhaseKind broadPhase) :
-				m_broadPhase(CreateBroadPhase(broadPhase))
+			ImpulsePhysics(BroadPhaseKind broadPhase, const std::filesystem::path& assetRoot) :
+				m_broadPhase(CreateBroadPhase(broadPhase)),
+				m_assetRoot(assetRoot)
 			{
 				m_layerMasks.fill(c_allLayers);
 			}
@@ -699,6 +779,16 @@ namespace Physics
 			{
 				const Scene::GameObject& gameObject = collider.GetGameObject();
 				const ShapeType shapeType = GetShapeType(collider);
+				// Before the body, so that a mesh that cannot be loaded leaves nothing behind.
+				if (MeshCollider* const meshCollider = dynamic_cast<MeshCollider*>(&collider))
+				{
+					std::shared_ptr<const CollisionMesh> mesh = LoadCollisionMesh(*meshCollider);
+					if (!mesh->convex && meshCollider->trigger && !mesh->triangles.closed)
+					{
+						ThrowOpenTrigger(gameObject, mesh->path);
+					}
+					SetCollisionMesh(*meshCollider, std::move(mesh));
+				}
 
 				Body& body = FindOrAddBody(collider.GetGameObject());
 				if (body.collider != nullptr)
@@ -733,6 +823,76 @@ namespace Physics
 				{
 					m_bodies.erase(body);
 				}
+			}
+
+			// The mesh of the path and kind of the collider: loaded once and kept for the life of the module.
+			std::shared_ptr<const CollisionMesh> LoadCollisionMesh(const MeshCollider& collider)
+			{
+				const auto key = std::pair(collider.mesh, collider.convex);
+				if (const auto found = m_meshes.find(key); found != m_meshes.end())
+				{
+					return found->second;
+				}
+				const Scene::GameObject& gameObject = collider.GetGameObject();
+				Meshes::MeshData data;
+				try
+				{
+					data = Meshes::LoadMeshFile(Scene::AssetFilePath(m_assetRoot, collider.mesh));
+				}
+				catch (const std::runtime_error& error)
+				{
+					throw std::runtime_error(std::format("The game object \"{}\" has a MeshCollider whose mesh \"{}\" cannot be read: {}",
+						gameObject.name, collider.mesh, error.what()));
+				}
+				if (!data.skeleton.joints.empty())
+				{
+					ThrowInvalid(gameObject, std::format("a MeshCollider of the skinned mesh \"{}\", which physics does not collide; use a mesh "
+						"without a skeleton", collider.mesh));
+				}
+
+				std::vector<Math::Vector3> positions;
+				positions.reserve(data.vertices.size());
+				for (const Meshes::MeshVertex& vertex : data.vertices)
+				{
+					positions.push_back(vertex.position);
+				}
+				// Mesh files face the side from which their triangles turn clockwise; triangle meshes face counterclockwise.
+				std::vector<std::array<uint32_t, 3>> triangles;
+				triangles.reserve(data.triangles.size());
+				for (const Meshes::Meshlet& meshlet : data.meshlets)
+				{
+					for (uint32_t triangle = 0; triangle < meshlet.triangleCount; triangle++)
+					{
+						const uint32_t packed = data.triangles[meshlet.firstTriangle + triangle];
+						const auto corner = [&](uint32_t index)
+						{
+							return data.meshletVertices[meshlet.firstVertex + (packed >> (index * Meshes::c_triangleIndexBits) & Meshes::c_triangleIndexMask)];
+						};
+						triangles.push_back({ corner(0), corner(2), corner(1) });
+					}
+				}
+
+				const auto mesh = std::make_shared<CollisionMesh>();
+				mesh->path = collider.mesh;
+				mesh->convex = collider.convex;
+				try
+				{
+					if (collider.convex)
+					{
+						mesh->hull = BuildConvexHull(positions);
+						mesh->triangles = BuildTriangleMesh(mesh->hull.vertices, FaceTriangles(mesh->hull));
+					}
+					else
+					{
+						mesh->triangles = BuildTriangleMesh(positions, triangles);
+					}
+				}
+				catch (const std::invalid_argument& error)
+				{
+					ThrowInvalid(gameObject, std::format("a MeshCollider of the mesh \"{}\", which physics cannot use: {}", collider.mesh, error.what()));
+				}
+				m_meshes.emplace(key, mesh);
+				return mesh;
 			}
 
 			std::vector<Body>::iterator FindBody(const Scene::GameObject& gameObject)
@@ -877,18 +1037,28 @@ namespace Physics
 			// steps push dynamic bodies out of it instead.
 			void Depenetrate(const ControllerMove& move, Shape& capsule) const
 			{
+				std::vector<ContactManifold> contacts;
 				for (int iteration = 0; iteration < c_maxDepenetrationIterations; iteration++)
 				{
 					float deepest = 0.0f;
 					Math::Vector3 normal = {};
 					for (const Body& other : m_bodies)
 					{
-						ContactManifold contact;
-						if (IsQueried(other, move.layerMask, move.controller) && !IsDynamic(other) &&
-							Collide(capsule, GetWorldShape(*other.collider), contact) && contact.points[0].depth > deepest)
+						if (!IsQueried(other, move.layerMask, move.controller) || IsDynamic(other) ||
+							!FindContacts(capsule, GetWorldShape(*other.collider), false, 0.0f, contacts))
 						{
-							deepest = contact.points[0].depth;
-							normal = contact.normal;
+							continue;
+						}
+						for (const ContactManifold& contact : contacts)
+						{
+							for (int point = 0; point < contact.pointCount; point++)
+							{
+								if (contact.points[point].depth > deepest)
+								{
+									deepest = contact.points[point].depth;
+									normal = contact.normal;
+								}
+							}
 						}
 					}
 					if (deepest == 0.0f)
@@ -1005,9 +1175,10 @@ namespace Physics
 				move.hits.push_back({ hit.collider, hit.point, hit.normal, direction });
 			}
 
-			// Whether the capsule can stand where it touched the collider. On a box the face decides, also at its edges, up to the
-			// height of a step: a capsule that steps onto a box touches its edge first, with a normal that leans as far as its round
-			// bottom reaches over it, and one that a higher box stopped touches its edge the same way (PhysX's constrained climbing).
+			// Whether the capsule can stand where it touched the collider. On a box, a convex hull or a triangle mesh the face that the
+			// point lies on decides, also at its edges, up to the height of a step: a capsule that steps onto a box touches its edge
+			// first, with a normal that leans as far as its round bottom reaches over it, and one that a higher box stopped touches its
+			// edge the same way (PhysX's constrained climbing).
 			static bool IsGround(const SweepHit& hit, float minGroundNormal, float maxGroundEdge)
 			{
 				if (hit.normal.y >= minGroundNormal)
@@ -1015,7 +1186,15 @@ namespace Physics
 					return true;
 				}
 				const Shape shape = GetWorldShape(*hit.collider);
-				if (shape.type != ShapeType::Box || hit.point.y > maxGroundEdge)
+				if (hit.point.y > maxGroundEdge)
+				{
+					return false;
+				}
+				if (shape.type == ShapeType::ConvexHull || shape.type == ShapeType::TriangleMesh)
+				{
+					return HasFaceFacingUp(shape, hit.point, c_faceTolerance, minGroundNormal);
+				}
+				if (shape.type != ShapeType::Box)
 				{
 					return false;
 				}
@@ -1231,7 +1410,16 @@ namespace Physics
 				{
 					return;
 				}
-				if (step.shape.type == ShapeType::Box)
+				if (step.shape.type == ShapeType::TriangleMesh)
+				{
+					ThrowInvalid(rigidbody.GetGameObject(), "a MeshCollider that is not convex and a Rigidbody that is not kinematic; triangles "
+						"collide only on static and kinematic bodies");
+				}
+				if (step.shape.type == ShapeType::ConvexHull)
+				{
+					ReadHullMass(rigidbody.GetGameObject().transform, step);
+				}
+				else if (step.shape.type == ShapeType::Box)
 				{
 					// A box of edges 2h has the moment m (hy^2 + hz^2) / 3 around x, and so on.
 					const std::array<float, 3>& half = step.shape.halfExtents;
@@ -1248,6 +1436,67 @@ namespace Physics
 					const float inverse = 2.5f * step.inverseMass / (step.shape.radius * step.shape.radius);
 					step.inverseInertia = { inverse, inverse, inverse };
 				}
+			}
+
+			// Puts the shape of a dynamic convex hull on its center of mass, turned to its principal axes, along which its inertia is
+			// that of the solid hull of the mass.
+			static void ReadHullMass(const Scene::Transform& transform, StepBody& step)
+			{
+				const Math::Vector3& scale = transform.scale;
+				const MassFrame frame = ComputeMassFrame(*step.shape.hull, scale);
+				step.massCenter = frame.center;
+				step.massRotation = frame.rotation;
+				step.rotation = frame.rotation * transform.rotation;
+				step.shape.center = transform.position + Math::Rotate(frame.center, transform.rotation);
+				step.shape.axes = Axes(step.rotation);
+				// A point v of the mesh is at scale * v - center in the scaled space, and the principal axes measure that.
+				const std::array<Math::Vector3, 3> principal = Axes(frame.rotation);
+				const std::array<float, 3> factors = { scale.x, scale.y, scale.z };
+				for (int axis = 0; axis < 3; axis++)
+				{
+					const auto along = [&](const Math::Vector3& vector) { return axis == 0 ? vector.x : axis == 1 ? vector.y : vector.z; };
+					step.shape.meshAxes[axis] = { along(principal[0]) * factors[axis], along(principal[1]) * factors[axis],
+						along(principal[2]) * factors[axis] };
+				}
+				step.shape.meshOffset = { -Math::Dot(principal[0], frame.center), -Math::Dot(principal[1], frame.center),
+					-Math::Dot(principal[2], frame.center) };
+				for (int axis = 0; axis < 3; axis++)
+				{
+					step.inverseInertia[axis] = step.inverseMass / frame.inertia[axis];
+				}
+			}
+
+			// The contacts of the shapes, with normals from a to b; for a trigger only whether they overlap. Two triangle meshes never
+			// touch.
+			static bool FindContacts(const Shape& a, const Shape& b, bool trigger, float margin, std::vector<ContactManifold>& contacts)
+			{
+				contacts.clear();
+				const bool meshA = a.type == ShapeType::TriangleMesh;
+				const bool meshB = b.type == ShapeType::TriangleMesh;
+				if (!meshA && !meshB)
+				{
+					ContactManifold contact;
+					if (!Collide(a, b, margin, contact))
+					{
+						return false;
+					}
+					contacts.push_back(contact);
+					return true;
+				}
+				if (meshA && meshB)
+				{
+					return false;
+				}
+				if (trigger)
+				{
+					return Overlap(a, b);
+				}
+				CollideMesh(meshA ? b : a, meshA ? a : b, margin, contacts);
+				for (ContactManifold& contact : contacts)
+				{
+					contact.normal = meshA ? contact.normal * -1.0f : contact.normal;
+				}
+				return !contacts.empty();
 			}
 
 			void FindContacts()
@@ -1268,15 +1517,14 @@ namespace Physics
 					// A contact needs a body that it can push, and a trigger a body that something can move.
 					const bool trigger = a.trigger || b.trigger;
 					const bool paired = trigger ? (Moves(*a.body) || Moves(*b.body)) : (a.dynamic || b.dynamic);
-					ContactManifold contact;
-					if (!paired || !HasLayer(m_layerMasks[a.layer], b.layer) || !Collide(a.shape, b.shape, contact))
+					if (!paired || !HasLayer(m_layerMasks[a.layer], b.layer) || !FindContacts(a.shape, b.shape, trigger, 0.0f, m_contacts))
 					{
 						continue;
 					}
 					m_stepPairs.push_back({ key, trigger, i, j });
 					if (!trigger)
 					{
-						AddManifold(i, j, contact);
+						AddManifolds(i, j, m_contacts);
 					}
 				}
 			}
@@ -1403,22 +1651,28 @@ namespace Physics
 				}
 			}
 
-			void AddManifold(uint32_t indexA, uint32_t indexB, const ContactManifold& contact)
+			// One manifold for each contact of the pair, whose points share the kept points of the pair.
+			void AddManifolds(uint32_t indexA, uint32_t indexB, std::span<const ContactManifold> contacts)
 			{
 				const StepBody& a = m_stepBodies[indexA];
 				const StepBody& b = m_stepBodies[indexB];
-				const Manifold& manifold = m_manifolds.emplace_back(Manifold{
-					.a = indexA,
-					.b = indexB,
-					.key = PairKey(a.body->id, b.body->id),
-					.friction = Friction(a, b),
-					.restitution = Restitution(a, b),
-					.firstPoint = m_points.size(),
-					.pointCount = contact.pointCount });
-
+				const uint64_t key = PairKey(a.body->id, b.body->id);
 				// FindContacts tests the pairs in the order of their keys, so manifolds and kept points ascend by key.
-				const std::span<const KeptPoint> kept = std::ranges::equal_range(m_keptPoints, manifold.key, {}, &KeptPoint::key);
-				AddPoints(a, b, contact, kept, c_overlapCorrectionRate / c_fixedStepSeconds, manifold.restitution, m_points);
+				const std::span<const KeptPoint> kept = std::ranges::equal_range(m_keptPoints, key, {}, &KeptPoint::key);
+				m_taken.assign(kept.size(), false);
+				for (const ContactManifold& contact : contacts)
+				{
+					const Manifold& manifold = m_manifolds.emplace_back(Manifold{
+						.a = indexA,
+						.b = indexB,
+						.key = key,
+						.friction = Friction(a, b),
+						.restitution = Restitution(a, b),
+						.firstPoint = m_points.size(),
+						.pointCount = contact.pointCount });
+					AddPoints(a, b, contact, kept, m_taken, c_overlapCorrectionRate / c_fixedStepSeconds, 1.0f / c_fixedStepSeconds, manifold.restitution,
+						m_points);
+				}
 			}
 
 			static float Friction(const StepBody& a, const StepBody& b)
@@ -1431,15 +1685,15 @@ namespace Physics
 				return std::max(a.restitution, b.restitution);
 			}
 
-			// Adds the points of the contact of the step bodies, each with the impulses of the kept point that matches it, and with
-			// the push velocity of the push rate times the overlap beyond c_allowedOverlap.
+			// Adds the points of the contact of the step bodies, each with the impulses of the kept point that matches it and that no
+			// point took before, and with the push velocity of the push rate times the overlap beyond c_allowedOverlap. A point apart,
+			// of negative depth, lets the bodies close the gap at the gap times the closing rate unless restitution asks for a bounce.
 			static void AddPoints(const StepBody& a, const StepBody& b, const ContactManifold& contact, std::span<const KeptPoint> kept,
-				float pushRate, float restitution, std::vector<Point>& points)
+				std::vector<bool>& taken, float pushRate, float closingRate, float restitution, std::vector<Point>& points)
 			{
 				Math::Vector3 tangent1;
 				Math::Vector3 tangent2;
 				Tangents(contact.normal, tangent1, tangent2);
-				std::array<bool, c_maxContactPoints> taken = {};
 
 				for (int i = 0; i < contact.pointCount; i++)
 				{
@@ -1482,6 +1736,10 @@ namespace Physics
 					if (approach < -c_restitutionThreshold)
 					{
 						point.bounceVelocity = -restitution * approach;
+					}
+					if (contactPoint.depth < 0.0f && point.bounceVelocity == 0.0f)
+					{
+						point.bounceVelocity = contactPoint.depth * closingRate;
 					}
 				}
 			}
@@ -1663,6 +1921,10 @@ namespace Physics
 					const std::array<float, 3>& half = body.shape.halfExtents;
 					reach = std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
 				}
+				else if (body.shape.type == ShapeType::ConvexHull || body.shape.type == ShapeType::TriangleMesh)
+				{
+					reach = GetMeshReach(body.shape);
+				}
 				const float margin = reach * std::min(angle * angle / c_arcDivisor, 1.0f);
 				const Math::Vector3 grow = { margin, margin, margin };
 				return { bounds.min - grow, bounds.max + grow };
@@ -1709,13 +1971,17 @@ namespace Physics
 			{
 				StepBody a = At(m_stepBodies[pair.a], pair.time);
 				StepBody b = At(m_stepBodies[pair.b], pair.time);
-				ContactManifold contact;
-				if (!Collide(a.shape, b.shape, contact))
+				if (!FindContacts(a.shape, b.shape, false, c_impactMarginOverlaps * c_allowedOverlap, m_contacts))
 				{
 					return false;
 				}
 				m_impactPoints.clear();
-				AddPoints(a, b, contact, {}, c_impactCorrectionRate / (c_fixedStepSeconds - pair.time), Restitution(a, b), m_impactPoints);
+				m_taken.clear();
+				const float rest = c_fixedStepSeconds - pair.time;
+				for (const ContactManifold& contact : m_contacts)
+				{
+					AddPoints(a, b, contact, {}, m_taken, c_impactCorrectionRate / rest, 1.0f / rest, Restitution(a, b), m_impactPoints);
+				}
 				const float friction = Friction(a, b);
 				for (int iteration = 0; iteration < c_velocityIterations; iteration++)
 				{
@@ -1747,6 +2013,12 @@ namespace Physics
 					const float seconds = c_fixedStepSeconds - step.sweepTime;
 					transform.position = step.shape.center + (step.velocity.linear + step.pseudoVelocity.linear) * seconds;
 					transform.rotation = Integrate(step.rotation, step.velocity.angular + step.pseudoVelocity.angular, seconds);
+					if (step.shape.type == ShapeType::ConvexHull)
+					{
+						// Back from the center of mass and the principal axes to the game object.
+						transform.rotation = Math::Normalize(Math::Conjugate(step.massRotation) * transform.rotation);
+						transform.position = transform.position - Math::Rotate(step.massCenter, transform.rotation);
+					}
 					step.body->rigidbody->linearVelocity = step.velocity.linear;
 					step.body->rigidbody->angularVelocity = step.velocity.angular;
 				}
@@ -1768,6 +2040,9 @@ namespace Physics
 			std::vector<Body> m_bodies;	// In the order of their ids.
 			uint32_t m_nextBodyId = 0;
 			std::unique_ptr<BroadPhase> m_broadPhase;
+			std::filesystem::path m_assetRoot;
+			// By asset path and whether convex.
+			std::map<std::pair<std::string, bool>, std::shared_ptr<const CollisionMesh>> m_meshes;
 			std::array<uint32_t, c_layerCount> m_layerMasks;	// The layers that each layer collides with.
 			Math::Vector3 m_gravity = c_defaultGravity;
 			float m_unsimulatedSeconds = 0.0f;
@@ -1787,6 +2062,8 @@ namespace Physics
 			std::vector<ImpactPair> m_impactPairs;	// Ascending by key.
 			std::vector<Point> m_impactPoints;
 			std::vector<Pair> m_impacts;		// The pairs whose impacts SolveImpacts solved, until FindEvents.
+			std::vector<ContactManifold> m_contacts;	// Of the pair being tested.
+			std::vector<bool> m_taken;		// Which kept points of the pair being added a point took.
 		};
 	}
 
@@ -1798,8 +2075,8 @@ namespace Physics
 		return shape;
 	}
 
-	std::unique_ptr<PhysicsModule> CreateImpulsePhysicsModule(BroadPhaseKind broadPhase)
+	std::unique_ptr<PhysicsModule> CreateImpulsePhysicsModule(BroadPhaseKind broadPhase, const std::filesystem::path& assetRoot)
 	{
-		return std::make_unique<ImpulsePhysics>(broadPhase);
+		return std::make_unique<ImpulsePhysics>(broadPhase, assetRoot);
 	}
 }

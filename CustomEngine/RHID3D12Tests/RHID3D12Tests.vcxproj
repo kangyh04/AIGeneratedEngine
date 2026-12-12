@@ -77,6 +77,9 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\Plugins\Particles\ParticleSimulation.cpp" />
+    <ClCompile Include="..\Physics\Collision.cpp" />
+    <ClCompile Include="..\Physics\ConvexHull.cpp" />
+    <ClCompile Include="..\Physics\TriangleMesh.cpp" />
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <!-- The sprite and particle shaders of the app and shaders of the tests, as arrays in headers, for pipelines in the tests. -->

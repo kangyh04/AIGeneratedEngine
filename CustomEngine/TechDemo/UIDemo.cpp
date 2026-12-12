@@ -52,7 +52,7 @@ namespace CustomEngine
 		constexpr char c_dropLabel[] = "상자 다시 떨어뜨리기";
 
 		// The controls of Input\CameraControls.h, the key of MusicMuteToggle (AudioDemo.h), the buttons, the keys of CharacterDriver
-		// (CharacterDemo.h) and what the fox of the AI demo does (AIDemo.cpp).
+		// (CharacterDemo.h), the hill next to its course (HillDemo.h) and what the fox of the AI demo does (AIDemo.cpp).
 		constexpr char c_guide[] =
 			"조작\n"
 			"이동: W A S D, 왼쪽 스틱\n"
@@ -63,6 +63,7 @@ namespace CustomEngine
 			"배경음 끄기/켜기: M 또는 오른쪽 위 버튼\n"
 			"오른쪽 위 버튼: 마우스 왼쪽 버튼으로 누른다\n"
 			"캐릭터(카메라 뒤쪽): C로 조작을 켜고 끈다. 이동과 둘러보기는 같고, Space로 뛴다\n"
+			"언덕(캐릭터 코스 오른쪽): 걸어 오르내리고, 가파른 둔덕은 못 오른다. 고리를 드나들면 콘솔에 남는다\n"
 			"여우: 순찰하다가 앞쪽 1.5 m 안의 카메라를 보면 쫓아오고, 놓치면 마지막에 본 곳에 간다";
 
 		constexpr char c_statsStart[] = "FPS --";

@@ -5,6 +5,7 @@
 #include "..\Scene\Module.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 
@@ -12,7 +13,9 @@ namespace Physics
 {
 	class CharacterController;
 	class Collider;
+	class MeshCollider;
 	class Rigidbody;
+	struct CollisionMesh;
 	struct ControllerCollisions;
 
 	// Steps of the simulation have this length. Simulate adds up the frame times and runs as many steps as fit, at most
@@ -91,6 +94,10 @@ namespace Physics
 			const Math::Quaternion& rotation, const Math::Vector3& direction, float maxDistance, uint32_t layerMask,
 			const Collider* ignored) const = 0;
 
+	protected:
+		// Gives the collider what AddCollider loaded for it.
+		static void SetCollisionMesh(MeshCollider& collider, std::shared_ptr<const CollisionMesh> mesh);
+
 	private:
 		friend class CharacterController;
 		friend class Collider;
@@ -107,13 +114,14 @@ namespace Physics
 		virtual ControllerCollisions MoveController(CharacterController& controller, const Math::Vector3& displacement) = 0;
 	};
 
-	// Each implementation has one function that creates it.
-	using CreatePhysicsFunction = std::unique_ptr<PhysicsModule> (*)(BroadPhaseKind broadPhase);
+	// Each implementation has one function that creates it. MeshCollider paths are relative to the asset root.
+	using CreatePhysicsFunction = std::unique_ptr<PhysicsModule> (*)(BroadPhaseKind broadPhase, const std::filesystem::path& assetRoot);
 
-	// Rigid bodies with boxes and spheres, solved with impulses.
-	std::unique_ptr<PhysicsModule> CreateImpulsePhysicsModule(BroadPhaseKind broadPhase);
+	// Rigid bodies with boxes, spheres and meshes, solved with impulses.
+	std::unique_ptr<PhysicsModule> CreateImpulsePhysicsModule(BroadPhaseKind broadPhase, const std::filesystem::path& assetRoot);
 
 	// Moves nothing, collides nothing and hits nothing with rays or sweeps; character controllers stay where they are, touch
-	// nothing and are never grounded. The broad phase and the layers change nothing.
-	std::unique_ptr<PhysicsModule> CreateNullPhysicsModule(BroadPhaseKind broadPhase);
+	// nothing and are never grounded. The broad phase, the layers and the asset root change nothing, and mesh colliders load
+	// nothing.
+	std::unique_ptr<PhysicsModule> CreateNullPhysicsModule(BroadPhaseKind broadPhase, const std::filesystem::path& assetRoot);
 }

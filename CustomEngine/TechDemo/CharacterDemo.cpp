@@ -261,4 +261,9 @@ namespace CustomEngine
 	{
 		Log("트리거 \"{}\"에 \"{}\" 들어옴", GetGameObject().name, other.GetGameObject().name);
 	}
+
+	void TriggerLog::OnTriggerExit(Physics::Collider& other)
+	{
+		Log("트리거 \"{}\"에서 \"{}\" 나감", GetGameObject().name, other.GetGameObject().name);
+	}
 }

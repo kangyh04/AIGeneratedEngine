@@ -48,7 +48,7 @@ namespace Physics
 		};
 	}
 
-	std::unique_ptr<PhysicsModule> CreateNullPhysicsModule(BroadPhaseKind)
+	std::unique_ptr<PhysicsModule> CreateNullPhysicsModule(BroadPhaseKind, const std::filesystem::path&)
 	{
 		return std::make_unique<NullPhysics>();
 	}

@@ -21,6 +21,7 @@
 | 입력 | [usage/input.md](usage/input.md) | [internals/input.md](internals/input.md) |
 | 물리 | [usage/physics.md](usage/physics.md) | [internals/physics.md](internals/physics.md) |
 | 캐릭터 컨트롤러 | [usage/character-controller.md](usage/character-controller.md) | [internals/character-controller.md](internals/character-controller.md) |
+| 메시 콜라이더 | [usage/mesh-collider.md](usage/mesh-collider.md) | [internals/mesh-collider.md](internals/mesh-collider.md) |
 | 애니메이션 | [usage/animation.md](usage/animation.md) | [internals/animation.md](internals/animation.md) |
 | 스프라이트 | [usage/sprites.md](usage/sprites.md) | [internals/sprites.md](internals/sprites.md) |
 | 메시와 스켈레탈 | [usage/meshes.md](usage/meshes.md) | [internals/meshes.md](internals/meshes.md) |

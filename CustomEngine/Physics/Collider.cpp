@@ -4,6 +4,8 @@
 
 #include "..\Scene\World.h"
 
+#include <utility>
+
 namespace Physics
 {
 	void Collider::Start()
@@ -21,5 +23,10 @@ namespace Physics
 			m_physics->RemoveCollider(*this);
 			m_physics = nullptr;
 		}
+	}
+
+	void PhysicsModule::SetCollisionMesh(MeshCollider& collider, std::shared_ptr<const CollisionMesh> mesh)
+	{
+		collider.m_collisionMesh = std::move(mesh);
 	}
 }
