@@ -1,4 +1,4 @@
-// Reads and writes JSON text (RFC 8259) in UTF-8.
+// Reads and writes JSON text (RFC 8259) in UTF-8, and the same values as binary data, which reads faster and in part.
 #pragma once
 
 #include <charconv>
@@ -6,8 +6,10 @@
 #include <concepts>
 #include <cstddef>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -19,10 +21,10 @@
 
 namespace Json
 {
-	// Parse rejects longer texts and deeper nesting, so that an untrusted text takes bounded memory and stack. Parsing takes up to
-	// about 90 times the size of the text, for arrays of one element nested in one another, so that the longest text stays under
-	// 1 GiB.
-	constexpr size_t c_maxTextBytes = size_t{ 8 } << 20;	// 8 MiB
+	// Parse rejects longer data and deeper nesting, so that untrusted data takes bounded memory and stack. Parsing takes up to
+	// about 90 times the size of a text, for arrays of one element nested in one another, and up to about 50 times that of binary
+	// data, for an array of nulls, so that the longest data stays under 1 GiB.
+	constexpr size_t c_maxTextBytes = size_t{ 8 } << 20;	// 8 MiB, also of binary data.
 	constexpr size_t c_maxDepth = 64;	// Arrays and objects inside one another.
 
 	class Value;
@@ -67,6 +69,8 @@ namespace Json
 	private:
 		friend class Parser;
 		friend class Writer;
+		friend class BinaryParser;
+		friend class BinaryWriter;
 
 		struct NumberText
 		{
@@ -82,15 +86,38 @@ namespace Json
 		Value value;
 	};
 
-	// Reads a JSON text. A UTF-8 byte order mark at the start is skipped. Throws std::runtime_error with `source`, which names
-	// the text (like a file), the line and the column for a text that is not JSON, is not UTF-8, has an object with a name that
+	// What Parse throws for a text. The message has the line and the column too.
+	struct TextError : std::runtime_error
+	{
+		TextError(const std::string& message, size_t lineOfError, size_t columnOfError) :
+			std::runtime_error(message), line(lineOfError), column(columnOfError) {}
+
+		size_t line;	// From 1.
+		size_t column;	// From 1, in code points.
+	};
+
+	// Reads a JSON text or the data of WriteBinary, which the first byte tells apart. A UTF-8 byte order mark at the start of a text
+	// is skipped. Throws std::runtime_error with `source`, which names the text or the data (like a file), and the line and the
+	// column of a text (TextError) or the byte of binary data, for what is not JSON, is not UTF-8, has an object with a name that
 	// repeats, or exceeds c_maxTextBytes or c_maxDepth.
 	Value Parse(std::string_view text, std::string_view source);
+
+	// Copies the next bytes of data into all of `bytes`.
+	using ReadBytes = std::function<void(std::span<char> bytes)>;
+
+	// The members before the one named `member` of the object that the data of WriteBinary holds, of which it reads only the bytes
+	// before the value of that member, or nothing if the data is not binary. Checks what it reads and the size of the data as Parse
+	// does. size: of the data.
+	std::optional<Value> ParseBinaryUntil(std::string_view member, size_t size, const ReadBytes& read, std::string_view source);
 
 	// Writes the value indented, with LF line ends and no byte order mark; equal values give equal text. An array of numbers,
 	// bools, strings and nulls takes one line. Throws std::runtime_error for a string or a name that is not UTF-8, and for nesting
 	// deeper than c_maxDepth, so that Parse reads back every text it writes.
 	std::string Write(const Value& value);
+
+	// Writes the value as binary data, whose layout is in Json.cpp. Parse reads back exactly the same value, with the text of its
+	// numbers, and equal values give equal data. Throws as Write does, and for data of more than c_maxTextBytes.
+	std::string WriteBinary(const Value& value);
 
 	template <Number T>
 	Value::Value(T number)

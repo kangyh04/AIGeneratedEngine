@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  JSON assets for the app project: each JsonSource item, a JSON file below Assets\, goes to the same path below $(OutDir), where the
+  app reads it. The Release build converts it into binary data with JsonConverter, which it builds first; other builds copy it as it
+  is. Json::Parse reads both.
+  Import it in the ExtensionSettings group of the project.
+  A conversion or a copy reads only its JSON file and writes only its output, so they are the inputs and outputs of the incremental
+  build and go into the read and write .tlog files, which the up-to-date check of Visual Studio reads
+  (https://learn.microsoft.com/en-us/visualstudio/extensibility/visual-cpp-project-extensibility, "Incremental builds and
+  up-to-date checks").
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <JsonConverterProject>$(MSBuildThisFileDirectory)..\JsonConverter\JsonConverter.vcxproj</JsonConverterProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AvailableItemName Include="JsonSource" />
+    <ProjectReference Include="$(JsonConverterProject)">
+      <Project>{ba788d51-6045-45e5-8f9f-50ba6d671085}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+
+  <Target Name="JsonConverterPath">
+    <MSBuild Projects="$(JsonConverterProject)" Targets="GetTargetPath" Properties="Configuration=$(Configuration);Platform=$(Platform)">
+      <Output TaskParameter="TargetOutputs" PropertyName="JsonConverter" />
+    </MSBuild>
+  </Target>
+
+  <!-- Converts each JSON file that is newer than its output, or every one when the converter or the project file is newer. -->
+  <Target Name="JsonConvert" AfterTargets="Build" DependsOnTargets="JsonConverterPath"
+          Condition="'@(JsonSource)' != '' and '$(Configuration)' == 'Release'"
+          Inputs="%(JsonSource.Identity);$(JsonConverter);$(MSBuildProjectFullPath)" Outputs="$(OutDir)%(JsonSource.Identity)">
+    <Exec Command="&quot;$(JsonConverter)&quot; &quot;%(JsonSource.FullPath)&quot; &quot;$(OutDir)%(JsonSource.Identity)&quot;" />
+  </Target>
+
+  <!-- Copies each JSON file that is newer than its output. A copy has the time of its file, so nothing newer than that is an input. -->
+  <Target Name="JsonCopy" AfterTargets="Build" Condition="'@(JsonSource)' != '' and '$(Configuration)' != 'Release'"
+          Inputs="%(JsonSource.Identity)" Outputs="$(OutDir)%(JsonSource.Identity)">
+    <Copy SourceFiles="%(JsonSource.Identity)" DestinationFiles="$(OutDir)%(JsonSource.Identity)" />
+  </Target>
+
+  <!-- The read and write .tlog lines of each JSON file. Only a conversion sets $(JsonConverter). -->
+  <Target Name="JsonTlogLines" Outputs="%(JsonSource.Identity)" Condition="'@(JsonSource)' != ''">
+    <PropertyGroup>
+      <_JsonOutput>$([System.IO.Path]::GetFullPath('$(OutDir)%(JsonSource.Identity)'))</_JsonOutput>
+    </PropertyGroup>
+    <ItemGroup>
+      <_JsonReadTlog Include="^%(JsonSource.FullPath);$(JsonConverter)" />
+      <_JsonWriteTlog Include="^%(JsonSource.FullPath);$(_JsonOutput)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- In the format of masm.targets (_WriteMasmTlogs): full paths in capitals, each source after '^' followed by its files. -->
+  <Target Name="JsonTlogs" AfterTargets="JsonConvert;JsonCopy" DependsOnTargets="JsonTlogLines" Condition="'@(JsonSource)' != ''">
+    <WriteLinesToFile File="$(TLogLocation)JsonConvert.read.1u.tlog" Lines="@(_JsonReadTlog->MetaData('Identity')->ToUpperInvariant())"
+                      Overwrite="true" Encoding="Unicode" />
+    <WriteLinesToFile File="$(TLogLocation)JsonConvert.write.1u.tlog" Lines="@(_JsonWriteTlog->MetaData('Identity')->ToUpperInvariant())"
+                      Overwrite="true" Encoding="Unicode" />
+  </Target>
+
+  <!-- Deletes the outputs, also when a failed build left no .tlog files. -->
+  <Target Name="JsonClean" AfterTargets="Clean" Condition="'@(JsonSource)' != ''">
+    <Delete Files="@(JsonSource->'$(OutDir)%(Identity)')" />
+  </Target>
+</Project>

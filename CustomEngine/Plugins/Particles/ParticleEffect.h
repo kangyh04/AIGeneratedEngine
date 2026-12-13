@@ -116,7 +116,7 @@ namespace Particles
 		// default.
 		bool castShadows;
 
-		uint64_t fingerprint;	// Of the text that it was loaded from (Common::Fingerprint).
+		uint64_t fingerprint;	// Of the JSON data that it was loaded from (Common::Fingerprint).
 
 		// Throws std::runtime_error, naming the source and where in the text, for text that is not JSON, is not an effect of this
 		// format and version, lacks a member, has one that does not belong there or one of another kind or out of range.

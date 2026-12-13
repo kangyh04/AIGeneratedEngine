@@ -37,6 +37,7 @@
     <Import Project="..\Meshes\MeshConversion.props" />
     <Import Project="..\Environments\EnvironmentConversion.props" />
     <Import Project="..\Fonts\FontConversion.props" />
+    <Import Project="..\Json\JsonConversion.props" />
   </ImportGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
@@ -129,91 +130,22 @@
   </ItemGroup>
   <!-- Assets\ goes to $(OutDir)Assets\ with its folders, where the app reads it. -->
   <ItemGroup>
-    <CopyFileToFolders Include="Assets\AI\FoxTree.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\AI\HillFoxTree.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\DemoController.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\FoxController.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\FoxRunSteps.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\FoxSurveySteps.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\FoxWalkSteps.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\Hop.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\Shake.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\Sway.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Animations\SwayWide.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Levels\Campfire.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Debris.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Particles\Debris.png">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Particles\Ember.png">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Embers.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Flame.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Particles\Flame.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Smoke.json">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Particles\Smoke.png">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Prefabs\Campfire.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Prefabs\FallingBox.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Bubbles.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Sprites\Bubbles.png">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Hud.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Sprites\Hud.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\SpriteDemoController.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Walk.json">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\WorldSprites.json">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Sprites\WorldSprites.png">
@@ -232,6 +164,33 @@
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
     <None Include="Assets\Sounds\README.md" />
+  </ItemGroup>
+  <!-- JSON files that the Release build converts into binary data in $(OutDir)Assets\ and other builds copy there
+       (..\Json\JsonConversion.props). -->
+  <ItemGroup>
+    <JsonSource Include="Assets\AI\FoxTree.json" />
+    <JsonSource Include="Assets\AI\HillFoxTree.json" />
+    <JsonSource Include="Assets\Animations\DemoController.json" />
+    <JsonSource Include="Assets\Animations\FoxController.json" />
+    <JsonSource Include="Assets\Animations\FoxRunSteps.json" />
+    <JsonSource Include="Assets\Animations\FoxSurveySteps.json" />
+    <JsonSource Include="Assets\Animations\FoxWalkSteps.json" />
+    <JsonSource Include="Assets\Animations\Hop.json" />
+    <JsonSource Include="Assets\Animations\Shake.json" />
+    <JsonSource Include="Assets\Animations\Sway.json" />
+    <JsonSource Include="Assets\Animations\SwayWide.json" />
+    <JsonSource Include="Assets\Levels\Campfire.json" />
+    <JsonSource Include="Assets\Particles\Debris.json" />
+    <JsonSource Include="Assets\Particles\Embers.json" />
+    <JsonSource Include="Assets\Particles\Flame.json" />
+    <JsonSource Include="Assets\Particles\Smoke.json" />
+    <JsonSource Include="Assets\Prefabs\Campfire.json" />
+    <JsonSource Include="Assets\Prefabs\FallingBox.json" />
+    <JsonSource Include="Assets\Sprites\Bubbles.json" />
+    <JsonSource Include="Assets\Sprites\Hud.json" />
+    <JsonSource Include="Assets\Sprites\SpriteDemoController.json" />
+    <JsonSource Include="Assets\Sprites\Walk.json" />
+    <JsonSource Include="Assets\Sprites\WorldSprites.json" />
   </ItemGroup>
   <!-- glTF files that the build converts into mesh files in $(OutDir)Assets\ (..\Meshes\MeshConversion.props); their buffers and images
        are read from here. -->

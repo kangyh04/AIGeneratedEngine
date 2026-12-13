@@ -74,7 +74,8 @@ namespace Scene
 		// one without a GPU, has no thumbnail.
 		virtual void SetThumbnail(Sprites::Image image) = 0;
 
-		// The slots of the folder, by name, each read whole: a file that cannot be read is a slot with an error. Throws
+		// The slots of the folder, by name: a file that cannot be read is a slot with an error. Does not read the world in a slot, so
+		// that one whose world is damaged lists without an error and fails to load; only a slot in JSON text is read whole. Throws
 		// std::runtime_error if the folder cannot be read; none without a folder.
 		virtual std::vector<SlotInfo> ListSlots() const = 0;
 		// Deletes the slot file now. Throws std::invalid_argument for a slot name that breaks the rule, and std::runtime_error for a

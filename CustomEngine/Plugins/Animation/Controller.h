@@ -122,7 +122,7 @@ namespace Animation
 
 		std::span<const Parameter> GetParameters() const { return m_parameters; }
 		std::span<const ControllerLayer> GetLayers() const { return m_layers; }	// At least one.
-		// Of the data that it loaded from (Common::Fingerprint).
+		// Of the JSON data that it loaded from (Common::Fingerprint).
 		uint64_t GetFingerprint() const { return m_fingerprint; }
 
 		// The same controller gives the same text.

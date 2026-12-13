@@ -1,10 +1,23 @@
 #include "Json.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <numeric>
 #include <span>
 #include <tuple>
+
+// Binary data, little-endian, with no padding:
+//   byte 0xC1, char[3] "JSN", uint32 version, uint32 size of the whole data in bytes, value
+// where each value is
+//   'n' (null), 'f' (false) or 't' (true)
+//   '#', string: a number as its JSON text
+//   '"', string
+//   '[', uint32 count, count values: an array
+//   '{', uint32 count, count times a string, the name, and a value: an object
+// and each string is uint32 length in bytes and that much UTF-8.
+// No UTF-8 text has the byte 0xC1 (RFC 3629 section 1), so that the first byte tells binary data from a text.
 
 namespace Json
 {
@@ -20,6 +33,19 @@ namespace Json
 		// Room for the elements of an array or the members of an object from the first one: most are as few, and each regrowth
 		// moves them.
 		constexpr size_t c_initialCapacity = 4;
+
+		constexpr char c_binaryMark = '\xC1';
+		constexpr std::string_view c_binarySignature = "JSN";	// After the mark.
+		constexpr uint32_t c_binaryVersion = 1;
+		constexpr char c_nullTag = 'n';
+		constexpr char c_falseTag = 'f';
+		constexpr char c_trueTag = 't';
+		constexpr char c_numberTag = '#';
+		constexpr char c_stringTag = '"';
+		constexpr char c_arrayTag = '[';
+		constexpr char c_objectTag = '{';
+		constexpr size_t c_minValueBytes = 1;	// null
+		constexpr size_t c_minMemberBytes = sizeof(uint32_t) + c_minValueBytes;	// An empty name and null.
 
 		// The well-formed UTF-8 sequences of more than one byte (RFC 3629 section 4): the range of the first byte, the range of
 		// the second byte, and the length. The bytes after the second are continuation bytes.
@@ -95,6 +121,22 @@ namespace Json
 			return 0;
 		}
 
+		// Where the text stops being UTF-8, or its size.
+		size_t Utf8End(std::string_view text)
+		{
+			size_t position = 0;
+			while (position < text.size())
+			{
+				const size_t length = static_cast<unsigned char>(text[position]) < c_firstNonAscii ? 1 : SequenceLength(text.substr(position));
+				if (length == 0)
+				{
+					break;
+				}
+				position += length;
+			}
+			return position;
+		}
+
 		// RFC 3629 section 3. The code point is not a surrogate and at most U+10FFFF.
 		void AppendUtf8(std::string& text, char32_t codePoint)
 		{
@@ -134,6 +176,88 @@ namespace Json
 			{
 				text += { first(c_fourBytesLead, 3), continuation(2), continuation(1), continuation(0) };
 			}
+		}
+
+		struct NumberScan
+		{
+			size_t length;	// Of the number, or up to what is missing.
+			std::string_view missing;	// What a number would have there, empty if it is one.
+		};
+
+		// The number that starts the text (RFC 8259 section 6).
+		NumberScan ScanNumber(std::string_view text)
+		{
+			size_t position = 0;
+			const auto consume = [&](char c)
+			{
+				const bool found = position < text.size() && text[position] == c;
+				position += found;
+				return found;
+			};
+			// Returns whether there was a digit.
+			const auto skipDigits = [&]
+			{
+				const size_t start = position;
+				while (position < text.size() && IsDigit(text[position]))
+				{
+					position++;
+				}
+				return position > start;
+			};
+			consume('-');
+			if (!consume('0') && !skipDigits())
+			{
+				return { position, "a digit" };
+			}
+			if (consume('.') && !skipDigits())
+			{
+				return { position, "a digit of the fraction" };
+			}
+			if (consume('e') || consume('E'))
+			{
+				if (!consume('+'))
+				{
+					consume('-');
+				}
+				if (!skipDigits())
+				{
+					return { position, "a digit of the exponent" };
+				}
+			}
+			return { position, {} };
+		}
+
+		// The index of the later of two members with the same name. Sorts instead of hashing, so that many names take n log n time
+		// whatever they are. order: kept by the caller to save allocations.
+		std::optional<size_t> FindRepeatedName(const Object& object, std::vector<size_t>& order)
+		{
+			order.resize(object.size());
+			std::iota(order.begin(), order.end(), size_t{ 0 });
+			// The index breaks ties, so that the later of two equal names comes second.
+			std::ranges::sort(order, [&](size_t a, size_t b) { return std::tie(object[a].name, a) < std::tie(object[b].name, b); });
+			for (size_t i = 1; i < order.size(); i++)
+			{
+				if (object[order[i]].name == object[order[i - 1]].name)
+				{
+					return order[i];
+				}
+			}
+			return std::nullopt;
+		}
+
+		void CheckWrittenDepth(size_t depth)
+		{
+			if (depth > c_maxDepth)
+			{
+				throw std::runtime_error(std::format("JSON cannot hold arrays and objects nested deeper than {}.", c_maxDepth));
+			}
+		}
+
+		// end: where the text stops being UTF-8.
+		[[noreturn]] void FailNotUtf8(std::string_view text, size_t end)
+		{
+			throw std::runtime_error(std::format("JSON cannot hold the string that starts with \"{}\": it is not UTF-8 after that.",
+				text.substr(0, end)));
 		}
 	}
 
@@ -187,7 +311,7 @@ namespace Json
 					column++;
 				}
 			}
-			throw std::runtime_error(std::format("{}, JSON line {}, column {}: {}.", m_source, line, column, message));
+			throw TextError(std::format("{}, JSON line {}, column {}: {}.", m_source, line, column, message), line, column);
 		}
 
 		// The message for what is at the position, where `expected` should be.
@@ -219,17 +343,6 @@ namespace Json
 			}
 			m_position++;
 			return true;
-		}
-
-		// Returns whether there was a digit.
-		bool SkipDigits()
-		{
-			const size_t start = m_position;
-			while (!AtEnd() && IsDigit(m_text[m_position]))
-			{
-				m_position++;
-			}
-			return m_position > start;
 		}
 
 		void SkipWhitespace()
@@ -292,31 +405,17 @@ namespace Json
 			m_position += word.size();
 		}
 
-		// RFC 8259 section 6. The number keeps its text.
+		// The number keeps its text.
 		void ParseNumber(std::string& text)
 		{
 			const size_t start = m_position;
-			Consume('-');
-			if (!Consume('0') && !SkipDigits())
+			const NumberScan number = ScanNumber(m_text.substr(start));
+			m_position += number.length;
+			if (!number.missing.empty())
 			{
-				Fail(Expected("a digit"));
+				Fail(Expected(number.missing));
 			}
-			if (Consume('.') && !SkipDigits())
-			{
-				Fail(Expected("a digit of the fraction"));
-			}
-			if (Consume('e') || Consume('E'))
-			{
-				if (!Consume('+'))
-				{
-					Consume('-');
-				}
-				if (!SkipDigits())
-				{
-					Fail(Expected("a digit of the exponent"));
-				}
-			}
-			text = m_text.substr(start, m_position - start);
+			text = m_text.substr(start, number.length);
 		}
 
 		// The values are read where they stay, which saves moving them.
@@ -384,25 +483,11 @@ namespace Json
 					SkipWhitespace();
 				}
 			}
-			CheckNames(object, std::span(m_namePositions).subspan(firstName));
-			m_namePositions.resize(firstName);
-		}
-
-		// Throws for a name that repeats. Sorts instead of hashing, so that many names take n log n time whatever they are.
-		// positions: of the names.
-		void CheckNames(const Object& object, std::span<const size_t> positions)
-		{
-			m_order.resize(object.size());
-			std::iota(m_order.begin(), m_order.end(), size_t{ 0 });
-			// The index breaks ties, so that the later of two equal names comes second.
-			std::ranges::sort(m_order, [&](size_t a, size_t b) { return std::tie(object[a].name, a) < std::tie(object[b].name, b); });
-			for (size_t i = 1; i < m_order.size(); i++)
+			if (const std::optional<size_t> repeated = FindRepeatedName(object, m_order))
 			{
-				if (object[m_order[i]].name == object[m_order[i - 1]].name)
-				{
-					FailAt(positions[m_order[i]], "the object already has a member of this name");
-				}
+				FailAt(m_namePositions[firstName + *repeated], "the object already has a member of this name");
 			}
+			m_namePositions.resize(firstName);
 		}
 
 		// Reads into an empty string.
@@ -534,7 +619,7 @@ namespace Json
 		std::string_view m_source;
 		size_t m_position = 0;
 		std::vector<size_t> m_namePositions;	// Of the objects that are open, the outermost first.
-		std::vector<size_t> m_order;	// For CheckNames, kept to save allocations.
+		std::vector<size_t> m_order;	// For FindRepeatedName.
 	};
 
 	class Writer
@@ -575,14 +660,6 @@ namespace Json
 		}
 
 	private:
-		static void CheckDepth(size_t depth)
-		{
-			if (depth > c_maxDepth)
-			{
-				throw std::runtime_error(std::format("JSON cannot hold arrays and objects nested deeper than {}.", c_maxDepth));
-			}
-		}
-
 		// Starts a line indented for the depth.
 		void NewLine(size_t depth)
 		{
@@ -592,7 +669,7 @@ namespace Json
 
 		void WriteArray(const Array& array, size_t depth)
 		{
-			CheckDepth(depth);
+			CheckWrittenDepth(depth);
 			if (array.empty())
 			{
 				m_text += "[]";
@@ -622,7 +699,7 @@ namespace Json
 
 		void WriteObject(const Object& object, size_t depth)
 		{
-			CheckDepth(depth);
+			CheckWrittenDepth(depth);
 			if (object.empty())
 			{
 				m_text += "{}";
@@ -655,8 +732,7 @@ namespace Json
 					const size_t length = SequenceLength(text.substr(i));
 					if (length == 0)
 					{
-						throw std::runtime_error(std::format("JSON cannot hold the string that starts with \"{}\": it is not UTF-8 after that.",
-							text.substr(0, i)));
+						FailNotUtf8(text, i);
 					}
 					m_text.append(text.substr(i, length));
 					i += length;
@@ -703,6 +779,304 @@ namespace Json
 		std::string m_text;
 	};
 
+	// Reads binary data by recursive descent, which c_maxDepth keeps from overflowing the stack.
+	class BinaryParser
+	{
+	public:
+		// size: of the data. read: gives the data after the mark, with which it starts.
+		BinaryParser(size_t size, const ReadBytes& read, std::string_view source) : m_size(size), m_read(read), m_source(source)
+		{
+			if (m_size > c_maxTextBytes)
+			{
+				FailAt(0, std::format("the data has {} bytes, more than the {} allowed", m_size, c_maxTextBytes));
+			}
+			std::array<char, c_binarySignature.size()> signature;
+			Read(signature);
+			if (!std::ranges::equal(signature, c_binarySignature))
+			{
+				FailAt(0, "the data has the first byte of binary JSON but not its signature");
+			}
+			const uint32_t version = ReadInteger();
+			if (version != c_binaryVersion)
+			{
+				FailAt(0, std::format("the version is {} instead of {}", version, c_binaryVersion));
+			}
+			const uint32_t writtenSize = ReadInteger();
+			if (writtenSize != m_size)
+			{
+				FailAt(0, std::format("the data has {} bytes instead of the {} that were written", m_size, writtenSize));
+			}
+		}
+
+		Value Document()
+		{
+			Value value;
+			ParseValue(value, 0);
+			if (m_position != m_size)
+			{
+				FailAt(m_position, "the data goes on after the value");
+			}
+			return value;
+		}
+
+		// The members of the object before the one with this name.
+		Value ObjectUntil(std::string_view name)
+		{
+			const size_t start = m_position;
+			if (ReadTag() != c_objectTag)
+			{
+				FailAt(start, "the value is not an object");
+			}
+			Value value;
+			ParseObject(value.m_value.emplace<Object>(), 1, name);
+			return value;
+		}
+
+	private:
+		[[noreturn]] void FailAt(size_t position, std::string_view message) const
+		{
+			throw std::runtime_error(std::format("{}, binary JSON byte {}: {}.", m_source, position, message));
+		}
+
+		// The bytes left for what is read next.
+		size_t Available() const
+		{
+			return m_size - m_position - m_owed;
+		}
+
+		void Read(std::span<char> bytes)
+		{
+			if (bytes.size() > Available())
+			{
+				FailAt(m_position, "the data is too short for what should be here");
+			}
+			m_read(bytes);
+			m_position += bytes.size();
+		}
+
+		char ReadTag()
+		{
+			char tag = 0;
+			Read(std::span(&tag, 1));
+			return tag;
+		}
+
+		uint32_t ReadInteger()
+		{
+			uint32_t integer = 0;
+			Read(std::span(reinterpret_cast<char*>(&integer), sizeof(integer)));
+			return integer;
+		}
+
+		// A count of things that follow and take at least minBytes each, for which there is room in the data.
+		size_t ReadCount(size_t minBytes)
+		{
+			const size_t start = m_position;
+			const uint32_t count = ReadInteger();
+			if (count > Available() / minBytes)
+			{
+				FailAt(start, std::format("the data is too short for the count {}", count));
+			}
+			return count;
+		}
+
+		void ReadString(std::string& text)
+		{
+			text.resize(ReadCount(1));
+			const size_t start = m_position;
+			Read(text);
+			const size_t end = Utf8End(text);
+			if (end != text.size())
+			{
+				FailAt(start + end, "the text is not UTF-8 here");
+			}
+		}
+
+		// Reads into a value that is null. depth: of the arrays and objects that hold the value.
+		void ParseValue(Value& value, size_t depth)
+		{
+			const size_t start = m_position;
+			const char tag = ReadTag();
+			switch (tag)
+			{
+			case c_nullTag:
+				return;
+			case c_falseTag:
+				value.m_value = false;
+				return;
+			case c_trueTag:
+				value.m_value = true;
+				return;
+			case c_numberTag:
+				ParseNumber(value.m_value.emplace<Value::NumberText>().text);
+				return;
+			case c_stringTag:
+				ReadString(value.m_value.emplace<std::string>());
+				return;
+			case c_arrayTag:
+				ParseArray(value.m_value.emplace<Array>(), depth + 1);
+				return;
+			case c_objectTag:
+				ParseObject(value.m_value.emplace<Object>(), depth + 1, std::nullopt);
+				return;
+			default:
+				FailAt(start, std::format("no value starts with the byte 0x{:02X}", static_cast<unsigned char>(tag)));
+			}
+		}
+
+		void ParseNumber(std::string& text)
+		{
+			const size_t start = m_position;
+			ReadString(text);
+			const NumberScan number = ScanNumber(text);
+			if (!number.missing.empty() || number.length != text.size())
+			{
+				FailAt(start, std::format("\"{}\" is not a JSON number", text));
+			}
+		}
+
+		// start: of the count of the array or the object, whose elements or members take at least minBytes each. The bytes that the
+		// later ones take at least are owed to them, so that all counts together stay below the size of the data and no false count
+		// takes much memory.
+		size_t Open(size_t depth, size_t minBytes)
+		{
+			if (depth > c_maxDepth)
+			{
+				FailAt(m_position, std::format("arrays and objects nest deeper than {}", c_maxDepth));
+			}
+			const size_t count = ReadCount(minBytes);
+			m_owed += count * minBytes;
+			return count;
+		}
+
+		void ParseArray(Array& array, size_t depth)
+		{
+			array.resize(Open(depth, c_minValueBytes));
+			for (Value& element : array)
+			{
+				m_owed -= c_minValueBytes;
+				ParseValue(element, depth);
+			}
+		}
+
+		// until: the name of the member before which reading stops.
+		void ParseObject(Object& object, size_t depth, std::optional<std::string_view> until)
+		{
+			const size_t start = m_position;
+			object.resize(Open(depth, c_minMemberBytes));
+			for (auto member = object.begin(); member != object.end(); ++member)
+			{
+				m_owed -= c_minMemberBytes;
+				ReadString(member->name);
+				if (member->name == until)
+				{
+					object.erase(member, object.end());
+					break;
+				}
+				ParseValue(member->value, depth);
+			}
+			if (const std::optional<size_t> repeated = FindRepeatedName(object, m_order))
+			{
+				FailAt(start, std::format("the object has two members of the name \"{}\"", object[*repeated].name));
+			}
+		}
+
+		const size_t m_size;
+		const ReadBytes& m_read;
+		const std::string_view m_source;
+		size_t m_position = 1;	// After the mark.
+		size_t m_owed = 0;	// Bytes after the position that the open arrays and objects still take at least.
+		std::vector<size_t> m_order;	// For FindRepeatedName.
+	};
+
+	class BinaryWriter
+	{
+	public:
+		std::string Document(const Value& value)
+		{
+			m_data = c_binaryMark;
+			m_data += c_binarySignature;
+			Integer(c_binaryVersion);
+			const size_t sizePosition = m_data.size();
+			Integer(0);
+			Write(value, 0);
+			// Above the limit, sizes and counts may not fit their 32 bits.
+			if (m_data.size() > c_maxTextBytes)
+			{
+				throw std::runtime_error(std::format("The binary JSON would have {} bytes, more than the {} that reading allows.", m_data.size(),
+					c_maxTextBytes));
+			}
+			const uint32_t size = static_cast<uint32_t>(m_data.size());
+			std::memcpy(m_data.data() + sizePosition, &size, sizeof(size));
+			return std::move(m_data);
+		}
+
+	private:
+		void Integer(size_t value)
+		{
+			const uint32_t integer = static_cast<uint32_t>(value);
+			m_data.append(reinterpret_cast<const char*>(&integer), sizeof(integer));
+		}
+
+		void String(std::string_view text)
+		{
+			const size_t end = Utf8End(text);
+			if (end != text.size())
+			{
+				FailNotUtf8(text, end);
+			}
+			Integer(text.size());
+			m_data += text;
+		}
+
+		// depth: of the arrays and objects that hold the value.
+		void Write(const Value& value, size_t depth)
+		{
+			if (value.IsNull())
+			{
+				m_data += c_nullTag;
+			}
+			else if (const bool* const boolean = value.AsBool())
+			{
+				m_data += *boolean ? c_trueTag : c_falseTag;
+			}
+			else if (const Value::NumberText* const number = std::get_if<Value::NumberText>(&value.m_value))
+			{
+				m_data += c_numberTag;
+				String(number->text);
+			}
+			else if (const std::string* const text = value.AsString())
+			{
+				m_data += c_stringTag;
+				String(*text);
+			}
+			else if (const Array* const array = value.AsArray())
+			{
+				CheckWrittenDepth(depth + 1);
+				m_data += c_arrayTag;
+				Integer(array->size());
+				for (const Value& element : *array)
+				{
+					Write(element, depth + 1);
+				}
+			}
+			else
+			{
+				const Object& object = *value.AsObject();
+				CheckWrittenDepth(depth + 1);
+				m_data += c_objectTag;
+				Integer(object.size());
+				for (const Member& member : object)
+				{
+					String(member.name);
+					Write(member.value, depth + 1);
+				}
+			}
+		}
+
+		std::string m_data;
+	};
+
 	const Value* Value::Find(std::string_view name) const
 	{
 		if (const Object* const object = AsObject())
@@ -720,7 +1094,31 @@ namespace Json
 
 	Value Parse(std::string_view text, std::string_view source)
 	{
+		if (text.starts_with(c_binaryMark))
+		{
+			std::string_view rest = text.substr(1);
+			const ReadBytes read = [&rest](std::span<char> bytes)
+			{
+				rest.copy(bytes.data(), bytes.size());
+				rest.remove_prefix(bytes.size());
+			};
+			return BinaryParser(text.size(), read, source).Document();
+		}
 		return Parser(text, source).Document();
+	}
+
+	std::optional<Value> ParseBinaryUntil(std::string_view member, size_t size, const ReadBytes& read, std::string_view source)
+	{
+		char first = 0;
+		if (size > 0)
+		{
+			read(std::span(&first, 1));
+		}
+		if (first != c_binaryMark)
+		{
+			return std::nullopt;
+		}
+		return BinaryParser(size, read, source).ObjectUntil(member);
 	}
 
 	std::string Write(const Value& value)
@@ -728,5 +1126,10 @@ namespace Json
 		Writer writer;
 		writer.Write(value, 0);
 		return writer.Take();
+	}
+
+	std::string WriteBinary(const Value& value)
+	{
+		return BinaryWriter().Document(value);
 	}
 }

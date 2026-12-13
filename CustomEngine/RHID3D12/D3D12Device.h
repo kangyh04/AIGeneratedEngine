@@ -97,9 +97,10 @@ namespace RHI
 		void CreateRootSignature();
 		void CreateSamplers();
 
-		// Fills an upload buffer of the size, records the copy from it in a list of its own and executes the list.
+		// Fills an upload buffer of the size, records the copy from it to the destination in a list of its own and executes
+		// the list.
 		template <typename TFill, typename TRecord>
-		void CopyFromUploadBuffer(uint64_t size, TFill fill, TRecord record);
+		void CopyFromUploadBuffer(ID3D12Resource& destination, uint64_t size, TFill fill, TRecord record);
 
 		// Records the copy into a readback buffer of the size in a list of its own, executes the list, waits for the GPU and passes
 		// the mapped buffer to `read`.

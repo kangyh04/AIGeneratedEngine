@@ -56,7 +56,7 @@ private:
 - World는 올린 Level들을 가지고 프레임마다 그 안의 게임오브젝트를 갱신하고 그린다.
 - Level은 게임오브젝트의 묶음이고 JSON 텍스트 파일 하나로 저장·불러온다. 사람이 읽고 고치기 쉽게, 같은 Level은 늘 같은 글자로 쓰고 속성 하나를 한 줄에 쓴다. World에 Level을 올리면 그 게임오브젝트가 갱신·그리기에 참여하고, 내리면 빠진다.
 - 앱은 창, 메시지 펌프, 프레임 타이머를 가진다. 입력·그래픽스·물리 같은 엔진 기능은 World의 모듈이다(아래 "모듈"). 앱 셸은 엔진 라이브러리에 있고, 게임 실행 파일은 장면 함수와 플러그인을 넘긴다([usage/game-project.md](usage/game-project.md)).
-- Level 저장·불러오기는 `Scene::LevelFile`이 한다(UTF-8 JSON 텍스트를 담은 바이트 배열과 파일). JSON 읽기·쓰기는 `Json\`의 자체 구현이다(RFC 8259, 주석·중복 키 거부, 맨 앞 BOM 무시, 크기·중첩 깊이 상한은 `Json.h`가 정본). 불러온 Level은 World에 새로 올라가고, 그 게임오브젝트는 다음 프레임부터 `Start`·`Update`를 받는다. 불러오다 실패하면 World는 그대로다. Level은 프리팹을 경로로 배치할 수 있다([usage/prefabs.md](usage/prefabs.md)).
+- Level 저장·불러오기는 `Scene::LevelFile`이 한다(UTF-8 JSON 텍스트를 담은 바이트 배열과 파일). JSON 읽기·쓰기는 `Json\`의 자체 구현이다(RFC 8259, 주석·중복 키 거부, 맨 앞 BOM 무시, 크기·중첩 깊이 상한은 `Json.h`가 정본). 같은 값을 담은 바이너리도 같은 함수로 읽으며, Release 빌드가 JSON 에셋을 그렇게 바꾼다([internals/json.md](internals/json.md)). 불러온 Level은 World에 새로 올라가고, 그 게임오브젝트는 다음 프레임부터 `Start`·`Update`를 받는다. 불러오다 실패하면 World는 그대로다. Level은 프리팹을 경로로 배치할 수 있다([usage/prefabs.md](usage/prefabs.md)).
 - 게임 세이브는 Level 파일이 아니다. 실행 중 상태까지 담은 World 전체를 `Scene::SaveModule`이 슬롯에 저장하고 불러온다([usage/save-load.md](usage/save-load.md)).
 - 그래픽스 모듈이 그래픽 디바이스를 다시 만들어도 World는 그대로다. 컴포넌트는 그래픽 자원을 갖지 않고, 메시의 GPU 자원은 렌더러가 갖는다.
 - 한 프레임에 World는 모듈의 `BeginFrame`, 기다리는 `Start`, 틱 그룹 순서의 `Update`(`PrePhysics`와 `DuringPhysics` 사이에 모듈의 `Simulate`, `DuringPhysics`와 `PostPhysics` 사이에 모듈의 `Animate`), 프레임 끝의 삭제, 모듈의 `EndUpdate`, `Render`, `EndFrame`을 차례로 부른다.

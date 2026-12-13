@@ -10,6 +10,7 @@
   <Project Path="EnvironmentTests/EnvironmentTests.vcxproj" />
   <Project Path="FontConverter/FontConverter.vcxproj" />
   <Project Path="InputTests/InputTests.vcxproj" />
+  <Project Path="JsonConverter/JsonConverter.vcxproj" />
   <Project Path="JsonTests/JsonTests.vcxproj" />
   <Project Path="MathTests/MathTests.vcxproj" />
   <Project Path="MeshConverter/MeshConverter.vcxproj" />

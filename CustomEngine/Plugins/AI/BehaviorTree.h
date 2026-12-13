@@ -258,7 +258,7 @@ namespace AI
 
 		std::string_view GetSource() const { return m_source; }
 		std::span<const KeyDeclaration> GetKeys() const { return m_keys; }
-		// Of the text that it loaded from (Common::Fingerprint).
+		// Of the JSON data that it loaded from (Common::Fingerprint).
 		uint64_t GetFingerprint() const { return m_fingerprint; }
 
 		// The nodes of leaf types in the order of a depth-first walk from the root, children in their order.

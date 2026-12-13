@@ -24,12 +24,12 @@
 #include <system_error>
 #include <utility>
 
-// A slot file is a JSON object (Json.h):
+// A slot file is a JSON object, written as binary data and read as that or as text (Json.h):
 //   "format": "CustomEngine.SaveSlot", "version": 1
 //   "savedAt": the UTC time of the save (SlotInfo::savedAt)
 //   "summary", "gameVersion": strings that the game gave
 //   "thumbnail": PNG data in base64 (Common\Base64.h), or null
-//   "world": the snapshot of the world (WorldSnapshot.cpp)
+//   "world": the snapshot of the world (WorldSnapshot.cpp), last, so that listing the slots can stop before it
 
 namespace Scene
 {
@@ -37,6 +37,7 @@ namespace Scene
 	{
 		constexpr std::string_view c_format = "CustomEngine.SaveSlot";
 		constexpr uint32_t c_version = 1;
+		constexpr std::string_view c_worldMember = "world";
 		constexpr std::wstring_view c_slotExtension = L".json";
 		// Beside the slot file, on the same volume as ReplaceFileW needs: the new file before it takes the place of the slot file,
 		// and the slot file while it does.
@@ -174,31 +175,48 @@ namespace Scene
 			}
 		}
 
-		std::vector<std::byte> ReadSlotFile(const std::filesystem::path& path)
+		// A slot file of at most Json::c_maxTextBytes, open for reading from its start.
+		class SlotReader
 		{
-			FileHandle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-			if (!file.IsValid())
+		public:
+			explicit SlotReader(const std::filesystem::path& path) :
+				m_path(path),
+				m_file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr))
 			{
-				ThrowFileError("open", path, "CreateFileW", GetLastError());
+				if (!m_file.IsValid())
+				{
+					ThrowFileError("open", m_path, "CreateFileW", GetLastError());
+				}
+				LARGE_INTEGER size = {};
+				if (!GetFileSizeEx(m_file.Get(), &size))
+				{
+					ThrowFileError("read", m_path, "GetFileSizeEx", GetLastError());
+				}
+				if (size.QuadPart > static_cast<LONGLONG>(Json::c_maxTextBytes))
+				{
+					throw std::runtime_error(std::format("Cannot read the save file {}: it has {} bytes, more than the {} that JSON reading allows.",
+						Data::Utf8(m_path), size.QuadPart, Json::c_maxTextBytes));
+				}
+				m_size = static_cast<size_t>(size.QuadPart);
 			}
-			LARGE_INTEGER size = {};
-			if (!GetFileSizeEx(file.Get(), &size))
+
+			size_t GetSize() const { return m_size; }
+
+			// Fills `bytes` with the next bytes of the file.
+			void Read(std::span<char> bytes)
 			{
-				ThrowFileError("read", path, "GetFileSizeEx", GetLastError());
+				DWORD read = 0;
+				if (!ReadFile(m_file.Get(), bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size())
+				{
+					ThrowFileError("read", m_path, "ReadFile", GetLastError());
+				}
 			}
-			if (size.QuadPart > static_cast<LONGLONG>(Json::c_maxTextBytes))
-			{
-				throw std::runtime_error(std::format("Cannot read the save file {}: it has {} bytes, more than the {} that JSON reading allows.",
-					Data::Utf8(path), size.QuadPart, Json::c_maxTextBytes));
-			}
-			std::vector<std::byte> bytes(static_cast<size_t>(size.QuadPart));
-			DWORD read = 0;
-			if (!ReadFile(file.Get(), bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size())
-			{
-				ThrowFileError("read", path, "ReadFile", GetLastError());
-			}
-			return bytes;
-		}
+
+		private:
+			const std::filesystem::path& m_path;
+			FileHandle m_file;
+			size_t m_size = 0;
+		};
 
 		std::string SourceName(const std::filesystem::path& path)
 		{
@@ -208,9 +226,26 @@ namespace Scene
 		// The slot file, checked to be a slot of this format and version.
 		Json::Value ParseSlot(const std::filesystem::path& path, std::string_view source)
 		{
-			Json::Value slot = Data::Parse(ReadSlotFile(path), source);
+			SlotReader file(path);
+			std::string data(file.GetSize(), '\0');
+			file.Read(data);
+			Json::Value slot = Json::Parse(data, source);
 			Data::CheckFormat(Data::Node(slot, source, "the root"), c_format, c_version);
 			return slot;
+		}
+
+		// Like ParseSlot, but of binary data only what comes before the world.
+		Json::Value ParseSlotInfo(const std::filesystem::path& path, std::string_view source)
+		{
+			SlotReader file(path);
+			std::optional<Json::Value> info = Json::ParseBinaryUntil(c_worldMember, file.GetSize(), [&](std::span<char> bytes) { file.Read(bytes); },
+				source);
+			if (!info)
+			{
+				return ParseSlot(path, source);
+			}
+			Data::CheckFormat(Data::Node(*info, source, "the root"), c_format, c_version);
+			return std::move(*info);
 		}
 
 		class SaveFiles final : public SaveModule
@@ -353,17 +388,12 @@ namespace Scene
 				slot.push_back({ "summary", pending.summary });
 				slot.push_back({ "gameVersion", pending.gameVersion });
 				slot.push_back({ "thumbnail", thumbnail ? Json::Value(Common::EncodeBase64(Sprites::EncodeOpaquePng(*thumbnail))) : Json::Value() });
-				slot.push_back({ "world", WorldSnapshot::SaveValue(world) });
-				const std::vector<std::byte> bytes = Data::Bytes(slot);
-				if (bytes.size() > Json::c_maxTextBytes)
-				{
-					throw std::runtime_error(std::format("Cannot save the world: the save file would have {} bytes, more than the {} that loading "
-						"reads.", bytes.size(), Json::c_maxTextBytes));
-				}
+				slot.push_back({ std::string(c_worldMember), WorldSnapshot::SaveValue(world) });
+				const std::string data = Json::WriteBinary(slot);
 				std::error_code error;
 				std::filesystem::create_directories(m_folder, error);
 				ThrowIfFolderFailed("create", "create_directories", error);
-				WriteSlotFile(SlotPath(pending.slot), bytes);
+				WriteSlotFile(SlotPath(pending.slot), std::as_bytes(std::span(data)));
 			}
 
 			void Load(World& world, std::string_view slot) const
@@ -371,7 +401,7 @@ namespace Scene
 				const std::filesystem::path path = SlotPath(slot);
 				const std::string source = SourceName(path);
 				const Json::Value file = ParseSlot(path, source);
-				WorldSnapshot::LoadValue(world, Data::Node(file, source, "the root").Get("world"), source);
+				WorldSnapshot::LoadValue(world, Data::Node(file, source, "the root").Get(c_worldMember), source);
 			}
 
 			static SlotInfo ReadInfo(const std::filesystem::path& path, std::string name)
@@ -380,7 +410,7 @@ namespace Scene
 				try
 				{
 					const std::string source = SourceName(path);
-					const Json::Value file = ParseSlot(path, source);
+					const Json::Value file = ParseSlotInfo(path, source);
 					const Data::Node node(file, source, "the root");
 					info.savedAt = node.GetString("savedAt");
 					info.summary = node.GetString("summary");

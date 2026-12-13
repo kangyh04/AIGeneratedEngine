@@ -1,9 +1,10 @@
 // Tests saving and loading the world (WorldSnapshot.h) and save slots (SaveModule.h): a scene of every module of the world that
 // runs on after a load as it ran on after the save, to the bit, also with another broad phase and in the world it was saved from;
 // snapshots that save to the same bytes after a load; Start that loads do not repeat; lenient reading of what this program lacks
-// or does not know and of assets that changed; rejected data that leaves the world as it was; the playing position of sounds;
-// floats that come back exactly; and slots: saving, listing, loading, deleting, names, failures and the file that a failed write
-// keeps. Prints every failed check and returns 1 if there is one.
+// or does not know and of assets that changed; assets in text and in binary data, which are the same to a save; rejected data that
+// leaves the world as it was; the playing position of sounds; floats that come back exactly; and slots: saving, listing, loading,
+// deleting, names, failures, slots in text, cut and damaged slots and the file that a failed write keeps. Prints every failed check
+// and returns 1 if there is one.
 
 #include "TestComponents.h"
 
@@ -681,6 +682,43 @@ namespace
 		WorldSnapshot::Load(world, continuity.atSave);
 		Check(SameFrames(RunFrames(world), continuity.afterFrames, "loaded in the same world"),
 			"the world runs on from the save that it loads again as it ran on");
+	}
+
+	// The assets that the Release build converts into binary data are to a save those that the Debug build copies as text.
+	void TestBinaryAssets()
+	{
+		TemporaryFolder texts;
+		WriteAssets(texts.path);
+		TemporaryFolder binaries;
+		for (const std::filesystem::directory_entry& entry : std::filesystem::recursive_directory_iterator(texts.path))
+		{
+			if (entry.is_regular_file())
+			{
+				const std::string text = ReadFile(entry.path());
+				const std::string data = Json::WriteBinary(Json::Parse(text, "test asset"));
+				const std::filesystem::path asset = entry.path().lexically_relative(texts.path);
+				WriteFile(binaries.path / asset, data);
+				Check(data != text && Common::Fingerprint(data) == Common::Fingerprint(text),
+					std::format("{} has the same fingerprint in text and in binary data", asset.string()));
+			}
+		}
+		Check(Common::Fingerprint("[1, 2]") == Common::Fingerprint(" [1,2]") && Common::Fingerprint("[1, 2]") != Common::Fingerprint("[1, 3]"),
+			"the fingerprint is that of the value");
+
+		World textWorld;
+		const Continuity continuity = RunScene(texts.path, textWorld);
+		CheckSceneAtSave(Parse(continuity.atSave));
+		World binaryWorld;
+		const Continuity binaryContinuity = RunScene(binaries.path, binaryWorld);
+		Check(Same(binaryContinuity.atSave, continuity.atSave, "saved with binary assets"), "the scene with binary assets saves to the same bytes");
+		for (const std::filesystem::path& assetRoot : { binaries.path, texts.path })
+		{
+			World loaded;
+			AddModules(loaded, assetRoot);
+			WorldSnapshot::Load(loaded, assetRoot == binaries.path ? continuity.atSave : binaryContinuity.atSave);
+			Check(SameFrames(RunFrames(loaded), continuity.afterFrames, "loaded with the other assets"),
+				std::format("a world with {} assets runs on from a save with the others as the world ran on", assetRoot == binaries.path ? "binary" : "text"));
+		}
 	}
 
 	void TestRoundTrip()
@@ -1363,9 +1401,7 @@ namespace
 		Run(slots.world, 1);
 		Check(!saves.GetLastResult()->succeeded && saves.GetLastResult()->error.find("format") != std::string::npos,
 			"loading a file of another format fails");
-		std::string newer = ReadFile(folder / "Slot_1.json");
-		newer.replace(newer.find("\"version\": 1"), std::string_view("\"version\": 1").size(), "\"version\": 2");
-		WriteFile(folder / "Newer.json", newer);
+		WriteFile(folder / "Newer.json", Json::WriteBinary(WithMember(Json::Parse(ReadFile(folder / "Slot_1.json"), "slot"), "version", Set(2))));
 		saves.RequestLoad("Newer");
 		Run(slots.world, 1);
 		Check(!saves.GetLastResult()->succeeded, "loading a slot of another version fails");
@@ -1431,10 +1467,8 @@ namespace
 		saves.RequestLoad("Pictured");
 		Check(!saves.IsSavePending(), "a load is not a save");
 		Run(slots.world, 1);
-		std::string pictureText = ReadFile(folder / "Pictured.json");
-		const std::string encoded = std::format("\"{}\"", Common::EncodeBase64(png));
-		pictureText.replace(pictureText.find(encoded), encoded.size(), "\"not base64!\"");
-		WriteFile(folder / "Pictured.json", pictureText);
+		WriteFile(folder / "Pictured.json", Json::WriteBinary(WithMember(Json::Parse(ReadFile(folder / "Pictured.json"), "slot"), "thumbnail",
+			Set("not base64!"))));
 		Check(pictured().thumbnail.empty() && pictured().error.empty(), "a thumbnail that is not base64 is left out");
 		saves.DeleteSlot("Pictured");
 
@@ -1442,6 +1476,83 @@ namespace
 		saves.DeleteSlot("Slot_1");
 		Check(!std::filesystem::exists(folder / "Slot_1.json"), "deleting removes the slot file");
 		CheckThrows<std::runtime_error>([&] { saves.DeleteSlot("Slot_1"); }, "deleting a slot without a file is an error", { "Slot_1.json" });
+	}
+
+	// Slots are binary data whose list does not read the world; slots in JSON text list and load the same.
+	void TestSlotData()
+	{
+		TemporaryFolder temporary;
+		const std::filesystem::path& folder = temporary.path;
+		SlotWorld slots(folder);
+		Scene::SaveModule& saves = slots.Saves();
+		const auto load = [&](std::string_view slot)
+			{
+				saves.RequestLoad(slot);
+				Run(slots.world, 1);
+				return *saves.GetLastResult();
+			};
+		const auto listed = [&](std::string_view slot)
+			{
+				const std::vector<Scene::SlotInfo> infos = saves.ListSlots();
+				const auto found = std::ranges::find(infos, slot, &Scene::SlotInfo::name);
+				Check(found != infos.end(), std::format("the slot {} is listed", slot));
+				return found != infos.end() ? *found : Scene::SlotInfo();
+			};
+
+		Run(slots.world, 3);
+		const Sprites::Image image = { 1, 1, { std::byte{ 1 }, std::byte{ 2 }, std::byte{ 3 }, std::byte{ 255 } } };
+		saves.RequestSave("Binary", "Chapter 1 \xED\x95\x9C", "1.0.0");
+		saves.SetThumbnail(image);
+		Run(slots.world, 1);
+		const uint32_t savedFrames = slots.Frames();
+		const std::string data = ReadFile(folder / "Binary.json");
+		const Json::Value slot = Json::Parse(data, "slot");
+		Check(data == Json::WriteBinary(slot) && data != Json::Write(slot), "a slot file is binary data");
+
+		// The same slot in text.
+		WriteFile(folder / "Text.json", Json::Write(slot));
+		const Scene::SlotInfo binaryInfo = listed("Binary");
+		const Scene::SlotInfo textInfo = listed("Text");
+		Check(binaryInfo.error.empty() && textInfo.error.empty() && IsUtcTime(textInfo.savedAt) && textInfo.savedAt == binaryInfo.savedAt &&
+			textInfo.summary == "Chapter 1 \xED\x95\x9C" && textInfo.summary == binaryInfo.summary && textInfo.gameVersion == "1.0.0" &&
+			textInfo.gameVersion == binaryInfo.gameVersion && textInfo.thumbnail == Sprites::EncodeOpaquePng(image) &&
+			textInfo.thumbnail == binaryInfo.thumbnail, "a slot in text lists as the one in binary data");
+		const Bytes saved = ToBytes(Member(slot, "world"));
+		for (const std::string_view name : { "Text", "Binary" })
+		{
+			Run(slots.world, 2);
+			Check(load(name).succeeded && slots.Frames() == savedFrames && Same(WorldSnapshot::Save(slots.world), saved, name),
+				std::format("the slot {} loads the world of the save", name));
+		}
+
+		// Cut files, also right before the world and inside the header.
+		const size_t worldStart = data.find("world") + std::string_view("world").size();
+		for (const size_t size : { data.size() - 1, worldStart, size_t{ 11 }, size_t{ 1 }, size_t{ 0 } })
+		{
+			WriteFile(folder / "Cut.json", data.substr(0, size));
+			const Scene::SlotInfo info = listed("Cut");
+			Check(info.error.find("Cut.json") != std::string::npos && info.savedAt.empty() && info.thumbnail.empty(),
+				std::format("a slot cut to {} bytes lists with an error ({})", size, info.error));
+			const uint32_t frames = slots.Frames();
+			Check(!load("Cut").succeeded && slots.Frames() == frames + 1, std::format("a slot cut to {} bytes does not load", size));
+		}
+
+		// Damage in the world, as bytes of no value and as a snapshot that is none.
+		std::string damaged = data;
+		damaged[worldStart] = 'x';
+		const std::string otherWorld = Json::WriteBinary(WithMember(slot, "world", Set(Json::Object{ { "format", "other" } })));
+		for (const std::string& file : { damaged, otherWorld })
+		{
+			WriteFile(folder / "Damaged.json", file);
+			const Scene::SlotInfo info = listed("Damaged");
+			Check(info.error.empty() && info.savedAt == binaryInfo.savedAt && info.thumbnail == binaryInfo.thumbnail, "a slot with a damaged world lists");
+			const Bytes before = WorldSnapshot::Save(slots.world);
+			saves.RequestLoad("Damaged");
+			saves.EndFrame(slots.world);
+			const Scene::SaveResult& result = *saves.GetLastResult();
+			Check(!result.succeeded && result.error.find("Damaged.json") != std::string::npos, std::format("but does not load ({})", result.error));
+			Check(Same(WorldSnapshot::Save(slots.world), before, "after a failed load"), "a load that fails leaves the world as it was");
+		}
 	}
 }
 
@@ -1525,12 +1636,14 @@ int main()
 		TestBetweenFrames();
 		TestRoundTrip();
 		TestContinuity();
+		TestBinaryAssets();
 		TestLenient();
 		TestRestartedParticles();
 		TestRejected();
 		TestAudio();
 		TestBase64();
 		TestSlots();
+		TestSlotData();
 		TestSnapshotDifference();
 		TestSaveCheck();
 	}

@@ -18,7 +18,8 @@
 | `ReflectionGenerator` | 콘솔 실행 파일 | 리플렉션 코드 생성기([engine-architecture.md](engine-architecture.md) §4) | 없음 |
 | `ReflectionTests` | 콘솔 실행 파일 | 생성기 파서와 생성된 리플렉션 코드 시험 | 없음 |
 | `AnimationTests` | 콘솔 실행 파일 | 애니메이션 곡선·클립·Animator·이벤트·뼈대 클립 파일·뼈대 트랙 시험([usage/animation.md](usage/animation.md)) | 없음 |
-| `JsonTests` | 콘솔 실행 파일 | JSON 읽기·쓰기 시험 | 없음 |
+| `JsonConverter` | 콘솔 실행 파일 | Release 빌드 때 JSON 에셋을 같은 값의 바이너리로 바꾸는 변환 도구([internals/json.md](internals/json.md)) | 없음 |
+| `JsonTests` | 콘솔 실행 파일 | JSON 텍스트·바이너리 읽기·쓰기 시험 | 없음 |
 | `MeshConverter` | 콘솔 실행 파일 | 빌드 때 glTF 2.0을 엔진 메시 파일로 바꾸는 변환 도구([usage/meshes.md](usage/meshes.md)) | 없음 |
 | `MeshTests` | 콘솔 실행 파일 | 메시 파일(스키닝·법선·탄젠트·재질) 읽기·쓰기, 관절 행렬, glTF 변환(법선·MikkTSpace·재질·스킨·애니메이션, Fox) 시험 | 없음 |
 | `meshoptimizer` | 정적 라이브러리 | `ThirdParty\meshoptimizer`의 외부 소스(MIT). 변환 도구와 `MeshTests`만 링크한다 | 없음 |
@@ -103,6 +104,7 @@
 - 자원 객체가 소멸하면 백엔드는 네이티브 객체를 바로 놓지 않고, 해제 대기 목록에 넣는다. 함께 적는 번호는 기록 중인 프레임이 있으면 그 프레임의 제출 번호, 없으면 마지막 제출 번호다. 그 번호를 GPU가 끝낸 뒤에 해제한다. 목록의 번호도 이때 재사용할 수 있게 된다.
 - `Device`가 소멸할 때는 GPU를 기다린 다음 대기 목록을 비운다. 이 대기는 예외를 던지지 않는다.
 - 디바이스는 자기가 만든 모든 객체보다 오래 살아야 한다.
+- 프레임과 따로 커맨드 리스트를 실행하는 업로드와 CPU 읽기는 **실행하기 전에** 임시 버퍼·커맨드 할당자·업로드의 복사 대상을 그 제출 번호로 목록에 넣는다. 복사 대상은 생성자 안에서 업로드되므로, 실행이 예외로 끝나면 소멸자가 돌지 않아 스스로 목록에 들어가지 못한다.
 - 스왑체인은 예외로, 소멸할 때 GPU를 기다리고 바로 해제한다. 창 하나에는 스왑체인이 하나만 있을 수 있기 때문이다.
 
 **텍스처와 샘플러.** 셰이더가 읽는 텍스처는 밉이 없는 2D(`CreateTexture`)와 밉이 있는 큐브(`CreateCubeTexture`, 면 순서는 `c_cubeFaces`)이고, 크기는 `c_maxTextureSize`까지다. 형식은 색이면 `R8G8B8A8Srgb`, 그 밖의 0~1 데이터면 `R8G8B8A8Unorm`(한 채널이면 `R8Unorm`), 0~1 밖의 값이면 `R16G16B16A16Float`·`R16G16Float`이다. 큐브에서 방향이 면·텍셀을 고르는 방식은 Vulkan의 큐브 면 선택을 따른다([rhi-mapping.md](rhi-mapping.md)). `Srgb` 텍스처는 샘플링할 때 빨강·초록·파랑을 필터 전에 선형으로 풀고 알파는 그대로 둔다. 만들 때 픽셀을 복사하고, 그 뒤에 제출한 프레임은 배리어 없이 읽는다. 렌더 타깃·배리어에 쓰는 `Texture`와는 다른 클래스다. 샘플러는 디바이스가 만드는 고정 세트(깊이 비교 샘플러 포함)이고, 번호는 `RHI\Types.h`의 상수가 정본이다. 샘플러를 만드는 인터페이스는 없다.

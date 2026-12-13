@@ -1,6 +1,7 @@
 // Tests reading and writing JSON: values that go through Write and Parse unchanged, the layout that Write gives, escapes and
-// UTF-8, numbers at the edges of their types, and the texts that Parse rejects. Prints every failed check and returns 1 if there
-// is one.
+// UTF-8, numbers at the edges of their types, and the texts that Parse rejects; and binary data: values that go through
+// WriteBinary and Parse unchanged, its bytes, the data that Parse rejects, and every change of one byte. Prints every failed
+// check and returns 1 if there is one.
 
 #include "..\Json\Json.h"
 
@@ -8,10 +9,13 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <format>
 #include <limits>
+#include <optional>
 #include <random>
 #include <source_location>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -418,6 +422,281 @@ namespace
 		const std::string written = Json::Write(Sample());
 		Check(!written.starts_with(mark) && written.find('\r') == std::string::npos, "Write writes no byte order mark and no CR");
 	}
+
+	void TestTextErrorPlace()
+	{
+		try
+		{
+			Json::Parse("{\n  \"a\": tru\n}", c_source);
+			Check(false, "a cut true is rejected");
+		}
+		catch (const Json::TextError& error)
+		{
+			Check(error.line == 2 && error.column == 8, std::format("the error has the line 2 and the column 8, not {} and {}", error.line, error.column));
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------- Binary data
+
+	constexpr size_t c_headerBytes = 12;
+	constexpr size_t c_sizeOffset = 8;
+
+	void SetInteger(std::string& data, size_t offset, uint32_t integer)
+	{
+		std::memcpy(data.data() + offset, &integer, sizeof(integer));
+	}
+
+	std::string Integer(uint32_t integer)
+	{
+		std::string data(sizeof(integer), '\0');
+		SetInteger(data, 0, integer);
+		return data;
+	}
+
+	// A string, or a number after its tag, as binary data holds it.
+	std::string BinaryText(std::string_view text)
+	{
+		return Integer(static_cast<uint32_t>(text.size())) + std::string(text);
+	}
+
+	// The value after the header with the size of both.
+	std::string Binary(std::string_view value)
+	{
+		return std::string("\xC1JSN", 4) + Integer(1) + Integer(static_cast<uint32_t>(c_headerBytes + value.size())) + std::string(value);
+	}
+
+	// position: of the byte that the error names.
+	void CheckRejectsBinary(const std::string& data, size_t position, std::string_view reason, const std::string& expectation,
+		const std::source_location& location = std::source_location::current())
+	{
+		const std::string message = ParseError(data);
+		Check(message.starts_with(std::format("{}, binary JSON byte {}: ", c_source, position)) && message.find(reason) != std::string::npos,
+			std::format("parsing {} throws an error at the byte {} about \"{}\", not \"{}\"", expectation, position, reason, message), location);
+	}
+
+	// Whether the value reads back from binary data as the same text, and writes the same data again.
+	bool BinaryRoundTrips(const Value& value)
+	{
+		const std::string data = Json::WriteBinary(value);
+		const Value read = Json::Parse(data, c_source);
+		return Json::Write(read) == Json::Write(value) && Json::WriteBinary(read) == data && Json::WriteBinary(value) == data;
+	}
+
+	void TestBinary()
+	{
+		Check(Json::WriteBinary(nullptr) == Binary("n") && Json::WriteBinary(false) == Binary("f") && Json::WriteBinary(true) == Binary("t"),
+			"null and the bools take one byte");
+		Check(Json::WriteBinary(-1.5) == Binary("#" + BinaryText("-1.5")) && Json::WriteBinary("\xED\x95\x9C") == Binary("\"" + BinaryText("\xED\x95\x9C")),
+			"a number is its text, a string its UTF-8");
+		Check(Json::WriteBinary(Array{ 1, "a" }) == Binary("[" + Integer(2) + "#" + BinaryText("1") + "\"" + BinaryText("a")), "an array");
+		Check(Json::WriteBinary(Object{ { "a", nullptr }, { "", true } }) == Binary("{" + Integer(2) + BinaryText("a") + "n" + BinaryText("") + "t"),
+			"an object");
+
+		Check(BinaryRoundTrips(Sample()), "every kind of value goes through binary data");
+		Check(Json::WriteBinary(Json::Parse(c_sampleText, c_source)) == Json::WriteBinary(Sample()), "equal values give equal data");
+		Check(BinaryRoundTrips(Array{}) && BinaryRoundTrips(Object{}) && BinaryRoundTrips("") && BinaryRoundTrips(nullptr), "empty values");
+		Check(BinaryRoundTrips(std::string("\0\x01\x1F\x7F \"\\/\b\f\n\r\t", 14)) && BinaryRoundTrips("\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80"),
+			"control characters, quotes and UTF-8 of two to four bytes");
+		constexpr size_t c_longText = 1000000;
+		std::string longText;
+		while (longText.size() < c_longText)
+		{
+			longText += std::format("{} \xED\x95\x9C\n", longText.size());
+		}
+		Check(BinaryRoundTrips(longText), "a long string");
+
+		// Numbers keep their text, also one that Write would not give.
+		for (const std::string_view number : { "0", "-0", "-0.0", "1.0", "1", "1e2", "1E+2", "1e-05", "0.10", "18446744073709551615", "1e400",
+			"123456789012345678901234567890.123456789012345678901234567890" })
+		{
+			const Value value = Json::Parse(number, c_source);
+			Check(BinaryRoundTrips(value) && Json::Write(Json::Parse(Json::WriteBinary(value), c_source)) == number,
+				std::format("the number {} keeps its text", number));
+		}
+		constexpr unsigned c_seed = 1357;
+		constexpr int c_randomNumbers = 5000;
+		std::mt19937 random(c_seed);
+		Array numbers;
+		std::vector<uint32_t> bits;
+		for (int i = 0; i < c_randomNumbers; i++)
+		{
+			const float number = std::bit_cast<float>(static_cast<uint32_t>(random()));
+			if (std::isfinite(number))
+			{
+				numbers.push_back(number);
+				bits.push_back(std::bit_cast<uint32_t>(number));
+			}
+		}
+		const Value read = Json::Parse(Json::WriteBinary(numbers), c_source);
+		bool same = read.AsArray() != nullptr && read.AsArray()->size() == bits.size();
+		for (size_t i = 0; same && i < bits.size(); i++)
+		{
+			same = SameBits((*read.AsArray())[i].AsNumber<float>(), std::bit_cast<float>(bits[i]));
+		}
+		Check(same, "floats of random bits come back with the same bits");
+
+		Value deep;
+		for (size_t i = 0; i < Json::c_maxDepth; i++)
+		{
+			deep = i % 2 == 0 ? Value(Array{ std::move(deep) }) : Value(Object{ { "a", std::move(deep) } });
+		}
+		Check(BinaryRoundTrips(deep), "arrays and objects nested as deep as the limit");
+		deep = Array{ std::move(deep) };
+		CheckThrows([&] { Json::WriteBinary(deep); }, "writing arrays nested deeper than the limit throws");
+		CheckThrows([] { Json::WriteBinary(std::string("half \xE2\x82")); }, "writing a string that is not UTF-8 throws");
+		CheckThrows([] { Json::WriteBinary(Object{ { "\xC0\xAF", 1 } }); }, "writing a name that is not UTF-8 throws");
+
+		constexpr size_t c_stringHeaderBytes = c_headerBytes + 1 + sizeof(uint32_t);
+		const std::string longest(Json::c_maxTextBytes - c_stringHeaderBytes, 'a');
+		const std::string longestData = Json::WriteBinary(longest);
+		Check(longestData.size() == Json::c_maxTextBytes && *Json::Parse(longestData, c_source).AsString() == longest, "data as long as the limit");
+		CheckThrows([&] { Json::WriteBinary(longest + 'a'); }, "writing data longer than the limit throws");
+	}
+
+	void TestBinaryErrors()
+	{
+		const std::string sample = Json::WriteBinary(Sample());
+		size_t accepted = 0;
+		for (size_t size = 1; size < sample.size(); size++)
+		{
+			// Also with the size that fits, so that the cut is found where it is.
+			std::string cut = sample.substr(0, size);
+			accepted += ParseError(cut).empty();
+			if (size >= c_headerBytes)
+			{
+				SetInteger(cut, c_sizeOffset, static_cast<uint32_t>(size));
+				accepted += ParseError(cut).empty();
+			}
+		}
+		Check(accepted == 0, std::format("{} of the starts of the data are accepted", accepted));
+		CheckRejectsBinary(sample.substr(0, sample.size() - 1), 0, std::format("{} bytes instead of the {}", sample.size() - 1, sample.size()), "cut data");
+		CheckRejectsBinary(sample + 'n', 0, "instead of the", "data with a byte more than its size");
+		CheckRejectsBinary(Binary("nn"), c_headerBytes + 1, "goes on after the value", "two values");
+		CheckRejectsBinary("\xC1JSON", 0, "signature", "another signature");
+		std::string version = sample;
+		SetInteger(version, 4, 2);
+		CheckRejectsBinary(version, 0, "version is 2 instead of 1", "another version");
+
+		CheckRejectsBinary(Binary("x"), c_headerBytes, "0x78", "an unknown tag");
+		CheckRejectsBinary(Binary(std::string_view("\0", 1)), c_headerBytes, "0x00", "a zero byte");
+		CheckRejectsBinary(Binary(""), c_headerBytes, "too short", "no value");
+
+		constexpr uint32_t c_hugeCount = 0xFFFFFFFF;
+		const size_t count = c_headerBytes + 1;
+		CheckRejectsBinary(Binary("[" + Integer(c_hugeCount)), count, "count 4294967295", "an array with a false count");
+		CheckRejectsBinary(Binary("[" + Integer(3) + "nn"), count, "count 3", "an array with one element too few");
+		CheckRejectsBinary(Binary("{" + Integer(c_hugeCount)), count, "count 4294967295", "an object with a false count");
+		CheckRejectsBinary(Binary("{" + Integer(2) + BinaryText("ab") + "nnn"), count, "count 2", "an object with bytes for one member");
+		CheckRejectsBinary(Binary("\"" + Integer(c_hugeCount) + "a"), count, "count 4294967295", "a string with a false length");
+		CheckRejectsBinary(Binary("#" + Integer(2) + "1"), count, "count 2", "a number with a false length");
+		CheckRejectsBinary(Binary("{" + Integer(1) + Integer(2) + "a"), count + sizeof(uint32_t), "count 2", "a name with a false length");
+		// Counts inside one another that each fit the bytes left, but not together.
+		const size_t innerCount = count + sizeof(uint32_t) + 1;
+		CheckRejectsBinary(Binary("[" + Integer(9) + "[" + Integer(1) + "nnnn"), innerCount, "too short",
+			"an array in an array that needs the bytes of its count for its other elements");
+		std::string greedy;
+		constexpr uint32_t c_greedyBytes = 1u << 20;
+		for (size_t i = 0; i < Json::c_maxDepth; i++)
+		{
+			greedy += "[" + Integer(c_greedyBytes / 2);
+		}
+		greedy.resize(c_greedyBytes, 'n');
+		CheckRejectsBinary(Binary(greedy), innerCount, "count 524288", "many counts of half the data inside one another");
+
+		const size_t text = count + sizeof(uint32_t);
+		CheckRejectsBinary(Binary("\"" + BinaryText("ab\xFF")), text + 2, "not UTF-8", "a string that is not UTF-8");
+		CheckRejectsBinary(Binary("\"" + BinaryText("\xE2\x82")), text, "not UTF-8", "a string that ends inside a UTF-8 sequence");
+		CheckRejectsBinary(Binary("{" + Integer(1) + BinaryText("\xED\xA0\x80") + "n"), text + sizeof(uint32_t), "not UTF-8", "a name with a surrogate");
+		for (const std::string_view number : { "", "-", "01", "1.", ".5", "+1", "1e", "1e+", "0x10", "--1", "NaN", "Infinity", " 1", "1 ", "1,2", "\xED\x95\x9C" })
+		{
+			CheckRejectsBinary(Binary("#" + BinaryText(number)), count, "is not a JSON number", std::format("the number \"{}\"", number));
+		}
+
+		const auto object = [](std::string_view first, std::string_view second)
+			{
+				return Binary("{" + Integer(2) + BinaryText(first) + "n" + BinaryText(second) + "n");
+			};
+		Check(ParseError(object("a", "b")).empty(), "an object with two names");
+		CheckRejectsBinary(object("a", "a"), count, "two members of the name \"a\"", "a name twice");
+		CheckRejectsBinary(object("", ""), count, "two members", "an empty name twice");
+
+		const std::string arrayStart = "[" + Integer(1);
+		Check(ParseError(Binary(Nested(arrayStart, "n", "", Json::c_maxDepth))).empty(), "arrays nested as deep as the limit");
+		CheckRejectsBinary(Binary(Nested(arrayStart, "n", "", Json::c_maxDepth + 1)), c_headerBytes + Json::c_maxDepth * arrayStart.size() + 1,
+			"nest deeper than", "arrays nested deeper than the limit");
+		const std::string objectStart = "{" + Integer(1) + BinaryText("a");
+		CheckRejectsBinary(Binary(Nested(objectStart, "n", "", Json::c_maxDepth + 1)), c_headerBytes + Json::c_maxDepth * objectStart.size() + 1,
+			"nest deeper than", "objects nested deeper than the limit");
+		CheckRejectsBinary(Binary(std::string(Json::c_maxTextBytes, 'n')), 0, "more than the", "data longer than the limit");
+	}
+
+	// Every byte of the data with every other value: an error, or a value that writes exactly that data, as each value has one form.
+	void TestBinaryChanges()
+	{
+		const std::string sample = Json::WriteBinary(Sample());
+		size_t accepted = 0;
+		size_t wrong = 0;
+		std::string changed = sample;
+		for (size_t i = 0; i < sample.size(); i++)
+		{
+			for (int byte = 0; byte <= std::numeric_limits<unsigned char>::max(); byte++)
+			{
+				changed[i] = static_cast<char>(byte);
+				if (changed[i] == sample[i])
+				{
+					continue;
+				}
+				try
+				{
+					const Value value = Json::Parse(changed, c_source);
+					accepted++;
+					wrong += Json::WriteBinary(value) != changed;
+				}
+				catch (const std::runtime_error&)
+				{
+				}
+			}
+			changed[i] = sample[i];
+		}
+		Check(accepted > 0 && wrong == 0, std::format("{} of the {} values from changed data write other data", wrong, accepted));
+	}
+
+	// Json::ParseBinaryUntil of the data, and the bytes that it read.
+	std::optional<Value> ParseUntil(const std::string& data, std::string_view member, size_t& bytesRead)
+	{
+		bytesRead = 0;
+		return Json::ParseBinaryUntil(member, data.size(), [&](std::span<char> bytes)
+			{
+				bytesRead += data.copy(bytes.data(), bytes.size(), bytesRead);
+			}, c_source);
+	}
+
+	void TestBinaryUntil()
+	{
+		const Object head = { { "a", Array{ 1, 2 } }, { "b", "text" } };
+		Object members = head;
+		members.push_back({ "world", Array{ true, false } });
+		members.push_back({ "after", 1 });
+		const std::string data = Json::WriteBinary(members);
+		size_t bytesRead = 0;
+		std::optional<Value> value = ParseUntil(data, "world", bytesRead);
+		const size_t worldEnd = data.find("world") + std::string_view("world").size();
+		Check(value && Json::Write(*value) == Json::Write(head), "the members before the one with the name");
+		Check(bytesRead == worldEnd, std::format("{} bytes are read instead of the {} before the value of the member", bytesRead, worldEnd));
+		value = ParseUntil(data, "a", bytesRead);
+		Check(value && value->AsObject() != nullptr && value->AsObject()->empty(), "nothing is before the first member");
+		value = ParseUntil(data, "other", bytesRead);
+		Check(value && Json::Write(*value) == Json::Write(members) && bytesRead == data.size(), "every member of an object without the name");
+
+		Check(!ParseUntil(Json::Write(members), "world", bytesRead) && !ParseUntil("", "world", bytesRead), "a text is not binary data");
+		std::string damaged = data;
+		damaged[worldEnd] = 'x';
+		Check(ParseUntil(damaged, "world", bytesRead).has_value() && !ParseError(damaged).empty(), "damage after the name is not read");
+		CheckThrows([&] { ParseUntil(data.substr(0, data.size() - 1), "world", bytesRead); }, "cut data is rejected by its size");
+		CheckThrows([&] { ParseUntil(Json::WriteBinary(Array{ 1 }), "world", bytesRead); }, "data of an array is rejected");
+		CheckThrows([&] { ParseUntil(Binary("{" + Integer(3) + BinaryText("a") + "n" + BinaryText("a") + "n" + BinaryText("world") + "n"), "world",
+			bytesRead); }, "a name twice before the member is rejected");
+	}
 }
 
 int main()
@@ -433,6 +712,11 @@ int main()
 		TestSyntaxErrors();
 		TestLimits();
 		TestByteOrderMark();
+		TestTextErrorPlace();
+		TestBinary();
+		TestBinaryErrors();
+		TestBinaryChanges();
+		TestBinaryUntil();
 	}
 	catch (const std::exception& exception)
 	{

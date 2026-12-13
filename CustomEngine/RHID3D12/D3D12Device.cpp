@@ -565,7 +565,7 @@ namespace RHI
 	}
 
 	template <typename TFill, typename TRecord>
-	void D3D12Device::CopyFromUploadBuffer(uint64_t size, TFill fill, TRecord record)
+	void D3D12Device::CopyFromUploadBuffer(ID3D12Resource& destination, uint64_t size, TFill fill, TRecord record)
 	{
 		// Loading many resources between two frames must not pile up the memory of finished uploads.
 		ReleaseFinished();
@@ -584,11 +584,13 @@ namespace RHI
 
 		record(*list.Get(), *source.Get());
 		ThrowIfFailed(list->Close());
+		// Under the number that Execute gives the list: an error in it must not release what the GPU still uses. Not
+		// ReleaseAfterGpu, which would wait for the frame being recorded.
+		m_released.push_back({ m_lastSubmission + 1, source, c_noBindlessIndex });
+		m_released.push_back({ m_lastSubmission + 1, allocator, c_noBindlessIndex });
+		// Its owner may still be in its constructor: an exception then skips the destructor that calls ReleaseAfterGpu.
+		m_released.push_back({ m_lastSubmission + 1, &destination, c_noBindlessIndex });
 		Execute(*list.Get());
-
-		// Not ReleaseAfterGpu, which would wait for the frame being recorded.
-		m_released.push_back({ m_lastSubmission, source, c_noBindlessIndex });
-		m_released.push_back({ m_lastSubmission, allocator, c_noBindlessIndex });
 	}
 
 	template <typename TRecord, typename TRead>
@@ -627,7 +629,7 @@ namespace RHI
 	void D3D12Device::Upload(ID3D12Resource& destination, std::span<const std::byte> data)
 	{
 		// No barriers: a buffer can be used without one in every ExecuteCommandLists call that did not use it before.
-		CopyFromUploadBuffer(data.size(), [&](std::byte* mapped) { std::memcpy(mapped, data.data(), data.size()); },
+		CopyFromUploadBuffer(destination, data.size(), [&](std::byte* mapped) { std::memcpy(mapped, data.data(), data.size()); },
 			[&](ID3D12GraphicsCommandList& list, ID3D12Resource& source) { list.CopyResource(&destination, &source); });
 	}
 
@@ -643,7 +645,7 @@ namespace RHI
 
 		// No barriers: a texture in the layout COMMON can be a copy destination, and a shader resource in a later
 		// ExecuteCommandLists call, without one.
-		CopyFromUploadBuffer(totalSize, [&](std::byte* mapped)
+		CopyFromUploadBuffer(destination, totalSize, [&](std::byte* mapped)
 		{
 			const std::byte* source = texels.data();
 			for (UINT subresource = 0; subresource < subresourceCount; subresource++)

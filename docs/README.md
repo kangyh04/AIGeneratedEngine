@@ -34,6 +34,7 @@
 | 네트워크 | [usage/network.md](usage/network.md) | 사용법 문서의 "엔진 내부" 절 |
 | 파티클 | [usage/particles.md](usage/particles.md) | [internals/particles.md](internals/particles.md) |
 | 프리팹 | [usage/prefabs.md](usage/prefabs.md) | [internals/prefabs.md](internals/prefabs.md) |
+| JSON 에셋(텍스트·바이너리) | [usage/resources.md](usage/resources.md) | [internals/json.md](internals/json.md) |
 | 저장과 불러오기 | [usage/save-load.md](usage/save-load.md) | [internals/save-load.md](internals/save-load.md) |
 
 ## 리소스 제작

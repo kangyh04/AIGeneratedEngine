@@ -13,7 +13,7 @@
 | 컴포넌트 상태 | `STATE()`, `Component::SaveState`·`LoadState` | 리플렉션 생성기가 `STATE()` 멤버를 `TypeInfo::states`에 넣는다 |
 | 모듈 상태 | `Module::SaveState`·`LoadState` | 물리·오디오·AI·애니메이션·파티클 |
 | GPU에서 읽기 | `RHI::Device::ReadBuffer`·`ReadTexture` | 파티클 입자와 화면([rhi-mapping.md](../rhi-mapping.md)) |
-| 부속 | `Common\Base64.h`, `Common\Fingerprint.h`, `Sprites\Png.*`(인코딩), `Sprites\Thumbnail.h` | 입자·썸네일의 base64, 에셋 내용의 지문, 썸네일 축소 |
+| 부속 | `Common\Base64.h`, `Common\Fingerprint.h`, `Sprites\Png.*`(인코딩), `Sprites\Thumbnail.h` | 입자·썸네일의 base64, 에셋이 담은 값의 지문([internals/json.md](json.md)), 썸네일 축소 |
 
 ## 스냅샷
 
@@ -44,7 +44,7 @@ Level·게임오브젝트·Transform·컴포넌트에 순서대로 번호를 매
 | 오디오 | 그룹 볼륨·음소거, 리스너 순서, 소스마다 재생 여부와 위치 | 디코더, 도플러 속도 |
 | 공간·프리팹·UI·입력·그래픽스 | 없음 | 다음 프레임에 다시 정해진다 |
 
-- **지문:** 행동 트리·컨트롤러·파티클 효과는 파일 내용의 FNV-1a 64비트 값을 함께 담는다. 불러올 때 파일의 값과 다르면 저장한 실행 상태가 맞지 않으므로 그 컴포넌트를 처음부터 시작한다. 막기 위한 값이 아니라 바뀐 것을 알아채는 값이다.
+- **지문:** 행동 트리·컨트롤러·파티클 효과는 에셋이 담은 값의 FNV-1a 64비트를 함께 담는다. 파일 바이트가 아니라 값으로 계산하므로 에셋이 텍스트인 빌드와 바이너리인 빌드가 슬롯을 주고받아도 같다. 불러올 때 에셋의 지문과 다르면 저장한 실행 상태가 맞지 않으므로 그 컴포넌트를 처음부터 시작한다. 막기 위한 값이 아니라 바뀐 것을 알아채는 값이다.
 - **오디오 위치:** 디코더의 위치라 들리는 곳보다 소리의 읽기 캐시만큼 앞선다(`MiniaudioAudio.cpp`의 `shortcut:`).
 
 ## GPU 입자
@@ -75,6 +75,10 @@ GPU가 없는 그래픽스 모듈에는 그 패스가 없어 `gpuParticles`를 �
 
 근거: [ReplaceFileW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew), [MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw), [파일 이름 규칙](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
 
+## 슬롯 파일 읽기
+
+슬롯은 `Json::WriteBinary`로 쓴 객체 하나다. `world`를 마지막 멤버로 써서, 목록(`ListSlots`)은 `Json::ParseBinaryUntil`로 그 앞까지만 파일에서 읽는다. 잘린 파일은 머리의 크기가 파일과 달라 목록에서도 오류이고, `world` 안의 손상은 전부 읽는 불러오기에서 드러난다. 텍스트 JSON 슬롯은 앞부분만 읽을 수 없어 목록도 통째로 해석한다.
+
 ## `-savecheck`
 
 같은 프레임을 두 번 돌려 비교하려면 바깥에서 오는 값이 같아야 한다.
@@ -85,13 +89,12 @@ GPU가 없는 그래픽스 모듈에는 그 패스가 없어 `gpuParticles`를 �
 
 ## 한계
 
-- 슬롯 목록은 파일을 통째로 해석한다. 시각·설명·썸네일은 파일 앞쪽에 있지만 JSON 읽기가 일부만 읽지 못한다.
 - 저장·불러오기는 게임 스레드에서 한 프레임에 끝낸다.
 - 클립 파일에는 지문이 없다. 저장한 시간이 바뀐 클립의 길이를 넘을 때만 Animator를 다시 시작한다.
 
 ## 시험
 
-- `SaveTests`(GPU 없음): 물리·AI·애니메이션·파티클·오디오가 있는 장면을 저장하고, 같은 World와 새 World에 불러와 매 프레임 비트 비교(넓은 단계마다), 왕복, 관대하게 읽기, 거부되는 데이터가 World를 바꾸지 않음, 실수 왕복, base64, 슬롯 파일(이름 규칙·덮어쓰기·잠긴 파일·깨진 파일·썸네일), `SaveCheck`.
+- `SaveTests`(GPU 없음): 물리·AI·애니메이션·파티클·오디오가 있는 장면을 저장하고, 같은 World와 새 World에 불러와 매 프레임 비트 비교(넓은 단계마다), 왕복, 관대하게 읽기, 거부되는 데이터가 World를 바꾸지 않음, 실수 왕복, base64, 슬롯 파일(이름 규칙·덮어쓰기·잠긴 파일·잘린 파일·깨진 파일·텍스트 JSON 슬롯·썸네일), 에셋이 텍스트일 때와 바이너리일 때의 이어하기, `SaveCheck`.
 - `RHID3D12Tests`: `ReadBuffer`·`ReadTexture`(행 간격이 256의 배수가 아닌 텍스처 포함), 입자 저장·불러오기 뒤 비트 비교, 실행 중 텍스처.
 - `SpriteTests`: PNG 인코딩 왕복, 축소.
 - 슬롯 목록 데모(`SaveMenu`)와 저장 중 디바이스를 잃는 경우는 자동 시험이 없다.

@@ -539,7 +539,8 @@ namespace Animation
 
 	Controller Controller::Load(std::span<const std::byte> data, AnimationModule& clips, std::string_view source)
 	{
-		const Json::Value root = Json::Parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), source);
+		const std::string_view json(reinterpret_cast<const char*>(data.data()), data.size());
+		const Json::Value root = Json::Parse(json, source);
 		const JsonNode file(root, source, "the root");
 		if (file.GetString("format") != c_format)
 		{
@@ -552,7 +553,7 @@ namespace Animation
 		}
 
 		Controller controller;
-		controller.m_fingerprint = Common::Fingerprint(data);
+		controller.m_fingerprint = Common::Fingerprint(json);
 		Reader reader(clips, controller.m_parameters);
 		const Json::Array& parameters = file.GetArray("parameters");
 		for (size_t i = 0; i < parameters.size(); i++)

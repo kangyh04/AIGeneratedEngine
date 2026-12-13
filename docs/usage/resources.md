@@ -7,6 +7,7 @@
 - **위치:** 리소스는 게임 프로젝트의 `Assets\` 아래에 둔다(데모 게임은 `CustomEngine\TechDemo\Assets\`). 빌드가 하위 폴더째 `$(OutDir)Assets\`로 옮기고, 앱은 실행 파일 폴더의 `Assets\`를 에셋 루트로 쓴다.
 - **에셋 경로:** 코드·JSON은 리소스를 에셋 루트 기준 상대 경로로 가리킨다. 폴더 구분은 `/`이고 UTF-8이다(예: `Meshes/Fox/Fox.mesh`). 대소문자만 다른 두 경로는 같은 파일이다. 거부하는 경로(루트 밖, 드라이브, 예약된 장치 이름, 끝이 마침표·공백인 이름 등)의 정본은 `Scene\AssetPath.h`의 `AssetFilePath`다.
 - **vcxproj 항목:** vcxproj는 와일드카드를 쓰지 않는다. 파일마다 항목을 하나씩 더한다. 항목 종류는 아래 표를 따른다.
+  - `JsonSource`: JSON 에셋이다. 아래 "JSON 에셋"을 본다.
   - `CopyFileToFolders`: 그대로 복사한다. `<DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>`를 붙인다.
   - 변환 항목(`MeshSource`·`EnvironmentSource`·`FontSource`): 빌드가 엔진 형식으로 바꾼다. 변환이 읽는 부속 파일(버퍼, 이미지)과 README·라이선스 파일은 `None`으로 적는다.
 - **git:** 변환 결과(`.mesh`·`.clip`·`.environment`·`.font`)는 git에 올리지 않는다. 원본만 올린다.
@@ -17,17 +18,32 @@
 
 | 종류 | 원본 형식 | vcxproj 항목 | 빌드 결과 | 형식·제약의 정본 |
 |---|---|---|---|---|
-| Level | JSON(`CustomEngine.Level`) | `CopyFileToFolders` | 그대로 | `Scene\LevelFile.cpp` 머리 주석. Level을 코드로 만들어 `Scene::LevelFile`로 저장해도 되고 손으로 써도 된다 |
-| 프리팹 | JSON(`CustomEngine.Prefab`) | `CopyFileToFolders` | 그대로 | [usage/prefabs.md](prefabs.md), `Scene\LevelFile.cpp` |
+| Level | JSON(`CustomEngine.Level`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | `Scene\LevelFile.cpp` 머리 주석. Level을 코드로 만들어 `Scene::LevelFile`로 저장해도 되고 손으로 써도 된다 |
+| 프리팹 | JSON(`CustomEngine.Prefab`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [usage/prefabs.md](prefabs.md), `Scene\LevelFile.cpp` |
 | 3D 모델 | glTF 2.0(`.gltf` + `.bin` + PNG) | `MeshSource`(부속은 `None`) | `.mesh`, 이미지 사본, 애니메이션마다 `.clip` | [usage/meshes.md](meshes.md), `MeshConverter\GltfConverter.cpp` 머리 주석 |
-| 애니메이션 클립 | JSON | `CopyFileToFolders` | 그대로 | [usage/animation.md](animation.md) |
-| 애니메이터 컨트롤러 | JSON(`CustomEngine.AnimatorController`) | `CopyFileToFolders` | 그대로 | [usage/animation.md](animation.md) |
-| 스프라이트 시트 | JSON(`CustomEngine.SpriteSheet`) + PNG | `CopyFileToFolders` | 그대로 | [usage/sprites.md](sprites.md), `Sprites\SpriteSheet.h` |
-| 파티클 효과 | JSON(`CustomEngine.ParticleEffect`) + PNG | `CopyFileToFolders` | 그대로 | [usage/particles.md](particles.md) |
-| 행동 트리 | JSON(`CustomEngine.BehaviorTree`) | `CopyFileToFolders` | 그대로 | [usage/ai.md](ai.md), `Plugins\AI\BehaviorTree.cpp` 머리 주석 |
+| 애니메이션 클립 | JSON | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [usage/animation.md](animation.md) |
+| 애니메이터 컨트롤러 | JSON(`CustomEngine.AnimatorController`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [usage/animation.md](animation.md) |
+| 스프라이트 시트 | JSON(`CustomEngine.SpriteSheet`) + PNG | `JsonSource`(PNG는 `CopyFileToFolders`) | Release는 바이너리, 다른 구성은 그대로(PNG는 그대로) | [usage/sprites.md](sprites.md), `Sprites\SpriteSheet.h` |
+| 파티클 효과 | JSON(`CustomEngine.ParticleEffect`) + PNG | `JsonSource`(PNG는 `CopyFileToFolders`) | Release는 바이너리, 다른 구성은 그대로(PNG는 그대로) | [usage/particles.md](particles.md) |
+| 행동 트리 | JSON(`CustomEngine.BehaviorTree`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [usage/ai.md](ai.md), `Plugins\AI\BehaviorTree.cpp` 머리 주석 |
 | 환경 | Radiance HDR(`.hdr`, 2:1 등장방형) | `EnvironmentSource` | `.environment`(빌드 출력에 해 값) | [usage/environment.md](environment.md), `Environments\Hdr.h` |
 | 글꼴 | TrueType·OpenType(`.ttf`·`.otf`) | `FontSource` | `.font`(SDF 아틀라스) | [usage/ui.md](ui.md), `FontConverter\FontConversion.h`. 원본은 신뢰하는 파일이어야 한다(stb_truetype가 오프셋을 검사하지 않는다) |
 | 소리 | WAV, Ogg Vorbis | `CopyFileToFolders` | 그대로 | [usage/audio.md](audio.md). FLAC·MP3는 받지 않는다 |
+
+## JSON 에셋
+
+게임 프로젝트에 JSON 파일마다 `JsonSource` 항목을 적는다. 프로젝트는 `..\Json\JsonConversion.props`를 가져와야 한다.
+
+```xml
+<JsonSource Include="Assets\Particles\Embers.json" />
+```
+
+- **결과:** Release 빌드는 같은 값을 담은 바이너리로 바꾸고, 다른 구성은 원본을 그대로 복사한다. 경로와 `.json` 확장자는 같아서 코드와 다른 에셋이 가리키는 방법은 구성과 상관없다.
+- **고치기:** 원본(`Assets\`)을 고치고 빌드한다. Debug 출력의 JSON은 텍스트라 바로 고쳐 실행해 볼 수 있지만, 원본에는 반영되지 않고 원본이 더 새로워지면 다음 빌드가 덮어쓴다. Release 출력은 텍스트 편집기로 고칠 수 없다.
+- **문법 오류:** Release 빌드는 파일·줄·칸을 담은 오류로 실패한다. Debug 빌드는 검사하지 않고 복사하므로 앱이 그 파일을 읽을 때 오류가 난다. 형식 이름이나 멤버가 틀린 것은 두 구성 모두 앱이 읽을 때 드러난다.
+- **게임 코드에서 읽기:** `Json::Parse(데이터, 출처)`가 텍스트와 바이너리를 모두 읽는다. 파일을 바이트 그대로 읽어 넘긴다. 크기 한도는 `Json\Json.h`의 `c_maxTextBytes`다.
+
+형식을 나누어 읽는 방법과 바이너리의 성질은 [internals/json.md](../internals/json.md)에 있다.
 
 ## 이미지(PNG)
 
@@ -62,6 +78,6 @@
 
 1. 원본을 `Assets\<종류>\`에 둔다. 외부 리소스면 README를 쓴다.
 2. vcxproj에 항목을 더한다(위 표의 항목 종류).
-3. 코드나 JSON에서 에셋 경로로 가리킨다. 변환 리소스는 변환 결과의 확장자로 가리킨다(`.gltf`가 아니라 `.mesh`).
+3. 코드나 JSON에서 에셋 경로로 가리킨다. 변환 리소스는 변환 결과의 확장자로 가리킨다(`.gltf`가 아니라 `.mesh`). `JsonSource`는 결과도 `.json`이다.
 4. Debug·Release로 빌드한다. 변환 리소스는 빌드 출력에 오류가 없는지 본다.
 5. 실행해서 화면·소리로 확인한다.
