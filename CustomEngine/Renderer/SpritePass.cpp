@@ -95,17 +95,17 @@ namespace CustomEngine
 		}
 	}
 
-	SpritePass::SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount,
-		RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot) :
+	SpritePass::SpritePass(RHI::Device& device, RHI::Format sceneFormat, RHI::Format renderTargetFormat, RHI::Format depthFormat,
+		uint32_t sampleCount, RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot) :
 		m_device(device),
 		m_assetRoot(std::move(assetRoot))
 	{
 		const std::vector<std::byte> meshShader = ReadData(L"SpriteMeshShader.cso");
 		const std::vector<std::byte> pixelShader = ReadData(L"SpritePixelShader.cso");
 		const std::vector<std::byte> cutoutPixelShader = ReadData(L"SpriteCutoutPixelShader.cso");
-		m_opaquePipeline = CreatePipeline(device, meshShader, cutoutPixelShader, renderTargetFormat, depthFormat, RHI::BlendMode::None,
+		m_opaquePipeline = CreatePipeline(device, meshShader, cutoutPixelShader, sceneFormat, depthFormat, RHI::BlendMode::None,
 			RHI::DepthMode::TestAndWrite, sampleCount, "Opaque sprite pipeline");
-		m_translucentPipeline = CreatePipeline(device, meshShader, pixelShader, renderTargetFormat, depthFormat,
+		m_translucentPipeline = CreatePipeline(device, meshShader, pixelShader, sceneFormat, depthFormat,
 			RHI::BlendMode::PremultipliedAlpha, RHI::DepthMode::TestOnly, sampleCount, "Translucent sprite pipeline");
 		m_screenPipeline = CreatePipeline(device, meshShader, pixelShader, renderTargetFormat, {}, RHI::BlendMode::PremultipliedAlpha,
 			RHI::DepthMode::Off, 1, "Screen sprite pipeline");

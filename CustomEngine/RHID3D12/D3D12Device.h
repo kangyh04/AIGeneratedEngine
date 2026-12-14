@@ -19,8 +19,8 @@ namespace RHI
 		std::unique_ptr<SwapChain> CreateSwapChain(HWND window, uint32_t width, uint32_t height, Format format) override;
 		std::unique_ptr<DepthBuffer> CreateDepthBuffer(uint32_t width, uint32_t height, Format format, uint32_t sampleCount,
 			const char* name) override;
-		std::unique_ptr<Texture> CreateMultisampledTexture(uint32_t width, uint32_t height, Format format, const Color& clearColor,
-			const char* name) override;
+		std::unique_ptr<Texture> CreateRenderTexture(uint32_t width, uint32_t height, Format format, uint32_t sampleCount,
+			const Color& clearColor, const char* name) override;
 		std::unique_ptr<DepthTexture> CreateDepthTexture(uint32_t width, uint32_t height, uint32_t slices, Format format,
 			const char* name) override;
 		std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc, const char* name) override;

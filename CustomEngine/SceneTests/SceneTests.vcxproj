@@ -84,6 +84,7 @@
     <ClInclude Include="..\Scene\LevelFile.h" />
     <ClInclude Include="..\Scene\LightComponents.h" />
     <ClInclude Include="..\Scene\Module.h" />
+    <ClInclude Include="..\Scene\PostProcessComponent.h" />
     <ClInclude Include="..\Scene\PrefabModule.h" />
     <ClInclude Include="..\Scene\Transform.h" />
     <ClInclude Include="..\Scene\World.h" />
@@ -98,6 +99,7 @@
     <ClCompile Include="..\Scene\GameObject.cpp" />
     <ClCompile Include="..\Scene\Level.cpp" />
     <ClCompile Include="..\Scene\LevelFile.cpp" />
+    <ClCompile Include="..\Scene\PostProcessComponent.cpp" />
     <ClCompile Include="..\Scene\PrefabModule.cpp" />
     <ClCompile Include="..\Scene\LightComponents.cpp" />
     <ClCompile Include="..\Scene\Transform.cpp" />

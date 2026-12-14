@@ -29,7 +29,7 @@
 | `CreateDepthBuffer` | `CreateCommittedResource3`, 첫 레이아웃 `UNDEFINED`, 최적 지우기 값은 `c_clearDepth` | `vkCreateImage`. `initialLayout`은 `UNDEFINED`나 `PREINITIALIZED`만 된다 | L/api/d3d12/nf-d3d12-id3d12device10-createcommittedresource3, R/VkImageCreateInfo.html |
 | ↳ 뷰 | `R32_TYPELESS`, 쓰기 DSV `D32_FLOAT`, 읽기 전용 DSV(`D3D12_DSV_FLAG_READ_ONLY_DEPTH`), SRV `R32_FLOAT` | `VK_FORMAT_D32_SFLOAT`, 깊이 첨부·샘플링 용도. 샘플링 디스크립터의 `imageLayout`은 `DEPTH_READ_ONLY_OPTIMAL`(셰이더가 읽을 때의 레이아웃과 같아야 한다) | L/api/d3d12/ne-d3d12-d3d12_dsv_flags, R/vkCmdDraw.html(VUID-None-09600) |
 | ↳ 표본이 여럿일 때 | `SampleDesc.Count` = 표본 수, DSV `TEXTURE2DMS`, SRV `R32_FLOAT` `TEXTURE2DMS`. D32_FLOAT는 4x 렌더 타깃이 필수 지원이지만 멀티샘플 Load는 안 되고, R32_FLOAT는 Load가 필수 지원이다 | `VkImageCreateInfo::samples`. 2D, 밉 하나, 큐브 아님이어야 한다. `framebufferDepthSampleCounts`·`sampledImageDepthSampleCounts`가 1과 4를 보장한다 | L/direct3ddxgi/hardware-support-for-direct3d-12-0-formats, R/VkImageCreateInfo.html(VUID 02257, 02258), V/limits.html(Required Limits) |
-| `CreateMultisampledTexture` | `CreateCommittedResource3`(`ALLOW_RENDER_TARGET`, `SampleDesc.Count` = `c_multisampleCount`), 첫 레이아웃 `UNDEFINED`, 최적 지우기 값은 받은 색(다른 색으로 지우면 디버그 레이어 경고 820, 실행으로 확인). RTV와 SRV `TEXTURE2DMS`가 같은 형식이다 | `vkCreateImage`(색 첨부·샘플링 용도, `samples`). `framebufferColorSampleCounts`·`sampledImageColorSampleCounts`가 1과 4를 보장한다. sRGB 이미지는 텍셀마다 선형으로 풀어 읽는다 | 위와 같음, L/api/d3d12/ns-d3d12-d3d12_clear_value |
+| `CreateRenderTexture` | `CreateCommittedResource3`(`ALLOW_RENDER_TARGET`, `SampleDesc.Count` = 표본 수), 첫 레이아웃 `UNDEFINED`, 최적 지우기 값은 받은 색(다른 색으로 지우면 디버그 레이어 경고 820, 실행으로 확인). RTV와 SRV가 같은 형식이고, 표본이 여럿이면 `TEXTURE2DMS`다. `R16G16B16A16_FLOAT`는 기능 수준 12_0에서 섞기, 4x 렌더 타깃, 멀티샘플 Load가 필수 지원이다 | `vkCreateImage`(색 첨부·샘플링 용도, `samples`). `framebufferColorSampleCounts`·`sampledImageColorSampleCounts`가 1과 4를 보장한다. `VK_FORMAT_R16G16B16A16_SFLOAT`는 샘플링·선형 필터·색 첨부·섞기가 필수 지원이다. sRGB 이미지는 텍셀마다 선형으로 풀어 읽는다 | 위와 같음, L/api/d3d12/ns-d3d12-d3d12_clear_value |
 | `CreateDepthTexture` | `R32_TYPELESS` 텍스처 배열(`ALLOW_DEPTH_STENCIL`), 지우기 값은 뷰 형식 `D32_FLOAT`. 쓰기는 슬라이스마다 DSV(`TEXTURE2DARRAY`, `ArraySize` 1, CPU 전용 힙), 읽기는 SRV `R32_FLOAT` `TEXTURE2DARRAY`(모든 슬라이스) | `VK_FORMAT_D32_SFLOAT` 이미지(`arrayLayers` = 슬라이스 수, 깊이 첨부·샘플링 용도). 쓰기는 슬라이스마다 뷰, 읽기는 `VK_IMAGE_VIEW_TYPE_2D_ARRAY`. 이 형식의 깊이 첨부·샘플링은 필수 지원이다(formats 표) | L/api/d3d12/ns-d3d12-d3d12_tex2d_array_dsv, L/api/d3d12/ns-d3d12-d3d12_tex2d_array_srv, L/api/d3d12/ns-d3d12-d3d12_clear_value, V/formats.html, R/VkImageViewCreateInfo.html |
 | `CreateBuffer` | 기본 힙의 버퍼, 업로드 힙에서 복사, 구조체 SRV | 디바이스 로컬 `VkBuffer`, 스테이징 버퍼에서 복사, storage buffer 디스크립터 | L/api/d3d12/ns-d3d12-d3d12_buffer_srv, R/VkDescriptorBufferInfo.html |
 | ↳ 뒤의 프레임이 배리어 없이 읽는 것 | `ExecuteCommandLists`가 끝나면 전체 동기화와 캐시 비우기가 일어나고, 다음 호출에서 버퍼는 배리어 없이 쓸 수 있다 | 업로드 커맨드 끝에 복사에서 태스크·메시·프래그먼트 셰이더 읽기로 가는 배리어를 넣는다 **[추론]** | EB(Barrier-Free Access) |
@@ -101,7 +101,7 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 | `TextureBarrier` | `ID3D12GraphicsCommandList7::Barrier` | `vkCmdPipelineBarrier2`. 렌더링 구간 안에서는 `dynamicRenderingLocalRead` 없이 부를 수 없으므로 공통 규칙으로 한다: 렌더링 구간 안의 배리어·`Dispatch`·`BeginRendering`, 짝 없는 `EndRendering`, 구간을 연 채의 `SubmitFrame`은 예외를 던진다 | EB, R/vkCmdPipelineBarrier2.html(VUID 09553, 09554), R/vkCmdBeginRendering.html, R/vkEndCommandBuffer.html(VUID-vkEndCommandBuffer-commandBuffer-00060) |
 | ↳ `DepthTexture` | 모든 서브리소스(`IndexOrFirstMipLevel` = `D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES`). 상태는 `Undefined`·`DepthWrite`·`PixelShaderRead`만 된다 | `subresourceRange.layerCount` = `VK_REMAINING_ARRAY_LAYERS` | EB |
 | ↳ `DepthBuffer` | 상태는 `Undefined`·`DepthWrite`·`DepthRead`만 된다 | 같다 | EB |
-| ↳ `Texture` | 스왑체인 이미지는 `Undefined`·`RenderTarget`·`Present`, 멀티샘플 텍스처는 `Undefined`·`RenderTarget`·`PixelShaderRead`만 된다 | 같다 | EB |
+| ↳ `Texture` | 스왑체인 이미지는 `Undefined`·`RenderTarget`·`Present`, 렌더 텍스처는 `Undefined`·`RenderTarget`·`PixelShaderRead`·`ShaderRead`만 된다 | 같다 | EB |
 | `BufferBarrier` | `Barrier`에 `D3D12_BUFFER_BARRIER`(`Offset` 0, `Size` `UINT64_MAX`). 버퍼에는 레이아웃이 없다 | `vkCmdPipelineBarrier2`에 `VkBufferMemoryBarrier2`(`offset` 0, `size` `VK_WHOLE_SIZE`) | EB(D3D12_BUFFER_BARRIER), R/VkBufferMemoryBarrier2.html |
 | ↳ 프레임 첫 사용에 배리어 없음 | 프레임마다 다른 `ExecuteCommandLists`. 끝나면 캐시가 비워지고, 다음 호출에서 버퍼는 배리어 없이 쓸 수 있다 | `BeginFrame`에서 전역 `VkMemoryBarrier2`(전: `COMPUTE_SHADER`·`SHADER_STORAGE_WRITE`, 후: 컴퓨트·태스크·메시·프래그먼트, `SHADER_STORAGE_READ`·`WRITE`). 첫 범위는 같은 큐에 앞서 제출된 명령을 포함한다 **[추론]**(배리어 하나로 충분하다는 판단) | EB(Barrier-Free Access), V/synchronization.html(Implicit Synchronization Guarantees, Pipeline Barriers) |
 | `BeginRendering` | `ClearRenderTargetView`, `ClearDepthStencilView`, `OMSetRenderTargets`. 지우기 색은 선형 값이고 sRGB 뷰면 인코딩한다 | `vkCmdBeginRendering`(`VK_ATTACHMENT_LOAD_OP_CLEAR`). `VkClearColorValue.float32`는 sRGB 이미지면 선형으로 본다 | R/vkCmdBeginRendering.html, V/clears.html(Clear Values), D3D11.3 기능 명세 §5.2.3.1 |
@@ -124,14 +124,15 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 
 | RHI | DirectX 12(동기화, 접근, 레이아웃) | Vulkan(단계, 접근, 레이아웃) |
 |---|---|---|
-| `Undefined`(전 상태만) | `SYNC_ALL`, `NO_ACCESS`, `UNDEFINED` | 텍스처를 쓴 단계를 포함하는 전 단계, 쓰기 접근, `UNDEFINED` |
+| `Undefined`(전 상태만) | `SYNC_ALL`, `NO_ACCESS`, `UNDEFINED`. `D3D12_TEXTURE_BARRIER_FLAG_DISCARD`를 늘 붙인다. `UNDEFINED`만으로는 압축 정보가 초기화되지 않아, 지우지 않고 덮어 그리는 렌더 타깃에 필요하다 | 텍스처를 쓴 단계를 포함하는 전 단계, 쓰기 접근, `UNDEFINED` |
 | `RenderTarget` | `SYNC_RENDER_TARGET`, `RENDER_TARGET`, `RENDER_TARGET` | `COLOR_ATTACHMENT_OUTPUT`, `COLOR_ATTACHMENT_READ`·`WRITE`, `COLOR_ATTACHMENT_OPTIMAL` |
 | `DepthWrite` | `SYNC_DEPTH_STENCIL`, `DEPTH_STENCIL_WRITE`, `DEPTH_STENCIL_WRITE` | `EARLY_FRAGMENT_TESTS`·`LATE_FRAGMENT_TESTS`, `DEPTH_STENCIL_ATTACHMENT_READ`·`WRITE`, `DEPTH_ATTACHMENT_OPTIMAL` |
-| `PixelShaderRead`(`DepthTexture`, 멀티샘플 `Texture`) | `SYNC_PIXEL_SHADING`, `SHADER_RESOURCE`, `DIRECT_QUEUE_SHADER_RESOURCE` | `FRAGMENT_SHADER`, `SHADER_SAMPLED_READ`, 깊이는 `DEPTH_READ_ONLY_OPTIMAL`(aspect 깊이), 색은 `SHADER_READ_ONLY_OPTIMAL` |
+| `PixelShaderRead`(`DepthTexture`, 렌더 텍스처) | `SYNC_PIXEL_SHADING`, `SHADER_RESOURCE`, `DIRECT_QUEUE_SHADER_RESOURCE` | `FRAGMENT_SHADER`, `SHADER_SAMPLED_READ`, 깊이는 `DEPTH_READ_ONLY_OPTIMAL`(aspect 깊이), 색은 `SHADER_READ_ONLY_OPTIMAL` |
+| `ShaderRead`(렌더 텍스처) | `SYNC_PIXEL_SHADING`·`SYNC_COMPUTE_SHADING`, `SHADER_RESOURCE`, `DIRECT_QUEUE_SHADER_RESOURCE` | `FRAGMENT_SHADER`·`COMPUTE_SHADER`, `SHADER_SAMPLED_READ`, `SHADER_READ_ONLY_OPTIMAL` **[추론]** |
 | `DepthRead`(`DepthBuffer`만) | `SYNC_DEPTH_STENCIL`·`SYNC_PIXEL_SHADING`, `DEPTH_STENCIL_READ`·`SHADER_RESOURCE`, `DIRECT_QUEUE_GENERIC_READ` | `EARLY_FRAGMENT_TESTS`·`LATE_FRAGMENT_TESTS`·`FRAGMENT_SHADER`, `DEPTH_STENCIL_ATTACHMENT_READ`·`SHADER_SAMPLED_READ`, `DEPTH_READ_ONLY_OPTIMAL` |
 | `Present`(스왑체인 이미지만) | `SYNC_NONE`, `NO_ACCESS`, `PRESENT` | `NONE`, `NONE`, `PRESENT_SRC_KHR` |
 
-근거: EB, V/synchronization.html, R/VkImageLayout.html(`DEPTH_READ_ONLY_OPTIMAL`은 깊이 첨부 읽기와 셰이더 샘플링을 함께 허용한다)
+근거: EB(DISCARD는 Placed Resource Metadata Initialization 절), V/synchronization.html, R/VkImageLayout.html(`DEPTH_READ_ONLY_OPTIMAL`은 깊이 첨부 읽기와 셰이더 샘플링을 함께 허용한다)
 
 `BufferState`(쓰기 버퍼):
 

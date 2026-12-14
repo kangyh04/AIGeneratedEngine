@@ -11,10 +11,12 @@
 
 namespace CustomEngine
 {
+	class SaveMenu;
+
 	// Saving and loading the whole demo (Scene::SaveModule): F5 saves into a new slot, F9 loads the slot that was saved last, and F6
 	// shows and hides a list of the slots below the frame stats, with a picture of each (SaveMenu). `guide` is the game object of
-	// the guide to the controls (UIDemo.h), which hides while the list is there.
-	void CreateSaveDemo(Scene::Level& level, Scene::GameObject& camera, Scene::GameObject& guide);
+	// the guide to the controls (UIDemo.h), which hides while the list is there. Returns the menu.
+	SaveMenu& CreateSaveDemo(Scene::Level& level, Scene::GameObject& camera, Scene::GameObject& guide);
 
 	// The keys and the list. The list has the slots that were saved last, as many as fit, each with its thumbnail, the time of the
 	// save, its summary and buttons that load and delete it; a slot that cannot be read has only the button that deletes it. How a
@@ -30,6 +32,9 @@ namespace CustomEngine
 
 		// From a button of the list: loads or deletes the slot in the Update of this frame.
 		void Choose(const std::string& slot, bool deletes);
+
+		// Shows the text in `status` for a few seconds and logs it.
+		void ShowStatus(const std::string& text);
 
 		PROPERTY() Scene::GameObject* camera = nullptr;
 		PROPERTY() Scene::GameObject* guide = nullptr;
@@ -50,7 +55,6 @@ namespace CustomEngine
 		void CloseList();
 		void RemoveTextures();
 		void AddThumbnail(const std::string& slot, const std::vector<std::byte>& png, float y);
-		void ShowStatus(const std::string& text);
 
 		STATE() bool m_waiting = false;	// For the result of a request, so also in the world that a load brings.
 		STATE() float m_statusSeconds = 0.0f;	// Until the status hides.

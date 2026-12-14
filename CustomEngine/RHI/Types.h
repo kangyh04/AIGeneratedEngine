@@ -99,14 +99,16 @@ namespace RHI
 	enum class TextureState
 	{
 		// Only as the state before: the contents are lost, but earlier GPU work on the texture still finishes first.
-		// New depth buffers, depth textures, multisampled textures and acquired swap chain images are in this state.
+		// New depth buffers, depth textures, render textures and acquired swap chain images are in this state.
 		Undefined,
 		RenderTarget,
 		DepthWrite,
 		// Only for an image of a swap chain.
 		Present,
-		// Read by pixel shaders. Only for a DepthTexture and a multisampled Texture.
+		// Read by pixel shaders. Only for a DepthTexture and a Texture of Device::CreateRenderTexture.
 		PixelShaderRead,
+		// Read by pixel and compute shaders. Only for a Texture of Device::CreateRenderTexture.
+		ShaderRead,
 		// Tested by draws that do not write it while pixel shaders read it. Only for a DepthBuffer.
 		DepthRead,
 	};

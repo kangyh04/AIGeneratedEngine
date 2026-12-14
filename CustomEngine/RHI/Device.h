@@ -44,11 +44,12 @@ namespace RHI
 		// The format is D32Float, the sample count 1 or c_multisampleCount.
 		virtual std::unique_ptr<DepthBuffer> CreateDepthBuffer(uint32_t width, uint32_t height, Format format, uint32_t sampleCount,
 			const char* name) = 0;
-		// A Texture with c_multisampleCount samples in each pixel, which pixel shaders read as Texture2DMS<float4>, linear also from an
-		// Srgb format. The format is B8G8R8A8Srgb, B8G8R8A8Unorm, R8G8B8A8Srgb or R8G8B8A8Unorm. BeginRendering clears it to the clear
-		// color: Direct3D 12 clears to another one more slowly, and its debug layer warns about it.
-		virtual std::unique_ptr<Texture> CreateMultisampledTexture(uint32_t width, uint32_t height, Format format, const Color& clearColor,
-			const char* name) = 0;
+		// A Texture that draws render into and pixel and compute shaders then read, linear also from an Srgb format: as
+		// Texture2D<float4> with a sample count of 1, as Texture2DMS<float4> with c_multisampleCount. The format is B8G8R8A8Srgb,
+		// B8G8R8A8Unorm, R8G8B8A8Srgb or R8G8B8A8Unorm, or R16G16B16A16Float for values beyond 0 to 1. BeginRendering clears it to
+		// the clear color: Direct3D 12 clears to another one more slowly, and its debug layer warns about it.
+		virtual std::unique_ptr<Texture> CreateRenderTexture(uint32_t width, uint32_t height, Format format, uint32_t sampleCount,
+			const Color& clearColor, const char* name) = 0;
 		// A DepthTexture of `slices` slices, from 1 to c_maxTextureSlices, each width x height texels with the limits of CreateTexture.
 		// The format is D32Float.
 		virtual std::unique_ptr<DepthTexture> CreateDepthTexture(uint32_t width, uint32_t height, uint32_t slices, Format format,
@@ -107,7 +108,8 @@ namespace RHI
 		// Copies to the CPU what the work submitted so far leaves in the buffer, stride * count bytes, or in the texture, which that
 		// work leaves in TextureState::Present and gets back in it: a swap chain image after SubmitFrame and before Present.
 		// Each waits for the GPU, so it costs a stall: outside BeginFrame and SubmitFrame, for the frames that need it. Throws
-		// std::invalid_argument while a frame is recorded or for a multisampled texture, and std::runtime_error once the device is lost.
+		// std::invalid_argument while a frame is recorded or for a texture of CreateRenderTexture, and std::runtime_error once the
+		// device is lost.
 		virtual std::vector<std::byte> ReadBuffer(const WritableBuffer& buffer) = 0;
 		virtual TexturePixels ReadTexture(const Texture& texture) = 0;
 

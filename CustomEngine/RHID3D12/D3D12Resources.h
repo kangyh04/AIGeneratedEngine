@@ -84,17 +84,18 @@ namespace RHI
 	public:
 		// An image of a swap chain, which releases it at once, as ResizeBuffers needs. The owner of the view keeps the descriptor heap.
 		D3D12Texture(ComPtr<ID3D12Resource> resource, D3D12_CPU_DESCRIPTOR_HANDLE view);
-		// A multisampled texture. Checks the format.
-		D3D12Texture(D3D12Device& device, uint32_t width, uint32_t height, Format format, const Color& clearColor, const char* name);
+		// A render texture. Checks the arguments.
+		D3D12Texture(D3D12Device& device, uint32_t width, uint32_t height, Format format, uint32_t sampleCount, const Color& clearColor,
+			const char* name);
 		~D3D12Texture() override;
 
 		uint32_t GetBindlessIndex() const override;
 		ID3D12Resource& GetResource() const { return *m_resource.Get(); }
 		D3D12_CPU_DESCRIPTOR_HANDLE GetView() const { return m_view; }
-		bool IsMultisampled() const { return m_device != nullptr; }
+		bool IsRenderTexture() const { return m_device != nullptr; }
 
 	private:
-		D3D12Device* m_device = nullptr;	// Of a multisampled texture, with the two members below it.
+		D3D12Device* m_device = nullptr;	// Of a render texture, with the two members below it.
 		uint32_t m_bindlessIndex = 0;
 		// Not kept for the GPU, which never reads it: recording a command copies the view.
 		ComPtr<ID3D12DescriptorHeap> m_viewHeap;

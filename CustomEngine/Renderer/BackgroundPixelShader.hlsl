@@ -1,7 +1,16 @@
 #include "Background.hlsli"
+#include "DrawConstants.hlsli"
 #include "Lighting.hlsli"
 
-// The environment in the direction of the pixel, with the exposure and tone mapping of the surfaces.
+// Matches BackgroundDrawConstants in EnvironmentPass.cpp.
+struct BackgroundDrawConstants
+{
+	uint frameConstants;
+};
+
+DRAW_CONSTANTS(BackgroundDrawConstants, g_draw);
+
+// The environment in the direction of the pixel, as light like that of the surfaces.
 float4 main(BackgroundVertexOutput input) : SV_Target
 {
 	StructuredBuffer<FrameConstants> frameConstants = ResourceDescriptorHeap[g_draw.frameConstants];
@@ -13,5 +22,5 @@ float4 main(BackgroundVertexOutput input) : SV_Target
 	TextureCube<float4> environment = ResourceDescriptorHeap[frame.specularEnvironment];
 	SamplerState environmentSampler = SamplerDescriptorHeap[frame.environmentSampler];
 	const float3 light = environment.SampleLevel(environmentSampler, direction, 0.0f).rgb * frame.environmentIntensity;
-	return float4(ToneMap(light), 1.0f);
+	return SceneLight(light, frame);
 }

@@ -11,6 +11,7 @@
 #include "..\Plugins\Particles\ParticleSimulation.h"
 #include "..\Plugins\Particles\ParticleSystem.h"
 #include "..\Physics\TriangleMesh.h"
+#include "..\Environments\EnvironmentFile.h"
 #include "..\Environments\Half.h"
 #include "..\Fonts\FontFile.h"
 #include "..\Meshes\MeshFile.h"
@@ -19,8 +20,11 @@
 #include "..\Renderer\SpritePass.h"
 #include "..\Renderer\WorldRenderer.h"
 #include "..\Scene\CameraComponent.h"
+#include "..\Scene\EnvironmentComponent.h"
 #include "..\Scene\LightComponents.h"
 #include "..\Scene\MeshRenderer.h"
+#include "..\Scene\PostProcessComponent.h"
+#include "..\Scene\SkinnedMeshRenderer.h"
 #include "..\Scene\World.h"
 #include "..\Scene\WorldSnapshot.h"
 #include "..\Spatial\SpatialModule.h"
@@ -47,6 +51,7 @@
 #include "ParticleSortKeysComputeShader.h"
 #include "ParticleSortStepComputeShader.h"
 #include "ParticleSpawnComputeShader.h"
+#include "ReadTextureComputeShader.h"
 #include "ResolvePixelShader.h"
 #include "ReverseAddComputeShader.h"
 #include "SampleDepthPixelShader.h"
@@ -1849,14 +1854,14 @@ namespace
 			CheckThrows<std::invalid_argument>([&] { device.CreateDepthBuffer(c_size, c_size, RHI::Format::D32Float, count, "Test"); },
 				"a depth buffer with another sample count than 1 and c_multisampleCount throws");
 		}
-		for (const RHI::Format format : { RHI::Format::D32Float, RHI::Format::R16G16B16A16Float, RHI::Format::BC7Srgb })
+		for (const RHI::Format format : { RHI::Format::D32Float, RHI::Format::R16G16Float, RHI::Format::BC7Srgb })
 		{
-			CheckThrows<std::invalid_argument>([&] { device.CreateMultisampledTexture(c_size, c_size, format, clearColor, "Test"); },
+			CheckThrows<std::invalid_argument>([&] { device.CreateRenderTexture(c_size, c_size, format, RHI::c_multisampleCount, clearColor, "Test"); },
 				"a multisampled texture of another format than 8 bit colors throws");
 		}
 		const auto create = [&]
 		{
-			return device.CreateMultisampledTexture(c_size, c_size, c_testTargetFormat, clearColor, "Test multisampled texture");
+			return device.CreateRenderTexture(c_size, c_size, c_testTargetFormat, RHI::c_multisampleCount, clearColor, "Test multisampled texture");
 		};
 		device.WaitForGpu();
 		std::unique_ptr<RHI::Texture> samples = create();
@@ -1891,6 +1896,236 @@ namespace
 		device.SubmitFrame();
 	}
 
+	// Draws and clears to values beyond 0 to 1 and an alpha of their own in a render texture, and reads them back with a shader.
+	void TestRenderTexture(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr uint32_t c_width = 2;
+		constexpr uint32_t c_height = 1;
+		constexpr RHI::Format c_format = RHI::Format::R16G16B16A16Float;
+		const RHI::Color clearColor = { 4.0f, 2.0f, 32768.0f, 0.5f };
+		// Drawn into the first pixel with blending over the clear color: the color and 1 - 0.25 of the clear color.
+		constexpr std::array<float, 4> c_color = { 4096.0f, 6.0f, 0.0f, 0.25f };	// Alpha not premultiplied.
+		constexpr std::array<float, 4> c_blended = { 1027.0f, 3.0f, 24576.0f, 0.625f };
+
+		const auto create = [&](uint32_t width, uint32_t height, RHI::Format format, uint32_t samples)
+		{
+			return device.CreateRenderTexture(width, height, format, samples, clearColor, "Test render texture");
+		};
+		for (const uint32_t count : { 0u, 2u, 8u })
+		{
+			CheckThrows<std::invalid_argument>([&] { create(c_width, c_height, c_format, count); },
+				"a render texture with another sample count than 1 and c_multisampleCount throws");
+		}
+		for (const RHI::Format format : { RHI::Format::D32Float, RHI::Format::R8Unorm, RHI::Format::R16G16Float, RHI::Format::BC7Srgb })
+		{
+			CheckThrows<std::invalid_argument>([&] { create(c_width, c_height, format, sampleCount); }, "a render texture of another format throws");
+		}
+		CheckThrows<std::invalid_argument>([&] { create(0, c_height, c_format, sampleCount); }, "a render texture without width throws");
+		CheckThrows<std::invalid_argument>([&] { create(c_width, 0, c_format, sampleCount); }, "a render texture without height throws");
+
+		device.WaitForGpu();
+		std::unique_ptr<RHI::Texture> texture = create(c_width, c_height, c_format, sampleCount);
+		const uint32_t index = texture->GetBindlessIndex();
+		texture.reset();
+		device.WaitForGpu();
+		texture = create(c_width, c_height, c_format, sampleCount);
+		Check(texture->GetBindlessIndex() == index, "a destroyed render texture gives its index back after the GPU is done");
+		CheckThrows<std::invalid_argument>([&] { device.ReadTexture(*texture); }, "ReadTexture of a render texture throws");
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, clearColor, c_format);
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, sampleCount,
+			"Test depth buffer");
+		const std::array<std::byte, c_bytesPerPixel> white = { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
+		const std::unique_ptr<RHI::SampledTexture> whiteTexture = device.CreateTextureArray(1, 1, 1, 1, RHI::Format::R8G8B8A8Unorm, white,
+			"Test white texture");
+		RHI::GraphicsPipelineDesc desc = { {}, std::as_bytes(std::span(g_SpriteMeshShader)), std::as_bytes(std::span(g_SpritePixelShader)),
+			c_format, RHI::Format::D32Float, RHI::BlendMode::PremultipliedAlpha, RHI::DepthMode::TestAndWrite, RHI::CullMode::None };
+		desc.SampleCount = sampleCount;
+		const std::unique_ptr<RHI::GraphicsPipeline> drawPipeline = device.CreateGraphicsPipeline(desc, "Test draw pipeline");
+		const std::unique_ptr<RHI::GraphicsPipeline> averagePipeline = CreateResolvePipeline(device, c_format);
+		const std::unique_ptr<RHI::GraphicsPipeline> samplePipeline = device.CreateGraphicsPipeline({ {},
+			std::as_bytes(std::span(g_SpriteMeshShader)), std::as_bytes(std::span(g_SampleTexturePixelShader)), c_format, std::nullopt,
+			RHI::BlendMode::None, RHI::DepthMode::Off, RHI::CullMode::None }, "Test sample pipeline");
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		for (const RHI::TextureState state : { RHI::TextureState::Present, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead })
+		{
+			CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*texture, RHI::TextureState::RenderTarget, state); },
+				"a render texture in a state of another texture throws");
+		}
+		commandList.TextureBarrier(*texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(*texture, clearColor, *depthBuffer);
+		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(c_width), static_cast<float>(c_height) });
+		commandList.SetScissorRect({ 0, 0, 1, c_height });
+		commandList.SetPipeline(*drawPipeline);
+		const SpriteDrawConstants constants =
+		{
+			.transform = { { 2.0f, 0.0f, 0.0f, -1.0f }, { 0.0f, -2.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 0.5f }, { 0.0f, 0.0f, 0.0f, 1.0f } },
+			.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+			.color = { c_color[0], c_color[1], c_color[2], c_color[3] },
+			.texture = whiteTexture->GetBindlessIndex(),
+			.textureSampler = RHI::c_pointClampSampler,
+		};
+		commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+		commandList.DispatchMesh(1);
+		commandList.EndRendering();
+		commandList.TextureBarrier(*texture, RHI::TextureState::RenderTarget, RHI::TextureState::PixelShaderRead);
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.BeginRendering(*target.Texture);
+		commandList.SetScissorRect({ 0, 0, c_width, c_height });
+		if (sampleCount > 1)
+		{
+			DrawResolve(commandList, *averagePipeline, *texture);
+		}
+		else
+		{
+			commandList.SetPipeline(*samplePipeline);
+			for (uint32_t pixel = 0; pixel < c_width; pixel++)
+			{
+				SampleDrawConstants sample =
+				{
+					.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+					.coordinates = { (pixel + 0.5f) / c_width, 0.5f },
+					.texture = texture->GetBindlessIndex(),
+					.textureSampler = RHI::c_pointClampSampler,
+				};
+				std::memcpy(sample.transform, constants.transform, sizeof(sample.transform));
+				commandList.SetScissorRect({ pixel, 0, 1, c_height });
+				commandList.SetDrawConstants(std::as_bytes(std::span(&sample, 1)));
+				commandList.DispatchMesh(1);
+			}
+		}
+		commandList.EndRendering();
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+
+		const std::vector<std::byte> bytes = ReadTexture(native, *target.Resource.Get());
+		std::array<uint16_t, c_width * 4> halves = {};
+		std::memcpy(halves.data(), bytes.data(), sizeof(halves));
+		const std::array<float, c_width * 4> expected = { c_blended[0], c_blended[1], c_blended[2], c_blended[3], clearColor.Red, clearColor.Green,
+			clearColor.Blue, clearColor.Alpha };
+		for (size_t i = 0; i < expected.size(); i++)
+		{
+			Check(halves[i] == Environments::ToHalf(expected[i]), std::format("with {} samples channel {} of pixel {} of a render texture is {}, not {}",
+				sampleCount, i % 4, i / 4, expected[i], Environments::FromHalf(halves[i])).c_str());
+		}
+	}
+
+	// A compute shader reads what draws left in a render texture, in a frame that then draws more into it and reads it again.
+	void TestComputeReadsRenderTexture(RHI::Device& device, uint32_t sampleCount)
+	{
+		// Matches ReadTextureConstants in ReadTextureComputeShader.hlsl.
+		struct ReadTextureConstants
+		{
+			uint32_t texture;
+			uint32_t sampleCount;
+			uint32_t destination;
+			uint32_t count;
+		};
+		using Color = std::array<float, 4>;
+		constexpr uint32_t c_width = 2;
+		constexpr RHI::Format c_format = RHI::Format::R16G16B16A16Float;
+		const RHI::Color clearColor = { 4.0f, 2.0f, 32768.0f, 0.5f };
+		constexpr Color c_cleared = { 4.0f, 2.0f, 32768.0f, 0.5f };
+		constexpr Color c_drawn = { 4096.0f, 6.0f, 0.0f, 0.25f };
+		// Where the samples of a pixel lie along x: the center, or the standard sample pattern of Direct3D 12 and Vulkan.
+		constexpr float c_center[] = { 0.5f };
+		constexpr float c_pattern[] = { 0.375f, 0.875f, 0.125f, 0.625f };
+		const std::span<const float> positions = sampleCount > 1 ? std::span<const float>(c_pattern) : std::span<const float>(c_center);
+		const uint32_t count = c_width * sampleCount;
+
+		const std::unique_ptr<RHI::Texture> texture = device.CreateRenderTexture(c_width, 1, c_format, sampleCount, clearColor, "Test render texture");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, 1, RHI::Format::D32Float, sampleCount, "Test depth buffer");
+		const std::array<std::unique_ptr<RHI::WritableBuffer>, 2> results = {
+			device.CreateWritableBuffer(sizeof(Color), count, {}, "Test first result"), device.CreateWritableBuffer(sizeof(Color), count, {}, "Test second result") };
+		const std::unique_ptr<RHI::ComputePipeline> readPipeline =
+			device.CreateComputePipeline(std::as_bytes(std::span(g_ReadTextureComputeShader)), "Test read texture pipeline");
+		const std::array<std::byte, c_bytesPerPixel> white = { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
+		const std::unique_ptr<RHI::SampledTexture> whiteTexture = device.CreateTextureArray(1, 1, 1, 1, RHI::Format::R8G8B8A8Unorm, white,
+			"Test white texture");
+		RHI::GraphicsPipelineDesc desc = { {}, std::as_bytes(std::span(g_SpriteMeshShader)), std::as_bytes(std::span(g_SpritePixelShader)),
+			c_format, std::nullopt, RHI::BlendMode::None, RHI::DepthMode::Off, RHI::CullMode::None };
+		desc.SampleCount = sampleCount;
+		const std::unique_ptr<RHI::GraphicsPipeline> drawPipeline = device.CreateGraphicsPipeline(desc, "Test draw pipeline");
+
+		// Fills the samples left of an edge in pixels.
+		RHI::CommandList& commandList = device.BeginFrame();
+		const auto fill = [&](float edge)
+		{
+			const SpriteDrawConstants constants =
+			{
+				.transform = { { 2.0f * edge / c_width, 0.0f, 0.0f, -1.0f }, { 0.0f, -2.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 0.5f },
+					{ 0.0f, 0.0f, 0.0f, 1.0f } },
+				.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+				.color = { c_drawn[0] / c_drawn[3], c_drawn[1] / c_drawn[3], c_drawn[2] / c_drawn[3], c_drawn[3] },	// Alpha not premultiplied.
+				.texture = whiteTexture->GetBindlessIndex(),
+				.textureSampler = RHI::c_pointClampSampler,
+			};
+			commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(c_width), 1.0f });
+			commandList.SetScissorRect({ 0, 0, c_width, 1 });
+			commandList.SetPipeline(*drawPipeline);
+			commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+			commandList.DispatchMesh(1);
+		};
+		const auto read = [&](const RHI::WritableBuffer& result)
+		{
+			const ReadTextureConstants constants = { texture->GetBindlessIndex(), sampleCount, result.GetWritableIndex(), count };
+			commandList.SetPipeline(*readPipeline);
+			commandList.SetComputeConstants(std::as_bytes(std::span(&constants, 1)));
+			commandList.Dispatch(1, 1, 1);
+		};
+		constexpr std::array<float, 2> c_edges = { 0.7f, 1.7f };
+		commandList.TextureBarrier(*texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(*texture, clearColor, *depthBuffer);
+		commandList.EndRendering();
+		commandList.BeginRendering(*texture);
+		fill(c_edges[0]);
+		commandList.EndRendering();
+		commandList.TextureBarrier(*texture, RHI::TextureState::RenderTarget, RHI::TextureState::ShaderRead);
+		read(*results[0]);
+		commandList.TextureBarrier(*texture, RHI::TextureState::ShaderRead, RHI::TextureState::RenderTarget);
+		commandList.BeginRendering(*texture);
+		fill(c_edges[1]);
+		commandList.EndRendering();
+		commandList.TextureBarrier(*texture, RHI::TextureState::RenderTarget, RHI::TextureState::ShaderRead);
+		read(*results[1]);
+		device.SubmitFrame();
+
+		for (size_t result = 0; result < results.size(); result++)
+		{
+			const std::vector<std::byte> bytes = device.ReadBuffer(*results[result]);
+			std::vector<Color> colors(count);
+			std::memcpy(colors.data(), bytes.data(), bytes.size());
+			for (uint32_t i = 0; i < count; i++)
+			{
+				const bool drawn = i / sampleCount + positions[i % sampleCount] < c_edges[result];
+				Check(colors[i] == (drawn ? c_drawn : c_cleared), std::format("with {} samples a compute shader reads the {} color in sample {} of "
+					"pixel {} in read {}", sampleCount, drawn ? "drawn" : "cleared", i % sampleCount, i / sampleCount, result).c_str());
+			}
+		}
+	}
+
+	// Only a render texture has TextureState::ShaderRead.
+	void TestShaderReadArguments(RHI::Device& device)
+	{
+		const TestRenderTarget target = CreateRenderTarget(static_cast<RHI::D3D12Device&>(device), 1, 1, {});
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(1, 1, RHI::Format::D32Float, 1, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthTexture> depthTexture = device.CreateDepthTexture(1, 1, 1, RHI::Format::D32Float, "Test depth texture");
+		RHI::CommandList& commandList = device.BeginFrame();
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::ShaderRead); },
+			"an image of a swap chain that compute shaders read throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*target.Texture, RHI::TextureState::ShaderRead, RHI::TextureState::RenderTarget); },
+			"an image of a swap chain that compute shaders have read throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::ShaderRead); },
+			"a depth buffer that compute shaders read throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*depthTexture, RHI::TextureState::DepthWrite, RHI::TextureState::ShaderRead); },
+			"a depth texture that compute shaders read throws");
+		device.SubmitFrame();
+	}
+
 	// Draws a white shape with slanted sides on black, averages its samples if there are several, and then draws a gray quad into a
 	// corner of the result, without a depth buffer. The sides have the linear averages of black and white samples, encoded to sRGB.
 	void TestMultisampledEdges(RHI::Device& device, uint32_t sampleCount)
@@ -1907,7 +2142,7 @@ namespace
 		const RHI::Color black = { 0.0f, 0.0f, 0.0f, 1.0f };
 		const TestRenderTarget target = CreateRenderTarget(native, c_size, c_size, black, c_format);
 		const std::unique_ptr<RHI::Texture> samples = multisampled ?
-			device.CreateMultisampledTexture(c_size, c_size, c_format, black, "Test multisampled texture") : nullptr;
+			device.CreateRenderTexture(c_size, c_size, c_format, sampleCount, black, "Test multisampled texture") : nullptr;
 		RHI::Texture& scene = multisampled ? *samples : *target.Texture;
 		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_size, c_size, RHI::Format::D32Float, sampleCount,
 			"Test depth buffer");
@@ -2015,8 +2250,8 @@ namespace
 		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
 		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, clearColor);
-		const std::unique_ptr<RHI::Texture> samples = device.CreateMultisampledTexture(c_width, c_height, c_testTargetFormat, clearColor,
-			"Test multisampled texture");
+		const std::unique_ptr<RHI::Texture> samples = device.CreateRenderTexture(c_width, c_height, c_testTargetFormat, RHI::c_multisampleCount,
+			clearColor, "Test multisampled texture");
 		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float,
 			RHI::c_multisampleCount, "Test multisampled depth buffer");
 		const std::array<std::byte, c_bytesPerPixel> white = { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
@@ -3938,6 +4173,2014 @@ namespace
 		}
 	}
 
+	// Khronos PBR Neutral, as the README.md of PBR_Neutral in KhronosGroup/ToneMapping gives it.
+	std::array<double, 3> PbrNeutral(std::array<double, 3> color)
+	{
+		constexpr double c_startCompression = 0.8 - 0.04;
+		const double least = std::min({ color[0], color[1], color[2] });
+		const double offset = least < 0.08 ? least - 6.25 * least * least : 0.04;
+		for (double& channel : color)
+		{
+			channel -= offset;
+		}
+		const double peak = std::max({ color[0], color[1], color[2] });
+		if (peak < c_startCompression)
+		{
+			return color;
+		}
+		constexpr double c_range = 1.0 - c_startCompression;
+		const double newPeak = 1.0 - c_range * c_range / (peak + c_range - c_startCompression);
+		const double white = 1.0 - 1.0 / (0.15 * (peak - newPeak) + 1.0);
+		for (double& channel : color)
+		{
+			channel = std::lerp(channel * newPeak / peak, newPeak, white);
+		}
+		return color;
+	}
+
+	// The properties of a Scene::PostProcessComponent.
+	struct Grading
+	{
+		const char* name = "";
+		float exposure = 1.3f;	// The defaults are those of the component.
+		float contrast = 1.0f;
+		float saturation = 1.0f;
+		float temperature = 0.0f;
+		Math::Vector3 colorFilter = { 1.0f, 1.0f, 1.0f };
+		float vignette = 0.0f;
+
+		void AddTo(Scene::GameObject& gameObject) const
+		{
+			Scene::PostProcessComponent& component = *gameObject.AddComponent<Scene::PostProcessComponent>();
+			component.exposure = exposure;
+			component.contrast = contrast;
+			component.saturation = saturation;
+			component.temperature = temperature;
+			component.colorFilter = colorFilter;
+			component.vignette = vignette;
+		}
+
+		// What a linear color, light or a color that shows as it is, becomes at a pixel of the image: one step of the component after
+		// the other.
+		std::array<double, 3> Apply(std::array<double, 3> color, bool light, uint32_t x, uint32_t y) const
+		{
+			constexpr std::array<double, 3> c_luminance = { 0.2126, 0.7152, 0.0722 };	// Rec. 709.
+			constexpr double c_middleGray = 0.18;
+			const auto luminance = [&](const std::array<double, 3>& c) { return c[0] * c_luminance[0] + c[1] * c_luminance[1] + c[2] * c_luminance[2]; };
+			if (light)
+			{
+				for (double& channel : color)
+				{
+					channel = std::min(channel * exposure, static_cast<double>(Environments::c_maxHalf));
+				}
+				color = PbrNeutral(color);
+			}
+			const std::array<double, 3> gains = { std::exp2(0.5 * temperature), 1.0, std::exp2(-0.5 * temperature) };
+			for (size_t i = 0; i < color.size(); i++)
+			{
+				color[i] *= gains[i] / luminance(gains);
+			}
+			const double gray = luminance(color);
+			const std::array<double, 3> filter = { colorFilter.x, colorFilter.y, colorFilter.z };
+			const double u = 2.0 * (x + 0.5) / c_worldImageSize - 1.0;
+			const double v = 2.0 * (y + 0.5) / c_worldImageSize - 1.0;
+			const double corner = (u * u + v * v) / 2.0;
+			for (size_t i = 0; i < color.size(); i++)
+			{
+				color[i] = std::lerp(gray, color[i], static_cast<double>(saturation)) * filter[i];
+				color[i] = c_middleGray * std::pow(std::max(color[i], 0.0) / c_middleGray, static_cast<double>(contrast));
+				color[i] = std::clamp(color[i], 0.0, 1.0) * (1.0 - std::min(vignette, 1.0f) * corner);
+			}
+			return color;
+		}
+	};
+
+	// The scene light, its tone mapping and the post-processing of the camera, in a world with a glowing surface on the left half of
+	// the image, an opaque sprite in the top right quarter and the background below it, and a screen sprite and a button over the
+	// surface.
+	void TestPostProcess(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr std::array<double, 3> c_emissive = { 0.8, 0.3, 0.1 };
+		constexpr std::array<double, 3> c_spriteColor = { 0.5, 0.5, 0.5 };
+		constexpr std::array<double, 3> c_background = { c_worldBackgroundColor.Red, c_worldBackgroundColor.Green, c_worldBackgroundColor.Blue };
+		constexpr int c_tolerance = 1;
+		constexpr uint32_t c_overlaySize = 24;
+		constexpr uint32_t c_overlayLeft = 4;
+		constexpr std::array<uint32_t, 2> c_overlayTops = { 4, 100 };	// Of the screen sprite and the button.
+		const float viewHalf = std::tan(35.0f * std::numbers::pi_v<float> / 180.0f);	// Of the view 1 m before the camera.
+
+		const TemporaryAssets assets;
+		const auto writeSurface = [&](std::string_view name, const Math::Vector3& emissive)
+		{
+			assets.Write(name, Meshes::SaveMesh(ViewQuad({ .baseColor = { 0.0f, 0.0f, 0.0f, 1.0f }, .roughness = 1.0f, .emissive = emissive }, 1.0f)));
+		};
+		writeSurface("Surface.mesh", { static_cast<float>(c_emissive[0]), static_cast<float>(c_emissive[1]), static_cast<float>(c_emissive[2]) });
+		writeSurface("White.mesh", { 1.0f, 1.0f, 1.0f });
+		writeSurface("Dim.mesh", { 0.0125f, 0.0125f, 0.0125f });
+		assets.Write("White.png", Sprites::EncodeOpaquePng({ 8, 8, std::vector<std::byte>(8 * 8 * c_bytesPerPixel, std::byte{ 255 }) }));
+		assets.WriteText("White.json", R"({ "format": "CustomEngine.SpriteSheet", "version": 1, "image": "White.png", "filter": "point",
+  "frames": [{ "name": "center", "x": 0, "y": 0, "width": 8, "height": 8, "pivot": [0.5, 0.5] },
+    { "name": "corner", "x": 0, "y": 0, "width": 8, "height": 8, "pivot": [0, 0] }] })");
+		CustomEngine::WorldRenderer renderer(device, c_testTargetFormat, sampleCount, assets.root, {});
+		renderer.SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
+
+		const auto draw = [&](auto build)
+		{
+			Scene::World world;
+			world.AddModule(CustomEngine::CreateNullInputModule());
+			world.AddModule(UI::CreateUIModule(world));
+			world.AddModule(Spatial::CreateSpatialModule(world, assets.root));
+			Scene::Level& level = world.AddLevel();
+			Scene::GameObject& camera = *level.CreateGameObject("Camera");
+			camera.AddComponent<Scene::CameraComponent>();
+			build(level, camera);
+			return RenderWorld(device, renderer, world).pixels;
+		};
+		const auto addMesh = [](Scene::Level& level, const char* mesh, const Math::Vector3& position, const Math::Vector3& scale)
+		{
+			Scene::GameObject& gameObject = *level.CreateGameObject(mesh);
+			gameObject.transform.position = position;
+			gameObject.transform.scale = scale;
+			gameObject.AddComponent<Scene::MeshRenderer>()->mesh = mesh;
+			return &gameObject;
+		};
+		// A quad of 0.6 m that faces the camera.
+		const auto addSprite = [](Scene::Level& level, const Math::Vector3& position, const Math::Vector4& color)
+		{
+			Scene::GameObject& gameObject = *level.CreateGameObject("World sprite");
+			gameObject.transform.position = position;
+			Sprites::SpriteRenderer& sprite = *gameObject.AddComponent<Sprites::SpriteRenderer>();
+			sprite.sheet = "White.json";
+			sprite.frame = "center";
+			sprite.pixelsPerUnit = 8.0f / 0.6f;
+			sprite.color = color;
+			return &sprite;
+		};
+		const auto build = [&](Scene::Level& level)
+		{
+			addMesh(level, "Surface.mesh", { -0.5f * viewHalf, 0.0f, 0.0f }, { 0.5f, 1.0f, 1.0f });
+			addSprite(level, { 0.5f * viewHalf, 0.5f * viewHalf, -1.0f }, { static_cast<float>(c_spriteColor[0]), static_cast<float>(c_spriteColor[1]),
+				static_cast<float>(c_spriteColor[2]), 1.0f });
+			Sprites::ScreenSprite& screen = *level.CreateGameObject("Screen sprite")->AddComponent<Sprites::ScreenSprite>();
+			screen.sheet = "White.json";
+			screen.frame = "corner";
+			screen.position = { c_overlayLeft, static_cast<float>(c_overlayTops[0]) };
+			screen.scale = c_overlaySize / 8.0f;
+			screen.color = { 0.2f, 0.9f, 0.4f, 1.0f };
+			Scene::GameObject& buttonObject = *level.CreateGameObject("Button");
+			UI::ScreenRect& rect = *buttonObject.AddComponent<UI::ScreenRect>();
+			rect.position = { c_overlayLeft, static_cast<float>(c_overlayTops[1]) };
+			rect.size = { c_overlaySize, c_overlaySize };
+			buttonObject.AddComponent<UI::Button>()->normalColor = { 0.3f, 0.6f, 0.1f, 1.0f };
+		};
+		const auto pixelAt = [](std::span<const std::byte> pixels, uint32_t x, uint32_t y)
+		{
+			const std::span<const std::byte> pixel = pixels.subspan((size_t{ y } * c_worldImageSize + x) * c_bytesPerPixel);
+			return std::array<int, 3>{ static_cast<int>(pixel[0]), static_cast<int>(pixel[1]), static_cast<int>(pixel[2]) };
+		};
+
+		struct Place
+		{
+			const char* name;
+			uint32_t x;
+			uint32_t y;
+			const std::array<double, 3>& color;
+			bool light;
+		};
+		const Place places[] = { { "the surface", 32, 64, c_emissive, true }, { "the surface at a side", 0, 64, c_emissive, true },
+			{ "the world sprite", 96, 32, c_spriteColor, false }, { "the background in the center", 65, 66, c_background, false },
+			{ "the background in a corner", 127, 127, c_background, false } };
+		const Grading gradings[] = {
+			{ .name = "the defaults" },
+			{ .name = "exposure 0.5", .exposure = 0.5f },
+			{ .name = "exposure 0", .exposure = 0.0f },
+			{ .name = "light above the largest half", .exposure = 1e6f },
+			{ .name = "saturation 0", .saturation = 0.0f },
+			{ .name = "saturation 1.8", .saturation = 1.8f },
+			{ .name = "temperature 1", .temperature = 1.0f },
+			{ .name = "temperature -1", .temperature = -1.0f },
+			{ .name = "a temperature beyond a float", .temperature = 400.0f },
+			{ .name = "contrast 1.3", .contrast = 1.3f },
+			{ .name = "contrast 0.6", .contrast = 0.6f },
+			{ .name = "contrast 0", .contrast = 0.0f },
+			{ .name = "contrast 0 of black", .exposure = 0.0f, .contrast = 0.0f },
+			{ .name = "a color filter", .colorFilter = { 0.5f, 1.0f, 0.2f } },
+			{ .name = "a black color filter", .colorFilter = { 0.0f, 0.0f, 0.0f } },
+			{ .name = "vignette 0.5", .vignette = 0.5f },
+			{ .name = "vignette 3", .vignette = 3.0f },
+			{ .name = "all settings", .exposure = 0.9f, .contrast = 1.2f, .saturation = 0.6f, .temperature = -0.7f, .colorFilter = { 3.0f, 2.5f, 2.0f },
+				.vignette = 0.6f },
+		};
+		const std::vector<std::byte> plain = draw([&](Scene::Level& level, Scene::GameObject&) { build(level); });
+		for (const Grading& grading : gradings)
+		{
+			const std::vector<std::byte> pixels = draw([&](Scene::Level& level, Scene::GameObject& camera)
+			{
+				build(level);
+				grading.AddTo(camera);
+			});
+			for (const Place& place : places)
+			{
+				const std::array<int, 3> actual = pixelAt(pixels, place.x, place.y);
+				const std::array<double, 3> color = grading.Apply(place.color, place.light, place.x, place.y);
+				bool same = true;
+				for (size_t i = 0; i < color.size(); i++)
+				{
+					same = same && std::abs(actual[i] - static_cast<int>(std::lround(color[i] * 255.0))) <= c_tolerance;
+				}
+				Check(same, std::format("with {} samples and {}, {} is ({:.1f}, {:.1f}, {:.1f}), not ({}, {}, {})", sampleCount, grading.name, place.name,
+					color[0] * 255.0, color[1] * 255.0, color[2] * 255.0, actual[0], actual[1], actual[2]).c_str());
+			}
+			size_t changed = 0;
+			for (const uint32_t top : c_overlayTops)
+			{
+				for (uint32_t y = top; y < top + c_overlaySize; y++)
+				{
+					for (uint32_t x = c_overlayLeft; x < c_overlayLeft + c_overlaySize; x++)
+					{
+						changed += pixelAt(pixels, x, y) == pixelAt(plain, x, y) ? 0 : 1;
+					}
+				}
+			}
+			Check(changed == 0, std::format("{} leaves the screen sprite and the button as they are: {} pixels changed", grading.name, changed).c_str());
+		}
+		Check(draw([&](Scene::Level& level, Scene::GameObject& camera)
+		{
+			build(level);
+			camera.AddComponent<Scene::PostProcessComponent>();
+		}) == plain, "a camera without post-processing draws the picture of a new component");
+		const std::array<double, 3> surface = Grading{}.Apply(c_emissive, true, 32, 64);
+		const std::array<int, 3> plainSurface = pixelAt(plain, 32, 64);
+		Check(std::abs(plainSurface[0] - surface[0] * 255.0) <= c_tolerance && std::abs(plainSurface[1] - surface[1] * 255.0) <= c_tolerance &&
+			std::abs(plainSurface[2] - surface[2] * 255.0) <= c_tolerance, "a camera without post-processing draws with the default exposure");
+		const int surfaceRed = plainSurface[0];
+		Check(pixelAt(plain, c_overlayLeft + 1, c_overlayTops[0] + 1)[0] < surfaceRed - 50 &&
+			pixelAt(plain, c_overlayLeft + 1, c_overlayTops[1] + 1)[0] < surfaceRed - 50, "the screen sprite and the button draw over the surface");
+
+		// What has to hold whatever the formulas above say.
+		for (const float temperature : { 1.0f, -1.0f })
+		{
+			const std::array<int, 3> gray = pixelAt(draw([&](Scene::Level& level, Scene::GameObject& camera)
+			{
+				build(level);
+				Grading{ .temperature = temperature }.AddTo(camera);
+			}), 96, 32);
+			const double luminance = 0.2126 * gray[0] + 0.7152 * gray[1] + 0.0722 * gray[2];
+			Check((gray[0] > gray[2]) == (temperature > 0.0f) && std::abs(luminance - 127.5) <= c_tolerance, std::format("temperature {} turns gray "
+				"into ({}, {}, {}) with the luminance {:.1f}", temperature, gray[0], gray[1], gray[2], luminance).c_str());
+		}
+
+		Check(draw([&](Scene::Level& level, Scene::GameObject&)
+		{
+			const Grading other = { .exposure = 3.0f, .saturation = 0.0f, .vignette = 1.0f };
+			Scene::GameObject& off = *level.CreateGameObject("Camera that is off");
+			off.active = false;
+			off.AddComponent<Scene::CameraComponent>();
+			other.AddTo(off);
+			build(level);
+			other.AddTo(*level.CreateGameObject("No camera"));
+		}) == plain, "only the settings of the camera that draws count");
+
+		// Light that overflows a float on the way to the scene texture.
+		const std::array<int, 3> overflow = pixelAt(draw([&](Scene::Level& level, Scene::GameObject& camera)
+		{
+			build(level);
+			level.CreateGameObject("Light")->AddComponent<Scene::DirectionalLightComponent>()->intensity = std::numeric_limits<float>::max();
+			Grading{ .exposure = 1e10f }.AddTo(camera);
+		}), 32, 64);
+		Check(std::ranges::all_of(overflow, [](int channel) { return channel >= 250; }), std::format("light beyond a float is white: ({}, {}, {})",
+			overflow[0], overflow[1], overflow[2]).c_str());
+
+		// A translucent gray sprite over a brighter surface darkens it, however bright that is, and the other way around.
+		struct Cover
+		{
+			float exposure;	// The light of the surface.
+			float gray;
+			float alpha;
+		};
+		for (const Cover& cover : { Cover{ 1.0f, 0.3f, 0.5f }, Cover{ 2.0f, 0.3f, 0.5f }, Cover{ 2.0f, 0.1f, 0.2f }, Cover{ 2.0f, 0.1f, 0.9f },
+			Cover{ 16.0f, 0.5f, 0.6f }, Cover{ 0.1f, 0.9f, 0.3f }, Cover{ 0.3f, 0.95f, 0.8f } })
+		{
+			const std::vector<std::byte> pixels = draw([&](Scene::Level& level, Scene::GameObject& camera)
+			{
+				addMesh(level, "White.mesh", { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f });
+				addSprite(level, { 0.0f, 0.0f, -0.9f }, { cover.gray, cover.gray, cover.gray, cover.alpha })->translucent = true;
+				Grading{ .exposure = cover.exposure }.AddTo(camera);
+			});
+			const int surface = pixelAt(pixels, 4, 4)[0];
+			const int sprite = static_cast<int>(std::lround(cover.gray * 255.0f));
+			const std::array<int, 3> covered = pixelAt(pixels, 64, 64);
+			Check(std::ranges::all_of(covered, [&](int channel) { return channel > std::min(surface, sprite) && channel < std::max(surface, sprite); }),
+				std::format("a sprite of {} with alpha {} over a surface of {} is between them: {}", sprite, cover.alpha, surface, covered[0]).c_str());
+		}
+
+		// A side between a surface of brightness 16 and one of 0.2: its pixels are averages of the two tone mapped colors, where those of
+		// the light itself would be nearly as bright as the bright surface.
+		{
+			const Grading bright = { .exposure = 16.0f };
+			const std::vector<std::byte> pixels = draw([&](Scene::Level& level, Scene::GameObject& camera)
+			{
+				addMesh(level, "Dim.mesh", { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f });
+				// 1 m before its origin, so 0.9 m before the camera.
+				addMesh(level, "White.mesh", { 0.0f, 0.0f, 0.1f }, { 0.5f, 0.5f, 1.0f })->transform.rotation =
+					Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, 0.3f);
+				bright.AddTo(camera);
+			});
+			const double low = bright.Apply({ 0.0125, 0.0125, 0.0125 }, true, 64, 64)[0] * 255.0;
+			const double high = bright.Apply({ 1.0, 1.0, 1.0 }, true, 64, 64)[0] * 255.0;
+			std::array<size_t, RHI::c_multisampleCount + 1> averages = {};
+			size_t others = 0;
+			for (size_t pixel = 0; pixel < pixels.size(); pixel += c_bytesPerPixel)
+			{
+				const double samples = (static_cast<double>(pixels[pixel]) - low) / (high - low) * RHI::c_multisampleCount;
+				const double whole = std::round(samples);
+				const bool average = whole >= 0.0 && whole <= RHI::c_multisampleCount &&
+					std::abs(samples - whole) * (high - low) / RHI::c_multisampleCount <= c_tolerance;
+				(average ? averages[static_cast<size_t>(whole)] : others)++;
+			}
+			const bool multisampled = sampleCount > 1;
+			Check(others == 0 && averages.front() > 0 && averages.back() > 0 && (averages[1] > 0) == multisampled && (averages[2] > 0) == multisampled &&
+				(averages[3] > 0) == multisampled, std::format("with {} samples the sides of a very bright surface have {}, {}, {}, {} and {} pixels with 0 "
+				"to 4 bright samples, and {} of other colors", sampleCount, averages[0], averages[1], averages[2], averages[3], averages[4], others).c_str());
+		}
+	}
+
+	using Color3 = std::array<double, 3>;
+
+	// Linear colors in rows from the top, which reads past an edge take from it.
+	struct ColorImage
+	{
+		int width = 0;
+		int height = 0;
+		std::vector<Color3> colors;
+
+		// Each color from the column and the row of its pixel.
+		template <typename TColor>
+		static ColorImage Create(int width, int height, TColor color)
+		{
+			ColorImage image = { width, height, {} };
+			for (int y = 0; y < height; y++)
+			{
+				for (int x = 0; x < width; x++)
+				{
+					image.colors.push_back(color(x, y));
+				}
+			}
+			return image;
+		}
+
+		const Color3& At(int x, int y) const
+		{
+			return colors[static_cast<size_t>(std::clamp(y, 0, height - 1)) * width + std::clamp(x, 0, width - 1)];
+		}
+
+		// Between the centers of the four pixels around a position in pixels.
+		Color3 Sample(double x, double y) const
+		{
+			const double left = std::floor(x - 0.5);
+			const double top = std::floor(y - 0.5);
+			Color3 color = {};
+			for (int corner = 0; corner < 4; corner++)
+			{
+				const int right = corner % 2;
+				const int below = corner / 2;
+				const double part = std::abs(1 - right - (x - 0.5 - left)) * std::abs(1 - below - (y - 0.5 - top));
+				const Color3& pixel = At(static_cast<int>(left) + right, static_cast<int>(top) + below);
+				for (size_t i = 0; i < color.size(); i++)
+				{
+					color[i] += part * pixel[i];
+				}
+			}
+			return color;
+		}
+	};
+
+	double LargestChannel(const Color3& color)
+	{
+		return std::max({ color[0], color[1], color[2] });
+	}
+
+	// The bloom of a scene of these colors for each of its pixels, as Bloom.hlsli describes it, without the intensity.
+	ColorImage ExpectedBloom(const ColorImage& scene, double threshold)
+	{
+		const auto half = [](int size) { return (size + 1) / 2; };
+		const auto add = [](Color3& sum, const Color3& color, double factor)
+		{
+			for (size_t i = 0; i < sum.size(); i++)
+			{
+				sum[i] += factor * color[i];
+			}
+		};
+		std::vector<ColorImage> levels;
+		int width = half(scene.width);
+		int height = half(scene.height);
+		while (levels.size() < 6 && std::min(width, height) >= 2)
+		{
+			const ColorImage& source = levels.empty() ? scene : levels.back();
+			levels.push_back(ColorImage::Create(width, height, [&](int x, int y)
+			{
+				Color3 color = {};
+				if (levels.empty())
+				{
+					double weights = 0.0;
+					for (int i = 0; i < 4; i++)
+					{
+						const Color3& pixel = source.At(2 * x + i % 2, 2 * y + i / 2);
+						add(color, pixel, 1.0 / (1.0 + LargestChannel(pixel)));
+						weights += 1.0 / (1.0 + LargestChannel(pixel));
+					}
+					const double brightness = LargestChannel(color) / weights;
+					const double glow = brightness > 0.0 ? std::max(brightness - threshold, 0.0) / brightness : 0.0;
+					Color3 glowing = {};
+					add(glowing, color, glow / weights);
+					return glowing;
+				}
+				for (int i = 0; i < 9; i++)
+				{
+					const int column = i % 3 - 1;
+					const int row = i / 3 - 1;
+					const double weight = column == 0 && row == 0 ? 0.125 : column == 0 || row == 0 ? 0.0625 : 0.03125;
+					add(color, source.Sample(2 * x + 1 + 2 * column, 2 * y + 1 + 2 * row), weight);
+				}
+				for (int i = 0; i < 4; i++)
+				{
+					add(color, source.Sample(2 * x + 2 * (i % 2), 2 * y + 2 * (i / 2)), 0.125);
+				}
+				return color;
+			}));
+			width = half(width);
+			height = half(height);
+		}
+		for (size_t i = levels.size(); i-- > 1;)
+		{
+			const ColorImage& lower = levels[i];
+			ColorImage& upper = levels[i - 1];
+			upper = ColorImage::Create(upper.width, upper.height, [&](int x, int y)
+			{
+				Color3 color = upper.At(x, y);
+				for (int corner = 0; corner < 9; corner++)
+				{
+					const int column = corner % 3 - 1;
+					const int row = corner / 3 - 1;
+					add(color, lower.Sample((x + 0.5) / 2 + column, (y + 0.5) / 2 + row), (2 - std::abs(column)) * (2 - std::abs(row)) / 16.0);
+				}
+				return color;
+			});
+		}
+		return ColorImage::Create(scene.width, scene.height, [&](int x, int y)
+		{
+			Color3 color = {};
+			if (!levels.empty())
+			{
+				add(color, levels[0].Sample((x + 0.5) / 2, (y + 0.5) / 2), 1.0 / levels.size());
+			}
+			return color;
+		});
+	}
+
+	// What a camera sees that a test fills rectangle by rectangle, in pixels of a picture of this size from its top left corner, with
+	// surfaces that glow with a color of their own and with sprites. Around them is the background.
+	struct PictureWorld
+	{
+		struct Rect
+		{
+			float left;
+			float top;
+			float right;
+			float bottom;
+		};
+
+		PictureWorld(const TemporaryAssets& testAssets, uint32_t pictureWidth, uint32_t pictureHeight) :
+			assets(testAssets),
+			width(pictureWidth),
+			height(pictureHeight)
+		{
+			world.AddModule(CustomEngine::CreateNullInputModule());
+			world.AddModule(UI::CreateUIModule(world));
+			world.AddModule(Spatial::CreateSpatialModule(world, assets.root));
+			level = &world.AddLevel();
+			camera = level->CreateGameObject("Camera");
+			camera->AddComponent<Scene::CameraComponent>();
+			settings = camera->AddComponent<Scene::PostProcessComponent>();
+			assets.Write("White.png", Sprites::EncodeOpaquePng({ 8, 8, std::vector<std::byte>(8 * 8 * c_bytesPerPixel, std::byte{ 255 }) }));
+			assets.WriteText("White.json", R"({ "format": "CustomEngine.SpriteSheet", "version": 1, "image": "White.png", "filter": "point",
+  "frames": [{ "name": "center", "x": 0, "y": 0, "width": 8, "height": 8, "pivot": [0.5, 0.5] },
+    { "name": "corner", "x": 0, "y": 0, "width": 8, "height": 8, "pivot": [0, 0] }] })");
+		}
+
+		// The whole picture.
+		Rect All() const
+		{
+			return { 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height) };
+		}
+
+		// A surface of this emissive color, each channel from 0 to 1, at a distance of 1 m or nearer over others.
+		Scene::GameObject& AddLight(const Rect& rect, const Math::Vector3& emissive, float distance = 1.0f)
+		{
+			Scene::GameObject& gameObject = Add(rect, distance, 2.0f * std::tan(35.0f * std::numbers::pi_v<float> / 180.0f));
+			gameObject.transform.position.z = 1.0f - distance;	// The quad is 1 m before its origin.
+			const std::string mesh = std::format("{},{},{}.mesh", emissive.x, emissive.y, emissive.z);
+			assets.Write(mesh, Meshes::SaveMesh(ViewQuad({ .baseColor = { 0.0f, 0.0f, 0.0f, 1.0f }, .roughness = 1.0f, .emissive = emissive }, 1.0f)));
+			gameObject.AddComponent<Scene::MeshRenderer>()->mesh = mesh;
+			return gameObject;
+		}
+
+		Scene::GameObject& AddSprite(const Rect& rect, const Math::Vector4& color, float distance = 0.5f)
+		{
+			Scene::GameObject& gameObject = Add(rect, distance, 1.0f);
+			Sprites::SpriteRenderer& sprite = *gameObject.AddComponent<Sprites::SpriteRenderer>();
+			sprite.sheet = "White.json";
+			sprite.frame = "center";
+			sprite.pixelsPerUnit = 8.0f;
+			sprite.color = color;
+			sprite.translucent = color.w < 1.0f;
+			return gameObject;
+		}
+
+		const TemporaryAssets& assets;
+		const uint32_t width;
+		const uint32_t height;
+		Scene::World world;
+		Scene::Level* level;
+		Scene::GameObject* camera;
+		Scene::PostProcessComponent* settings;
+
+	private:
+		// A game object that scales a square with sides of `size` m to the rectangle.
+		Scene::GameObject& Add(const Rect& rect, float distance, float size)
+		{
+			// The camera sees 70 degrees from the bottom to the top, or twice as much in a picture that is taller than wide.
+			const float viewHeight = 2.0f * distance * std::tan((width < height ? 70.0f : 35.0f) * std::numbers::pi_v<float> / 180.0f);
+			const float pixel = viewHeight / height;
+			Scene::GameObject& gameObject = *level->CreateGameObject("Rectangle");
+			gameObject.transform.position = { ((rect.left + rect.right) / 2.0f - width / 2.0f) * pixel,
+				(height / 2.0f - (rect.top + rect.bottom) / 2.0f) * pixel, -distance };
+			gameObject.transform.scale = { (rect.right - rect.left) * pixel / size, (rect.bottom - rect.top) * pixel / size, 1.0f };
+			return gameObject;
+		}
+	};
+
+	constexpr RHI::Format c_pictureFormat = RHI::Format::R16G16B16A16Float;	// For the render target of DrawPicture.
+
+	// Draws a frame of the world with a renderer for c_pictureFormat and the output size of the picture.
+	ColorImage DrawPicture(RHI::Device& device, CustomEngine::WorldRenderer& renderer, PictureWorld& picture)
+	{
+		picture.world.Update(c_frameSeconds);
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const TestRenderTarget target = CreateRenderTarget(native, picture.width, picture.height, {}, c_pictureFormat);
+		RHI::CommandList& commandList = device.BeginFrame();
+		renderer.Render(commandList, *target.Texture, picture.world);
+		device.SubmitFrame();
+		const std::vector<std::byte> bytes = ReadTexture(native, *target.Resource.Get());
+		std::vector<uint16_t> halves(bytes.size() / sizeof(uint16_t));
+		std::memcpy(halves.data(), bytes.data(), bytes.size());
+		return ColorImage::Create(static_cast<int>(picture.width), static_cast<int>(picture.height), [&](int x, int y)
+		{
+			const size_t pixel = (static_cast<size_t>(y) * picture.width + x) * 4;
+			return Color3{ Environments::FromHalf(halves[pixel]), Environments::FromHalf(halves[pixel + 1]), Environments::FromHalf(halves[pixel + 2]) };
+		});
+	}
+
+	// How a color of the scene shows without grading: light, or a color that shows as it is.
+	Color3 Shown(Color3 color, bool light = true)
+	{
+		if (light)
+		{
+			color = PbrNeutral(color);
+		}
+		for (double& channel : color)
+		{
+			channel = std::clamp(channel, 0.0, 1.0);
+		}
+		return color;
+	}
+
+	double LargestDifference(const ColorImage& a, const ColorImage& b)
+	{
+		double largest = 0.0;
+		for (size_t pixel = 0; pixel < a.colors.size(); pixel++)
+		{
+			for (size_t i = 0; i < 3; i++)
+			{
+				largest = std::max(largest, std::abs(a.colors[pixel][i] - b.colors[pixel][i]));
+			}
+		}
+		return largest;
+	}
+
+	void TestBloom(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr double c_tolerance = 0.003;	// Of linear colors from 0 to 1, for the 16-bit floats of the scene and of the levels.
+		const TemporaryAssets assets;
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, sampleCount, assets.root, {});
+		const auto setSize = [&](uint32_t width, uint32_t height) { renderer.SetOutputSize(width, height, width, height); };
+
+		// Two bright places with sharp and with blurred surroundings over a dim surface, next to a sprite and the background, in pictures
+		// of sizes with and without remainders, on one renderer.
+		struct Size
+		{
+			uint32_t width;
+			uint32_t height;
+		};
+		for (const Size size : { Size{ 128, 128 }, Size{ 101, 67 }, Size{ 40, 5 }, Size{ 5, 3 }, Size{ 4, 4 }, Size{ 128, 72 } })
+		{
+			constexpr float c_exposure = 12.0f;
+			constexpr Math::Vector3 c_dim = { 0.02f, 0.01f, 0.03f };
+			constexpr Math::Vector3 c_bright = { 1.0f, 0.5f, 0.2f };
+			constexpr Math::Vector3 c_middle = { 0.1f, 0.2f, 0.3f };
+			constexpr Math::Vector4 c_sprite = { 0.2f, 0.4f, 0.1f, 1.0f };
+			const auto part = [](uint32_t whole, float share) { return std::floor(static_cast<float>(whole) * share); };
+			setSize(size.width, size.height);
+			PictureWorld picture(assets, size.width, size.height);
+			const PictureWorld::Rect all = { 0.0f, 0.0f, static_cast<float>(size.width), part(size.height, 0.9f) };
+			const PictureWorld::Rect bright = { part(size.width, 0.2f), part(size.height, 0.3f), part(size.width, 0.2f) + 3.0f, part(size.height, 0.3f) + 1.0f };
+			const PictureWorld::Rect middle = { part(size.width, 0.5f), 0.0f, part(size.width, 0.8f), part(size.height, 0.5f) };
+			const PictureWorld::Rect sprite = { part(size.width, 0.7f), part(size.height, 0.4f), static_cast<float>(size.width), part(size.height, 0.8f) };
+			picture.AddLight(all, c_dim);
+			picture.AddLight(middle, c_middle, 0.9f);
+			picture.AddLight(bright, c_bright, 0.8f);
+			picture.AddSprite(sprite, c_sprite);
+			const auto isIn = [](const PictureWorld::Rect& rect, int x, int y)
+			{
+				return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+			};
+			const auto isLight = [&](int x, int y) { return !isIn(sprite, x, y) && (isIn(bright, x, y) || isIn(middle, x, y) || isIn(all, x, y)); };
+			const ColorImage scene = ColorImage::Create(static_cast<int>(size.width), static_cast<int>(size.height), [&](int x, int y)
+			{
+				if (!isLight(x, y))
+				{
+					return isIn(sprite, x, y) ? Color3{ c_sprite.x, c_sprite.y, c_sprite.z } :
+						Color3{ c_worldBackgroundColor.Red, c_worldBackgroundColor.Green, c_worldBackgroundColor.Blue };
+				}
+				const Math::Vector3& color = isIn(bright, x, y) ? c_bright : isIn(middle, x, y) ? c_middle : c_dim;
+				return Color3{ color.x * c_exposure, color.y * c_exposure, color.z * c_exposure };
+			});
+			picture.settings->exposure = c_exposure;
+			const ColorImage without = DrawPicture(device, renderer, picture);
+			for (const float threshold : { 1.0f, 0.0f, 2.5f })
+			{
+				constexpr float c_intensity = 0.4f;
+				const ColorImage bloom = ExpectedBloom(scene, threshold);
+				const ColorImage expected = ColorImage::Create(scene.width, scene.height, [&](int x, int y)
+				{
+					Color3 color = scene.At(x, y);
+					for (size_t i = 0; i < color.size(); i++)
+					{
+						color[i] += c_intensity * bloom.At(x, y)[i];
+					}
+					return Shown(color, isLight(x, y));
+				});
+				picture.settings->bloomIntensity = c_intensity;
+				picture.settings->bloomThreshold = threshold;
+				const ColorImage drawn = DrawPicture(device, renderer, picture);
+				const double difference = LargestDifference(drawn, expected);
+				Check(difference <= c_tolerance && (threshold > 1.0f || LargestDifference(drawn, without) > 10.0 * c_tolerance), std::format("with {} samples a picture of {} x {} "
+					"pixels and the threshold {} has the bloom of its formula: up to {:.5f} off", sampleCount, size.width, size.height, threshold,
+					difference).c_str());
+			}
+			picture.settings->bloomIntensity = 0.0f;
+			Check(DrawPicture(device, renderer, picture).colors == without.colors, "the bloom intensity 0 leaves the picture exactly as it is");
+		}
+
+		// What has to hold whatever the formulas above say: a bright square in the center glows alike to all sides, less and less away from
+		// it, across the whole picture.
+		{
+			constexpr int c_size = 128;
+			constexpr int c_squareStart = 60;
+			constexpr int c_squareEnd = 68;
+			constexpr double c_symmetryTolerance = 0.0005;
+			// With several samples the sides run through the middle of pixels, where two of four samples see the square, on opposite sides
+			// not the same ones: only all of them together glow alike.
+			const float inset = sampleCount > 1 ? 0.5f : 0.0f;
+			setSize(c_size, c_size);
+			PictureWorld picture(assets, c_size, c_size);
+			picture.AddLight(picture.All(), { 0.01f, 0.01f, 0.01f });
+			picture.AddLight({ c_squareStart + inset, c_squareStart + inset, c_squareEnd - inset, c_squareEnd - inset }, { 1.0f, 1.0f, 1.0f }, 0.9f);
+			picture.settings->exposure = 10.0f;
+			const ColorImage without = DrawPicture(device, renderer, picture);
+			picture.settings->bloomIntensity = 1.0f;
+			const ColorImage with = DrawPicture(device, renderer, picture);
+			const auto glow = [&](int x, int y) { return with.At(x, y)[0] - without.At(x, y)[0]; };
+			double asymmetry = 0.0;
+			bool fades = true;
+			for (int y = 0; y < c_size; y++)
+			{
+				for (int x = 0; x < c_size; x++)
+				{
+					asymmetry = std::max({ asymmetry, std::abs(glow(x, y) - glow(c_size - 1 - x, y)), std::abs(glow(x, y) - glow(x, c_size - 1 - y)),
+						std::abs(glow(x, y) - glow(y, x)) });
+				}
+				fades = fades && (y <= c_squareEnd || glow(c_size / 2, y) <= glow(c_size / 2, y - 1) + c_symmetryTolerance);
+			}
+			Check(asymmetry <= c_symmetryTolerance, std::format("with {} samples a square in the center glows alike to all sides: {:.5f} apart", sampleCount,
+				asymmetry).c_str());
+			Check(fades && glow(c_size / 2, c_squareEnd) > 10.0 * glow(c_size / 2, c_size - 1) && glow(c_size / 2, c_size - 1) > 0.0, std::format("the glow "
+				"fades from {:.4f} beside the square to {:.4f} at the side of the picture", glow(c_size / 2, c_squareEnd), glow(c_size / 2, c_size - 1)).c_str());
+
+			picture.settings->exposure = 0.99f;	// Everything below the threshold.
+			const ColorImage dark = DrawPicture(device, renderer, picture);
+			picture.settings->bloomIntensity = 0.0f;
+			Check(dark.colors == DrawPicture(device, renderer, picture).colors, "a picture below the threshold does not glow");
+		}
+
+		// Light that is the same everywhere glows by what it has above the threshold.
+		{
+			constexpr float c_exposure = 2.0f;
+			constexpr float c_threshold = 0.5f;
+			constexpr float c_intensity = 0.25f;
+			setSize(96, 64);
+			PictureWorld picture(assets, 96, 64);
+			picture.AddLight(picture.All(), { 0.4f, 0.2f, 0.1f });
+			picture.settings->exposure = c_exposure;
+			picture.settings->bloomIntensity = c_intensity;
+			picture.settings->bloomThreshold = c_threshold;
+			const ColorImage drawn = DrawPicture(device, renderer, picture);
+			constexpr double c_scale = c_exposure * (1.0 + c_intensity * (0.4 * c_exposure - c_threshold) / (0.4 * c_exposure));
+			const Color3 expected = Shown({ 0.4 * c_scale, 0.2 * c_scale, 0.1 * c_scale });
+			Check(LargestDifference(drawn, ColorImage::Create(96, 64, [&](int, int) { return expected; })) <= c_tolerance,
+				std::format("an even light is brighter by its part above the threshold times the intensity: {:.4f}, not {:.4f}", expected[0],
+					drawn.At(48, 32)[0]).c_str());
+		}
+
+		// Pictures too small for a level, and those after them.
+		for (const Size size : { Size{ 1, 1 }, Size{ 2, 1 }, Size{ 1, 2 }, Size{ 3, 200 }, Size{ 200, 2 } })
+		{
+			setSize(size.width, size.height);
+			PictureWorld picture(assets, size.width, size.height);
+			picture.AddLight(picture.All(), { 1.0f, 0.5f, 0.2f });
+			picture.settings->exposure = 0.7f;
+			const ColorImage without = DrawPicture(device, renderer, picture);
+			picture.settings->bloomIntensity = 1.0f;
+			picture.settings->bloomThreshold = 0.0f;
+			const bool tooSmall = std::min(size.width, size.height) < 3;
+			const double difference = LargestDifference(DrawPicture(device, renderer, picture), without);
+			Check(tooSmall ? difference == 0.0 : difference > c_tolerance, std::format("a picture of {} x {} pixels {}", size.width, size.height,
+				tooSmall ? "does not glow" : "glows").c_str());
+		}
+
+		// The brightest light of the scene texture over the left half of the picture, also from light that overflows a float before it.
+		for (const bool overflow : { false, true })
+		{
+			const float intensity = overflow ? std::numeric_limits<float>::max() : 1.0f;
+			setSize(64, 64);
+			PictureWorld picture(assets, 64, 64);
+			picture.AddLight(picture.All(), { 0.0f, 0.0f, 0.0f });
+			picture.AddLight({ 0.0f, 0.0f, 32.0f, 64.0f }, { 1.0f, 1.0f, 1.0f }, 0.9f);
+			if (overflow)
+			{
+				picture.level->CreateGameObject("Light")->AddComponent<Scene::DirectionalLightComponent>()->intensity = std::numeric_limits<float>::max();
+			}
+			picture.settings->exposure = std::numeric_limits<float>::max();
+			picture.settings->bloomIntensity = intensity;
+			const ColorImage drawn = DrawPicture(device, renderer, picture);
+			Check(std::ranges::all_of(drawn.colors, [](const Color3& color) { return color[0] >= 0.95 && color[1] >= 0.95 && color[2] >= 0.95; }),
+				std::format("with {} samples the glow of the intensity {} of light beyond a float is white", sampleCount, intensity).c_str());
+		}
+
+		// An infinite color, which only sprites and particles can put into the scene texture, glows as the brightest light does, rather than
+		// spread what is not a number. The sprite is opaque, as blending may clamp it first (Direct3D 11.3 specification, 17.5).
+		{
+			constexpr float c_infinity = std::numeric_limits<float>::infinity();
+			setSize(64, 64);
+			PictureWorld picture(assets, 64, 64);
+			picture.AddLight(picture.All(), { 0.1f, 0.1f, 0.1f });
+			picture.AddSprite({ 28.0f, 28.0f, 36.0f, 36.0f }, { c_infinity, c_infinity, c_infinity, 1.0f });
+			picture.settings->bloomIntensity = 1.0f;
+			const ColorImage drawn = DrawPicture(device, renderer, picture);
+			Check(std::ranges::all_of(drawn.colors, [](const Color3& color) { return color[0] >= 0.95 && color[1] >= 0.95 && color[2] >= 0.95; }),
+				std::format("with {} samples the glow of an infinite color is white", sampleCount).c_str());
+		}
+
+		// What draws over the world neither glows nor takes the glow.
+		{
+			constexpr int c_overlaySize = 16;
+			constexpr std::array<int, 2> c_overlayTops = { 8, 40 };	// Of a screen sprite and a button, each 8 pixels from the left.
+			setSize(64, 64);
+			PictureWorld picture(assets, 64, 64);
+			picture.AddLight(picture.All(), { 0.3f, 0.3f, 0.3f });
+			Sprites::ScreenSprite& screen = *picture.level->CreateGameObject("Screen sprite")->AddComponent<Sprites::ScreenSprite>();
+			screen.sheet = "White.json";
+			screen.frame = "corner";
+			screen.position = { 8.0f, static_cast<float>(c_overlayTops[0]) };
+			screen.scale = c_overlaySize / 8.0f;
+			screen.color = { 1.0f, 1.0f, 1.0f, 1.0f };
+			Scene::GameObject& buttonObject = *picture.level->CreateGameObject("Button");
+			UI::ScreenRect& rect = *buttonObject.AddComponent<UI::ScreenRect>();
+			rect.position = { 8.0f, static_cast<float>(c_overlayTops[1]) };
+			rect.size = { c_overlaySize, c_overlaySize };
+			buttonObject.AddComponent<UI::Button>()->normalColor = { 0.3f, 0.6f, 0.1f, 1.0f };
+			picture.settings->exposure = 1.0f;
+			const ColorImage without = DrawPicture(device, renderer, picture);
+			picture.settings->bloomIntensity = 1.0f;
+			picture.settings->bloomThreshold = 0.0f;
+			const ColorImage with = DrawPicture(device, renderer, picture);
+			const Color3 surface = with.At(60, 60);
+			size_t wrong = 0;
+			for (int y = 0; y < 64; y++)
+			{
+				for (int x = 0; x < 64; x++)
+				{
+					const bool overlay = x >= 8 && x < 8 + c_overlaySize && std::ranges::any_of(c_overlayTops, [&](int top) { return y >= top && y < top + c_overlaySize; });
+					wrong += overlay ? with.At(x, y) != without.At(x, y) : with.At(x, y) != surface || surface == without.At(x, y);
+				}
+			}
+			Check(wrong == 0, std::format("the screen sprite and the button neither glow nor take the glow: {} pixels are wrong", wrong).c_str());
+		}
+	}
+
+	// A surface through the points (x, z) from the left to the right, as a camera at the origin that looks along -z sees them, up to
+	// `half` above and below it, with its fronts toward the camera.
+	Meshes::MeshData Fold(Meshes::Submesh submesh, std::span<const Math::Vector2> points, float half)
+	{
+		Meshes::MeshData mesh;
+		for (size_t i = 0; i + 1 < points.size(); i++)
+		{
+			const Math::Vector2 a = points[i];
+			const Math::Vector2 b = points[i + 1];
+			const float length = std::hypot(b.x - a.x, b.y - a.y);
+			const Math::Vector3 right = { (b.x - a.x) / length, 0.0f, (b.y - a.y) / length };
+			const Math::Vector3 normal = { -right.z, 0.0f, right.x };
+			const Math::Vector4 tangent = { right.x, 0.0f, right.z, 1.0f };
+			const uint32_t first = static_cast<uint32_t>(mesh.vertices.size());
+			mesh.vertices.insert(mesh.vertices.end(), { { { a.x, -half, a.y }, { 0.0f, 1.0f }, normal, tangent }, { { b.x, -half, b.y }, { 1.0f, 1.0f }, normal, tangent },
+				{ { b.x, half, b.y }, { 1.0f, 0.0f }, normal, tangent }, { { a.x, half, a.y }, { 0.0f, 0.0f }, normal, tangent } });
+			mesh.meshletVertices.insert(mesh.meshletVertices.end(), { first, first + 1, first + 2, first + 3 });
+			mesh.triangles.insert(mesh.triangles.end(), { Meshes::PackTriangle(first, first + 2, first + 1), Meshes::PackTriangle(first, first + 3, first + 2) });
+		}
+		const uint32_t count = static_cast<uint32_t>(mesh.vertices.size());
+		mesh.meshlets = { { 0, count, 0, count / 2 } };
+		submesh.meshletCount = 1;
+		mesh.submeshes = { std::move(submesh) };
+		return mesh;
+	}
+
+	// A matte gray surface, whose color depends on the light alone.
+	const Meshes::Submesh c_grayMaterial = { .baseColor = { 0.5f, 0.5f, 0.5f, 1.0f }, .roughness = 1.0f };
+
+	// The gray light that the tone mapping (PbrNeutral) shows as this color, below the light that it compresses.
+	double LightOf(const Color3& shown)
+	{
+		return shown[0] >= 0.04 ? shown[0] + 0.04 : std::sqrt(shown[0] / 6.25);
+	}
+
+	// Gives a picture light of 1 from all around.
+	Scene::EnvironmentComponent& AddWhiteEnvironment(PictureWorld& picture)
+	{
+		const std::vector<uint16_t> white(size_t{ RHI::c_cubeFaces } * Environments::c_halvesPerTexel, Environments::ToHalf(1.0f));
+		picture.assets.Write("White.environment", Environments::SaveEnvironment({ .specularSize = 1, .specularMipCount = 1, .irradianceSize = 1,
+			.specular = white, .irradiance = white }));
+		Scene::EnvironmentComponent& environment = *picture.level->CreateGameObject("Environment")->AddComponent<Scene::EnvironmentComponent>();
+		environment.environment = "White.environment";
+		return environment;
+	}
+
+	Scene::GameObject& AddFold(PictureWorld& picture, std::span<const Math::Vector2> points, float half = 5.0f, const Meshes::Submesh& material = c_grayMaterial)
+	{
+		static int s_count = 0;	// The renderer and the spatial module load each path once.
+		Scene::GameObject& gameObject = *picture.level->CreateGameObject("Fold");
+		const std::string mesh = std::format("Fold{}.mesh", s_count++);
+		picture.assets.Write(mesh, Meshes::SaveMesh(Fold(material, points, half)));
+		gameObject.AddComponent<Scene::MeshRenderer>()->mesh = mesh;
+		return gameObject;
+	}
+
+	// The picture that shows the folds of TestAmbientOcclusion, and the radius of the ambient occlusion in meters.
+	constexpr uint32_t c_foldWidth = 512;
+	constexpr uint32_t c_foldHeight = 256;
+	constexpr float c_foldRadius = 0.5f;
+
+	// Folds of gray surfaces in light from all around show what the ambient occlusion darkens: where surfaces face each other, up to its
+	// radius, and only the light of the environment.
+	void TestAmbientOcclusion(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr int c_center = c_foldWidth / 2;	// The column right of the edge of the folds.
+		constexpr double c_tolerance = 0.01;	// Of what is left of the light, for its 8 bits and the pattern that the blur leaves.
+		const TemporaryAssets assets;
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, sampleCount, assets.root, {});
+		const auto setSize = [&](uint32_t width, uint32_t height) { renderer.SetOutputSize(width, height, width, height); };
+		setSize(c_foldWidth, c_foldHeight);
+		const auto setOcclusion = [](PictureWorld& picture, float intensity, float radius = c_foldRadius)
+		{
+			picture.settings->exposure = 1.0f;
+			picture.settings->ambientOcclusionIntensity = intensity;
+			picture.settings->ambientOcclusionRadius = radius;
+		};
+		// What ambient occlusion leaves of the light in each pixel, 1 where it changes nothing.
+		const auto occlusion = [&](PictureWorld& picture, float intensity = 1.0f, float radius = c_foldRadius)
+		{
+			setOcclusion(picture, 0.0f);
+			const ColorImage without = DrawPicture(device, renderer, picture);
+			setOcclusion(picture, intensity, radius);
+			const ColorImage with = DrawPicture(device, renderer, picture);
+			return ColorImage::Create(with.width, with.height, [&](int x, int y)
+			{
+				const double left = LightOf(with.At(x, y)) / LightOf(without.At(x, y));
+				return Color3{ left, left, left };
+			});
+		};
+		// The most that ambient occlusion takes from the light in any pixel or adds to it.
+		const auto largestChange = [&](PictureWorld& picture, float intensity = 1.0f, float radius = c_foldRadius)
+		{
+			double largest = 0.0;
+			for (const Color3& left : occlusion(picture, intensity, radius).colors)
+			{
+				const double change = std::abs(1.0 - left[0]);
+				largest = std::isnan(change) ? std::numeric_limits<double>::infinity() : std::max(largest, change);
+			}
+			return largest;
+		};
+		// Two walls that meet at a right angle in the middle of the picture, the edge at the distance behind them or before them.
+		const auto concave = [](float distance)
+		{
+			const float side = 0.95f * distance;
+			return std::array{ Math::Vector2{ -side, side - distance }, Math::Vector2{ 0.0f, -distance }, Math::Vector2{ side, side - distance } };
+		};
+		const auto convex = [](float distance)
+		{
+			return std::array{ Math::Vector2{ -10.0f, -10.0f - distance }, Math::Vector2{ 0.0f, -distance }, Math::Vector2{ 10.0f, -10.0f - distance } };
+		};
+		// The average of each column over the middle rows, whose samples all lie in the picture.
+		struct Column
+		{
+			double average;
+			double spread;	// From the least to the most.
+		};
+		constexpr int c_rows = c_foldHeight / 2;
+		const auto columnsOf = [](const ColorImage& image)
+		{
+			std::vector<Column> columns;
+			for (int x = 0; x < image.width; x++)
+			{
+				double sum = 0.0;
+				double least = image.At(x, image.height / 2)[0];
+				double most = least;
+				for (int y = (image.height - c_rows) / 2; y < (image.height + c_rows) / 2; y++)
+				{
+					const double left = image.At(x, y)[0];
+					sum += left;
+					least = std::min(least, left);
+					most = std::max(most, left);
+				}
+				columns.push_back({ sum / c_rows, most - least });
+			}
+			return columns;
+		};
+		const auto foldColumns = [&](std::span<const Math::Vector2> points, float intensity = 1.0f, float radius = c_foldRadius, uint32_t width = c_foldWidth,
+			uint32_t height = c_foldHeight)
+		{
+			PictureWorld picture(assets, width, height);
+			AddWhiteEnvironment(picture);
+			AddFold(picture, points);
+			return columnsOf(occlusion(picture, intensity, radius));
+		};
+		const auto largestDifference = [](std::span<const Column> a, std::span<const Column> b)
+		{
+			double largest = 0.0;
+			for (int i = -100; i < 100; i++)	// From the edge of the fold, as the pictures may have other widths.
+			{
+				largest = std::max(largest, std::abs(a[static_cast<int>(a.size() / 2) + i].average - b[static_cast<int>(b.size() / 2) + i].average));
+			}
+			return largest;
+		};
+		// Meters along a wall of a concave fold 1 m away from its edge to the middle of a column right of it.
+		const auto metersToEdge = [](int column)
+		{
+			const double slope = (column + 0.5 - c_center) * 2.0 * std::tan(35.0 * std::numbers::pi / 180.0) / c_foldHeight;
+			return std::numbers::sqrt2 * slope / (1.0 + slope);
+		};
+
+		const std::vector<Column> folded = foldColumns(concave(1.0f));
+		{
+			const double edge = folded[c_center].average;
+			Check(edge >= 0.42 && edge <= 0.58, std::format("with {} samples about half of the light reaches the edge between two walls: {:.3f}", sampleCount,
+				edge).c_str());
+			bool fades = true;
+			bool ends = true;
+			double asymmetry = 0.0;
+			double spread = 0.0;
+			for (int x = c_center; x < static_cast<int>(c_foldWidth); x++)
+			{
+				const Column& column = folded[x];
+				fades = fades && (x == c_center || column.average >= folded[x - 1].average - 0.002) && (metersToEdge(x) > 0.5 * c_foldRadius || column.average < 0.99);
+				ends = ends && (metersToEdge(x) < 1.1 * c_foldRadius || (column.average == 1.0 && column.spread == 0.0));
+				asymmetry = std::max(asymmetry, std::abs(column.average - folded[c_foldWidth - 1 - x].average));
+				spread = std::max(spread, column.spread);
+			}
+			Check(fades, "the walls get lighter away from their edge, and are still darker at half the radius from it");
+			Check(ends, "the walls get all the light farther than the radius from their edge");
+			Check(asymmetry <= c_tolerance, std::format("both walls are as dark: {:.4f} apart", asymmetry).c_str());
+			Check(spread <= 0.06, std::format("the pattern of the samples hardly shows along the edge: {:.4f}", spread).c_str());
+		}
+
+		// The settings.
+		{
+			const std::vector<Column> half = foldColumns(concave(1.0f), 0.5f);
+			double difference = 0.0;
+			for (size_t x = 0; x < folded.size(); x++)
+			{
+				difference = std::max(difference, std::abs(1.0 - half[x].average - 0.5 * (1.0 - folded[x].average)));
+			}
+			Check(difference <= c_tolerance, std::format("half the intensity darkens half as much: {:.4f} off", difference).c_str());
+			const std::vector<Column> narrow = foldColumns(concave(1.0f), 1.0f, 0.4f * c_foldRadius);
+			bool narrower = narrow[c_center].average < 0.8;
+			for (int x = c_center; x < static_cast<int>(c_foldWidth); x++)
+			{
+				narrower = narrower && (metersToEdge(x) < 1.1 * 0.4 * c_foldRadius || narrow[x].average == 1.0);
+			}
+			Check(narrower, "a smaller radius darkens only what is nearer to the edge");
+			const std::vector<Column> most = foldColumns(concave(1.0f), std::numeric_limits<float>::max());
+			Check(most[c_center].average <= 0.01 && most.front().average == 1.0, std::format("with {} samples the largest intensity leaves no light at the "
+				"edge, {:.3f}, and all of it where nothing is near", sampleCount, most[c_center].average).c_str());
+
+			PictureWorld picture(assets, c_foldWidth, c_foldHeight);
+			AddWhiteEnvironment(picture);
+			AddFold(picture, concave(1.0f));
+			Check(largestChange(picture) > 0.4 && largestChange(picture, 0.0f) == 0.0 && largestChange(picture, 1.0f, 0.0f) == 0.0,
+				"the intensity 0 and the radius 0 leave the picture exactly as it is");
+		}
+
+		// Surfaces that nothing near hides from the light keep all of it, exactly.
+		{
+			struct Case
+			{
+				const char* name;
+				std::vector<std::vector<Math::Vector2>> folds;
+				float intensity = 1.0f;
+				float radius = c_foldRadius;
+				float farZ = 100.0f;
+				float roll = 0.0f;	// Radians around the view.
+				double tolerance = 0.0;
+			};
+			const std::array bent = convex(1.0f);
+			for (const Case& flat : {
+				Case{ "a wall", { { { -10.0f, -1.0f }, { 10.0f, -1.0f } } } },
+				Case{ "a wall at the largest intensity", { { { -10.0f, -1.0f }, { 10.0f, -1.0f } } }, std::numeric_limits<float>::max() },
+				Case{ "a wall far away at the largest settings", { { { -100.0f, -20.0f }, { 100.0f, -20.0f } } }, std::numeric_limits<float>::max(),
+					std::numeric_limits<float>::max() },
+				Case{ "a wall close to the camera", { { { -1.0f, -0.02f }, { 1.0f, -0.02f } } } },
+				Case{ "a wall right before the far plane", { { { -10.0f, -1.99f }, { 10.0f, -1.99f } } }, 1.0f, c_foldRadius, 2.0f },
+				Case{ "a wall seen along itself", { { { -0.5f, -0.2f }, { -0.5f, -99.0f } } }, 1.0f, c_foldRadius, 100.0f, 0.3f },
+				Case{ "a slanted wall", { { { -2.0f, -1.0f }, { 48.0f, -99.0f } } }, 1.0f, c_foldRadius, 100.0f, 1.2f },
+				Case{ "an edge toward the camera", { { bent.begin(), bent.end() } } },
+				// The neighbors of a pixel there can lie on both walls, which turns its normal a little, and more where one of them is seen
+				// almost along itself. The blur hides most of that.
+				Case{ "a slanted edge toward the camera", { { bent.begin(), bent.end() } }, 1.0f, c_foldRadius, 100.0f, 0.2f, 0.02 },
+				Case{ "a slanted edge of a wall seen almost along itself", { { { 0.45f, -3.0f }, { 0.2f, -1.0f }, { 10.0f, -1.0f } } }, 1.0f, c_foldRadius, 100.0f, 0.2f,
+					0.065 },
+				Case{ "a wall behind the back of another", { { { 0.0f, -0.9f }, { -10.0f, -0.9f } }, { { -10.0f, -1.0f }, { 10.0f, -1.0f } } } },
+				Case{ "a wall far before another", { { { -10.0f, -1.0f }, { 0.0f, -1.0f } }, { { -10.0f, -3.0f }, { 10.0f, -3.0f } } } } })
+			{
+				PictureWorld picture(assets, c_foldWidth, c_foldHeight);
+				picture.camera->GetComponent<Scene::CameraComponent>()->farZ = flat.farZ;
+				AddWhiteEnvironment(picture);
+				for (const std::vector<Math::Vector2>& points : flat.folds)
+				{
+					AddFold(picture, points).transform.rotation = Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, flat.roll);
+				}
+				const double change = largestChange(picture, flat.intensity, flat.radius);
+				Check(change <= flat.tolerance, std::format("with {} samples {} gets all the light: {:.4f} changes", sampleCount, flat.name, change).c_str());
+			}
+		}
+
+		// A wall just before another one takes light from that one beside it, not the other way around.
+		{
+			PictureWorld picture(assets, c_foldWidth, c_foldHeight);
+			AddWhiteEnvironment(picture);
+			AddFold(picture, std::array{ Math::Vector2{ -10.0f, -1.0f }, Math::Vector2{ 0.0f, -1.0f } });
+			AddFold(picture, std::array{ Math::Vector2{ -10.0f, -1.2f }, Math::Vector2{ 10.0f, -1.2f } });
+			const std::vector<Column> columns = columnsOf(occlusion(picture));
+			Check(columns[c_center - 2].average == 1.0 && columns[c_center + 2].average < 0.95 && columns.back().average == 1.0, std::format("of two walls the "
+				"one behind is darker beside the one before it: {:.3f} and {:.3f}", columns[c_center + 2].average, columns[c_center - 2].average).c_str());
+		}
+
+		// Near the camera the radius is a part of the height of the picture, so a fold looks the same from everywhere there. A picture that
+		// is taller than wide has twice the angle of view: one as fine as the other has the same folds.
+		{
+			const double close = largestDifference(foldColumns(concave(0.1f), 1.0f, 5.0f), foldColumns(concave(1.0f), 1.0f, 5.0f));
+			Check(close <= c_tolerance, std::format("a fold close to the camera is as dark as a larger one farther away: {:.4f} apart", close).c_str());
+			constexpr uint32_t c_narrowWidth = 400;
+			setSize(c_narrowWidth, c_foldHeight);
+			const std::vector<Column> narrow = foldColumns(concave(1.0f), 1.0f, 5.0f, c_narrowWidth);
+			setSize(c_foldWidth, c_foldHeight);
+			const double widths = largestDifference(narrow, foldColumns(concave(1.0f), 1.0f, 5.0f));
+			Check(widths <= c_tolerance, std::format("a fold is as dark in a picture of another width: {:.4f} apart", widths).c_str());
+			PictureWorld picture(assets, c_foldWidth, c_foldHeight);
+			Scene::CameraComponent& camera = *picture.camera->GetComponent<Scene::CameraComponent>();
+			camera.nearZ = 0.04f;
+			camera.farZ = 5.0f;
+			AddWhiteEnvironment(picture);
+			AddFold(picture, concave(1.0f));
+			const double planes = largestDifference(columnsOf(occlusion(picture)), folded);
+			Check(planes <= c_tolerance, std::format("a fold is as dark between another near and far plane: {:.4f} apart", planes).c_str());
+			constexpr float c_small = 0.3f;	// Shorter than the part of the height.
+			const std::vector<Column> wide = foldColumns(concave(1.0f), 1.0f, c_small);
+			constexpr uint32_t c_tallWidth = 250;
+			constexpr uint32_t c_tallHeight = 1004;	// tan(70 degrees) / tan(35 degrees) times c_foldHeight.
+			setSize(c_tallWidth, c_tallHeight);
+			const double tall = largestDifference(foldColumns(concave(1.0f), 1.0f, c_small, c_tallWidth, c_tallHeight), wide);
+			Check(tall <= 2.0 * c_tolerance, std::format("a fold is as dark in a picture that is taller than wide: {:.4f} apart", tall).c_str());
+		}
+
+		// Pictures of other sizes, down to one pixel, on the same renderer, then the first one again.
+		{
+			struct Size
+			{
+				uint32_t width;
+				uint32_t height;
+			};
+			for (const Size size : { Size{ 1, 1 }, Size{ 2, 1 }, Size{ 1, 2 }, Size{ 3, 200 }, Size{ 200, 3 }, Size{ 61, 43 } })
+			{
+				setSize(size.width, size.height);
+				PictureWorld picture(assets, size.width, size.height);
+				AddWhiteEnvironment(picture);
+				AddFold(picture, std::array{ Math::Vector2{ -10.0f, -1.0f }, Math::Vector2{ 10.0f, -1.0f } });
+				const double change = largestChange(picture);
+				Check(change == 0.0, std::format("a wall gets all the light in a picture of {} x {} pixels: {:.4f} changes", size.width, size.height, change).c_str());
+			}
+			setSize(c_foldWidth, c_foldHeight);
+			Check(largestDifference(foldColumns(concave(1.0f)), folded) == 0.0, "a picture is the same after pictures of other sizes");
+		}
+
+		// Only the light of the environment gets darker: not that of lights, nor emissive colors.
+		{
+			Meshes::Submesh material = c_grayMaterial;
+			material.emissive = { 0.1f, 0.1f, 0.1f };
+			PictureWorld picture(assets, c_foldWidth, c_foldHeight);
+			AddFold(picture, concave(1.0f), 5.0f, material);
+			picture.level->CreateGameObject("Light")->AddComponent<Scene::DirectionalLightComponent>()->intensity = 0.5f;
+			Check(largestChange(picture) == 0.0, "ambient occlusion leaves the light of lights and emissive colors as they are");
+			const ColorImage others = DrawPicture(device, renderer, picture);
+			PictureWorld ambient(assets, c_foldWidth, c_foldHeight);
+			AddFold(ambient, concave(1.0f));
+			AddWhiteEnvironment(ambient).intensity = 0.5f;
+			AddWhiteEnvironment(picture).intensity = 0.5f;
+			for (const float intensity : { 0.0f, 1.0f })
+			{
+				setOcclusion(picture, intensity);
+				setOcclusion(ambient, intensity);
+				const ColorImage both = DrawPicture(device, renderer, picture);
+				const ColorImage environment = DrawPicture(device, renderer, ambient);
+				double difference = 0.0;
+				for (size_t i = 0; i < both.colors.size(); i++)
+				{
+					difference = std::max(difference, std::abs(LightOf(both.colors[i]) - LightOf(others.colors[i]) - LightOf(environment.colors[i])));
+				}
+				Check(difference <= 0.002, std::format("with {} samples and the intensity {} the light of the environment adds to that of lights and emissive "
+					"colors: {:.4f} off", sampleCount, intensity, difference).c_str());
+			}
+		}
+
+		// Nor the background, sprites and what draws over the world.
+		{
+			constexpr int c_overlaySize = 16;
+			constexpr std::array<int, 3> c_overlayTops = { 60, 100, 160 };	// Of a world sprite, a screen sprite and a button over the edge.
+			constexpr int c_overlayLeft = c_center - c_overlaySize / 2;
+			PictureWorld picture(assets, c_foldWidth, c_foldHeight);
+			AddWhiteEnvironment(picture);
+			AddFold(picture, std::array{ Math::Vector2{ -0.3f, -0.7f }, Math::Vector2{ 0.0f, -1.0f }, Math::Vector2{ 0.3f, -0.7f } });
+			picture.AddSprite({ c_overlayLeft, static_cast<float>(c_overlayTops[0]), c_overlayLeft + c_overlaySize, static_cast<float>(c_overlayTops[0] + c_overlaySize) },
+				{ 0.5f, 0.4f, 0.3f, 1.0f });
+			Sprites::ScreenSprite& screen = *picture.level->CreateGameObject("Screen sprite")->AddComponent<Sprites::ScreenSprite>();
+			screen.sheet = "White.json";
+			screen.frame = "corner";
+			screen.position = { c_overlayLeft, static_cast<float>(c_overlayTops[1]) };
+			screen.scale = c_overlaySize / 8.0f;
+			screen.color = { 1.0f, 1.0f, 1.0f, 1.0f };
+			Scene::GameObject& buttonObject = *picture.level->CreateGameObject("Button");
+			UI::ScreenRect& rect = *buttonObject.AddComponent<UI::ScreenRect>();
+			rect.position = { c_overlayLeft, static_cast<float>(c_overlayTops[2]) };
+			rect.size = { c_overlaySize, c_overlaySize };
+			buttonObject.AddComponent<UI::Button>()->normalColor = { 0.3f, 0.6f, 0.1f, 1.0f };
+			const ColorImage left = occlusion(picture);
+			size_t wrong = 0;
+			for (int y = 8; y < static_cast<int>(c_foldHeight) - 8; y++)
+			{
+				for (int x = 0; x < static_cast<int>(c_foldWidth); x++)
+				{
+					const bool overlay = x >= c_overlayLeft && x < c_overlayLeft + c_overlaySize &&
+						std::ranges::any_of(c_overlayTops, [&](int top) { return y >= top && y < top + c_overlaySize; });
+					const bool background = std::abs(x - c_center) > 90;	// The fold ends 0.3 / 0.7 from the center, 78 pixels.
+					const bool edge = std::abs(x - c_center) < c_overlaySize / 2;
+					wrong += (overlay || background) ? left.At(x, y)[0] != 1.0 : edge && left.At(x, y)[0] > 0.95;
+				}
+			}
+			Check(wrong == 0, std::format("with {} samples sprites, the UI and the background over a dark edge keep their colors: {} pixels are wrong",
+				sampleCount, wrong).c_str());
+		}
+
+		// The occlusion texture of a material darkens what is left.
+		{
+			const Sprites::Image gray = { 4, 4, std::vector<std::byte>(4 * 4 * c_bytesPerPixel, std::byte{ 128 }) };
+			assets.Write("Occlusion.texture", Textures::SaveTexture(Textures::BuildTexture(std::span(&gray, 1), Textures::TextureUse::Data)));
+			Meshes::Submesh material = c_grayMaterial;
+			material.occlusionTexture = "Occlusion.texture";
+			material.occlusionStrength = 1.0f;
+			PictureWorld plain(assets, c_foldWidth, c_foldHeight);
+			PictureWorld textured(assets, c_foldWidth, c_foldHeight);
+			AddWhiteEnvironment(plain);
+			AddWhiteEnvironment(textured);
+			AddFold(plain, concave(1.0f));
+			AddFold(textured, concave(1.0f), 5.0f, material);
+			setOcclusion(plain, 1.0f);
+			setOcclusion(textured, 1.0f);
+			const ColorImage plainDrawn = DrawPicture(device, renderer, plain);
+			const ColorImage texturedDrawn = DrawPicture(device, renderer, textured);
+			double difference = 0.0;
+			for (size_t i = 0; i < plainDrawn.colors.size(); i++)
+			{
+				difference = std::max(difference, std::abs(LightOf(texturedDrawn.colors[i]) - 128.0 / 255.0 * LightOf(plainDrawn.colors[i])));
+			}
+			Check(difference <= 0.003, std::format("with {} samples the occlusion texture of a material and the ambient occlusion multiply: {:.4f} off",
+				sampleCount, difference).c_str());
+		}
+
+		// The cube, a mesh of its shape and a skinned mesh that its pose moves into its place darken the wall behind them alike.
+		{
+			constexpr float c_side = 0.5f;
+			constexpr float c_cubeZ = -1.8f;
+			constexpr float c_wallZ = -2.0f;
+			constexpr float c_moved = 0.6f;
+			const std::array box = { Math::Vector2{ -c_side / 2.0f, -c_side / 2.0f }, Math::Vector2{ -c_side / 2.0f, c_side / 2.0f },
+				Math::Vector2{ c_side / 2.0f, c_side / 2.0f }, Math::Vector2{ c_side / 2.0f, -c_side / 2.0f } };
+			const auto addWall = [&](PictureWorld& picture)
+			{
+				AddWhiteEnvironment(picture);
+				AddFold(picture, std::array{ Math::Vector2{ -10.0f, c_wallZ }, Math::Vector2{ 10.0f, c_wallZ } });
+			};
+			PictureWorld withCube(assets, c_foldWidth, c_foldHeight);
+			addWall(withCube);
+			Scene::GameObject& cube = *withCube.level->CreateGameObject("Cube");
+			cube.transform.position = { c_moved, 0.0f, c_cubeZ };
+			cube.transform.scale = { c_side, c_side, c_side };
+			cube.AddComponent<Scene::MeshRenderer>();
+			PictureWorld withMesh(assets, c_foldWidth, c_foldHeight);
+			addWall(withMesh);
+			AddFold(withMesh, box, c_side / 2.0f).transform.position = { c_moved, 0.0f, c_cubeZ };
+			PictureWorld withSkin(assets, c_foldWidth, c_foldHeight);
+			addWall(withSkin);
+			Meshes::MeshData skinned = Fold(c_grayMaterial, box, c_side / 2.0f);
+			const Meshes::JointPose bind = { .rotation = { 0.0f, 0.0f, 0.0f, 1.0f }, .scale = { 1.0f, 1.0f, 1.0f } };
+			skinned.skeleton.joints = { { "Joint", Meshes::c_noParent, bind, Math::Translation({ 0.0f, 0.0f, 0.0f }) } };
+			skinned.skin.assign(skinned.vertices.size(), { Meshes::PackJoints(0, 0, 0, 0), { 1.0f, 0.0f, 0.0f, 0.0f } });
+			assets.Write("Skinned.mesh", Meshes::SaveMesh(skinned));
+			Scene::GameObject& skinnedObject = *withSkin.level->CreateGameObject("Skinned");
+			skinnedObject.transform.position = { 0.0f, 0.0f, c_cubeZ };
+			Scene::SkinnedMeshRenderer& skinnedRenderer = *skinnedObject.AddComponent<Scene::SkinnedMeshRenderer>();
+			skinnedRenderer.mesh = "Skinned.mesh";
+			skinnedRenderer.poseMesh = "Skinned.mesh";
+			skinnedRenderer.poses = { bind };
+			skinnedRenderer.poses[0].translation = { c_moved, 0.0f, 0.0f };
+
+			const ColorImage cubeLeft = occlusion(withCube);
+			const ColorImage meshLeft = occlusion(withMesh);
+			const ColorImage skinLeft = occlusion(withSkin);
+			const double pixelsPerMeter = c_foldHeight / (2.0 * std::tan(35.0 * std::numbers::pi / 180.0)) / -(c_cubeZ + c_side / 2.0f);	// On the front.
+			const auto isFront = [&](int x, int y, double margin)
+			{
+				return std::abs((x + 0.5 - c_center) / pixelsPerMeter - c_moved) < c_side / 2.0 + margin && std::abs((y + 0.5 - c_foldHeight / 2.0) / pixelsPerMeter) <
+					c_side / 2.0 + margin;
+			};
+			double meshDifference = 0.0;
+			double skinDifference = 0.0;
+			double darkest = 1.0;
+			for (int y = 0; y < static_cast<int>(c_foldHeight); y++)
+			{
+				for (int x = 0; x < static_cast<int>(c_foldWidth); x++)
+				{
+					if (!isFront(x, y, 0.03))	// The cube shows its own colors.
+					{
+						meshDifference = std::max(meshDifference, std::abs(meshLeft.At(x, y)[0] - cubeLeft.At(x, y)[0]));
+						darkest = std::min(darkest, cubeLeft.At(x, y)[0]);
+					}
+					skinDifference = std::max(skinDifference, std::abs(skinLeft.At(x, y)[0] - meshLeft.At(x, y)[0]));
+				}
+			}
+			Check(darkest < 0.9 && cubeLeft.At(8, 8)[0] == 1.0, std::format("with {} samples a cube darkens the wall around it: {:.3f}", sampleCount, darkest).c_str());
+			Check(meshDifference <= c_tolerance, std::format("a mesh darkens as the cube of its shape does: {:.4f} apart", meshDifference).c_str());
+			Check(skinDifference <= c_tolerance, std::format("a skinned mesh darkens where its pose puts it: {:.4f} apart", skinDifference).c_str());
+		}
+	}
+
+	// How much of a circle with this radius lies on the near side of a straight edge at a distance from its center, which is negative on
+	// the far side.
+	double PartOfCircle(double distance, double radius)
+	{
+		const double part = std::clamp(distance / radius, -1.0, 1.0);
+		return 0.5 + (part * std::sqrt(1.0 - part * part) + std::asin(part)) / std::numbers::pi;
+	}
+
+	// The depth of field of TestDepthOfField: the blur, which is the largest circle too, and the focus distance in meters.
+	constexpr float c_blur = 0.02f;
+	constexpr float c_focus = 1.0f;
+
+	// Surfaces and sprites before, at and behind the focus show what depth of field blurs, by how much, and what it leaves as it is.
+	void TestDepthOfField(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr uint32_t c_size = 512;
+		constexpr double c_radius = c_blur * c_size;	// Of the largest circle in pixels: 10.24.
+		constexpr double c_tolerance = 0.002;	// Of linear colors from 0 to 1.
+		constexpr double c_whiteTolerance = 0.011;	// What shows as it is comes to at most 0.99 where it is blurred, 254 of 255 in sRGB.
+		const TemporaryAssets assets;
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, sampleCount, assets.root, {});
+		const auto setSize = [&](uint32_t width, uint32_t height) { renderer.SetOutputSize(width, height, width, height); };
+		const auto setFocus = [](PictureWorld& picture, float blur, float focus = c_focus)
+		{
+			picture.settings->depthOfFieldBlur = blur;
+			picture.settings->focusDistance = focus;
+		};
+		struct Pictures
+		{
+			ColorImage sharp;
+			ColorImage blurred;
+		};
+		const auto draw = [&](PictureWorld& picture, float blur = c_blur, float focus = c_focus)
+		{
+			setFocus(picture, 0.0f, focus);
+			Pictures pictures;
+			pictures.sharp = DrawPicture(device, renderer, picture);
+			setFocus(picture, blur, focus);
+			pictures.blurred = DrawPicture(device, renderer, picture);
+			return pictures;
+		};
+		setSize(c_size, c_size);
+
+		// A bright square in a dark wall, all at one distance, spreads over its edges by the circle of that distance, the same on each side.
+		struct Circle
+		{
+			uint32_t width;
+			uint32_t height;
+			float blur;
+			float focus;
+			float distance;
+			double radius;	// In pixels.
+			float nearZ = 0.01f;
+			float farZ = 100.0f;
+		};
+		for (const Circle& circle : {
+			Circle{ c_size, c_size, c_blur, 1.0f, 50.0f, c_radius * 0.98 },
+			Circle{ c_size, c_size, c_blur, 1.0f, 50.0f, c_radius * 0.98, 0.5f, 60.0f },
+			Circle{ c_size, c_size, c_blur, 1.0f, 2.0f, c_radius * 0.5 },
+			Circle{ c_size, c_size, c_blur, 3.0f, 4.5f, c_radius / 3.0 },
+			Circle{ c_size, c_size, c_blur, 1.0f, 0.6f, c_radius * 2.0 / 3.0 },
+			Circle{ c_size, c_size, c_blur, 1.0f, 0.1f, c_radius },
+			Circle{ c_size, c_size, c_blur, 0.0f, 0.3f, c_radius },
+			Circle{ c_size, c_size, 0.2f, 1.0f, 50.0f, c_radius },
+			Circle{ c_size, c_size, 0.2f, 1.0f, 1.04f, 0.2 * c_size / 26.0 },
+			Circle{ c_size, 300, c_blur, 1.0f, 50.0f, 0.02 * 300 * 0.98 },
+			Circle{ c_size, 300, 0.2f, 1.0f, 1.08f, 0.2 * 300 * 0.08 / 1.08 } })
+		{
+			setSize(circle.width, circle.height);
+			PictureWorld picture(assets, circle.width, circle.height);
+			Scene::CameraComponent& camera = *picture.camera->GetComponent<Scene::CameraComponent>();
+			camera.nearZ = circle.nearZ;
+			camera.farZ = circle.farZ;
+			constexpr float c_half = 64.0f;	// Of a side of the square.
+			const float centerX = circle.width / 2.0f;
+			const float centerY = circle.height / 2.0f;
+			picture.AddLight(picture.All(), { 0.0f, 0.0f, 0.0f }, circle.distance);
+			picture.AddLight({ centerX - c_half, centerY - c_half, centerX + c_half, centerY + c_half }, { 0.5f, 0.5f, 0.5f }, circle.distance * 0.9999f);
+			picture.settings->exposure = 1.0f;
+			const Pictures pictures = draw(picture, circle.blur, circle.focus);
+			const double bright = pictures.sharp.At(circle.width / 2, circle.height / 2)[0];
+			// The half size of the blurred picture and the sampler that enlarges it spread a point by a variance of 2 square pixels more. An
+			// even circle has a quarter of the square of its radius.
+			const double expected = std::sqrt(circle.radius * circle.radius + 4.0 * 2.0);
+			double apart = 0.0;
+			std::array<double, 4> radii = {};
+			for (int side = 0; side < 4; side++)
+			{
+				double variance = 0.0;
+				double before = 0.0;
+				for (int i = -40; i < 40; i++)	// Pixels from the edge into the square.
+				{
+					const int along = static_cast<int>(c_half) - i;	// From the center of the picture.
+					const int offset = side % 2 == 0 ? -along : along - 1;
+					const Color3& color = side < 2 ? pictures.blurred.At(circle.width / 2 + offset, circle.height / 2) :
+						pictures.blurred.At(circle.width / 2, circle.height / 2 + offset);
+					const double part = color[0] / bright;
+					apart = std::max(apart, std::abs(part - PartOfCircle(i + 0.5, expected)));
+					variance += (part - before) * i * i;
+					before = part;
+				}
+				radii[side] = 2.0 * std::sqrt(variance);
+			}
+			const auto [least, most] = std::ranges::minmax(radii);
+			Check(least >= 0.93 * expected && most <= 1.07 * expected && most <= 1.05 * least && apart <= 0.06,
+				std::format("with {} samples and the focus at {} m what is {} m away spreads over {:.2f} pixels: {:.2f} to {:.2f}, {:.3f} apart", sampleCount,
+					circle.focus, circle.distance, expected, least, most, apart).c_str());
+		}
+		setSize(c_size, c_size);
+
+		// What is less than a pixel out of focus and what is at the focus stays as it is, also next to what is blurred.
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			picture.AddLight(picture.All(), { 0.2f, 0.4f, 0.8f }, c_focus);
+			picture.AddLight({ 100.0f, 100.0f, 200.0f, 301.0f }, { 1.0f, 0.3f, 0.1f }, 1.09f * c_focus);
+			picture.AddLight({ 250.0f, 50.0f, 411.0f, 200.0f }, { 0.1f, 0.3f, 0.1f }, 0.92f * c_focus);
+			picture.AddSprite({ 300.5f, 300.5f, 400.5f, 400.5f }, { 0.9f, 0.1f, 0.2f, 1.0f }, c_focus * 0.999f);
+			const Pictures pictures = draw(picture);
+			Check(pictures.sharp.colors == pictures.blurred.colors, std::format("with {} samples what is in focus stays exactly as it is", sampleCount).c_str());
+
+			// Without any circle, not even by rounding: the background at a distance that comes out exactly.
+			PictureWorld empty(assets, c_size, c_size);
+			Scene::CameraComponent& camera = *empty.camera->GetComponent<Scene::CameraComponent>();
+			camera.nearZ = 0.5f;
+			camera.farZ = 64.0f;
+			const Pictures background = draw(empty, c_blur, camera.farZ);
+			Check(background.sharp.colors == background.blurred.colors, "a background at the focus stays exactly as it is");
+		}
+
+		// A line in one column of the pairs that a texel of the blurred picture has gives it its light, though less of it as it is brighter
+		// than what is next to it.
+		for (const float left : { 256.0f, 257.0f })
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			picture.AddLight(picture.All(), { 0.0f, 0.0f, 0.0f }, 2.0f);
+			picture.AddLight({ left, 0.0f, left + 1.0f, 512.0f }, { 0.5f, 0.5f, 0.5f }, 1.999f);
+			picture.settings->exposure = 1.0f;
+			const Pictures pictures = draw(picture);
+			double light = 0.0;
+			for (int x = 0; x < static_cast<int>(c_size); x++)
+			{
+				light += pictures.blurred.At(x, c_size / 2)[0] / pictures.sharp.At(static_cast<int>(left), c_size / 2)[0];
+			}
+			Check(light >= 0.7 && light <= 1.1, std::format("with {} samples a line keeps its light: {:.3f} of it", sampleCount, light).c_str());
+		}
+
+		// Something in focus before a blurred background of one color: neither takes color from the other, and the edge between them
+		// keeps its samples.
+		for (const float light : { 0.3f, 1.0f })
+		{
+			constexpr float c_exposure = 20.0f;
+			PictureWorld picture(assets, c_size, c_size);
+			picture.AddLight(picture.All(), { light, 0.5f * light, 0.1f * light }, 50.0f);
+			picture.AddLight({ 150.25f, 151.25f, 300.75f, 301.5f }, { 0.002f, 0.004f, 0.01f }, c_focus);
+			picture.settings->exposure = c_exposure;
+			const Pictures pictures = draw(picture);
+			size_t wrong = 0;
+			for (int y = 152; y < 301; y++)
+			{
+				for (int x = 151; x < 300; x++)
+				{
+					wrong += pictures.sharp.At(x, y) != pictures.blurred.At(x, y);
+				}
+			}
+			Check(wrong == 0, std::format("with {} samples a background does not spread over what is in focus: {} pixels are wrong", sampleCount, wrong).c_str());
+			const double difference = LargestDifference(pictures.sharp, pictures.blurred);
+			Check(difference <= c_tolerance, std::format("what is in focus does not spread over a background, and its edge stays: {:.4f} apart", difference).c_str());
+		}
+
+		// Something a little out of focus before a bright background that is much more so: inside its outline the background reaches only
+		// twice as far as its own circle, and what the half size of the blurred picture adds.
+		for (const float circle : { 0.25f, -0.25f, -0.15f })	// As a part of the largest one of 10.24 pixels.
+		{
+			constexpr int c_reach = 10;
+			PictureWorld picture(assets, c_size, c_size);
+			picture.AddLight(picture.All(), { 1.0f, 1.0f, 1.0f }, 90.0f);
+			picture.AddLight({ 128.0f, 128.0f, 384.0f, 384.0f }, { 0.01f, 0.01f, 0.01f }, c_focus / (1.0f - circle));
+			picture.settings->exposure = 20.0f;
+			const Pictures pictures = draw(picture);
+			double largest = 0.0;
+			for (int i = 128 + c_reach; i < 384 - c_reach; i++)
+			{
+				for (const int edge : { 128 + c_reach, 383 - c_reach })
+				{
+					largest = std::max({ largest, std::abs(pictures.blurred.At(edge, i)[0] - pictures.sharp.At(edge, i)[0]),
+						std::abs(pictures.blurred.At(i, edge)[0] - pictures.sharp.At(i, edge)[0]) });
+				}
+			}
+			Check(largest <= c_tolerance, std::format("with {} samples a background does not dissolve what is {} of the largest circle out of focus: {:.4f} apart",
+				sampleCount, circle, largest).c_str());
+		}
+
+		// Something blurred before the focus spreads over what is in focus behind it, by as much of its circles as reaches there.
+		for (const float left : { 128.0f, 129.0f })
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			picture.AddLight(picture.All(), { 0.1f, 0.1f, 0.1f }, c_focus);
+			picture.AddLight({ left, 128.0f, left + 256.0f, 384.0f }, { 0.5f, 0.5f, 0.5f }, 0.5f * c_focus);
+			picture.settings->exposure = 1.0f;
+			const Pictures pictures = draw(picture);
+			const double behind = pictures.sharp.At(0, c_size / 2)[0];
+			const double before = pictures.sharp.At(c_size / 2, c_size / 2)[0];
+			double apart = 0.0;
+			for (int x = 0; x < static_cast<int>(c_size); x++)
+			{
+				const double part = (pictures.blurred.At(x, c_size / 2)[0] - behind) / (before - behind);
+				apart = std::max(apart, std::abs(part - PartOfCircle(128.0 - std::abs(x + 0.5 - left - 128.0), std::sqrt(c_radius * c_radius + 4.0 * 2.0))));
+			}
+			Check(apart <= 0.06, std::format("with {} samples what is before the focus spreads over what is in focus: {:.4f} apart", sampleCount, apart).c_str());
+			Check(pictures.sharp.At(100, 100) == pictures.blurred.At(100, 100), "what is in focus stays as it is farther away");
+		}
+
+		// The outline of something hardly blurred before the focus, where a blurred background begins, is where the surface ends, whether
+		// that is between two texels of the blurred picture or in the middle of one.
+		{
+			std::array<std::vector<double>, 2> parts;	// Of the surface in the pixels around its left edge.
+			for (const int moved : { 0, 1 })
+			{
+				PictureWorld picture(assets, c_size, c_size);
+				picture.AddLight(picture.All(), { 0.5f, 0.5f, 0.5f }, 50.0f);
+				picture.AddLight({ 128.0f + moved, 128.0f, 384.0f, 384.0f }, { 0.0f, 0.0f, 0.0f }, c_focus / 1.15f);	// A circle of 1.54 pixels.
+				picture.settings->exposure = 1.0f;
+				const ColorImage drawn = draw(picture).blurred;
+				for (int i = -6; i < 6; i++)
+				{
+					parts[moved].push_back(1.0 - drawn.At(128 + moved + i, c_size / 2)[0] / drawn.At(0, c_size / 2)[0]);
+				}
+			}
+			double apart = 0.0;
+			for (size_t i = 0; i < parts[0].size(); i++)
+			{
+				apart = std::max(apart, std::abs(parts[0][i] - parts[1][i]));
+			}
+			Check(apart <= 0.25 && std::max(parts[0][2], parts[1][2]) <= 0.04 && std::min(parts[0].back(), parts[1].back()) >= 0.98,
+				std::format("with {} samples an outline stays in its place: {:.3f} apart, {:.3f} before it, {:.3f} within it", sampleCount, apart,
+					std::max(parts[0][2], parts[1][2]), std::min(parts[0].back(), parts[1].back())).c_str());
+		}
+
+		// Light and sprites of one color keep it however blurred they are, and so does the background without anything before it.
+		{
+			const auto checkEven = [&](PictureWorld& picture, const std::string& what, double tolerance)
+			{
+				const Pictures pictures = draw(picture);
+				const double difference = LargestDifference(pictures.sharp, pictures.blurred);
+				Check(difference <= tolerance, std::format("with {} samples {} keeps its color out of focus: {:.4f} apart", sampleCount, what,
+					difference).c_str());
+			};
+			PictureWorld empty(assets, c_size, c_size);
+			checkEven(empty, "the background", c_tolerance);
+			for (const float distance : { 0.5f, 3.0f })
+			{
+				for (const Math::Vector3& color : { Math::Vector3{ 1.0f, 1.0f, 1.0f }, Math::Vector3{ 0.0f, 0.0f, 0.0f }, Math::Vector3{ 0.5f, 0.5f, 0.5f },
+					Math::Vector3{ 1.0f, 0.0f, 0.0f }, Math::Vector3{ 0.9f, 0.8f, 0.2f } })
+				{
+					PictureWorld picture(assets, c_size, c_size);
+					picture.AddSprite(picture.All(), { color.x, color.y, color.z, 1.0f }, distance);
+					checkEven(picture, std::format("a sprite of {}, {}, {} at {} m", color.x, color.y, color.z, distance), c_whiteTolerance);
+				}
+				for (const float exposure : { 0.5f, 1.0f, 12.0f, 1000.0f })
+				{
+					PictureWorld picture(assets, c_size, c_size);
+					picture.AddLight(picture.All(), { 1.0f, 0.5f, 0.2f }, distance);
+					picture.settings->exposure = exposure;
+					checkEven(picture, std::format("light of {}, {}, {} at {} m", exposure, 0.5f * exposure, 0.2f * exposure, distance), c_tolerance);
+				}
+			}
+		}
+
+		// The brightest light of the scene texture next to none, and infinite colors, spread without a hole.
+		for (const bool infinite : { false, true })
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			picture.AddLight(picture.All(), { 0.0f, 0.0f, 0.0f }, 3.0f);
+			const PictureWorld::Rect left = { 0.0f, 0.0f, 256.0f, 512.0f };
+			if (infinite)
+			{
+				constexpr float c_infinity = std::numeric_limits<float>::infinity();
+				picture.AddSprite(left, { c_infinity, c_infinity, c_infinity, 1.0f }, 2.9f);
+			}
+			else
+			{
+				picture.AddLight(left, { 1.0f, 1.0f, 1.0f }, 2.9f);
+			}
+			picture.settings->exposure = std::numeric_limits<float>::max();
+			const Pictures pictures = draw(picture);
+			bool falls = true;	// From white to black. Also false for what is not a number.
+			for (int x = 1; x < static_cast<int>(c_size); x++)
+			{
+				falls = falls && pictures.blurred.At(x, 256)[0] <= pictures.blurred.At(x - 1, 256)[0] + 1e-3;
+			}
+			Check(falls && pictures.blurred.At(0, 256)[0] >= 1.0 - c_whiteTolerance && pictures.blurred.At(250, 256)[0] >= 0.9 && pictures.blurred.At(511, 256)[0] == 0.0,
+				std::format("with {} samples {} spreads evenly over the dark", sampleCount, infinite ? "an infinite color" : "the brightest light").c_str());
+			// The circle reaches 6.7 pixels. Light shows up to there, but what shows as it is counts as no more than white.
+			const double atEnd = pictures.blurred.At(262, 256)[0];
+			Check(infinite ? atEnd < 0.5 : atEnd > 0.9, std::format("{} shows {:.3f} at the end of its circle", infinite ? "a sprite" : "the brightest light", atEnd).c_str());
+		}
+
+		// Pictures of any size, and a large one after them as before.
+		{
+			const auto drawSize = [&](uint32_t width, uint32_t height)
+			{
+				setSize(width, height);
+				PictureWorld picture(assets, width, height);
+				picture.AddLight(picture.All(), { 0.5f, 0.3f, 0.2f }, 50.0f);
+				const Pictures pictures = draw(picture);
+				Check(LargestDifference(pictures.sharp, pictures.blurred) <= c_tolerance, std::format("a picture of {} x {} pixels keeps its color", width,
+					height).c_str());
+				picture.AddLight({ 0.0f, 0.0f, width / 2.0f, static_cast<float>(height) }, { 0.1f, 0.2f, 0.4f }, 40.0f);
+				return draw(picture).blurred;
+			};
+			const ColorImage first = drawSize(301, 203);
+			for (const auto& [width, height] : { std::pair{ 1u, 1u }, std::pair{ 2u, 1u }, std::pair{ 1u, 2u }, std::pair{ 5u, 3u }, std::pair{ 3u, 600u },
+				std::pair{ 600u, 400u } })
+			{
+				drawSize(width, height);
+			}
+			Check(drawSize(301, 203).colors == first.colors, "a size after others draws what it did before them");
+			setSize(c_size, c_size);
+		}
+
+		// The other effects draw what they do without depth of field where all is in focus, and the same light where one color is blurred.
+		for (const float distance : { c_focus, 50.0f })
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			AddWhiteEnvironment(picture);
+			picture.AddLight(picture.All(), { 0.5f, 0.3f, 0.2f }, distance);
+			picture.settings->bloomIntensity = 0.5f;
+			picture.settings->bloomThreshold = 0.1f;
+			picture.settings->ambientOcclusionIntensity = 1.0f;
+			picture.settings->vignette = 0.5f;
+			const auto drawAdapted = [&](float blur)
+			{
+				setFocus(picture, blur);
+				picture.settings->autoExposure = false;
+				DrawPicture(device, renderer, picture);
+				picture.settings->autoExposure = true;
+				DrawPicture(device, renderer, picture);
+				return DrawPicture(device, renderer, picture);
+			};
+			const ColorImage without = drawAdapted(0.0f);
+			const double difference = LargestDifference(drawAdapted(c_blur), without);
+			Check(without.At(256, 256)[0] > 0.1 && (distance == c_focus ? difference == 0.0 : difference <= c_tolerance),
+				std::format("with {} samples and all other effects light {} m away stays as it is: {:.4f} apart", sampleCount, distance, difference).c_str());
+		}
+
+		// Bloom also lies over what is blurred: light far away glows as it does in focus, also so bright that it turns white.
+		for (const float exposure : { 1.0f, 200.0f })
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			picture.AddLight(picture.All(), { 0.1f, 0.08f, 0.04f }, 50.0f);
+			picture.settings->exposure = exposure;
+			const double without = draw(picture).blurred.At(256, 256)[2];
+			picture.settings->bloomIntensity = 1.0f;
+			picture.settings->bloomThreshold = 0.0f;
+			const Pictures pictures = draw(picture);
+			const double difference = LargestDifference(pictures.sharp, pictures.blurred);
+			Check(pictures.blurred.At(256, 256)[2] > without + 0.02 && difference <= c_tolerance,
+				std::format("with {} samples the bloom adds its light to what is blurred: {:.4f} apart", sampleCount, difference).c_str());
+		}
+
+		// What draws over the world stays as it is.
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			picture.AddLight(picture.All(), { 0.0f, 0.0f, 0.0f }, 50.0f);
+			picture.AddLight({ 0.0f, 0.0f, 50.0f, 512.0f }, { 0.5f, 0.5f, 0.5f }, 49.0f);
+			Sprites::ScreenSprite& screen = *picture.level->CreateGameObject("Screen sprite")->AddComponent<Sprites::ScreenSprite>();
+			screen.sheet = "White.json";
+			screen.frame = "corner";
+			screen.position = { 40.0f, 40.0f };
+			screen.scale = 4.0f;
+			Scene::GameObject& buttonObject = *picture.level->CreateGameObject("Button");
+			UI::ScreenRect& rect = *buttonObject.AddComponent<UI::ScreenRect>();
+			rect.position = { 40.0f, 200.0f };
+			rect.size = { 32.0f, 32.0f };
+			buttonObject.AddComponent<UI::Button>()->normalColor = { 0.3f, 0.6f, 0.1f, 1.0f };
+			const Pictures pictures = draw(picture);
+			size_t wrong = 0;
+			for (const int top : { 40, 200 })
+			{
+				for (int i = 0; i < 32 * 32; i++)
+				{
+					wrong += pictures.sharp.At(40 + i % 32, top + i / 32) != pictures.blurred.At(40 + i % 32, top + i / 32);
+				}
+			}
+			Check(wrong == 0 && pictures.sharp.At(45, 100) != pictures.blurred.At(45, 100),
+				std::format("the screen sprite and the button are not blurred: {} pixels are wrong", wrong).c_str());
+		}
+	}
+
+	// A part of a picture: the luminance of its light before the exposure, and how much of the picture it is.
+	struct LightPart
+	{
+		double luminance;
+		double weight;
+	};
+
+	// The stops of the factor that the auto exposure finds for the parts, darkest first, as AutoExposure.hlsli and
+	// AdaptExposureComputeShader.hlsl describe it: from the average of the logarithms between the darker half and the brightest
+	// twentieth, each logarithm as the center of its bin of 1/16 stop.
+	double ExpectedStops(std::initializer_list<LightPart> parts, double least = 0.25, double most = 4.0)
+	{
+		double total = 0.0;
+		for (const LightPart& part : parts)
+		{
+			total += part.weight;
+		}
+		double before = 0.0;
+		double sum = 0.0;
+		for (const LightPart& part : parts)
+		{
+			const double counted = std::max(std::min(before + part.weight, 0.95 * total) - std::max(before, 0.5 * total), 0.0);
+			sum += counted * (std::floor(std::log2(part.luminance) * 16.0) + 0.5) / 16.0;
+			before += part.weight;
+		}
+		return std::clamp(std::log2(0.18) - sum / (0.45 * total), std::log2(least), std::log2(most));
+	}
+
+	void TestAutoExposure(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr uint32_t c_size = 64;
+		constexpr float c_exposure = 1.3f;
+		constexpr double c_tolerance = 0.002;	// Of the brightness of the light relative to it.
+		const TemporaryAssets assets;
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, sampleCount, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		// Gray light in linear colors, before the exposure. The luminance of a gray is each of its channels.
+		const auto gray = [](float light) { return Math::Vector3{ light, light, light }; };
+		// Sets the only light of a picture.
+		const auto setLight = [&](PictureWorld& picture, Scene::GameObject*& surface, float light)
+		{
+			if (surface != nullptr)
+			{
+				surface->Destroy();
+			}
+			surface = &picture.AddLight(picture.All(), gray(light));
+		};
+		// Checks that a pixel of a picture shows this light times the exposure and 2^stops.
+		const auto checkLight = [&](const ColorImage& drawn, int x, int y, double light, double stops, const std::string& what,
+			const std::source_location& location = std::source_location::current())
+		{
+			const double scaled = light * std::exp2(stops);
+			const double shown = drawn.At(x, y)[0];
+			const double expected = Shown({ scaled, scaled, scaled })[0];
+			Check(std::abs(shown - expected) <= c_tolerance * std::max(scaled, 0.05), std::format("with {} samples {}: {:.5f}, not {:.5f}", sampleCount, what,
+				expected, shown).c_str(), location);
+		};
+		constexpr int c_center = c_size / 2;
+		// Draws the first frame with auto exposure, after one without it.
+		const auto start = [&](PictureWorld& picture)
+		{
+			picture.settings->autoExposure = false;
+			DrawPicture(device, renderer, picture);
+			picture.settings->autoExposure = true;
+			return DrawPicture(device, renderer, picture);
+		};
+
+		// From the second frame on even light of any luminance shows about as bright as middle gray times the exposure, whatever the
+		// speed is, and stays there. The first frame, also after one without auto exposure, shows it as it is.
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			Scene::GameObject* surface = nullptr;
+			for (const float exposure : { c_exposure, 0.4f })
+			{
+				picture.settings->exposure = exposure;
+				for (const float light : { 0.05f, 0.1f, 0.18f, 0.55f, 0.7f })
+				{
+					setLight(picture, surface, light);
+					picture.settings->autoExposureSpeed = 0.0f;
+					picture.settings->autoExposure = false;
+					const ColorImage off = DrawPicture(device, renderer, picture);
+					picture.settings->autoExposure = true;
+					Check(DrawPicture(device, renderer, picture).colors == off.colors, "the first frame with auto exposure is as one without it");
+					const double stops = ExpectedStops({ { light, 1.0 } });
+					const ColorImage second = DrawPicture(device, renderer, picture);
+					checkLight(second, c_center, c_center, light * exposure, stops, std::format("the second frame adapts to the light {}", light));
+					const double brightness = light * std::exp2(stops) / 0.18;
+					Check(brightness >= 0.97 && brightness <= 1.03, std::format("the light {} shows {:.3f} times middle gray", light, brightness).c_str());
+					picture.settings->autoExposureSpeed = 1.5f;
+					renderer.SetFrameTime(10.0f);
+					for (int frame = 0; frame < 3; frame++)
+					{
+						Check(DrawPicture(device, renderer, picture).colors == second.colors, "the exposure of a still picture stays");
+					}
+				}
+			}
+		}
+
+		// Colors count by their luminance, in which green weighs the most and blue the least.
+		for (const Color3& light : { Color3{ 0.6, 0.0, 0.0 }, Color3{ 0.0, 0.6, 0.0 }, Color3{ 0.0, 0.0, 0.9 } })
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			picture.AddLight(picture.All(), { static_cast<float>(light[0]), static_cast<float>(light[1]), static_cast<float>(light[2]) });
+			picture.settings->exposure = 1.0f;
+			start(picture);
+			const double factor = std::exp2(ExpectedStops({ { 0.2126 * light[0] + 0.7152 * light[1] + 0.0722 * light[2], 1.0 } }));
+			const Color3 expected = Shown({ light[0] * factor, light[1] * factor, light[2] * factor });
+			const double difference = LargestDifference(DrawPicture(device, renderer, picture), ColorImage::Create(c_size, c_size, [&](int, int) { return expected; }));
+			Check(difference <= c_tolerance, std::format("with {} samples the light {}, {}, {} adapts by its luminance: {:.5f} off", sampleCount, light[0], light[1],
+				light[2], difference).c_str());
+		}
+
+		// The least and the largest factor, also far from the defaults.
+		{
+			struct Limit
+			{
+				float light;
+				float least;
+				float most;
+				double stops;
+			};
+			PictureWorld picture(assets, c_size, c_size);
+			Scene::GameObject* surface = nullptr;
+			picture.settings->exposure = c_exposure;
+			for (const Limit& limit : { Limit{ 0.01f, 0.25f, 4.0f, 2.0 }, Limit{ 1.0f, 0.25f, 4.0f, -2.0 }, Limit{ 1.0f, 0.5f, 0.5f, -1.0 },
+				Limit{ 0.002f, 0.25f, 1000.0f, ExpectedStops({ { 0.002, 1.0 } }, 0.25, 1000.0) },
+				Limit{ 0.55f, std::numeric_limits<float>::min(), std::numeric_limits<float>::max(), ExpectedStops({ { 0.55, 1.0 } }) } })
+			{
+				setLight(picture, surface, limit.light);
+				picture.settings->autoExposureMin = limit.least;
+				picture.settings->autoExposureMax = limit.most;
+				start(picture);
+				DrawPicture(device, renderer, picture);
+				checkLight(DrawPicture(device, renderer, picture), c_center, c_center, limit.light * c_exposure, limit.stops, std::format("the factor for the "
+					"light {} from {} to {}", limit.light, limit.least, limit.most));
+			}
+		}
+
+		// The factor moves by the time and the speed, alike in few long frames and in many short ones, and not without time.
+		for (const int frames : { 1, 2, 8 })
+		{
+			constexpr float c_seconds = 0.5f;
+			constexpr float c_speed = 1.5f;
+			PictureWorld picture(assets, c_size, c_size);
+			Scene::GameObject* surface = nullptr;
+			picture.settings->exposure = c_exposure;
+			picture.settings->autoExposureSpeed = c_speed;
+			constexpr float c_dark = 0.06f;
+			constexpr float c_bright = 0.6f;
+			setLight(picture, surface, c_dark);
+			start(picture);
+			setLight(picture, surface, c_bright);
+			renderer.SetFrameTime(0.0f);
+			const double before = ExpectedStops({ { c_dark, 1.0 } });
+			for (int frame = 0; frame < 2; frame++)
+			{
+				checkLight(DrawPicture(device, renderer, picture), c_center, c_center, c_bright * c_exposure, before, "a frame without time keeps the exposure");
+			}
+			renderer.SetFrameTime(c_seconds / static_cast<float>(frames));
+			for (int frame = 0; frame < frames; frame++)
+			{
+				DrawPicture(device, renderer, picture);
+			}
+			const double target = ExpectedStops({ { c_bright, 1.0 } });
+			checkLight(DrawPicture(device, renderer, picture), c_center, c_center, c_bright * c_exposure, target + (before - target) * std::exp(-c_seconds * c_speed),
+				std::format("{} frames of together {} s", frames, c_seconds));
+			picture.settings->autoExposureSpeed = std::numeric_limits<float>::max();
+			DrawPicture(device, renderer, picture);
+			checkLight(DrawPicture(device, renderer, picture), c_center, c_center, c_bright * c_exposure, target, "a very high speed");
+			renderer.SetFrameTime(1.0f / 60.0f);
+		}
+
+		// The darker half and the brightest twentieth do not count, and nothing that shows as it is.
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			picture.settings->exposure = c_exposure;
+			const auto draw = [&]
+			{
+				start(picture);
+				return DrawPicture(device, renderer, picture);
+			};
+			// 10 of 16 rows of the pixels that count, then 5, then 1.
+			picture.AddLight(picture.All(), gray(0.02f));
+			picture.AddLight({ 0.0f, 40.0f, 64.0f, 60.0f }, gray(0.2f), 0.9f);
+			picture.AddLight({ 0.0f, 60.0f, 64.0f, 64.0f }, gray(0.9f), 0.9f);
+			const double stops = ExpectedStops({ { 0.02, 10.0 }, { 0.2, 5.0 }, { 0.9, 1.0 } });
+			checkLight(draw(), c_center, 50, 0.2 * c_exposure, stops, "a picture of three luminances");
+
+			// The left half under a sprite, the right half unchanged.
+			Scene::GameObject& sprite = picture.AddSprite({ 0.0f, 0.0f, 32.0f, 64.0f }, { 1.0f, 1.0f, 1.0f, 1.0f });
+			checkLight(draw(), 48, 50, 0.2 * c_exposure, stops, "an opaque white sprite does not count");
+			sprite.GetComponent<Sprites::SpriteRenderer>()->color = { 0.0f, 0.0f, 0.0f, 1.0f };
+			checkLight(draw(), 48, 50, 0.2 * c_exposure, stops, "an opaque black sprite does not count");
+			sprite.Destroy();
+
+			// Through a sprite of alpha 0.75 a quarter of a pixel is light and counts, with all of its color.
+			PictureWorld covered(assets, c_size, c_size);
+			covered.settings->exposure = 1.0f;
+			covered.AddLight(covered.All(), gray(0.1f));
+			covered.AddSprite({ 0.0f, 0.0f, 32.0f, 64.0f }, { 0.5f, 0.5f, 0.5f, 0.75f });
+			start(covered);
+			checkLight(DrawPicture(device, renderer, covered), 48, 32, 0.1, ExpectedStops({ { 0.1, 255.0 }, { 0.25 * 0.1 + 0.75 * 0.5, 64.0 } }),
+				"a translucent sprite counts by the light through it");
+		}
+
+		// Frames with nothing to measure keep the factor: without a surface, with a black one, with the exposure 0 and with a picture that
+		// starts black. A frame without a camera starts anew.
+		{
+			constexpr float c_light = 0.06f;
+			PictureWorld picture(assets, c_size, c_size);
+			Scene::GameObject* surface = nullptr;
+			const auto setUp = [&]
+			{
+				renderer.SetFrameTime(1.0f / 60.0f);
+				setLight(picture, surface, c_light);
+				picture.settings->exposure = c_exposure;
+				start(picture);
+				const ColorImage adapted = DrawPicture(device, renderer, picture);
+				renderer.SetFrameTime(10.0f);
+				return adapted;
+			};
+			Scene::GameObject& sprite = picture.AddSprite({ 8.0f, 8.0f, 24.0f, 24.0f }, { 1.0f, 1.0f, 1.0f, 1.0f });
+			const ColorImage adapted = setUp();
+			checkLight(adapted, c_center, c_center, c_light * c_exposure, ExpectedStops({ { c_light, 1.0 } }), "the adapted picture");
+			surface->active = false;
+			for (int frame = 0; frame < 3; frame++)
+			{
+				DrawPicture(device, renderer, picture);
+			}
+			surface->active = true;
+			Check(DrawPicture(device, renderer, picture).colors == adapted.colors, "a sprite and the background alone keep the factor");
+
+			setUp();
+			setLight(picture, surface, 0.0f);
+			for (int frame = 0; frame < 3; frame++)
+			{
+				Check(DrawPicture(device, renderer, picture).At(c_center, c_center)[0] == 0.0, "a black surface stays black");
+			}
+			setLight(picture, surface, c_light);
+			Check(DrawPicture(device, renderer, picture).colors == adapted.colors, "black alone keeps the factor");
+
+			setUp();
+			picture.settings->exposure = 0.0f;
+			for (int frame = 0; frame < 3; frame++)
+			{
+				Check(DrawPicture(device, renderer, picture).At(c_center, c_center)[0] == 0.0, "the exposure 0 shows no light");
+			}
+			picture.settings->exposure = c_exposure;
+			Check(DrawPicture(device, renderer, picture).colors == adapted.colors, "the exposure 0 keeps the factor");
+
+			// The first frames with auto exposure have the exposure 0: the first one that measures is the one after them.
+			picture.settings->exposure = 0.0f;
+			start(picture);
+			picture.settings->exposure = c_exposure;
+			renderer.SetFrameTime(0.0f);
+			checkLight(DrawPicture(device, renderer, picture), c_center, c_center, c_light * c_exposure, 0.0, "after the exposure 0 alone the factor is 1");
+			Check(DrawPicture(device, renderer, picture).colors == adapted.colors, "and the next frame has what the picture needs at once");
+
+			setUp();
+			picture.camera->active = false;
+			DrawPicture(device, renderer, picture);
+			picture.camera->active = true;
+			checkLight(DrawPicture(device, renderer, picture), c_center, c_center, c_light * c_exposure, 0.0, "after a frame without a camera the factor is 1");
+			Check(DrawPicture(device, renderer, picture).colors == adapted.colors, "and the next frame has what the picture needs");
+
+			// The light of the second scene is ten times that of the first; nothing is left of the first one.
+			setUp();
+			picture.settings->autoExposure = false;
+			DrawPicture(device, renderer, picture);
+			setLight(picture, surface, 10.0f * c_light);
+			picture.settings->autoExposure = true;
+			renderer.SetFrameTime(0.0f);
+			checkLight(DrawPicture(device, renderer, picture), c_center, c_center, 10.0 * c_light * c_exposure, 0.0, "turned on again the factor is 1");
+			checkLight(DrawPicture(device, renderer, picture), c_center, c_center, 10.0 * c_light * c_exposure, ExpectedStops({ { 10.0 * c_light, 1.0 } }),
+				"turned on again the second frame has what the picture needs");
+			sprite.Destroy();
+
+			setLight(picture, surface, 0.0f);
+			start(picture);
+			setLight(picture, surface, c_light);
+			checkLight(DrawPicture(device, renderer, picture), c_center, c_center, c_light * c_exposure, 0.0, "a picture that starts black keeps the factor 1");
+			renderer.SetFrameTime(1.0f / 60.0f);
+		}
+
+		// The glow of a bright picture does not change what is measured.
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			picture.AddLight(picture.All(), gray(0.55f));
+			picture.settings->exposure = c_exposure;
+			picture.settings->bloomIntensity = 0.5f;
+			picture.settings->bloomThreshold = 0.0f;
+			start(picture);
+			for (int frame = 0; frame < 3; frame++)
+			{
+				checkLight(DrawPicture(device, renderer, picture), c_center, c_center, 1.5 * 0.55 * c_exposure, ExpectedStops({ { 0.55, 1.0 } }),
+					"the bloom adds to the light that the auto exposure measured");
+			}
+		}
+
+		// Every size, also one below the distance of the pixels that count, and the same renderer after a change of it.
+		for (const auto& [width, height] : { std::pair{ 1u, 1u }, std::pair{ 2u, 1u }, std::pair{ 3u, 200u }, std::pair{ 129u, 35u } })
+		{
+			constexpr float c_light = 0.55f;
+			renderer.SetOutputSize(width, height, width, height);
+			PictureWorld picture(assets, width, height);
+			picture.AddLight(picture.All(), gray(c_light));
+			picture.settings->exposure = c_exposure;
+			start(picture);
+			checkLight(DrawPicture(device, renderer, picture), 0, 0, c_light * c_exposure, ExpectedStops({ { c_light, 1.0 } }),
+				std::format("a picture of {} x {} pixels", width, height));
+		}
+		// Bright light only in the last columns and rows, which the groups and the pixels that count have to reach.
+		{
+			constexpr uint32_t c_width = 70;
+			constexpr uint32_t c_height = 38;
+			renderer.SetOutputSize(c_width, c_height, c_width, c_height);
+			PictureWorld picture(assets, c_width, c_height);
+			picture.AddLight({ 68.0f, 36.0f, 70.0f, 38.0f }, gray(0.55f));
+			picture.settings->exposure = c_exposure;
+			start(picture);
+			checkLight(DrawPicture(device, renderer, picture), 69, 37, 0.55 * c_exposure, ExpectedStops({ { 0.55, 1.0 } }), "light in the last pixels alone counts");
+
+			// 10 of the 18 pixels that count in each row, then 8: the rest of the last group, outside the picture, adds nothing.
+			picture.AddLight({ 0.0f, 0.0f, 40.0f, 38.0f }, gray(0.1f), 0.9f);
+			picture.AddLight({ 40.0f, 0.0f, 70.0f, 38.0f }, gray(0.55f), 0.9f);
+			start(picture);
+			checkLight(DrawPicture(device, renderer, picture), 69, 37, 0.55 * c_exposure, ExpectedStops({ { 0.1, 10.0 }, { 0.55, 8.0 } }),
+				"each pixel that counts counts once");
+		}
+	}
+
 	// An opaque sprite casts the shadow of its own frame: none for the transparent first one.
 	void TestSheetSpriteShadow(RHI::Device& device)
 	{
@@ -4015,7 +6258,7 @@ namespace
 			json += "] }";
 			assets.WriteText(name, json);
 		};
-		CustomEngine::SpritePass pass(device, c_testTargetFormat, RHI::Format::D32Float, 1, RHI::Format::D32Float, {}, assets.root);
+		CustomEngine::SpritePass pass(device, c_testTargetFormat, c_testTargetFormat, RHI::Format::D32Float, 1, RHI::Format::D32Float, {}, assets.root);
 		writeSheet("Fewer.json", "Sheet.texture", 3, 10);
 		CheckThrowsWithAll([&] { pass.GetSheet("Fewer.json"); }, { "The sprite sheet Fewer.json has 3 frames", "the texture Sheet.texture has 4 slices" },
 			"a sheet with fewer frames than the slices of its texture is rejected");
@@ -4337,6 +6580,11 @@ int main()
 		TestComputeToMesh(*device);
 		TestDepthRead(*device);
 		TestMultisampleArguments(*device);
+		TestRenderTexture(*device, 1);
+		TestRenderTexture(*device, RHI::c_multisampleCount);
+		TestComputeReadsRenderTexture(*device, 1);
+		TestComputeReadsRenderTexture(*device, RHI::c_multisampleCount);
+		TestShaderReadArguments(*device);
 		TestMultisampledEdges(*device, 1);
 		TestMultisampledEdges(*device, RHI::c_multisampleCount);
 		TestMultisampledDepthRead(*device);
@@ -4368,6 +6616,16 @@ int main()
 		TestSheetSprites(*device);
 		TestSheetSpriteShadow(*device);
 		TestMultisampledWorld(*device);
+		TestPostProcess(*device, 1);
+		TestPostProcess(*device, RHI::c_multisampleCount);
+		TestAmbientOcclusion(*device, 1);
+		TestAmbientOcclusion(*device, RHI::c_multisampleCount);
+		TestDepthOfField(*device, 1);
+		TestDepthOfField(*device, RHI::c_multisampleCount);
+		TestBloom(*device, 1);
+		TestBloom(*device, RHI::c_multisampleCount);
+		TestAutoExposure(*device, 1);
+		TestAutoExposure(*device, RHI::c_multisampleCount);
 		TestSheetErrors(*device);
 		TestParticleSheetTexture(*device);
 		TestMultisampledParticleFade(*device);

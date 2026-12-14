@@ -80,12 +80,12 @@
     <ClCompile Include="..\Textures\TextureBuilder.cpp" />
     <ClCompile Include="main.cpp" />
   </ItemGroup>
-  <!-- The sprite and particle shaders and the resolve shader of the app and shaders of the tests, as arrays in headers, for pipelines in the tests. -->
+  <!-- The sprite and particle shaders of the app and shaders of the tests, as arrays in headers, for pipelines in the tests. -->
   <ItemGroup>
     <FxCompile Include="..\Renderer\BackgroundMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
-    <FxCompile Include="..\Renderer\ResolvePixelShader.hlsl">
+    <FxCompile Include="ResolvePixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
     <FxCompile Include="..\Renderer\SpriteMeshShader.hlsl">
@@ -123,6 +123,9 @@
     </FxCompile>
     <FxCompile Include="MultisampledDepthReadPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="ReadTextureComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
     </FxCompile>
     <FxCompile Include="ReverseAddComputeShader.hlsl">
       <ShaderType>Compute</ShaderType>

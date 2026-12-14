@@ -103,6 +103,10 @@
     <ClInclude Include="Renderer\UIPass.h" />
     <ClInclude Include="Renderer\WorldPass.h" />
     <ClInclude Include="Renderer\WorldRenderer.h" />
+    <ClInclude Include="Renderer\AmbientOcclusionPass.h" />
+    <ClInclude Include="Renderer\AutoExposurePass.h" />
+    <ClInclude Include="Renderer\BloomPass.h" />
+    <ClInclude Include="Renderer\DepthOfFieldPass.h" />
     <ClInclude Include="Renderer\EnvironmentPass.h" />
     <ClInclude Include="Renderer\MeshPass.h" />
     <ClInclude Include="Renderer\GraphicsModule.h" />
@@ -148,6 +152,7 @@
     <ClInclude Include="Scene\WorldSnapshot.h" />
     <ClInclude Include="Scene\Light.h" />
     <ClInclude Include="Scene\EnvironmentComponent.h" />
+    <ClInclude Include="Scene\PostProcessComponent.h" />
     <ClInclude Include="Scene\LightComponents.h" />
     <ClInclude Include="Scene\MeshRenderer.h" />
     <ClInclude Include="Scene\Module.h" />
@@ -184,6 +189,10 @@
     <ClCompile Include="Renderer\SpritePass.cpp" />
     <ClCompile Include="Renderer\UIPass.cpp" />
     <ClCompile Include="Renderer\WorldRenderer.cpp" />
+    <ClCompile Include="Renderer\AmbientOcclusionPass.cpp" />
+    <ClCompile Include="Renderer\AutoExposurePass.cpp" />
+    <ClCompile Include="Renderer\BloomPass.cpp" />
+    <ClCompile Include="Renderer\DepthOfFieldPass.cpp" />
     <ClCompile Include="Renderer\EnvironmentPass.cpp" />
     <ClCompile Include="Renderer\MeshPass.cpp" />
     <ClCompile Include="Input\CameraControls.cpp" />
@@ -299,6 +308,9 @@
     <ClCompile Include="Scene\EnvironmentComponent.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Scene\PostProcessComponent.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Scene\LightComponents.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -340,10 +352,40 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <FxCompile Include="Renderer\AdaptExposureComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
     <FxCompile Include="Renderer\BackgroundMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
     <FxCompile Include="Renderer\BackgroundPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Renderer\AmbientOcclusionBlurPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Renderer\AmbientOcclusionPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Renderer\BloomDownPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Renderer\BloomFirstMultisampledPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Renderer\BloomFirstPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Renderer\BloomUpPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Renderer\DepthOfFieldBlurPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Renderer\DepthOfFieldFirstMultisampledPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Renderer\DepthOfFieldFirstPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
     <FxCompile Include="Renderer\CubeMeshShader.hlsl">
@@ -352,10 +394,13 @@
     <FxCompile Include="Renderer\CubePixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
-    <FxCompile Include="Renderer\MeshPixelShader.hlsl">
-      <ShaderType>Pixel</ShaderType>
+    <FxCompile Include="Renderer\HistogramComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
     </FxCompile>
-    <FxCompile Include="Renderer\ResolvePixelShader.hlsl">
+    <FxCompile Include="Renderer\HistogramMultisampledComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Renderer\MeshPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
     <FxCompile Include="Renderer\SkinnedMeshShader.hlsl">
@@ -376,21 +421,36 @@
     <FxCompile Include="Renderer\StaticMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
+    <FxCompile Include="Renderer\ToneMapMultisampledPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Renderer\ToneMapPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
     <FxCompile Include="Renderer\UIMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
     <FxCompile Include="Renderer\UIPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
+    <None Include="Renderer\AmbientOcclusion.hlsli" />
+    <None Include="Renderer\AutoExposure.hlsli" />
     <None Include="Renderer\Background.hlsli" />
+    <None Include="Renderer\Bloom.hlsli" />
+    <None Include="Renderer\CircleOfConfusion.hlsli" />
+    <None Include="Renderer\DepthOfField.hlsli" />
+    <None Include="Renderer\ShownColor.hlsli" />
     <None Include="Renderer\Cube.hlsli" />
     <None Include="Renderer\Mesh.hlsli" />
     <None Include="Renderer\MeshShader.hlsli" />
     <None Include="Renderer\Sprite.hlsli" />
     <None Include="Renderer\UI.hlsli" />
+    <None Include="Renderer\Depth.hlsli" />
     <None Include="Renderer\DrawConstants.hlsli" />
     <None Include="Renderer\Frame.hlsli" />
     <None Include="Renderer\Lighting.hlsli" />
+    <None Include="Renderer\SceneColor.hlsli" />
+    <None Include="Renderer\ToneMap.hlsli" />
     <None Include="..\ThirdParty\PBR_Neutral\PbrNeutral.hlsli" />
   </ItemGroup>
   <!-- A game that references this library links these libraries too. Not RHI: it has headers only and no library, which a

@@ -10,7 +10,7 @@
 | 셰이더 배치 | `Scene\Light.h` | 종류별 조명 구조체(16바이트 정렬). `Renderer\Lighting.hlsli`와 같은 배치 |
 | 그림자 행렬 | `Scene\ShadowCascades.h`, `Scene\SpotPointShadows.h` | 캐스케이드 분할과 직교 투영, 스포트·점 원근 투영. GPU 없이 `MathTests`가 시험 |
 | 렌더러 | `Renderer\WorldRenderer.*` | 프레임 상수·조명 버퍼 쓰기, 그림자 맵 패스, 메인 패스 |
-| 셰이더 | `Renderer\Frame.hlsli`, `Lighting.hlsli` | 프레임 상수 배치, BRDF·감쇠·그림자 필터·IBL·톤 매핑 |
+| 셰이더 | `Renderer\Frame.hlsli`, `Lighting.hlsli` | 프레임 상수 배치, BRDF·감쇠·그림자 필터·IBL·노출 |
 
 ## 프레임 흐름
 
@@ -31,9 +31,9 @@
 - **직접광:** glTF 2.0 부록 B 표본 BRDF(GGX 분포, Smith 가시성, Schlick 프레넬, Lambert 확산, α = 거칠기²)에 KHR_lights_punctual 감쇠를 곱한다. α 하한 `c_minAlpha`는 사양에 없는 선택이다([ibl-design.md](../ibl-design.md)).
 - **최소 거리:** 광원과 표면 사이 거리는 최소 `c_minLightDistance`로 본다.
 - **그림자 값:** 그림자 조명의 직접광에만 곱한다.
-- **간접광:** irradiance 확산 + split-sum 정반사이고, 오클루전을 곱한다([internals/environment.md](environment.md)).
+- **간접광:** irradiance 확산 + split-sum 정반사이고, 재질의 오클루전과 화면 공간 주변 차폐를 곱한다([environment.md](environment.md), [post-processing.md](post-processing.md)).
 - **방출:** 그대로 더한다.
-- **출력:** 노출(`c_exposure`) 뒤 Khronos PBR Neutral(`ThirdParty\PBR_Neutral`, Apache-2.0)로 톤 매핑한다. sRGB 렌더 타깃이 인코딩한다.
+- **출력:** 노출을 곱한 선형 빛을 장면 텍스처에 쓴다(`SceneLight`). 톤 매핑은 마지막 패스가 한다([post-processing.md](post-processing.md)).
 - **법선:** (스키닝 ×) 모델 행렬의 역전치로 바꾸고, 탄젠트 w에는 행렬식 부호를 곱한다.
 
 ## 그림자

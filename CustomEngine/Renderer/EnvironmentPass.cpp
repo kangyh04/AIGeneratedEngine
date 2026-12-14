@@ -11,7 +11,7 @@ namespace CustomEngine
 {
 	namespace
 	{
-		// Matches BackgroundDrawConstants in Background.hlsli.
+		// Matches BackgroundDrawConstants in BackgroundPixelShader.hlsl.
 		struct BackgroundDrawConstants
 		{
 			uint32_t frameConstants;

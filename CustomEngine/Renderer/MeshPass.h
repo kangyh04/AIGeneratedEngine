@@ -36,6 +36,9 @@ namespace CustomEngine
 		// objects, through the view and projection of the frame constants.
 		void DrawShadows(RHI::CommandList& commandList, uint32_t frameConstants, std::span<const uint32_t> visible);
 
+		// Between BeginRendering and EndRendering of a depth texture of the depth format: what Draw draws, only its depth.
+		void DrawDepth(RHI::CommandList& commandList, uint32_t frameConstants, std::span<const uint32_t> visible);
+
 	private:
 		struct LoadedSubmesh
 		{
@@ -79,6 +82,8 @@ namespace CustomEngine
 		std::unique_ptr<RHI::GraphicsPipeline> m_skinnedPipeline;
 		std::unique_ptr<RHI::GraphicsPipeline> m_shadowPipeline;
 		std::unique_ptr<RHI::GraphicsPipeline> m_skinnedShadowPipeline;
+		std::unique_ptr<RHI::GraphicsPipeline> m_depthPipeline;
+		std::unique_ptr<RHI::GraphicsPipeline> m_skinnedDepthPipeline;
 
 		// The meshes that Prepare found. They point into m_meshes, a map, whose elements stay in place as it grows.
 		std::vector<MeshDraw> m_staticDraws;

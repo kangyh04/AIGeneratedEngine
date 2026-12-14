@@ -39,7 +39,10 @@ struct FrameConstants
 	uint spotPointShadowMap;	// Bindless index of the Texture2DArray<float> with the slice of the spot light, then the faces.
 	float spotShadowTexelScale;	// Meters across a texel of the map of the spot light per meter of depth from it,
 	float pointShadowTexelScale;	// and of a face of the point light.
-	uint padding;				// Makes the size the 976 bytes of the C++ structure.
+	float exposure;				// These two scale the light before tone mapping (TotalExposure in SceneColor.hlsli).
+	uint autoExposure;
+	uint ambientOcclusion;		// Bindless index of the texture of AmbientOcclusion (Lighting.hlsli), or c_noAmbientOcclusion.
+	uint padding[2];
 };
 
 // The inverse transpose of the upper 3 x 3 part of a matrix for row vectors, up to a positive factor: its cofactors divided by the

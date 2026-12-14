@@ -7,6 +7,7 @@
 #include "..\Scene\EnvironmentComponent.h"
 #include "..\Scene\LevelFile.h"
 #include "..\Scene\LightComponents.h"
+#include "..\Scene\PostProcessComponent.h"
 #include "..\Scene\PrefabModule.h"
 
 #include <process.h>
@@ -2892,6 +2893,245 @@ namespace
 			"a level creates an environment with its properties");
 	}
 
+	void TestFindPostProcess()
+	{
+		World world;
+		Level& level = world.AddLevel();
+		GameObject& camera = *level.CreateGameObject("Main camera");
+		Check(Scene::FindPostProcess(camera) == nullptr, "a camera without post-processing has none");
+		Scene::PostProcessComponent& component = *camera.AddComponent<Scene::PostProcessComponent>();
+		Check(Scene::FindPostProcess(camera) == &component, "the post-processing of the game object of a camera");
+		component.exposure = component.contrast = component.saturation = component.vignette = 0.0f;
+		component.colorFilter = { 0.0f, 0.0f, 0.0f };
+		component.temperature = -2.0f;
+		Check(Scene::FindPostProcess(camera) == &component, "every setting can be 0 and the temperature below that");
+		component.exposure = component.contrast = component.saturation = component.vignette = component.temperature = 1000.0f;
+		Check(Scene::FindPostProcess(camera) == &component, "no setting has an upper limit");
+
+		struct Setting
+		{
+			const char* name;
+			float& value;
+		};
+		const Setting settings[] = { { "exposure", component.exposure }, { "contrast", component.contrast }, { "saturation", component.saturation },
+			{ "temperature", component.temperature }, { "red of the colorFilter", component.colorFilter.x },
+			{ "green of the colorFilter", component.colorFilter.y }, { "blue of the colorFilter", component.colorFilter.z },
+			{ "vignette", component.vignette } };
+		for (const Setting& setting : settings)
+		{
+			const bool canBeNegative = &setting.value == &component.temperature;
+			const float before = setting.value;
+			for (const float value : { -0.5f, std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
+				std::numeric_limits<float>::quiet_NaN() })
+			{
+				setting.value = value;
+				std::string message;
+				try
+				{
+					Scene::FindPostProcess(camera);
+				}
+				catch (const std::runtime_error& error)
+				{
+					message = error.what();
+				}
+				const std::string expected = value == -0.5f && canBeNegative ? "" : std::format("The PostProcessComponent of the game object \"Main "
+					"camera\": the {} {} is not a finite number{}.", setting.name, value, canBeNegative ? "" : " from 0");
+				Check(message == expected, std::format("the {} {} throws \"{}\", not \"{}\"", setting.name, value, expected, message));
+			}
+			setting.value = before;
+		}
+	}
+
+	void TestLoadPostProcess()
+	{
+		constexpr std::string_view c_level = R"({"format": "CustomEngine.Level", "version": 1, "gameObjects": [
+			{"id": 1, "parent": null, "properties": {"Scene::GameObject": {"name": "Camera"}}, "transform": {"id": 2, "properties": {}},
+			 "components": [
+				{"id": 3, "type": "Scene::PostProcessComponent", "properties": {"Scene::PostProcessComponent":
+					{"exposure": 0.5, "contrast": 1.5, "saturation": 0.25, "temperature": -1, "colorFilter": [1, 0.5, 0.25], "vignette": 0.75}}}]}]})";
+		World world;
+		Level& level = LevelFile::Load(world, Bytes(c_level));
+		World reloaded;
+		for (const Level* const loaded : { &level, &LevelFile::Load(reloaded, LevelFile::Save(level)) })
+		{
+			const Scene::PostProcessComponent* const component = Scene::FindPostProcess(*loaded->GetGameObjects()[0]);
+			Check(component != nullptr && component->exposure == 0.5f && component->contrast == 1.5f && component->saturation == 0.25f &&
+				component->temperature == -1.0f && component->colorFilter.x == 1.0f && component->colorFilter.y == 0.5f &&
+				component->colorFilter.z == 0.25f && component->vignette == 0.75f, "a level creates, saves and loads post-processing with its properties");
+		}
+	}
+
+	void TestFindBloomAndAutoExposure()
+	{
+		World world;
+		GameObject& camera = *world.AddLevel().CreateGameObject("Main camera");
+		Scene::PostProcessComponent& component = *camera.AddComponent<Scene::PostProcessComponent>();
+		Check(!component.autoExposure && component.autoExposureMin == 0.25f && component.autoExposureMax == 4.0f && component.autoExposureSpeed == 1.5f &&
+			component.bloomIntensity == 0.0f && component.bloomThreshold == 1.0f, "a new component has neither bloom nor auto exposure, but their defaults");
+		constexpr float c_largest = std::numeric_limits<float>::max();
+		constexpr float c_infinity = std::numeric_limits<float>::infinity();
+		constexpr float c_nan = std::numeric_limits<float>::quiet_NaN();
+		const auto check = [&](const char* name, float& value, float tested, const std::string& reason)
+		{
+			const float before = value;
+			value = tested;
+			std::string message;
+			try
+			{
+				Scene::FindPostProcess(camera);
+			}
+			catch (const std::runtime_error& error)
+			{
+				message = error.what();
+			}
+			value = before;
+			const std::string expected = reason.empty() ? "" :
+				std::format("The PostProcessComponent of the game object \"Main camera\": the {} {} is not {}.", name, tested, reason);
+			Check(message == expected, std::format("the {} {} throws \"{}\", not \"{}\"", name, tested, expected, message));
+		};
+		for (const auto& [name, value] : { std::pair<const char*, float&>{ "autoExposureMin", component.autoExposureMin },
+			std::pair<const char*, float&>{ "autoExposureMax", component.autoExposureMax },
+			std::pair<const char*, float&>{ "autoExposureSpeed", component.autoExposureSpeed },
+			std::pair<const char*, float&>{ "bloomIntensity", component.bloomIntensity },
+			std::pair<const char*, float&>{ "bloomThreshold", component.bloomThreshold } })
+		{
+			for (const float wrong : { -0.5f, c_infinity, -c_infinity, c_nan })
+			{
+				check(name, value, wrong, "a finite number from 0");
+			}
+		}
+		for (float* const value : { &component.autoExposureSpeed, &component.bloomIntensity, &component.bloomThreshold })
+		{
+			check("setting", *value, 0.0f, "");
+			check("setting", *value, c_largest, "");
+		}
+		check("autoExposureMin", component.autoExposureMin, 0.0f, "above 0 and at most the autoExposureMax 4");
+		check("autoExposureMin", component.autoExposureMin, 4.5f, "above 0 and at most the autoExposureMax 4");
+		check("autoExposureMin", component.autoExposureMin, 4.0f, "");
+		check("autoExposureMin", component.autoExposureMin, std::numeric_limits<float>::min(), "");
+		check("autoExposureMax", component.autoExposureMax, c_largest, "");
+	}
+
+	void TestLoadBloomAndAutoExposure()
+	{
+		constexpr std::string_view c_level = R"({"format": "CustomEngine.Level", "version": 1, "gameObjects": [
+			{"id": 1, "parent": null, "properties": {"Scene::GameObject": {"name": "Camera"}}, "transform": {"id": 2, "properties": {}},
+			 "components": [
+				{"id": 3, "type": "Scene::PostProcessComponent", "properties": {"Scene::PostProcessComponent":
+					{"autoExposure": true, "autoExposureMin": 0.5, "autoExposureMax": 2, "autoExposureSpeed": 0.75, "bloomIntensity": 0.25,
+					"bloomThreshold": 1.5}}}]}]})";
+		World world;
+		Level& level = LevelFile::Load(world, Bytes(c_level));
+		World reloaded;
+		for (const Level* const loaded : { &level, &LevelFile::Load(reloaded, LevelFile::Save(level)) })
+		{
+			const Scene::PostProcessComponent* const component = Scene::FindPostProcess(*loaded->GetGameObjects()[0]);
+			Check(component != nullptr && component->autoExposure && component->autoExposureMin == 0.5f && component->autoExposureMax == 2.0f &&
+				component->autoExposureSpeed == 0.75f && component->bloomIntensity == 0.25f && component->bloomThreshold == 1.5f,
+				"a level creates, saves and loads bloom and auto exposure with their properties");
+		}
+	}
+
+	void TestFindAmbientOcclusion()
+	{
+		World world;
+		GameObject& camera = *world.AddLevel().CreateGameObject("Main camera");
+		Scene::PostProcessComponent& component = *camera.AddComponent<Scene::PostProcessComponent>();
+		Check(component.ambientOcclusionIntensity == 0.0f && component.ambientOcclusionRadius == 0.5f,
+			"a new component has no ambient occlusion, but its default radius");
+		constexpr float c_infinity = std::numeric_limits<float>::infinity();
+		for (const auto& [name, value] : { std::pair<const char*, float&>{ "ambientOcclusionIntensity", component.ambientOcclusionIntensity },
+			std::pair<const char*, float&>{ "ambientOcclusionRadius", component.ambientOcclusionRadius } })
+		{
+			const float before = value;
+			for (const float tested : { -0.5f, c_infinity, -c_infinity, std::numeric_limits<float>::quiet_NaN(), 0.0f, std::numeric_limits<float>::max() })
+			{
+				value = tested;
+				std::string message;
+				try
+				{
+					Scene::FindPostProcess(camera);
+				}
+				catch (const std::runtime_error& error)
+				{
+					message = error.what();
+				}
+				const std::string expected = tested >= 0.0f && tested < c_infinity ? "" :
+					std::format("The PostProcessComponent of the game object \"Main camera\": the {} {} is not a finite number from 0.", name, tested);
+				Check(message == expected, std::format("the {} {} throws \"{}\", not \"{}\"", name, tested, expected, message));
+			}
+			value = before;
+		}
+	}
+
+	void TestLoadAmbientOcclusion()
+	{
+		constexpr std::string_view c_level = R"({"format": "CustomEngine.Level", "version": 1, "gameObjects": [
+			{"id": 1, "parent": null, "properties": {"Scene::GameObject": {"name": "Camera"}}, "transform": {"id": 2, "properties": {}},
+			 "components": [
+				{"id": 3, "type": "Scene::PostProcessComponent", "properties": {"Scene::PostProcessComponent":
+					{"ambientOcclusionIntensity": 0.75, "ambientOcclusionRadius": 0.25}}}]}]})";
+		World world;
+		Level& level = LevelFile::Load(world, Bytes(c_level));
+		World reloaded;
+		for (const Level* const loaded : { &level, &LevelFile::Load(reloaded, LevelFile::Save(level)) })
+		{
+			const Scene::PostProcessComponent* const component = Scene::FindPostProcess(*loaded->GetGameObjects()[0]);
+			Check(component != nullptr && component->ambientOcclusionIntensity == 0.75f && component->ambientOcclusionRadius == 0.25f,
+				"a level creates, saves and loads ambient occlusion with its properties");
+		}
+	}
+
+	void TestFindDepthOfField()
+	{
+		World world;
+		GameObject& camera = *world.AddLevel().CreateGameObject("Main camera");
+		Scene::PostProcessComponent& component = *camera.AddComponent<Scene::PostProcessComponent>();
+		Check(component.depthOfFieldBlur == 0.0f && component.focusDistance == 2.0f,
+			"a new component has no depth of field, but its default focus");
+		constexpr float c_infinity = std::numeric_limits<float>::infinity();
+		for (const auto& [name, value] : { std::pair<const char*, float&>{ "depthOfFieldBlur", component.depthOfFieldBlur },
+			std::pair<const char*, float&>{ "focusDistance", component.focusDistance } })
+		{
+			const float before = value;
+			for (const float tested : { -0.5f, c_infinity, -c_infinity, std::numeric_limits<float>::quiet_NaN(), 0.0f, std::numeric_limits<float>::max() })
+			{
+				value = tested;
+				std::string message;
+				try
+				{
+					Scene::FindPostProcess(camera);
+				}
+				catch (const std::runtime_error& error)
+				{
+					message = error.what();
+				}
+				const std::string expected = tested >= 0.0f && tested < c_infinity ? "" :
+					std::format("The PostProcessComponent of the game object \"Main camera\": the {} {} is not a finite number from 0.", name, tested);
+				Check(message == expected, std::format("the {} {} throws \"{}\", not \"{}\"", name, tested, expected, message));
+			}
+			value = before;
+		}
+	}
+
+	void TestLoadDepthOfField()
+	{
+		constexpr std::string_view c_level = R"({"format": "CustomEngine.Level", "version": 1, "gameObjects": [
+			{"id": 1, "parent": null, "properties": {"Scene::GameObject": {"name": "Camera"}}, "transform": {"id": 2, "properties": {}},
+			 "components": [
+				{"id": 3, "type": "Scene::PostProcessComponent", "properties": {"Scene::PostProcessComponent":
+					{"depthOfFieldBlur": 0.015625, "focusDistance": 3.5}}}]}]})";
+		World world;
+		Level& level = LevelFile::Load(world, Bytes(c_level));
+		World reloaded;
+		for (const Level* const loaded : { &level, &LevelFile::Load(reloaded, LevelFile::Save(level)) })
+		{
+			const Scene::PostProcessComponent* const component = Scene::FindPostProcess(*loaded->GetGameObjects()[0]);
+			Check(component != nullptr && component->depthOfFieldBlur == 0.015625f && component->focusDistance == 3.5f,
+				"a level creates, saves and loads depth of field with its properties");
+		}
+	}
+
 #if !defined(NDEBUG)
 	struct InvalidInput
 	{
@@ -3063,6 +3303,14 @@ int main(int argumentCount, char* arguments[])
 		TestLoadSpotPointShadowLights();
 		TestFindEnvironment();
 		TestLoadEnvironment();
+		TestFindPostProcess();
+		TestLoadPostProcess();
+		TestFindBloomAndAutoExposure();
+		TestLoadBloomAndAutoExposure();
+		TestFindAmbientOcclusion();
+		TestLoadAmbientOcclusion();
+		TestFindDepthOfField();
+		TestLoadDepthOfField();
 	}
 	catch (const std::exception& exception)
 	{

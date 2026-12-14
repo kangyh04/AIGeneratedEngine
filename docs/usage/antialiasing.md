@@ -43,14 +43,14 @@ TechDemo.exe -msaa=1
 
 ## 프레임 시점
 
-그래픽스 모듈의 `Render` 안에서 장면(배경부터 플러그인 패스까지)을 그린 다음, 화면 스프라이트를 그리기 전에 표본을 평균 낸다.
+그래픽스 모듈의 `Render` 안에서 장면(배경부터 플러그인 패스까지)을 그린 다음, 화면 스프라이트를 그리기 전에 표본을 톤 매핑하고 평균 낸다([post-processing.md](post-processing.md)).
 
 ## 관련 소스와 시험
 
 | 위치 | 내용 | 시험 |
 |---|---|---|
 | `App.cpp`(`c_msaaOption`, `c_sampleCounts`) | 실행 인자 | — |
-| `Renderer\WorldRenderer.*`, `ResolvePixelShader.hlsl` | 표본이 여럿인 텍스처, 평균 | `RHID3D12Tests`(`TestMultisampledWorld`) |
+| `Renderer\WorldRenderer.*`, `ToneMapMultisampledPixelShader.hlsl` | 표본이 여럿인 텍스처, 평균 | `RHID3D12Tests`(`TestMultisampledWorld`) |
 | `Renderer\SpriteCutoutPixelShader.hlsl`, `SpritePixelShader.hlsl` | 표본마다 자르는 컷아웃, 프레임 밖을 읽지 않는 UV | `RHID3D12Tests`(`TestMultisampledWorld`) |
 | `Plugins\Particles\ParticleMultisampledPixelShader.hlsl` | 표본이 여럿인 깊이로 페이드 | `RHID3D12Tests`(`TestMultisampledParticleFade`) |
-| `RHI\`, `RHID3D12\` | 표본이 여럿인 색·깊이 텍스처와 파이프라인 | `RHID3D12Tests`(`TestMultisampleArguments`, `TestMultisampledEdges`, `TestMultisampledDepthRead`) |
+| `RHI\`, `RHID3D12\`, `RHID3D12Tests\ResolvePixelShader.hlsl` | 표본이 여럿인 색·깊이 텍스처와 파이프라인 | `RHID3D12Tests`(`TestMultisampleArguments`, `TestMultisampledEdges`, `TestMultisampledDepthRead`) |

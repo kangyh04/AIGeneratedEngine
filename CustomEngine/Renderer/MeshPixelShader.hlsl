@@ -62,5 +62,6 @@ float4 main(MeshVertexOutput input) : SV_Target
 		occlusion += material.occlusionStrength * (Sample(material.occlusionTexture, material.occlusionSampler, input.uv).r - 1.0f);
 	}
 	const FrameConstants frame = frameConstants[0];
-	return float4(ToneMap(DirectLight(surface, frame) + EnvironmentLight(surface, frame, occlusion) + emissive), 1.0f);
+	occlusion *= AmbientOcclusion(input.pos, frame);
+	return SceneLight(DirectLight(surface, frame) + EnvironmentLight(surface, frame, occlusion) + emissive, frame);
 }

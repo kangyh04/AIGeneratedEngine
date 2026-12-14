@@ -299,10 +299,10 @@ namespace RHI
 		return std::make_unique<D3D12DepthBuffer>(*this, width, height, format, sampleCount, name);
 	}
 
-	std::unique_ptr<Texture> D3D12Device::CreateMultisampledTexture(uint32_t width, uint32_t height, Format format, const Color& clearColor,
-		const char* name)
+	std::unique_ptr<Texture> D3D12Device::CreateRenderTexture(uint32_t width, uint32_t height, Format format, uint32_t sampleCount,
+		const Color& clearColor, const char* name)
 	{
-		return std::make_unique<D3D12Texture>(*this, width, height, format, clearColor, name);
+		return std::make_unique<D3D12Texture>(*this, width, height, format, sampleCount, clearColor, name);
 	}
 
 	std::unique_ptr<DepthTexture> D3D12Device::CreateDepthTexture(uint32_t width, uint32_t height, uint32_t slices, Format format,
@@ -432,12 +432,12 @@ namespace RHI
 
 	TexturePixels D3D12Device::ReadTexture(const Texture& texture)
 	{
-		ID3D12Resource& resource = static_cast<const D3D12Texture&>(texture).GetResource();
+		const D3D12Texture& image = static_cast<const D3D12Texture&>(texture);
+		Require(!image.IsRenderTexture(), "ReadTexture reads an image of a swap chain.");
+		ID3D12Resource& resource = image.GetResource();
 		ComPtr<ID3D12Resource2> resource2;
 		ThrowIfFailed(resource.QueryInterface(IID_PPV_ARGS(&resource2)));
 		const D3D12_RESOURCE_DESC1 desc = resource2->GetDesc1();
-		Require(desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc.DepthOrArraySize == 1 && desc.MipLevels == 1 &&
-			desc.SampleDesc.Count == 1, "ReadTexture reads a 2D texture of one slice, one mip and one sample in each pixel.");
 		D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
 		UINT rowCount = 0;
 		UINT64 rowSize = 0;

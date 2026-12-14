@@ -17,6 +17,5 @@ float4 main(VertexOutput input) : SV_Target
 	surface.metallic = c_cubeMetallic;
 	surface.roughness = c_cubeRoughness;
 	const FrameConstants frame = frameConstants[0];
-	// The cube has no occlusion.
-	return float4(ToneMap(DirectLight(surface, frame) + EnvironmentLight(surface, frame, 1.0f)), 1.0f);
+	return SceneLight(DirectLight(surface, frame) + EnvironmentLight(surface, frame, AmbientOcclusion(input.pos, frame)), frame);
 }

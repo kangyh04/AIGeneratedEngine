@@ -101,6 +101,7 @@
     <ClInclude Include="MeshDemo.h" />
     <ClInclude Include="ParticleDemo.h" />
     <ClInclude Include="PhysicsDemo.h" />
+    <ClInclude Include="PostProcessDemo.h" />
     <ClInclude Include="Rotator.h" />
     <ClInclude Include="SaveDemo.h" />
     <ClInclude Include="SpriteDemo.h" />
@@ -117,6 +118,7 @@
     <ClCompile Include="MeshDemo.cpp" />
     <ClCompile Include="ParticleDemo.cpp" />
     <ClCompile Include="PhysicsDemo.cpp" />
+    <ClCompile Include="PostProcessDemo.cpp" />
     <ClCompile Include="SaveDemo.cpp" />
     <ClCompile Include="SpriteDemo.cpp" />
     <ClCompile Include="UIDemo.cpp" />

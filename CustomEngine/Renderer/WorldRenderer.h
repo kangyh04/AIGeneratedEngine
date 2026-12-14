@@ -1,5 +1,9 @@
 #pragma once
 
+#include "AmbientOcclusionPass.h"
+#include "AutoExposurePass.h"
+#include "BloomPass.h"
+#include "DepthOfFieldPass.h"
 #include "EnvironmentPass.h"
 #include "GraphicsModule.h"
 #include "MeshPass.h"
@@ -27,15 +31,21 @@ namespace CustomEngine
 	// first the background of the environment of the world (EnvironmentPass), then what is opaque, the cube, which consists of one
 	// meshlet, for every MeshRenderer without a mesh file, the meshes of the others (MeshPass) and the opaque world sprites, then the
 	// translucent world sprites, then the world passes (WorldPass.h), then the screen sprites, then the UI over everything (UIPass).
-	// With more than one sample in each pixel, everything before the screen sprites draws into a multisampled texture, whose samples
-	// are averaged into the render target; the screen sprites and the UI draw over the average with one sample, so they look the same.
+	// Everything before the screen sprites draws into a scene texture of 16-bit floats (SceneColor.hlsli), with one or more samples in
+	// each pixel. From it come the bloom (BloomPass), the picture out of focus (DepthOfFieldPass) and the auto exposure of the next
+	// frame (AutoExposurePass), if the post-processing of the camera (Scene::PostProcessComponent, which FindPostProcess checks) has
+	// them. A last pass over it, the tone map pass, adds the bloom, tone maps the light, blends in the picture out of focus, averages
+	// the samples and then applies the rest of the post-processing into the render target; the screen sprites and the UI draw over
+	// that with one sample, so neither the samples nor the post-processing change them.
 	// The cube and the meshes are lit by the light components of the world (Scene::CollectLights, which throws for lights that it
 	// rejects) and by its environment; sprites are not. Before all that the world passes update, and then, if a directional light
 	// casts shadows, the cubes, the meshes, the opaque world sprites and what the world passes draw into shadow maps are drawn
 	// into the cascades of its shadow map (Scene::ComputeShadowCascades), which then darkens the direct light of that light on the
 	// cubes and the meshes, and so for a spot light and a point light that cast shadows into the slice and the six faces of theirs
-	// (Scene\SpotPointShadows.h). The world passes test the depth of the scene without writing it, so they can read it. Without such a
-	// camera it draws only the screen sprites and the UI, and the world passes do not run.
+	// (Scene\SpotPointShadows.h). With ambient occlusion in the post-processing the depth of the cubes and the meshes that the camera
+	// sees is drawn once more before, into a texture from which AmbientOcclusionPass finds what darkens the light of the environment.
+	// The world passes test the depth of the scene without writing it, so they can read it. Without such a camera it draws only the
+	// screen sprites and the UI, and the world passes do not run.
 	// The camera pass and each shadow pass draw only the game objects whose bounds may meet their view, as the spatial module of the
 	// world finds them (Spatial::SpatialModule), which Render requires: without it Render throws std::logic_error.
 	class WorldRenderer
@@ -46,9 +56,12 @@ namespace CustomEngine
 		WorldRenderer(RHI::Device& device, RHI::Format renderTargetFormat, uint32_t sampleCount, const std::filesystem::path& assetRoot,
 			std::span<const CreateWorldPassFunction> passes);
 
-		// Creates the depth buffer and the multisampled texture for a render target size in pixels, which the window of this client
-		// size in pixels shows stretched. Must be called before Render.
+		// Creates the depth buffer, the scene texture and the textures of the post-processing for a render target size in pixels, which
+		// the window of this client size in pixels shows stretched. Must be called before Render.
 		void SetOutputSize(uint32_t width, uint32_t height, uint32_t windowWidth, uint32_t windowHeight);
+
+		// The time of the frames that Render draws from now on, for the auto exposure. 0 at first, which keeps its factor.
+		void SetFrameTime(float seconds) { m_frameSeconds = seconds; }
 
 		// Takes the render target in TextureState::Undefined and leaves it in TextureState::Present.
 		void Render(RHI::CommandList& commandList, RHI::Texture& renderTarget, const Scene::World& world);
@@ -104,9 +117,12 @@ namespace CustomEngine
 			uint32_t spotPointShadowMap;
 			float spotShadowTexelScale;
 			float pointShadowTexelScale;
-			uint32_t padding;
+			float exposure;
+			uint32_t autoExposure;
+			uint32_t ambientOcclusion;
+			std::array<uint32_t, 2> padding;
 		};
-		static_assert(sizeof(FrameConstants) == 976);
+		static_assert(sizeof(FrameConstants) == 992);
 
 		// A cube of the frame: the index of its game object in the spatial module and its world matrix transposed for shaders.
 		struct CubeDraw
@@ -138,8 +154,12 @@ namespace CustomEngine
 		void DrawShadowPass(RHI::CommandList& commandList, Spatial::SpatialModule& spatial, RHI::DepthTexture& map, uint32_t slice,
 			uint32_t mapSize, const Math::Matrix4x4& viewProjection, const Math::Vector4& light, uint32_t pass);
 
+		// Draws the depth of what the light of the environment reaches, the cubes and the meshes that the camera sees, through the view
+		// and projection of the frame constants, and from it the ambient occlusion that the main pass darkens that light with.
+		void DrawAmbientOcclusion(RHI::CommandList& commandList, const Scene::Camera& camera, const Scene::PostProcessComponent& settings,
+			uint32_t frameConstants);
+
 		RHI::Device& m_device;
-		const RHI::Format m_renderTargetFormat;
 		const uint32_t m_sampleCount;
 		std::unique_ptr<RHI::Buffer> m_vertices;
 		std::unique_ptr<RHI::Buffer> m_meshlets;
@@ -151,19 +171,24 @@ namespace CustomEngine
 		Scene::Lights m_lights = {};
 		std::unique_ptr<RHI::GraphicsPipeline> m_pipeline;
 		std::unique_ptr<RHI::GraphicsPipeline> m_shadowPipeline;	// The cube into the shadow map.
+		std::unique_ptr<RHI::GraphicsPipeline> m_depthPipeline;	// The cube into m_opaqueDepth.
 		std::unique_ptr<RHI::DepthTexture> m_shadowMap;			// A slice for each cascade.
 		std::unique_ptr<RHI::DepthTexture> m_spotPointShadowMap;	// The slice of the spot light, then the faces of the point light.
 		// The frame constants that each shadow pass draws with: its view and projection, and nothing else.
 		std::array<std::unique_ptr<RHI::PerFrameBuffer>, c_shadowPasses> m_shadowPassConstantsBuffers;
 		std::unique_ptr<RHI::DepthBuffer> m_depthBuffer;
-		// With more than one sample: what the scene draws into, and the pipeline that averages its samples into the render target.
-		std::unique_ptr<RHI::Texture> m_multisampledColor;
-		std::unique_ptr<RHI::GraphicsPipeline> m_resolvePipeline;
+		std::unique_ptr<RHI::DepthTexture> m_opaqueDepth;	// Of DrawAmbientOcclusion, with one sample in each pixel.
+		std::unique_ptr<RHI::Texture> m_sceneColor;
+		std::unique_ptr<RHI::GraphicsPipeline> m_toneMapPipeline;	// The last pass from the scene texture to the render target.
 		MeshPass m_meshes;
 		SpritePass m_sprites;
 		std::vector<std::unique_ptr<WorldPass>> m_passes;
 		UIPass m_ui;
 		EnvironmentPass m_environment;
+		AmbientOcclusionPass m_ambientOcclusion;
+		BloomPass m_bloom;
+		DepthOfFieldPass m_depthOfField;
+		AutoExposurePass m_autoExposure;
 
 		// Of the frame being drawn, kept so that their memory is reused: the cubes, the game objects that draw, those that the
 		// camera pass sees and those that the shadow pass being drawn sees, all ascending by index.
@@ -177,5 +202,6 @@ namespace CustomEngine
 		uint32_t m_height = 0;
 		uint32_t m_windowWidth = 0;
 		uint32_t m_windowHeight = 0;
+		float m_frameSeconds = 0.0f;
 	};
 }

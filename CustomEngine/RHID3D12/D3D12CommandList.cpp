@@ -31,6 +31,9 @@ namespace RHI
 			case TextureState::PixelShaderRead:
 				// Some hardware can read compressed depth in the direct queue layout without decompressing it first.
 				return { D3D12_BARRIER_SYNC_PIXEL_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE, D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE };
+			case TextureState::ShaderRead:
+				return { D3D12_BARRIER_SYNC_PIXEL_SHADING | D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+					D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE };
 			case TextureState::DepthRead:
 				// The depth read layout allows no shader access; the generic read layout allows both on the direct queue.
 				return { D3D12_BARRIER_SYNC_DEPTH_STENCIL | D3D12_BARRIER_SYNC_PIXEL_SHADING,
@@ -94,14 +97,15 @@ namespace RHI
 
 	void D3D12CommandList::TextureBarrier(Texture& texture, TextureState before, TextureState after)
 	{
-		const TextureState lastState = ToNative(texture).IsMultisampled() ? TextureState::PixelShaderRead : TextureState::Present;
+		const bool renderTexture = ToNative(texture).IsRenderTexture();
 		const auto isTextureState = [&](TextureState state)
 		{
-			return state == TextureState::Undefined || state == TextureState::RenderTarget || state == lastState;
+			return state == TextureState::Undefined || state == TextureState::RenderTarget ||
+				(renderTexture ? state == TextureState::PixelShaderRead || state == TextureState::ShaderRead : state == TextureState::Present);
 		};
 		RequireOutsideRendering();
 		Require(isTextureState(before) && isTextureState(after), "A texture can only be in TextureState::Undefined and RenderTarget, and an image "
-			"of a swap chain in Present, a multisampled texture in PixelShaderRead.");
+			"of a swap chain in Present, a render texture in PixelShaderRead and ShaderRead.");
 		Barrier(ToNative(texture).GetResource(), before, after);
 	}
 
@@ -143,6 +147,9 @@ namespace RHI
 		barrier.LayoutAfter = stateAfter.Layout;
 		barrier.pResource = &resource;
 		barrier.Subresources.IndexOrFirstMipLevel = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+		// Initializes the compression metadata also for textures that are drawn over without a clear (D3D12EnhancedBarriers.md of
+		// DirectX-Specs, "Placed Resource Metadata Initialization").
+		barrier.Flags = before == TextureState::Undefined ? D3D12_TEXTURE_BARRIER_FLAG_DISCARD : D3D12_TEXTURE_BARRIER_FLAG_NONE;
 
 		D3D12_BARRIER_GROUP group = {};
 		group.Type = D3D12_BARRIER_TYPE_TEXTURE;

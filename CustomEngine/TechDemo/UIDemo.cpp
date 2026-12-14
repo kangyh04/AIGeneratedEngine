@@ -27,7 +27,7 @@ namespace CustomEngine
 		constexpr Math::Vector2 c_statsBox = { 640.0f, 28.0f };
 		constexpr float c_statsSize = 20.0f;
 		constexpr Math::Vector2 c_guideOffset = { 16.0f, -16.0f };
-		constexpr Math::Vector2 c_guideBox = { 640.0f, 306.0f };
+		constexpr Math::Vector2 c_guideBox = { 640.0f, 330.0f };
 		constexpr float c_guideSize = 16.0f;
 		constexpr Math::Vector2 c_muteOffset = { -16.0f, 16.0f };
 		constexpr Math::Vector2 c_dropOffset = { -16.0f, 72.0f };
@@ -53,7 +53,7 @@ namespace CustomEngine
 
 		// The controls of Input\CameraControls.h, the key of MusicMuteToggle (AudioDemo.h), the buttons, the keys of CharacterDriver
 		// (CharacterDemo.h), the hill next to its course (HillDemo.h), the views of the culling demo (CullingDemo.h), the keys of
-		// SaveMenu (SaveDemo.h) and what the fox of the AI demo does (AIDemo.cpp).
+		// SaveMenu (SaveDemo.h), the key of PostProcessSets (PostProcessDemo.h) and what the fox of the AI demo does (AIDemo.cpp).
 		constexpr char c_guide[] =
 			"조작\n"
 			"이동: W A S D, 왼쪽 스틱\n"
@@ -67,6 +67,7 @@ namespace CustomEngine
 			"언덕(캐릭터 코스 오른쪽): 걸어 오르내리고, 가파른 둔덕은 못 오른다. 고리를 드나들면 콘솔에 남는다\n"
 			"G: 물체 900개 장면을 켜고 안쪽을 보고, 바깥쪽을 보고, 끄고 돌아온다. 그린 물체 수와 물리 시간은 콘솔에도 남는다\n"
 			"F5: 새 슬롯에 저장한다. F9: 마지막에 저장한 슬롯을 불러온다. F6: 슬롯 목록을 켜고 끈다\n"
+			"P: 후처리를 바꾼다. 기본, 기본 + 피사계 심도, 기본 + 자동 노출, 모두 끔\n"
 			"여우: 순찰하다가 앞쪽 1.5 m 안의 카메라를 보면 쫓아오고, 놓치면 마지막에 본 곳에 간다";
 
 		constexpr char c_statsStart[] = "FPS --";

@@ -29,10 +29,11 @@ namespace CustomEngine
 	class SpritePass
 	{
 	public:
-		// The device must outlive the pass. The depth format and the sample count are those of the targets of DrawWorld, the shadow
-		// format and bias those of the shadow maps that DrawShadows draws into.
-		SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount, RHI::Format shadowFormat,
-			const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
+		// The device must outlive the pass. The scene format, the depth format and the sample count are those of the targets of
+		// DrawWorld, the render target format that of DrawScreen, the shadow format and bias those of the shadow maps that
+		// DrawShadows draws into.
+		SpritePass(RHI::Device& device, RHI::Format sceneFormat, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount,
+			RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
 
 		// Finds the world sprites of the game objects, the active ones of the world in order (Spatial::SpatialModule::GetGameObjects).
 		// Once per frame, before DrawShadows and DrawWorld, which draw those of the visible game objects: indices into these,

@@ -43,7 +43,7 @@ light->castShadows = true;
 - **조명 수:** 종류별 상한은 `c_max*Lights`, 그림자를 드리우는 조명의 종류별 상한은 `c_maxShadow*Lights`다(`Scene\LightComponents.h`). 넘거나 값이 범위 밖이면 게임오브젝트 이름을 담은 `std::runtime_error`다.
 - **환경이 없을 때:** 조명을 등진 면은 검다. 환경을 넣으면 간접광이 생긴다.
 - **해를 두 번 세지 않기:** 환경의 HDRI에 해가 있으면 변환 도구가 그 해를 환경광에서 빼고 방향광 값을 출력한다. 그 값을 방향광으로 쓴다([usage/environment.md](environment.md)).
-- **노출·톤 매핑:** 노출 상수 뒤 Khronos PBR Neutral로 톤 매핑하고, sRGB 렌더 타깃이 인코딩한다. 노출 값은 `Renderer\Lighting.hlsli`의 `c_exposure`다. 조정 기능(자동 노출, 후처리)은 없다.
+- **노출·톤 매핑:** 조명의 빛에 카메라의 노출을 곱하고 Khronos PBR Neutral로 톤 매핑한다. 노출과 자동 노출은 카메라의 `Scene::PostProcessComponent`에서 정한다([post-processing.md](post-processing.md)).
 - **닫힌 메시 안의 광원:** 데모의 램프처럼 조명이 닫힌 메시 안에 있으면 그 메시는 자기 빛을 가리지 않는다(그림자 패스가 조명에서 보이는 뒷면을 컬링한다).
 - **그림자 설정:** 해상도·캐스케이드 수·바이어스 같은 설정은 코드 상수다. `Renderer\WorldRenderer.cpp`의 `c_shadowSettings`·`c_shadowBias`·`c_spotPointShadowSettings`에 있다.
 

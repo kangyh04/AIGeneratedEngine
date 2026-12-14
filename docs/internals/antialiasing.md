@@ -4,26 +4,25 @@
 
 ## 프레임 흐름
 
-`WorldRenderer::Render`. 표본 수는 렌더러를 만들 때 정해지고, 표본이 여럿일 때만 색 텍스처(`m_multisampledColor`)와 평균 파이프라인(`m_resolvePipeline`)이 있다.
+`WorldRenderer::Render`. 표본 수는 렌더러를 만들 때 정해진다. 장면은 표본 수와 상관없이 장면 텍스처(`m_sceneColor`)에 그리고, 마지막 패스가 톤 매핑과 함께 평균 내어 백 버퍼에 쓴다. 장면 텍스처의 형식과 다른 후처리 패스는 [post-processing.md](post-processing.md)에 있다.
 
-| 순서 | 표본이 여럿일 때 | 표본이 하나일 때 |
-|---|---|---|
-| 1. 앞 구간: 배경, 메시, 월드 스프라이트 | 멀티샘플 색 + 깊이(`DepthWrite`) | 백 버퍼 + 깊이 |
-| 2. 뒤 구간: 플러그인 패스 | 멀티샘플 색 + 깊이(`DepthRead`) | 백 버퍼 + 깊이 |
-| 3. 배리어 | 색 `RenderTarget → PixelShaderRead`, 백 버퍼 `Undefined → RenderTarget` | 없음 |
-| 4. 깊이 없는 구간: 평균 | 백 버퍼 전체에 삼각형 하나 | 없음 |
-| 5. 같은 구간: 화면 스프라이트, UI | 백 버퍼, 표본 하나 | 같다 |
+| 순서 | 그리는 곳 |
+|---|---|
+| 1. 앞 구간: 배경, 메시, 월드 스프라이트 | 장면 텍스처 + 깊이(`DepthWrite`) |
+| 2. 뒤 구간: 플러그인 패스 | 장면 텍스처 + 깊이(`DepthRead`) |
+| 3. 배리어 | 장면 텍스처를 셰이더가 읽는 상태로, 백 버퍼 `Undefined → RenderTarget` |
+| 4. 깊이 없는 구간: 톤 매핑과 평균 | 백 버퍼 전체에 삼각형 하나. 표본이 하나면 `ToneMapPixelShader`, 여럿이면 `ToneMapMultisampledPixelShader` |
+| 5. 같은 구간: 화면 스프라이트, UI | 백 버퍼, 표본 하나 |
 
-- 멀티샘플 색은 다음 프레임에 `Undefined → RenderTarget`으로 시작한다. 앞 구간이 지우므로 내용을 버려도 된다.
+- 장면 텍스처는 다음 프레임에 `Undefined → RenderTarget`으로 시작한다. 앞 구간이 지우므로 내용을 버려도 된다.
 - 화면 스프라이트와 UI의 파이프라인은 깊이 형식이 없고 표본 수가 늘 1이다. 그래서 두 설정의 결과가 같다.
-- 크기가 바뀌면 `SetOutputSize`가 깊이 버퍼와 멀티샘플 색을 새로 만든다. 앞 텍스처는 그것을 쓴 제출이 끝난 뒤 풀린다.
+- 크기가 바뀌면 `SetOutputSize`가 깊이 버퍼와 장면 텍스처를 새로 만든다. 앞 텍스처는 그것을 쓴 제출이 끝난 뒤 풀린다.
 - 그림자 맵은 표본이 하나다.
 
 ## 평균
 
-- `ResolvePixelShader.hlsl`이 `Texture2DMS`의 네 표본을 읽어 평균 낸다. sRGB 뷰로 읽고 쓰므로 선형 공간의 평균이다.
-- API의 고정 resolve(`ResolveSubresource`)를 쓰지 않는다. 스왑체인 이미지는 sRGB가 아닌 형식이고 sRGB는 뷰에만 있어서, 형식이 같아야 하는 고정 resolve는 인코딩된 값을 평균 낸다.
-- 톤 매핑은 장면의 픽셀 셰이더 끝에서 이미 끝났다. 그래서 평균 내는 값은 화면에 보이는 색이고, 아주 밝은 표본 하나가 윤곽을 다시 계단으로 만들지 않는다. 장면을 HDR 중간 텍스처에 그리게 되면 평균 전에 표본마다 톤 매핑을 해야 한다.
+- `ToneMapMultisampledPixelShader.hlsl`이 `Texture2DMS`의 네 표본을 읽어 **표본마다 톤 매핑한 뒤** 평균 낸다. 빛을 먼저 평균 내면 아주 밝은 표본 하나가 윤곽을 다시 계단으로 만든다. 백 버퍼의 sRGB 뷰에 쓰므로 선형 공간의 평균이다.
+- API의 고정 resolve(`ResolveSubresource`)를 쓰지 않는다. 고정 resolve는 톤 매핑 전의 빛을 평균 낸다.
 
 ## 픽셀 셰이더
 

@@ -145,6 +145,18 @@
     <ClInclude Include="Input\FreeCameraController.h">
       <Filter>Input</Filter>
     </ClInclude>
+    <ClInclude Include="Renderer\AmbientOcclusionPass.h">
+      <Filter>Renderer</Filter>
+    </ClInclude>
+    <ClInclude Include="Renderer\AutoExposurePass.h">
+      <Filter>Renderer</Filter>
+    </ClInclude>
+    <ClInclude Include="Renderer\BloomPass.h">
+      <Filter>Renderer</Filter>
+    </ClInclude>
+    <ClInclude Include="Renderer\DepthOfFieldPass.h">
+      <Filter>Renderer</Filter>
+    </ClInclude>
     <ClInclude Include="Renderer\EnvironmentPass.h">
       <Filter>Renderer</Filter>
     </ClInclude>
@@ -298,6 +310,9 @@
     <ClInclude Include="Scene\EnvironmentComponent.h">
       <Filter>Scene</Filter>
     </ClInclude>
+    <ClInclude Include="Scene\PostProcessComponent.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
     <ClInclude Include="Scene\LightComponents.h">
       <Filter>Scene</Filter>
     </ClInclude>
@@ -372,6 +387,18 @@
     </ClCompile>
     <ClCompile Include="Input\FreeCameraController.cpp">
       <Filter>Input</Filter>
+    </ClCompile>
+    <ClCompile Include="Renderer\AmbientOcclusionPass.cpp">
+      <Filter>Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="Renderer\AutoExposurePass.cpp">
+      <Filter>Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="Renderer\BloomPass.cpp">
+      <Filter>Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="Renderer\DepthOfFieldPass.cpp">
+      <Filter>Renderer</Filter>
     </ClCompile>
     <ClCompile Include="Renderer\EnvironmentPass.cpp">
       <Filter>Renderer</Filter>
@@ -490,6 +517,9 @@
     <ClCompile Include="Scene\EnvironmentComponent.cpp">
       <Filter>Scene</Filter>
     </ClCompile>
+    <ClCompile Include="Scene\PostProcessComponent.cpp">
+      <Filter>Scene</Filter>
+    </ClCompile>
     <ClCompile Include="Scene\LightComponents.cpp">
       <Filter>Scene</Filter>
     </ClCompile>
@@ -529,13 +559,52 @@
     <FxCompile Include="Renderer\SpriteMeshShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>
+    <FxCompile Include="Renderer\AdaptExposureComputeShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\AmbientOcclusionBlurPixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\AmbientOcclusionPixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\BloomDownPixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\BloomFirstMultisampledPixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\BloomFirstPixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\BloomUpPixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\DepthOfFieldBlurPixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\DepthOfFieldFirstMultisampledPixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\DepthOfFieldFirstPixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\HistogramComputeShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\HistogramMultisampledComputeShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\ToneMapMultisampledPixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\ToneMapPixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
     <FxCompile Include="Renderer\UIMeshShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>
     <FxCompile Include="Renderer\UIPixelShader.hlsl">
-      <Filter>Renderer</Filter>
-    </FxCompile>
-    <FxCompile Include="Renderer\ResolvePixelShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>
     <FxCompile Include="Renderer\SpriteCutoutPixelShader.hlsl">
@@ -572,6 +641,33 @@
       <Filter>Renderer</Filter>
     </None>
     <None Include="Renderer\Lighting.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
+    <None Include="Renderer\AmbientOcclusion.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
+    <None Include="Renderer\Depth.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
+    <None Include="Renderer\AutoExposure.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
+    <None Include="Renderer\Bloom.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
+    <None Include="Renderer\CircleOfConfusion.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
+    <None Include="Renderer\DepthOfField.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
+    <None Include="Renderer\ShownColor.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
+    <None Include="Renderer\SceneColor.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
+    <None Include="Renderer\ToneMap.hlsli">
       <Filter>Renderer</Filter>
     </None>
     <None Include="..\ThirdParty\PBR_Neutral\PbrNeutral.hlsli">

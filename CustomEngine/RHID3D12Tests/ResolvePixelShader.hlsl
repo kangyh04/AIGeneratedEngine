@@ -1,6 +1,6 @@
-#include "DrawConstants.hlsli"
+#include "..\Renderer\DrawConstants.hlsli"
 
-// Matches ResolveDrawConstants in WorldRenderer.cpp.
+// Matches DrawResolve in main.cpp.
 struct ResolveDrawConstants
 {
 	uint texture;	// Texture2DMS<float4> of the size of the render target.

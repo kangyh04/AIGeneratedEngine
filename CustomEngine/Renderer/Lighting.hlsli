@@ -1,13 +1,12 @@
 #pragma once
 
 // Direct light from the lights of KHR_lights_punctual on the metallic-roughness material of glTF 2.0, with the sample BRDF of its
-// appendix B, light from the environment all around (image-based light, ibl-design.md), then the tone mapping of the result for the
-// render target. Without an environment a surface that no light reaches is black, apart from its emissive color. The shadow maps
-// of the frame darken the direct light of the directional light, the spot light and the point light that cast shadows, and only
-// that.
+// appendix B, and light from the environment all around (image-based light, ibl-design.md), as the color of the scene texture.
+// Without an environment a surface that no light reaches is black, apart from its emissive color. The shadow maps of the frame
+// darken the direct light of the directional light, the spot light and the point light that cast shadows, and only that.
 
 #include "Frame.hlsli"
-#include "..\..\ThirdParty\PBR_Neutral\PbrNeutral.hlsli"
+#include "SceneColor.hlsli"
 
 // The lights match Scene\Light.h.
 struct DirectionalLight
@@ -61,15 +60,12 @@ static const float c_minSquaredLength = 1e-12f;
 static const float c_minLightDistance = 0.001f;
 // KHR_lights_punctual: the least difference of the cosines of the cone angles that the falloff of a spot light divides by.
 static const float c_minConeCosineDifference = 0.001f;
-// Scales the light of the scene before tone mapping. PBR Neutral shows base colors as they are under light of 1 (unitary-white
-// lighting, PBR_Neutral/README.md of KhronosGroup/ToneMapping); a white diffuse surface facing up in the demo reflects a luminance
-// of about 0.76, 0.23 from its environment without the sun and 0.53 from the sun 9.5 degrees above the horizon (MeshDemo.cpp),
-// which this brings near 1.
-static const float c_exposure = 1.3f;
 // Matches c_noEnvironment in EnvironmentPass.h.
 static const uint c_noEnvironment = 0xFFFFFFFF;
 // Matches Scene::c_noShadowLight.
 static const uint c_noShadowLight = 0xFFFFFFFF;
+// Matches c_noAmbientOcclusion in AmbientOcclusionPass.h.
+static const uint c_noAmbientOcclusion = 0xFFFFFFFF;
 // Texels of a shadow map by which a point moves along its geometric normal, times the sine of the angle to the light, before it
 // is compared with the map: as many texels of the depth slope of its surface farther from that surface in the map, which with the
 // depth bias of the map (WorldRenderer.cpp) keeps a surface from shadowing itself, and only so far that small gaps between
@@ -319,8 +315,20 @@ float3 EnvironmentLight(Surface surface, FrameConstants frame, float occlusion)
 	return lerp(dielectric, metal, surface.metallic) * frame.environmentIntensity * occlusion;
 }
 
-// The light of the scene exposed and tone mapped to 0..1, still linear: the sRGB view of the render target encodes it.
-float3 ToneMap(float3 light)
+// How much of the light from all around reaches the surface in the pixel of the SV_Position past the surfaces near it, as the camera
+// sees them (AmbientOcclusion.hlsli); 1 without ambient occlusion.
+float AmbientOcclusion(float4 position, FrameConstants frame)
 {
-	return PBRNeutralToneMapping(light * c_exposure);
+	if (frame.ambientOcclusion == c_noAmbientOcclusion)
+	{
+		return 1.0f;
+	}
+	Texture2D<float4> occlusion = ResourceDescriptorHeap[frame.ambientOcclusion];
+	return occlusion.Load(int3(position.xy, 0)).r;
+}
+
+// The light from a point of the scene with the exposure of the frame, all of it to tone map, as the color of the scene texture.
+float4 SceneLight(float3 light, FrameConstants frame)
+{
+	return float4(ClampSceneColor(light * TotalExposure(frame.exposure, frame.autoExposure)), 0.0f);
 }

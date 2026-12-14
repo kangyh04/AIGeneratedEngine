@@ -49,13 +49,13 @@ namespace RHI
 		virtual uint32_t GetWritableIndex() const = 0;
 	};
 
-	// What draws render color into: an image of a swap chain, in the states Undefined, RenderTarget and Present, or a multisampled
-	// texture (Device::CreateMultisampledTexture), which pixel shaders then read, in Undefined, RenderTarget and PixelShaderRead.
+	// What draws render color into: an image of a swap chain, in the states Undefined, RenderTarget and Present, or a render texture
+	// (Device::CreateRenderTexture), which shaders then read, in Undefined, RenderTarget, PixelShaderRead and ShaderRead.
 	class Texture : public Resource
 	{
 	public:
-		// Index for ResourceDescriptorHeap in shaders, read only in TextureState::PixelShaderRead, fixed for the lifetime of the
-		// texture. Throws std::invalid_argument for an image of a swap chain, which shaders do not read.
+		// Index for ResourceDescriptorHeap in shaders, read only in TextureState::PixelShaderRead and ShaderRead, fixed for the
+		// lifetime of the texture. Throws std::invalid_argument for an image of a swap chain, which shaders do not read.
 		virtual uint32_t GetBindlessIndex() const = 0;
 	};
 

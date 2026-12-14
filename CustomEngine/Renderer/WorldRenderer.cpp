@@ -6,6 +6,7 @@
 #include "..\Common\Win32Helper.h"
 #include "..\Scene\CameraComponent.h"
 #include "..\Scene\MeshRenderer.h"
+#include "..\Scene\PostProcessComponent.h"
 #include "..\Scene\SkinnedMeshRenderer.h"
 #include "..\Spatial\SpatialModule.h"
 #include "..\Sprites\Sprite.h"
@@ -15,6 +16,8 @@ namespace CustomEngine
 	namespace
 	{
 		constexpr RHI::Format c_depthFormat = RHI::Format::D32Float;
+		// What the world draws into: light far above 1 for the tone mapping (SceneColor.hlsli).
+		constexpr RHI::Format c_sceneFormat = RHI::Format::R16G16B16A16Float;
 
 		// The shadow map of the directional light. The cascades reach 20 m, beyond which the demo has nothing to shadow; three
 		// quarters of the logarithmic split give the near cascades most of the texels without leaving the nearest one only the
@@ -51,7 +54,7 @@ namespace CustomEngine
 		// The shadow passes draw with the matrix of their map as their projection, after this view.
 		constexpr Math::Matrix4x4 c_identity = { {
 			{ 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
-		// Cornflower blue, sRGB (100, 149, 237) decoded to linear.
+		// Cornflower blue, sRGB (100, 149, 237) decoded to linear. Its alpha of 1 shows it as it is (SceneColor.hlsli).
 		constexpr RHI::Color c_backgroundColor = { 0.127437681f, 0.300543785f, 0.846873224f, 1.0f };
 
 		// These structures match the ones in CubeMeshShader.hlsl.
@@ -81,11 +84,53 @@ namespace CustomEngine
 		};
 		static_assert(sizeof(DrawConstants) <= RHI::c_maxDrawConstantsSize);
 
-		// Matches ResolveDrawConstants in ResolvePixelShader.hlsl.
-		struct ResolveDrawConstants
+		// Matches ToneMapDrawConstants in ToneMap.hlsli.
+		struct ToneMapDrawConstants
 		{
-			uint32_t texture;
+			Math::Vector3 redRow;
+			uint32_t scene;
+			Math::Vector3 greenRow;
+			float contrast;
+			Math::Vector3 blueRow;
+			float vignette;
+			uint32_t bloom;
+			uint32_t linearSampler;
+			uint32_t bloomWidth;
+			uint32_t bloomHeight;
+			float bloomIntensity;
+			DepthOfFieldPass::Result depthOfField;
 		};
+		static_assert(sizeof(ToneMapDrawConstants) == 104);
+
+		// The linear luminance of Rec. 709 red, green and blue, the primaries of sRGB (ITU-R BT.709).
+		constexpr Math::Vector3 c_luminance = { 0.2126f, 0.7152f, 0.0722f };
+
+		// The temperature, then the saturation, then the filter of the component as one matrix for linear colors, and its contrast and
+		// vignette, without bloom and depth of field. Neutral settings give exactly the identity matrix.
+		ToneMapDrawConstants ComputeGrading(const Scene::PostProcessComponent& settings, uint32_t scene)
+		{
+			// Half the stops for red and half for blue, divided by the largest factor, so that no temperature is too much for a float,
+			// and then by the luminance that they give gray.
+			const float half = 0.5f * settings.temperature;
+			const float largest = std::abs(half);
+			Math::Vector3 gains = { std::exp2(half - largest), std::exp2(-largest), std::exp2(-half - largest) };
+			const float gray = gains.y + c_luminance.x * (gains.x - gains.y) + c_luminance.z * (gains.z - gains.y);
+			gains = { gains.x / gray, gains.y / gray, gains.z / gray };
+
+			// A saturated channel is saturation * channel + (1 - saturation) * luminance.
+			const float saturation = settings.saturation;
+			const Math::Vector3 luminance = { (1.0f - saturation) * c_luminance.x * gains.x, (1.0f - saturation) * c_luminance.y * gains.y,
+				(1.0f - saturation) * c_luminance.z * gains.z };
+			const Math::Vector3& filter = settings.colorFilter;
+			return {
+				.redRow = { filter.x * (saturation * gains.x + luminance.x), filter.x * luminance.y, filter.x * luminance.z },
+				.scene = scene,
+				.greenRow = { filter.y * luminance.x, filter.y * (saturation * gains.y + luminance.y), filter.y * luminance.z },
+				.contrast = settings.contrast,
+				.blueRow = { filter.z * luminance.x, filter.z * luminance.y, filter.z * (saturation * gains.z + luminance.z) },
+				.vignette = settings.vignette,
+				.linearSampler = RHI::c_linearClampSampler };
+		}
 
 		// Three 8-bit vertex indices, counted from the first vertex of the meshlet.
 		constexpr uint32_t PackTriangle(uint32_t a, uint32_t b, uint32_t c)
@@ -188,12 +233,12 @@ namespace CustomEngine
 		}
 
 		std::vector<std::unique_ptr<WorldPass>> CreatePasses(std::span<const CreateWorldPassFunction> passes, RHI::Device& device,
-			RHI::Format renderTargetFormat, uint32_t sampleCount, const std::filesystem::path& assetRoot)
+			uint32_t sampleCount, const std::filesystem::path& assetRoot)
 		{
 			std::vector<std::unique_ptr<WorldPass>> created;
 			for (const CreateWorldPassFunction create : passes)
 			{
-				created.push_back(create(device, renderTargetFormat, c_depthFormat, sampleCount, c_shadowFormat, c_shadowBias, assetRoot));
+				created.push_back(create(device, c_sceneFormat, c_depthFormat, sampleCount, c_shadowFormat, c_shadowBias, assetRoot));
 			}
 			return created;
 		}
@@ -202,7 +247,6 @@ namespace CustomEngine
 	WorldRenderer::WorldRenderer(RHI::Device& device, RHI::Format renderTargetFormat, uint32_t sampleCount,
 		const std::filesystem::path& assetRoot, std::span<const CreateWorldPassFunction> passes) :
 		m_device(device),
-		m_renderTargetFormat(renderTargetFormat),
 		m_sampleCount(sampleCount),
 		m_vertices(device.CreateBuffer(std::as_bytes(std::span(c_vertices)), sizeof(Vertex), "Cube vertices")),
 		m_meshlets(device.CreateBuffer(std::as_bytes(std::span(c_meshlets)), sizeof(Meshlet), "Cube meshlets")),
@@ -211,18 +255,22 @@ namespace CustomEngine
 		m_directionalLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::DirectionalLight), Scene::c_maxDirectionalLights, "Directional lights")),
 		m_pointLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::PointLight), Scene::c_maxPointLights, "Point lights")),
 		m_spotLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::SpotLight), Scene::c_maxSpotLights, "Spot lights")),
-		m_meshes(device, renderTargetFormat, c_depthFormat, sampleCount, c_shadowFormat, c_shadowBias, assetRoot),
-		m_sprites(device, renderTargetFormat, c_depthFormat, sampleCount, c_shadowFormat, c_shadowBias, assetRoot),
-		m_passes(CreatePasses(passes, device, renderTargetFormat, sampleCount, assetRoot)),
+		m_meshes(device, c_sceneFormat, c_depthFormat, sampleCount, c_shadowFormat, c_shadowBias, assetRoot),
+		m_sprites(device, c_sceneFormat, renderTargetFormat, c_depthFormat, sampleCount, c_shadowFormat, c_shadowBias, assetRoot),
+		m_passes(CreatePasses(passes, device, sampleCount, assetRoot)),
 		m_ui(device, renderTargetFormat, assetRoot, m_sprites),
-		m_environment(device, renderTargetFormat, c_depthFormat, sampleCount, assetRoot)
+		m_environment(device, c_sceneFormat, c_depthFormat, sampleCount, assetRoot),
+		m_ambientOcclusion(device),
+		m_bloom(device, sampleCount),
+		m_depthOfField(device, sampleCount),
+		m_autoExposure(device, sampleCount)
 	{
 		const std::vector<std::byte> meshShader = ReadData(L"CubeMeshShader.cso");
 		const std::vector<std::byte> pixelShader = ReadData(L"CubePixelShader.cso");
 		m_pipeline = device.CreateGraphicsPipeline({
 			.MeshShader = meshShader,
 			.PixelShader = pixelShader,
-			.RenderTargetFormat = renderTargetFormat,
+			.RenderTargetFormat = c_sceneFormat,
 			.DepthFormat = c_depthFormat,
 			.Blend = RHI::BlendMode::None,
 			.Depth = RHI::DepthMode::TestAndWrite,
@@ -235,19 +283,23 @@ namespace CustomEngine
 			.Depth = RHI::DepthMode::TestAndWrite,
 			.Cull = RHI::CullMode::Back,
 			.Bias = c_shadowBias }, "Cube shadow pipeline");
+		m_depthPipeline = device.CreateGraphicsPipeline({
+			.MeshShader = meshShader,
+			.DepthFormat = c_depthFormat,
+			.Blend = RHI::BlendMode::None,
+			.Depth = RHI::DepthMode::TestAndWrite,
+			.Cull = RHI::CullMode::Back }, "Cube depth pipeline");
 
-		if (sampleCount > 1)
-		{
-			const std::vector<std::byte> fullScreenMeshShader = ReadData(L"BackgroundMeshShader.cso");
-			const std::vector<std::byte> resolvePixelShader = ReadData(L"ResolvePixelShader.cso");
-			m_resolvePipeline = device.CreateGraphicsPipeline({
-				.MeshShader = fullScreenMeshShader,
-				.PixelShader = resolvePixelShader,
-				.RenderTargetFormat = renderTargetFormat,
-				.Blend = RHI::BlendMode::None,
-				.Depth = RHI::DepthMode::Off,
-				.Cull = RHI::CullMode::None }, "Resolve pipeline");
-		}
+		const std::vector<std::byte> fullScreenMeshShader = ReadData(L"BackgroundMeshShader.cso");
+		const std::vector<std::byte> toneMapPixelShader =
+			ReadData(sampleCount > 1 ? L"ToneMapMultisampledPixelShader.cso" : L"ToneMapPixelShader.cso");
+		m_toneMapPipeline = device.CreateGraphicsPipeline({
+			.MeshShader = fullScreenMeshShader,
+			.PixelShader = toneMapPixelShader,
+			.RenderTargetFormat = renderTargetFormat,
+			.Blend = RHI::BlendMode::None,
+			.Depth = RHI::DepthMode::Off,
+			.Cull = RHI::CullMode::None }, "Tone map pipeline");
 
 		// shortcut: the shadow maps take their 64 MiB and 28 MiB also in worlds without lights that cast shadows; create them when the
 		// first such light appears if memory gets tight.
@@ -268,10 +320,13 @@ namespace CustomEngine
 		m_windowWidth = windowWidth;
 		m_windowHeight = windowHeight;
 		m_depthBuffer = m_device.CreateDepthBuffer(width, height, c_depthFormat, m_sampleCount, "Depth buffer");
-		if (m_sampleCount > 1)
-		{
-			m_multisampledColor = m_device.CreateMultisampledTexture(width, height, m_renderTargetFormat, c_backgroundColor, "Multisampled color");
-		}
+		m_sceneColor = m_device.CreateRenderTexture(width, height, c_sceneFormat, m_sampleCount, c_backgroundColor, "Scene color");
+		// shortcut: the 12 bytes for each pixel of the ambient occlusion and the 4 of the depth of field are taken also without them; create
+		// their textures when a camera first has them if memory gets tight.
+		m_opaqueDepth = m_device.CreateDepthTexture(width, height, 1, c_depthFormat, "Opaque depth");
+		m_ambientOcclusion.SetSceneSize(width, height);
+		m_bloom.SetSceneSize(width, height);
+		m_depthOfField.SetSceneSize(width, height);
 	}
 
 	void WorldRenderer::Render(RHI::CommandList& commandList, RHI::Texture& renderTarget, const Scene::World& world)
@@ -287,8 +342,18 @@ namespace CustomEngine
 		Scene::Camera camera = {};
 		Math::Matrix4x4 view = {};
 		Math::Matrix4x4 viewProjection = {};
+		const Scene::PostProcessComponent defaultPostProcess;
+		const Scene::PostProcessComponent* postProcess = &defaultPostProcess;
 		EnvironmentPass::Lighting environment = {};
 		uint32_t frameConstantsIndex = 0;
+		if (cameraComponent != nullptr)
+		{
+			if (const Scene::PostProcessComponent* const found = Scene::FindPostProcess(cameraComponent->GetGameObject()))
+			{
+				postProcess = found;
+			}
+		}
+		const uint32_t autoExposure = m_autoExposure.BeginFrame(postProcess->autoExposure);
 		if (cameraComponent != nullptr)
 		{
 			camera = cameraComponent->GetCamera();
@@ -308,6 +373,7 @@ namespace CustomEngine
 			Prepare(gameObjects);
 			m_meshes.Prepare(gameObjects);
 			m_sprites.Prepare(gameObjects);
+			const bool ambientOcclusion = postProcess->ambientOcclusionIntensity > 0.0f && postProcess->ambientOcclusionRadius > 0.0f;
 			FrameConstants frameConstants =
 			{
 				.view = Math::Transpose(view),
@@ -329,6 +395,9 @@ namespace CustomEngine
 				.shadowSampler = RHI::c_depthCompareSampler,
 				.spotShadowLight = m_lights.spotShadowLight,
 				.pointShadowLight = m_lights.pointShadowLight,
+				.exposure = postProcess->exposure,
+				.autoExposure = autoExposure,
+				.ambientOcclusion = ambientOcclusion ? m_ambientOcclusion.GetBindlessIndex() : c_noAmbientOcclusion,
 			};
 			// Before the shadow maps, which draw the world passes of this frame too.
 			for (const std::unique_ptr<WorldPass>& pass : m_passes)
@@ -349,17 +418,20 @@ namespace CustomEngine
 				.drawnGameObjects = static_cast<uint32_t>(std::ranges::count_if(m_drawing,
 					[&](uint32_t index) { return std::ranges::binary_search(m_cameraVisible, index); })),
 				.gameObjects = static_cast<uint32_t>(m_drawing.size()) };
+			if (ambientOcclusion)
+			{
+				DrawAmbientOcclusion(commandList, lens, *postProcess, frameConstantsIndex);
+			}
 		}
 
-		// Undefined also takes the depth buffer and the multisampled texture from where the frame before left them.
-		RHI::Texture& sceneColor = m_multisampledColor != nullptr ? *m_multisampledColor : renderTarget;
-		commandList.TextureBarrier(sceneColor, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		// Undefined also takes the depth buffer and the scene texture from where the frame before left them.
+		commandList.TextureBarrier(*m_sceneColor, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
 		commandList.TextureBarrier(*m_depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
 
 		// The scene and the world sprites write and test depth; the world passes after them only test it, so they can read it.
 		const RHI::Viewport viewport = { 0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height) };
 		const RHI::ScissorRect scissorRect = { 0, 0, m_width, m_height };
-		commandList.BeginRendering(sceneColor, c_backgroundColor, *m_depthBuffer);
+		commandList.BeginRendering(*m_sceneColor, c_backgroundColor, *m_depthBuffer);
 		commandList.SetViewport(viewport);
 		commandList.SetScissorRect(scissorRect);
 		if (cameraComponent != nullptr)
@@ -372,7 +444,7 @@ namespace CustomEngine
 		commandList.EndRendering();
 
 		commandList.TextureBarrier(*m_depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead);
-		commandList.BeginRendering(sceneColor, *m_depthBuffer);
+		commandList.BeginRendering(*m_sceneColor, *m_depthBuffer);
 		commandList.SetViewport(viewport);
 		commandList.SetScissorRect(scissorRect);
 		if (cameraComponent != nullptr)
@@ -384,23 +456,39 @@ namespace CustomEngine
 		}
 		commandList.EndRendering();
 
-		if (m_multisampledColor != nullptr)
+		// Compute shaders read the scene only for the auto exposure, and making them wait for nothing would delay some frames.
+		commandList.TextureBarrier(*m_sceneColor, RHI::TextureState::RenderTarget,
+			postProcess->autoExposure ? RHI::TextureState::ShaderRead : RHI::TextureState::PixelShaderRead);
+		if (postProcess->autoExposure)
 		{
-			commandList.TextureBarrier(*m_multisampledColor, RHI::TextureState::RenderTarget, RHI::TextureState::PixelShaderRead);
-			commandList.TextureBarrier(renderTarget, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+			m_autoExposure.Adapt(commandList, *m_sceneColor, m_width, m_height, *postProcess, m_frameSeconds);
 		}
+		ToneMapDrawConstants toneMapConstants = ComputeGrading(*postProcess, m_sceneColor->GetBindlessIndex());
+		if (postProcess->bloomIntensity > 0.0f)
+		{
+			if (const BloomPass::Level* const bloom = m_bloom.Draw(commandList, *m_sceneColor, postProcess->bloomThreshold))
+			{
+				toneMapConstants.bloom = bloom->texture->GetBindlessIndex();
+				toneMapConstants.bloomWidth = bloom->width;
+				toneMapConstants.bloomHeight = bloom->height;
+				toneMapConstants.bloomIntensity = postProcess->bloomIntensity;
+			}
+		}
+		if (postProcess->depthOfFieldBlur > 0.0f)
+		{
+			toneMapConstants.depthOfField = m_depthOfField.Draw(commandList, *m_sceneColor, *m_depthBuffer, camera, *postProcess,
+				toneMapConstants.bloom, toneMapConstants.bloomIntensity);
+		}
+
+		commandList.TextureBarrier(renderTarget, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
 		commandList.BeginRendering(renderTarget);
 		commandList.SetViewport(viewport);
 		commandList.SetScissorRect(scissorRect);
-		if (m_multisampledColor != nullptr)
-		{
-			commandList.BeginEvent("Average the samples");
-			commandList.SetPipeline(*m_resolvePipeline);
-			const ResolveDrawConstants constants = { m_multisampledColor->GetBindlessIndex() };
-			commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
-			commandList.DispatchMesh(1);
-			commandList.EndEvent();
-		}
+		commandList.BeginEvent("Tone map");
+		commandList.SetPipeline(*m_toneMapPipeline);
+		commandList.SetDrawConstants(std::as_bytes(std::span(&toneMapConstants, 1)));
+		commandList.DispatchMesh(1);
+		commandList.EndEvent();
 		m_sprites.DrawScreen(commandList, world, m_windowWidth, m_windowHeight);
 		m_ui.Draw(commandList, world, m_windowWidth, m_windowHeight);
 		commandList.EndRendering();
@@ -505,6 +593,22 @@ namespace CustomEngine
 		commandList.EndEvent();
 
 		frameConstants.spotPointShadowMap = m_spotPointShadowMap->GetBindlessIndex();
+	}
+
+	void WorldRenderer::DrawAmbientOcclusion(RHI::CommandList& commandList, const Scene::Camera& camera,
+		const Scene::PostProcessComponent& settings, uint32_t frameConstants)
+	{
+		commandList.BeginEvent("Ambient occlusion");
+		commandList.TextureBarrier(*m_opaqueDepth, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(*m_opaqueDepth, 0);
+		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height) });
+		commandList.SetScissorRect({ 0, 0, m_width, m_height });
+		DrawCubes(commandList, m_cameraVisible, *m_depthPipeline, frameConstants);
+		m_meshes.DrawDepth(commandList, frameConstants, m_cameraVisible);
+		commandList.EndRendering();
+		commandList.TextureBarrier(*m_opaqueDepth, RHI::TextureState::DepthWrite, RHI::TextureState::PixelShaderRead);
+		m_ambientOcclusion.Draw(commandList, *m_opaqueDepth, camera, settings);
+		commandList.EndEvent();
 	}
 
 	void WorldRenderer::DrawShadowPass(RHI::CommandList& commandList, Spatial::SpatialModule& spatial, RHI::DepthTexture& map, uint32_t slice,

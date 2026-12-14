@@ -95,7 +95,7 @@ namespace CustomEngine
 		}
 	}
 
-	void CreateSaveDemo(Scene::Level& level, Scene::GameObject& camera, Scene::GameObject& guide)
+	SaveMenu& CreateSaveDemo(Scene::Level& level, Scene::GameObject& camera, Scene::GameObject& guide)
 	{
 		Scene::GameObject& status = AddPanel(level, "Save status", c_statusOffset, c_statusBox, "");
 		status.active = false;
@@ -104,6 +104,7 @@ namespace CustomEngine
 		menu->camera = &camera;
 		menu->guide = &guide;
 		menu->status = status.GetComponent<UI::Text>();
+		return *menu;
 	}
 
 	void SaveMenu::Update(float deltaSeconds)

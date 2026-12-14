@@ -289,11 +289,15 @@ namespace RHI
 	{
 	}
 
-	D3D12Texture::D3D12Texture(D3D12Device& device, uint32_t width, uint32_t height, Format format, const Color& clearColor, const char* name) :
+	D3D12Texture::D3D12Texture(D3D12Device& device, uint32_t width, uint32_t height, Format format, uint32_t sampleCount,
+		const Color& clearColor, const char* name) :
 		m_device(&device)
 	{
+		Require(width >= 1 && height >= 1, "The width and the height of a render texture must be at least 1.");
 		Require(format == Format::B8G8R8A8Srgb || format == Format::B8G8R8A8Unorm || format == Format::R8G8B8A8Srgb ||
-			format == Format::R8G8B8A8Unorm, "A multisampled texture must be B8G8R8A8Srgb, B8G8R8A8Unorm, R8G8B8A8Srgb or R8G8B8A8Unorm.");
+			format == Format::R8G8B8A8Unorm || format == Format::R16G16B16A16Float, "A render texture must be B8G8R8A8Srgb, B8G8R8A8Unorm, "
+			"R8G8B8A8Srgb, R8G8B8A8Unorm or R16G16B16A16Float.");
+		RequireSampleCount(sampleCount);
 
 		D3D12_HEAP_PROPERTIES heap = {};
 		heap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -304,7 +308,7 @@ namespace RHI
 		desc.DepthOrArraySize = 1;
 		desc.MipLevels = 1;
 		desc.Format = ToNative(format);
-		desc.SampleDesc.Count = c_multisampleCount;
+		desc.SampleDesc.Count = sampleCount;
 		desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 		const D3D12_CLEAR_VALUE clearValue = { desc.Format, { clearColor.Red, clearColor.Green, clearColor.Blue, clearColor.Alpha } };
 		ThrowIfFailed(device.GetNative().CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED,
@@ -317,14 +321,22 @@ namespace RHI
 
 		D3D12_SHADER_RESOURCE_VIEW_DESC shaderView = {};
 		shaderView.Format = desc.Format;
-		shaderView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
 		shaderView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		if (sampleCount > 1)
+		{
+			shaderView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+		}
+		else
+		{
+			shaderView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+			shaderView.Texture2D.MipLevels = 1;
+		}
 		m_bindlessIndex = device.CreateView(*m_resource.Get(), shaderView);
 	}
 
 	D3D12Texture::~D3D12Texture()
 	{
-		if (IsMultisampled())
+		if (IsRenderTexture())
 		{
 			m_device->ReleaseAfterGpu(std::move(m_resource));
 			m_device->ReleaseAfterGpu(m_bindlessIndex);
@@ -333,7 +345,7 @@ namespace RHI
 
 	uint32_t D3D12Texture::GetBindlessIndex() const
 	{
-		Require(IsMultisampled(), "Shaders do not read the images of a swap chain.");
+		Require(IsRenderTexture(), "Shaders do not read the images of a swap chain.");
 		return m_bindlessIndex;
 	}
 

@@ -177,6 +177,12 @@ namespace CustomEngine
 				m_commandList = &m_device->BeginFrame();
 			}
 
+			// The renderer draws after the update, so it has the time of the frame by then.
+			void Animate(float deltaSeconds) override
+			{
+				m_renderer->SetFrameTime(deltaSeconds);
+			}
+
 			// Without an image from BeginFrame the world still updates, and only this frame is not drawn.
 			void Render(const Scene::World& world) override
 			{

@@ -120,9 +120,9 @@
 
 **깊이 버퍼.** 화면 그리기의 깊이는 `DepthBuffer`(`CreateDepthBuffer`, `D32Float`)다. 상태는 `Undefined`·`DepthWrite`·`DepthRead`다. `DepthWrite`에서는 `BeginRendering(rt, 지우기 색, depth)`가 지우고 시험·쓰기를 한다. `DepthRead`에서는 `BeginRendering(rt, depth)`가 지우지 않고 묶으며, 그리기는 깊이를 시험만 하고(`TestOnly`·`Off`) 픽셀 셰이더가 같은 깊이를 바인드리스 번호로 `Texture2D<float>`(표본이 여럿이면 `Texture2DMS<float>`)로 읽는다(깊이 페이드).
 
-**멀티샘플.** 픽셀마다 표본이 `c_multisampleCount`개인 렌더 타깃(`CreateMultisampledTexture`, `Texture`)과 깊이 버퍼(`CreateDepthBuffer`의 표본 수)다.
+**렌더 텍스처와 멀티샘플.** 그린 뒤 셰이더가 읽는 렌더 타깃은 `CreateRenderTexture`로 만든다(`Texture`). 표본 수를 받고, 색 형식 말고도 0~1을 넘는 값을 담는 `R16G16B16A16Float`를 받는다. 깊이 버퍼도 표본 수를 받는다(`CreateDepthBuffer`).
 - 표본 수는 1과 `c_multisampleCount`만 받는다. 두 API가 모든 GPU에 보장하는 수다. 파이프라인의 `SampleCount`는 그리는 대상의 표본 수와 같아야 한다.
-- 멀티샘플 `Texture`의 상태는 `Undefined`·`RenderTarget`·`PixelShaderRead`다. 픽셀 셰이더가 바인드리스 번호로 `Texture2DMS<float4>`를 읽어 평균 낸다. 고정 resolve 함수는 없다. 스왑체인 이미지는 sRGB가 뷰에만 있어서 고정 resolve가 선형 평균을 내지 못하고, 깊이 형식의 resolve 지원은 Direct3D 12 문서끼리 어긋나기 때문이다.
+- 렌더 텍스처의 상태는 `Undefined`·`RenderTarget`·`PixelShaderRead`·`ShaderRead`다. `PixelShaderRead`는 픽셀 셰이더만, `ShaderRead`는 픽셀과 컴퓨트 셰이더가 읽는다. 컴퓨트가 읽을 때만 `ShaderRead`를 쓴다(기다리는 단계가 하나 는다). 셰이더는 바인드리스 번호로 표본이 하나면 `Texture2D<float4>`, 여럿이면 `Texture2DMS<float4>`로 읽는다. 고정 resolve 함수는 없다. 스왑체인 이미지는 sRGB가 뷰에만 있어서 고정 resolve가 선형 평균을 내지 못하고, 깊이 형식의 resolve 지원은 Direct3D 12 문서끼리 어긋나기 때문이다.
 - 스왑체인 이미지도 같은 `Texture`지만 상태가 `Undefined`·`RenderTarget`·`Present`이고, 셰이더가 읽지 않으며(번호를 물으면 예외) 표본이 늘 하나다.
 - 픽셀 셰이더는 픽셀마다 한 번 실행되고, `sample`로 받는 입력이 있으면 덮인 표본마다 실행된다.
 - 만들 때 적은 지우기 색으로 지운다. Direct3D 12는 다른 색이면 느리고 디버그 레이어가 경고한다.
@@ -132,6 +132,7 @@
 **파이프라인 상태.** 섞기(`None`·`PremultipliedAlpha`), 깊이(`TestAndWrite`·`TestOnly`·`Off`, 비교는 less), 컬링(`Back`·`None`), 깊이 바이어스(상수·기울기 배율·clamp, 쓰지 않으면 0)는 desc에 기본값 없이 적는다. 렌더 타깃 형식은 비울 수 있고(깊이만 쓰는 파이프라인), 렌더 타깃이 있으면 픽셀 셰이더가 있어야 한다. 깊이 형식도 비울 수 있고(`BeginRendering(rt)`로 깊이 버퍼 없이 그리는 파이프라인), 그때 깊이는 `Off`여야 한다. 표본 수는 적지 않으면 1이다. 렌더 타깃이 없는 파이프라인의 픽셀 셰이더는 픽셀을 버리기만 하고 색을 내지 않는다(`SV_Target`을 내면 Direct3D 12 디버그 레이어가 경고한다. [rhi-mapping.md](rhi-mapping.md)). 채우기, 앞면 방향, 깊이 비교는 고정이다.
 
 **상태와 배리어.** 텍스처 상태(`TextureState`: `RenderTarget`, `DepthWrite`, `Present` 등)와 쓰기 버퍼 상태(`BufferState`: `ComputeReadWrite`, `ShaderRead`)는 RHI의 열거형으로 표현하고 호출하는 쪽이 전·후 상태를 적는다. 백엔드는 열거형 하나를 자기 API의 동기화 단계·접근·레이아웃으로 바꾸는 표를 하나 가진다. 자동 상태 추적은 하지 않는다.
+- `Undefined`에서 나오는 배리어는 내용을 버린다. 그 뒤에는 지우지 않고 전체를 덮어 그려도 된다.
 - 같은 쓰기 버퍼를 잇는 디스패치 사이에는 `ComputeReadWrite → ComputeReadWrite` 배리어로 앞 쓰기를 보이게 한다. 프레임마다 처음 쓰는 버퍼에는 배리어가 필요 없다.
 - 렌더링 구간(`BeginRendering`~`EndRendering`) 안에서는 배리어, `Dispatch`, 또 다른 `BeginRendering`을 부를 수 없다(Vulkan 동적 렌더링의 규칙). 짝 없는 `EndRendering`과 렌더링 구간을 연 채의 `SubmitFrame`도 마찬가지다. 백엔드는 이때 예외를 던진다.
 

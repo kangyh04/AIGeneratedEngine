@@ -113,6 +113,18 @@ namespace CustomEngine
 			.Depth = RHI::DepthMode::TestAndWrite,
 			.Cull = RHI::CullMode::Back,
 			.Bias = shadowBias }, "Skinned mesh shadow pipeline");
+		m_depthPipeline = device.CreateGraphicsPipeline({
+			.MeshShader = meshShader,
+			.DepthFormat = depthFormat,
+			.Blend = RHI::BlendMode::None,
+			.Depth = RHI::DepthMode::TestAndWrite,
+			.Cull = RHI::CullMode::Back }, "Static mesh depth pipeline");
+		m_skinnedDepthPipeline = device.CreateGraphicsPipeline({
+			.MeshShader = skinnedMeshShader,
+			.DepthFormat = depthFormat,
+			.Blend = RHI::BlendMode::None,
+			.Depth = RHI::DepthMode::TestAndWrite,
+			.Cull = RHI::CullMode::Back }, "Skinned mesh depth pipeline");
 	}
 
 	// shortcut: poses every skinned mesh of the game objects in every frame, also those that no pass draws; pose only those that
@@ -186,6 +198,11 @@ namespace CustomEngine
 		commandList.BeginEvent("Draw meshes into the shadow map");
 		Draw(commandList, frameConstants, visible, *m_shadowPipeline, *m_skinnedShadowPipeline);
 		commandList.EndEvent();
+	}
+
+	void MeshPass::DrawDepth(RHI::CommandList& commandList, uint32_t frameConstants, std::span<const uint32_t> visible)
+	{
+		Draw(commandList, frameConstants, visible, *m_depthPipeline, *m_skinnedDepthPipeline);
 	}
 
 	void MeshPass::Draw(RHI::CommandList& commandList, uint32_t frameConstants, std::span<const uint32_t> visible,
