@@ -6,12 +6,13 @@
 struct SpriteDrawConstants
 {
 	float4x4 transform;	// From a corner of the quad, x to the right and y down from 0 to 1, to clip space.
-	float4 uvRect;		// The top left corner of the frame and its size, in texture coordinates.
+	float4 uvRect;		// The top left corner of the frame and its size, in texture coordinates of its slice.
 	float4 color;		// Linear, multiplies the image, alpha not premultiplied.
-	uint texture;
+	uint texture;		// Texture2DArray<float4>, premultiplied alpha.
 	uint textureSampler;
 	float alphaCutoff;
 	uint cutout;		// Nonzero: discards pixels below the cutoff and writes the others opaque.
+	uint slice;			// That has the frame.
 };
 
 DRAW_CONSTANTS(SpriteDrawConstants, g_draw);

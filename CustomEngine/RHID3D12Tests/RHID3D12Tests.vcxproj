@@ -76,6 +76,8 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="..\TextureConverter\ImageConverter.cpp" />
+    <ClCompile Include="..\Textures\TextureBuilder.cpp" />
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <!-- The sprite and particle shaders of the app and shaders of the tests, as arrays in headers, for pipelines in the tests. -->
@@ -119,6 +121,9 @@
     <FxCompile Include="SampleDepthPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
+    <FxCompile Include="SampleTextureArrayPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
     <FxCompile Include="SampleTexturePixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
@@ -140,8 +145,11 @@
     </FxCompile>
   </ItemDefinitionGroup>
   <!-- The engine library, for the world renderer and the scene, and for the physics that the particles collide with, and the
-       particle plugin, for its simulation, module and pass. -->
+       particle plugin, for its simulation, module and pass. bc7enc encodes the textures of the tests. -->
   <ItemGroup>
+    <ProjectReference Include="..\..\ThirdParty\bc7enc\bc7enc.vcxproj">
+      <Project>{3e83afac-1c76-4975-b849-21799ff5ef25}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\CustomEngine.vcxproj">
       <Project>{4998b06d-f495-41e3-b0b5-767b7f4769fd}</Project>
     </ProjectReference>

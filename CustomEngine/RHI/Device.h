@@ -68,11 +68,19 @@ namespace RHI
 			const char* name) = 0;
 
 		// The format is R8G8B8A8Srgb for colors or R8G8B8A8Unorm for other data, 4 bytes per texel, R8Unorm (1 byte) for one channel
-		// of data, or R16G16B16A16Float (8 bytes) or R16G16Float (4 bytes) for values beyond 0 to 1. The pixels are in that format,
-		// rows from the top without padding, so bytes per texel * width * height bytes; width and height are at most
-		// c_maxTextureSize. They are copied before the call returns, and frames submitted after it read the texture without a barrier.
+		// of data, or R16G16B16A16Float (8 bytes) or R16G16Float (4 bytes) for values beyond 0 to 1, or compressed: BC7Srgb for
+		// colors, BC7Unorm for other data or BC5Unorm for two channels of data, with width and height a multiple of 4. The pixels are
+		// in that format, rows from the top without padding (TextureLayout.h); width and height are at most c_maxTextureSize. They
+		// are copied before the call returns, and frames submitted after it read the texture without a barrier.
 		virtual std::unique_ptr<SampledTexture> CreateTexture(uint32_t width, uint32_t height, Format format,
 			std::span<const std::byte> pixels, const char* name) = 0;
+
+		// A texture that shaders read as Texture2DArray, also with one slice: sliceCount slices from 1 to c_maxTextureSlices, each
+		// width x height texels in mip 0 with the limits and formats of CreateTexture and mipCount mips from 1 to the full chain,
+		// floor(log2(max(width, height))) + 1, each half the size of the one before, rounded down, and at least 1. The texels go slice
+		// after slice, in each slice mip after mip from mip 0 (TextureLayout.h). They are copied like those of CreateTexture.
+		virtual std::unique_ptr<SampledTexture> CreateTextureArray(uint32_t width, uint32_t height, uint32_t sliceCount, uint32_t mipCount,
+			Format format, std::span<const std::byte> texels, const char* name) = 0;
 
 		// A texture that shaders read as TextureCube, with square faces of `size` texels in mip 0, at most c_maxTextureSize, and
 		// mipCount mips from 1 to the full chain, floor(log2(size)) + 1, each half the size of the one before. A direction picks its

@@ -40,6 +40,9 @@
     <Filter Include="Sprites">
       <UniqueIdentifier>6b1d9e3a-2f47-4c85-a0b6-d84e17f3c592</UniqueIdentifier>
     </Filter>
+    <Filter Include="Textures">
+      <UniqueIdentifier>a500106f-9981-4167-b3e7-1c2a220a627e</UniqueIdentifier>
+    </Filter>
     <Filter Include="UI">
       <UniqueIdentifier>a83d5f16-7c2e-4b91-8f40-e6b2d9c1a57e</UniqueIdentifier>
     </Filter>
@@ -75,6 +78,9 @@
     </ClInclude>
     <ClInclude Include="Common\Win32Helper.h">
       <Filter>Common</Filter>
+    </ClInclude>
+    <ClInclude Include="Renderer\ImageTexture.h">
+      <Filter>Renderer</Filter>
     </ClInclude>
     <ClInclude Include="Renderer\SpritePass.h">
       <Filter>Renderer</Filter>
@@ -129,6 +135,12 @@
     </ClInclude>
     <ClInclude Include="Sprites\SpriteSheet.h">
       <Filter>Sprites</Filter>
+    </ClInclude>
+    <ClInclude Include="Sprites\Srgb.h">
+      <Filter>Sprites</Filter>
+    </ClInclude>
+    <ClInclude Include="Textures\TextureFile.h">
+      <Filter>Textures</Filter>
     </ClInclude>
     <ClInclude Include="Input\FreeCameraController.h">
       <Filter>Input</Filter>
@@ -319,6 +331,9 @@
     <ClCompile Include="Animation\JsonNode.cpp">
       <Filter>Animation</Filter>
     </ClCompile>
+    <ClCompile Include="Renderer\ImageTexture.cpp">
+      <Filter>Renderer</Filter>
+    </ClCompile>
     <ClCompile Include="Renderer\SpritePass.cpp">
       <Filter>Renderer</Filter>
     </ClCompile>
@@ -351,6 +366,9 @@
     </ClCompile>
     <ClCompile Include="Sprites\SpriteSheet.cpp">
       <Filter>Sprites</Filter>
+    </ClCompile>
+    <ClCompile Include="Textures\TextureFile.cpp">
+      <Filter>Textures</Filter>
     </ClCompile>
     <ClCompile Include="Input\FreeCameraController.cpp">
       <Filter>Input</Filter>

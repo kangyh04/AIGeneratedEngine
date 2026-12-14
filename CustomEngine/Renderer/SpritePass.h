@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ImageTexture.h"
+
 #include "Math\Matrix4x4.h"
 #include "Math\Quaternion.h"
 #include "RHI\Device.h"
@@ -21,9 +23,9 @@ namespace Sprites
 namespace CustomEngine
 {
 	// Draws the Sprites::SpriteRenderer components of game objects and the Sprites::ScreenSprite components of the active game
-	// objects of a world, each with one mesh shader group. Loads each sheet and each image once, on the first draw or GetSheet that needs it, so a new device needs a
-	// new pass. Throws std::runtime_error for a sheet or an image that cannot be loaded, a frame that the sheet lacks, and a
-	// pixelsPerUnit that is not finite and more than 0.
+	// objects of a world, each with one mesh shader group. Loads each sheet and each image once, on the first draw or GetSheet that
+	// needs it, so a new device needs a new pass. Throws std::runtime_error for a sheet or an image that cannot be loaded, a texture
+	// file made with another sheet, a frame that the sheet lacks, and a pixelsPerUnit that is not finite and more than 0.
 	class SpritePass
 	{
 	public:
@@ -51,17 +53,14 @@ namespace CustomEngine
 		// render target.
 		void DrawScreen(RHI::CommandList& commandList, const Scene::World& world, uint32_t windowWidth, uint32_t windowHeight);
 
-		struct LoadedImage
-		{
-			std::unique_ptr<RHI::SampledTexture> texture;
-			uint32_t width;
-			uint32_t height;
-		};
-
 		struct LoadedSheet
 		{
 			Sprites::SpriteSheet sheet;
-			const LoadedImage* image;
+			const ImageTexture* image;
+
+			// The top left corner and the size of a frame of the sheet in texture coordinates of its slice.
+			Math::Vector4 GetUvRect(const Sprites::SpriteFrame& frame) const;
+			uint32_t GetSlice(const Sprites::SpriteFrame& frame) const { return image->frameInSlice ? frame.index : 0; }
 		};
 
 		// The sheet at the asset path with its image, loaded on the first call and kept with the pass, which UIPass draws buttons
@@ -71,7 +70,7 @@ namespace CustomEngine
 		// The image, R8G8B8A8 sRGB with premultiplied alpha, as the sheet `name` of one frame CustomEngine::c_textureFrame over all
 		// of it, until RemoveTexture, which destroys the texture, so that the device frees it once the GPU is done with it. The name
 		// is one that no asset path can be (GraphicsModule.h). Throws std::invalid_argument for a name that a texture has or no
-		// texture has, and as RHI::Device::CreateTexture.
+		// texture has, and as CreateImageTexture.
 		void AddTexture(const std::string& name, const Sprites::Image& image);
 		void RemoveTexture(const std::string& name);
 
@@ -99,9 +98,10 @@ namespace CustomEngine
 			uint32_t sequence;
 		};
 
-		// Sets the draw constants and draws. `quadToClip` takes a corner of the frame, x to the right and y down from 0 to 1.
+		// Sets the draw constants and draws. `quadToClip` takes a corner of the frame, x to the right and y down from 0 to 1, and
+		// linearSampler samples a sheet with the linear filter.
 		void Draw(RHI::CommandList& commandList, const Sprites::Sprite& sprite, const Math::Matrix4x4& quadToClip,
-			const LoadedSheet& sheet, const Sprites::SpriteFrame& frame, float alphaCutoff, bool cutout);
+			const LoadedSheet& sheet, const Sprites::SpriteFrame& frame, uint32_t linearSampler, float alphaCutoff, bool cutout);
 
 		const Sprites::SpriteFrame& FindFrame(const Sprites::Sprite& sprite, const LoadedSheet& sheet) const;
 
@@ -113,13 +113,13 @@ namespace CustomEngine
 		std::unique_ptr<RHI::GraphicsPipeline> m_shadowPipeline;	// The opaque world sprites into a shadow map.
 
 		// By asset path.
-		std::map<std::string, LoadedImage, std::less<>> m_images;
+		std::map<std::string, ImageTexture, std::less<>> m_images;
 		std::map<std::string, LoadedSheet, std::less<>> m_sheets;
 
 		// Apart from those of the assets, so that removing one leaves no sheet with its image.
 		struct AddedTexture
 		{
-			LoadedImage image;
+			ImageTexture image;
 			LoadedSheet sheet;	// Of the image above, which a map node keeps in place.
 		};
 		std::map<std::string, AddedTexture, std::less<>> m_textures;	// By name.

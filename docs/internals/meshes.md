@@ -6,7 +6,7 @@
 
 | 층 | 위치 | 하는 일 |
 |---|---|---|
-| 변환 도구 | `MeshConverter\GltfConverter.*`, `main.cpp` | glTF 읽기·검사, 노드 변환 굽기, 법선·탄젠트(MikkTSpace), 메시렛(meshoptimizer), 스킨·애니메이션 변환, 메시·클립 파일 쓰기 |
+| 변환 도구 | `MeshConverter\GltfConverter.*`, `main.cpp` | glTF 읽기·검사, 노드 변환 굽기, 법선·탄젠트(MikkTSpace), 메시렛(meshoptimizer), 이미지의 텍스처 변환, 스킨·애니메이션 변환, 메시·텍스처·클립 파일 쓰기 |
 | 빌드 규칙 | `Meshes\MeshConversion.props` | `MeshSource` 항목마다 변환 도구 실행, 증분 입력·출력, tlog |
 | 파일 | `Meshes\MeshFile.*` | 메시 파일(`CEMS`) 읽기·쓰기, 한도 |
 | 뼈대 | `Meshes\Skeleton.*` | 관절(부모 먼저), 관절 찾기, 관절 행렬 계산 |
@@ -18,7 +18,7 @@ meshoptimizer와 mikktspace(`ThirdParty\`)는 변환 도구와 `MeshTests`만 �
 ## 빌드 변환
 
 - **실행:** `MeshConversion.props`가 `MeshSource` 항목마다 `MeshConverter`를 실행한다. 변환 도구 프로젝트는 먼저 빌드된다.
-- **목록 파일:** 변환할 때마다 읽은 버퍼·이미지 목록과 쓴 파일(메시, 이미지 사본, 클립) 목록을 `$(IntDir)MeshConversion\`에 남긴다.
+- **목록 파일:** 변환할 때마다 읽은 버퍼·이미지 목록과 쓴 파일(메시, 텍스처, 클립) 목록을 `$(IntDir)MeshConversion\`에 남긴다.
 - **증분 빌드:** 빌드는 그 목록으로 다음 증분의 입력·출력과, VS 최신 여부 검사가 읽는 read/write `.tlog`를 만든다. 그래서 glTF·버퍼·이미지 중 하나만 바뀌어도 그 glTF를 다시 변환한다.
 - **변환 순서:**
   1. 기본 장면의 메시 노드를 노드 변환으로 장면 공간에 굽는다. 스킨 메시는 굽지 않는다.
@@ -41,14 +41,14 @@ meshoptimizer와 mikktspace(`ThirdParty\`)는 변환 도구와 `MeshTests`만 �
 4. 삼각형(묶은 번호)
 5. 메시렛
 6. 스키닝 메시만: 스킨 정점, root parent 행렬, 관절
-7. 서브메시: 메시렛 범위, 재질 계수, 텍스처 경로 다섯
+7. 서브메시: 메시렛 범위, 재질 계수, 텍스처 다섯(경로와 u·v 반복 방식)
 
 읽기는 신뢰하지 않는 입력으로 다루고, 파일 크기 상한(`c_maxMeshFileBytes`)으로 메모리를 제한한다.
 
 ## 그리기
 
-- **로드:** `MeshPass`가 경로마다 메시를, (경로, 형식)마다 텍스처를 한 번 읽는다. 디바이스를 다시 만들면 새 패스가 다시 읽는다.
-- **텍스처 형식:** 기본색·방출은 `R8G8B8A8Srgb`, 메탈릭-거칠기·노멀·오클루전은 `R8G8B8A8Unorm`이다. PNG는 파일 바이트 그대로 읽는다(`PngAlpha::Straight`).
+- **로드:** `MeshPass`가 경로마다 메시를, (경로, 색인지 여부)마다 텍스처를 한 번 읽는다. 디바이스를 다시 만들면 새 패스가 다시 읽는다.
+- **텍스처:** 기본색·방출은 sRGB 형식, 메탈릭-거칠기·노멀·오클루전은 선형 형식의 텍스처 파일이어야 하고, 아니면 오류다. 텍스처마다 반복 방식에 맞는 비등방 샘플러를 쓴다. 변환과 형식은 [internals/textures.md](textures.md).
 - **재질:** 서브메시 재질은 메시마다 `StructuredBuffer` 하나다(`Renderer\Mesh.hlsli`의 `Material`).
 - **그리는 순서:** 불투명 패스에서 큐브 다음에 메시렛마다 메시 셰이더 그룹 하나로 그린다. 정적 메시는 `StaticMeshShader.hlsl`, 스키닝 메시는 `SkinnedMeshShader.hlsl`이다. 픽셀 셰이더는 같고, 음영은 [internals/lighting.md](lighting.md).
 - **스키닝:**

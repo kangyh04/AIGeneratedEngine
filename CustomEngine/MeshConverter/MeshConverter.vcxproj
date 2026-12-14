@@ -81,6 +81,9 @@
     <ClInclude Include="..\Meshes\Skeleton.h" />
     <ClInclude Include="..\Scene\AssetPath.h" />
     <ClInclude Include="..\Sprites\Png.h" />
+    <ClInclude Include="..\Sprites\Srgb.h" />
+    <ClInclude Include="..\Textures\TextureBuilder.h" />
+    <ClInclude Include="..\Textures\TextureFile.h" />
     <ClInclude Include="GltfConverter.h" />
   </ItemGroup>
   <ItemGroup>
@@ -90,10 +93,15 @@
     <ClCompile Include="..\Meshes\Skeleton.cpp" />
     <ClCompile Include="..\Scene\AssetPath.cpp" />
     <ClCompile Include="..\Sprites\Png.cpp" />
+    <ClCompile Include="..\Textures\TextureBuilder.cpp" />
+    <ClCompile Include="..\Textures\TextureFile.cpp" />
     <ClCompile Include="GltfConverter.cpp" />
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\ThirdParty\bc7enc\bc7enc.vcxproj">
+      <Project>{3e83afac-1c76-4975-b849-21799ff5ef25}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\..\ThirdParty\meshoptimizer\meshoptimizer.vcxproj">
       <Project>{65b09f7f-41aa-40fe-b3e6-2a6c8b56edb0}</Project>
     </ProjectReference>

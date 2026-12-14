@@ -41,12 +41,12 @@ icon->scale = 2.0f;
 
 ### 시트 파일
 
-엔진 자체 JSON(`CustomEngine.SpriteSheet`)과 PNG 그림이다. 형식의 정본은 `Sprites\SpriteSheet.cpp` 머리 주석이다.
+엔진 자체 JSON(`CustomEngine.SpriteSheet`)과 그림이다. 형식의 정본은 `Sprites\SpriteSheet.cpp` 머리 주석이다.
 
 ```json
 {
   "format": "CustomEngine.SpriteSheet", "version": 1,
-  "image": "Sprites/Bubbles.png",
+  "image": "Sprites/Bubbles.texture",
   "filter": "linear",
   "frames": [
     { "name": "bubble", "x": 0, "y": 0, "width": 32, "height": 32, "pivot": [0.5, 0.5] },
@@ -55,11 +55,14 @@ icon->scale = 2.0f;
 }
 ```
 
-- `x`·`y`·`width`·`height`: 그림 왼쪽 위 기준 픽셀.
+- `image`: 둘 중 하나다. 고르는 기준과 빌드 항목은 [usage/textures.md](textures.md)에 있다.
+  - `.texture`: 빌드가 PNG와 이 시트로 만든 파일. 밉맵이 있어 멀리서도 깨지지 않고, 프레임끼리 섞이지 않는다.
+  - `.png`: 밉 없이 그대로 그린다. `point` 필터는 PNG만 된다.
+- `x`·`y`·`width`·`height`: PNG 왼쪽 위 기준 픽셀. `.texture`를 쓸 때도 같다.
 - `pivot`: 프레임 안의 기준점. (0, 0)이 왼쪽 위, (1, 1)이 오른쪽 아래다.
 - `filter`:
   - `point`: 도트 그림처럼 픽셀 사이를 섞지 않는다.
-  - `linear`: 픽셀 사이를 섞는다. 프레임 가장자리 밖 픽셀도 샘플링하므로, 맞닿은 프레임은 이웃 한 줄이 비친다. 데모 시트처럼 프레임 사이에 1픽셀 간격을 둔다.
+  - `linear`: 픽셀 사이를 섞는다. PNG로 그리면 프레임 가장자리 밖 픽셀도 샘플링하므로, 맞닿은 프레임은 이웃 한 줄이 비친다. 그때는 프레임 사이에 1픽셀 간격을 둔다. `.texture`는 간격이 없어도 된다.
 - 모르는 멤버는 무시한다. 프레임이 그림 안에 있는지는 그림을 읽을 때 검사한다.
 
 ### 실행 중에 만든 텍스처
@@ -104,6 +107,7 @@ graphics.RemoveTexture("texture:slot-1");
 - **색 공간:** `Sprite::color`는 선형 색이다. 그림은 sRGB로 읽고, 필터와 섞기는 선형 공간에서 일어난다.
 - **없는 프레임:** 시트에 없는 프레임이면 그래픽스 모듈이 시트 경로와 프레임 이름을 담은 `std::runtime_error`를 던진다. 게임오브젝트가 비활성이면 그리지 않는다.
 - **입력 검사:** 시트와 PNG는 신뢰하지 않는 입력이다. 오류는 출처와 위치를 담은 `std::runtime_error`다. 그림 크기는 `RHI::c_maxTextureSize`까지다.
+- **얇은 컷아웃:** `.texture`로 그리는 불투명 스프라이트의 얇은 부분은 멀어지면 사라진다([usage/textures.md](textures.md) "한도와 함정").
 - **손상된 PNG:** CRC가 맞지만 압축 데이터가 깨진 PNG는 오류 없이 투명한 픽셀이 될 수 있다(`Sprites\Png.h`의 `shortcut:`).
 - **고해상도 화면:** 렌더 타깃이 창보다 작으면 화면 스프라이트도 그만큼 흐려진다.
 - **조명·그림자:** 스프라이트는 조명과 그림자를 받지 않는다. 반투명 월드 스프라이트와 화면 스프라이트는 그림자를 드리우지 않는다.

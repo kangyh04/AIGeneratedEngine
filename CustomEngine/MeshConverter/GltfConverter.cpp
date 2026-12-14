@@ -8,6 +8,7 @@
 #include "..\RHI\Types.h"
 #include "..\Scene\AssetPath.h"
 #include "..\Sprites\Png.h"
+#include "..\Textures\TextureBuilder.h"
 
 #include <algorithm>
 #include <array>
@@ -58,9 +59,11 @@
 //   metallicFactor, roughnessFactor and metallicRoughnessTexture, and normalTexture with its scale, occlusionTexture with its
 //   strength, emissiveFactor and emissiveTexture, each texture with TEXCOORD_0; without a material, the default material
 //   [3.9.6]. Factors are from 0 to 1, apart from the scale, which is any number. The rest of the material (alphaMode,
-//   alphaCutoff, doubleSided and extensions) and the samplers of textures are ignored: the mesh is drawn opaque with back faces
-//   culled, and its textures are sampled linearly with clamping and without mipmaps, so texture coordinates have to be from 0
-//   to 1. Images are PNG files of at most RHI::c_maxTextureSize pixels a side.
+//   alphaCutoff, doubleSided and extensions) is ignored: the mesh is drawn opaque with back faces culled. Images are .png files of
+//   at most RHI::c_maxTextureSize pixels a side, whose alpha nothing uses.
+// - Textures [3.8]: each image becomes a texture file with its mips (Textures\TextureBuilder.h) for each use that it has: colors,
+//   data and normals. Of the samplers wrapS and wrapT are kept, which are to repeat where nothing says otherwise; magFilter and
+//   minFilter are ignored, as every texture is read with an anisotropic sampler. Texture coordinates are any finite numbers.
 // - Coordinates [3.4]: glTF and the engine are both right-handed with +y up and in meters, so positions stay as they are. A glTF
 //   matrix is column-major for column vectors, which is the memory layout of the engine's row-major matrix for row vectors. Front
 //   faces turn counterclockwise in glTF where the determinant of the global transform is positive and clockwise where it is not
@@ -76,6 +79,8 @@ namespace MeshConverter
 		constexpr std::string_view c_meshExtension = ".mesh";
 		constexpr std::string_view c_dataUriScheme = "data:";
 		constexpr std::string_view c_pngMimeType = "image/png";
+		constexpr std::string_view c_pngExtension = ".png";
+		constexpr std::byte c_opaque{ 255 };
 		constexpr char c_assetPathSeparator = '/';
 		constexpr char c_percent = '%';
 
@@ -86,6 +91,12 @@ namespace MeshConverter
 		constexpr uint32_t c_float = 5126;
 
 		constexpr uint32_t c_trianglesMode = 4;	// mesh.primitive.mode
+
+		// sampler.wrapS and wrapT [5.26].
+		constexpr uint64_t c_repeat = 10497;
+		constexpr uint64_t c_clampToEdge = 33071;
+		constexpr uint64_t c_mirroredRepeat = 33648;
+
 		constexpr uint64_t c_minByteStride = 4;
 		constexpr uint64_t c_maxByteStride = 252;
 		constexpr uint64_t c_vertexAttributeAlignment = 4;	// [3.6.2.4]
@@ -138,6 +149,16 @@ namespace MeshConverter
 		bool EndsWithIgnoringCase(std::string_view text, std::string_view ending)
 		{
 			return text.size() >= ending.size() && std::ranges::equal(text.substr(text.size() - ending.size()), ending, EqualIgnoringCase);
+		}
+
+		std::string_view TextureExtension(Textures::TextureUse use)
+		{
+			switch (use)
+			{
+			case Textures::TextureUse::Color:	return ".color.texture";
+			case Textures::TextureUse::Data:	return ".data.texture";
+			default:							return ".normal.texture";
+			}
 		}
 
 		int HexDigit(char c)
@@ -597,8 +618,8 @@ namespace MeshConverter
 				return m_buffers.emplace(index, ReadFile(file, byteLength, where)).first->second;
 			}
 
-			// The asset path of the image of a texture, which is checked and copied once.
-			std::string GetImage(uint32_t textureIndex)
+			// The asset path of the texture file for the use of the image of a texture, which is made once.
+			std::string GetTextureFile(uint32_t textureIndex, Textures::TextureUse use)
 			{
 				const std::string textureWhere = std::format("textures[{}]", textureIndex);
 				const std::optional<uint32_t> source = FindIndex(GetElement("textures", textureIndex), "source", textureWhere, "images");
@@ -616,25 +637,66 @@ namespace MeshConverter
 				{
 					Fail(where, std::format("the mimeType is \"{}\", but only PNG images are supported", *mimeType));
 				}
-				const std::string path = ResolveUri(GetString(image, "uri", where), where + ".uri");
+				const std::string imagePath = ResolveUri(GetString(image, "uri", where), where + ".uri");
+				// The texture file takes the name without the extension, so images with other extensions could have the same one.
+				if (!EndsWithIgnoringCase(imagePath, c_pngExtension))
+				{
+					Fail(where, std::format("\"{}\" does not have the extension .png", imagePath));
+				}
+				const std::string path = imagePath.substr(0, imagePath.size() - c_pngExtension.size()) + std::string(TextureExtension(use));
 				if (path.size() > Meshes::c_maxTexturePathBytes)
 				{
 					Fail(where, std::format("the asset path has {} bytes, more than the limit of {}", path.size(), Meshes::c_maxTexturePathBytes));
 				}
-				if (std::ranges::find(m_result.images, path, &ConvertedMesh::Image::assetPath) == m_result.images.end())
+				if (std::ranges::find(m_result.textures, path, &ConvertedMesh::Texture::assetPath) == m_result.textures.end())
 				{
-					const std::filesystem::path file = Scene::AssetFilePath(m_sourceRoot, path);
+					const std::filesystem::path file = Scene::AssetFilePath(m_sourceRoot, imagePath);
+					Sprites::Image pixels;
 					try
 					{
-						Sprites::LoadPngFile(file, RHI::c_maxTextureSize, Sprites::PngAlpha::Straight);
+						pixels = Sprites::LoadPngFile(file, RHI::c_maxTextureSize, Sprites::PngAlpha::Straight);
 					}
 					catch (const std::runtime_error& error)
 					{
 						throw std::runtime_error(std::format("{}, {}: {}", m_source, where, error.what()));
 					}
-					m_result.images.push_back({ file, path });
+					// Nothing reads the alpha of a material texture, and blocks without it keep the colors better.
+					constexpr size_t c_bytesPerPixel = 4;
+					for (size_t alpha = c_bytesPerPixel - 1; alpha < pixels.pixels.size(); alpha += c_bytesPerPixel)
+					{
+						pixels.pixels[alpha] = c_opaque;
+					}
+					m_result.textures.push_back({ file, path, Textures::BuildTexture(std::span(&pixels, 1), use) });
 				}
 				return path;
+			}
+
+			RHI::TextureWrap GetWrap(const Json::Value& sampler, std::string_view name, std::string_view where) const
+			{
+				const uint64_t wrap = FindInteger(sampler, name, where, 0, c_maxInteger).value_or(c_repeat);
+				switch (wrap)
+				{
+				case c_repeat:			return RHI::TextureWrap::Repeat;
+				case c_clampToEdge:		return RHI::TextureWrap::Clamp;
+				case c_mirroredRepeat:	return RHI::TextureWrap::Mirror;
+				default:
+					Fail(std::format("{}.{}", where, name), std::format("it is {} instead of {} (CLAMP_TO_EDGE), {} (MIRRORED_REPEAT) or {} (REPEAT)",
+						wrap, c_clampToEdge, c_mirroredRepeat, c_repeat));
+				}
+			}
+
+			// The wraps of the sampler of a texture, which repeats without one [3.8.2].
+			Meshes::TextureWraps GetWraps(uint32_t textureIndex) const
+			{
+				const std::optional<uint32_t> index = FindIndex(GetElement("textures", textureIndex), "sampler", std::format("textures[{}]", textureIndex),
+					"samplers");
+				if (!index)
+				{
+					return {};
+				}
+				const Json::Value& sampler = GetElement("samplers", *index);
+				const std::string where = std::format("samplers[{}]", *index);
+				return { GetWrap(sampler, "wrapS", where), GetWrap(sampler, "wrapT", where) };
 			}
 
 			// ------------------------------------------------------------------------------------------------------- Accessors
@@ -1095,8 +1157,10 @@ namespace MeshConverter
 				return *value;
 			}
 
-			// The texture info `name` of the object [3.9.2], or nullptr without one, and in `path` the asset path of its image.
-			const Json::Value* FindTexture(const Json::Value& object, std::string_view name, std::string_view where, std::string& path)
+			// The texture info `name` of the object [3.9.2], or nullptr without one, and in `path` and `wraps` the asset path of its
+			// texture file for the use and its wraps.
+			const Json::Value* FindTexture(const Json::Value& object, std::string_view name, std::string_view where, Textures::TextureUse use,
+				std::string& path, Meshes::TextureWraps& wraps)
 			{
 				const Json::Value* const info = object.Find(name);
 				if (info == nullptr)
@@ -1110,7 +1174,8 @@ namespace MeshConverter
 				{
 					Fail(infoWhere + ".texCoord", "only TEXCOORD_0 is supported");
 				}
-				path = GetImage(texture);
+				path = GetTextureFile(texture, use);
+				wraps = GetWraps(texture);
 				return info;
 			}
 
@@ -1142,16 +1207,19 @@ namespace MeshConverter
 							Fail(where + ".baseColorFactor", "it is not four numbers from 0 to 1");
 						}
 					}
-					FindTexture(*pbr, "baseColorTexture", where, material.texture);
+					FindTexture(*pbr, "baseColorTexture", where, Textures::TextureUse::Color, material.texture, material.textureWraps);
 					material.metallic = FindFactor(*pbr, "metallicFactor", where, material.metallic, true);
 					material.roughness = FindFactor(*pbr, "roughnessFactor", where, material.roughness, true);
-					FindTexture(*pbr, "metallicRoughnessTexture", where, material.metallicRoughnessTexture);
+					FindTexture(*pbr, "metallicRoughnessTexture", where, Textures::TextureUse::Data, material.metallicRoughnessTexture,
+						material.metallicRoughnessWraps);
 				}
-				if (const Json::Value* const info = FindTexture(object, "normalTexture", materialWhere, material.normalTexture))
+				if (const Json::Value* const info = FindTexture(object, "normalTexture", materialWhere, Textures::TextureUse::Normal,
+					material.normalTexture, material.normalWraps))
 				{
 					material.normalScale = FindFactor(*info, "scale", materialWhere + ".normalTexture", material.normalScale, false);
 				}
-				if (const Json::Value* const info = FindTexture(object, "occlusionTexture", materialWhere, material.occlusionTexture))
+				if (const Json::Value* const info = FindTexture(object, "occlusionTexture", materialWhere, Textures::TextureUse::Data,
+					material.occlusionTexture, material.occlusionWraps))
 				{
 					material.occlusionStrength = FindFactor(*info, "strength", materialWhere + ".occlusionTexture", material.occlusionStrength, true);
 				}
@@ -1163,7 +1231,7 @@ namespace MeshConverter
 						Fail(materialWhere + ".emissiveFactor", "it is not three numbers from 0 to 1");
 					}
 				}
-				FindTexture(object, "emissiveTexture", materialWhere, material.emissiveTexture);
+				FindTexture(object, "emissiveTexture", materialWhere, Textures::TextureUse::Color, material.emissiveTexture, material.emissiveWraps);
 				return material;
 			}
 
@@ -1239,9 +1307,9 @@ namespace MeshConverter
 					if (uvs)
 					{
 						vertices[i].uv = { ReadFloat(*uvs, i, 0), ReadFloat(*uvs, i, 1) };
-						if (!IsUnit(vertices[i].uv.x) || !IsUnit(vertices[i].uv.y))
+						if (!std::isfinite(vertices[i].uv.x) || !std::isfinite(vertices[i].uv.y))
 						{
-							Fail(uvs->where, std::format("element {} is ({}, {}), which is not from 0 to 1", i, vertices[i].uv.x, vertices[i].uv.y));
+							Fail(uvs->where, std::format("element {} is not finite", i));
 						}
 					}
 					else
@@ -1844,18 +1912,19 @@ namespace MeshConverter
 	void WriteConverted(const ConvertedMesh& converted, const std::filesystem::path& outputRoot, std::string_view meshAssetPath)
 	{
 		const std::vector<std::byte> data = Meshes::SaveMesh(converted.mesh);
+		std::vector<std::vector<std::byte>> textures;
+		for (const ConvertedMesh::Texture& texture : converted.textures)
+		{
+			textures.push_back(Textures::SaveTexture(texture.data));
+		}
 		std::vector<std::vector<std::byte>> clips;
 		for (const ConvertedMesh::Clip& clip : converted.clips)
 		{
 			clips.push_back(Animation::SaveSkeletonClip(clip.data));
 		}
-		for (const ConvertedMesh::Image& image : converted.images)
+		for (size_t i = 0; i < textures.size(); i++)
 		{
-			const std::filesystem::path target = Scene::AssetFilePath(outputRoot, image.assetPath);
-			std::filesystem::create_directories(target.parent_path());
-			std::filesystem::copy_file(image.source, target, std::filesystem::copy_options::overwrite_existing);
-			// The copy keeps the time of its source, but the build takes it as an output, which has to be newer than its sources.
-			std::filesystem::last_write_time(target, std::filesystem::file_time_type::clock::now());
+			WriteWhole(Scene::AssetFilePath(outputRoot, converted.textures[i].assetPath), textures[i], "texture");
 		}
 		for (size_t i = 0; i < clips.size(); i++)
 		{

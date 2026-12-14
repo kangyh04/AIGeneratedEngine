@@ -2,11 +2,11 @@
 
 #include "ParticleModule.h"
 #include "ParticleSimulation.h"
+#include "..\..\Renderer\ImageTexture.h"
 #include "..\..\Renderer\WorldPass.h"
 
 #include "Scene\Camera.h"
 #include "Scene\World.h"
-#include "Sprites\Png.h"
 
 #include <map>
 #include <optional>
@@ -53,7 +53,7 @@ namespace CustomEngine
 		{
 			std::shared_ptr<const Particles::ParticleEffect> effect;	// Keeps the key of m_effects from naming another effect.
 			std::unique_ptr<RHI::Buffer> lifetimeSamples;
-			const RHI::SampledTexture* texture;
+			const ImageTexture* texture;
 		};
 
 		struct Instance
@@ -70,7 +70,7 @@ namespace CustomEngine
 			uint32_t sequence;
 		};
 
-		const LoadedEffect& GetEffect(const std::shared_ptr<const Particles::ParticleEffect>& effect);
+		const LoadedEffect& GetEffect(const Particles::ParticleSystem& system);
 
 		// Throws std::logic_error unless Update ran since the last Draw.
 		void RequireUpdate(const char* caller) const;
@@ -78,7 +78,7 @@ namespace CustomEngine
 		RHI::Device& m_device;
 		std::filesystem::path m_assetRoot;
 		ParticlePipelines m_pipelines;
-		std::map<std::string, std::unique_ptr<RHI::SampledTexture>, std::less<>> m_textures;	// By asset path.
+		std::map<std::string, ImageTexture, std::less<>> m_textures;	// By asset path.
 		std::map<const Particles::ParticleEffect*, LoadedEffect> m_effects;
 		std::map<uint64_t, Instance> m_instances;	// By the instance number of the system.
 		// From ReplaceParticles until the next Update starts the instances from them.

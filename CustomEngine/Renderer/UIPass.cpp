@@ -30,6 +30,7 @@ namespace CustomEngine
 			float valuePerTexel;
 			Math::Vector2 atlasSize;
 			UIKind kind;
+			uint32_t slice;
 		};
 		static_assert(sizeof(UIDrawConstants) <= RHI::c_maxDrawConstantsSize);
 		static_assert(Fonts::c_maxAtlasSize <= RHI::c_maxTextureSize, "Every atlas that a font file can have fits in a texture.");
@@ -127,10 +128,7 @@ namespace CustomEngine
 				if (!draw.button->sheet.empty())
 				{
 					const auto [sheet, frame] = GetFrame(*draw.button);
-					const float imageWidth = static_cast<float>(sheet->image->width);
-					const float imageHeight = static_cast<float>(sheet->image->height);
-					uvRect = { static_cast<float>(frame->x) / imageWidth, static_cast<float>(frame->y) / imageHeight,
-						static_cast<float>(frame->width) / imageWidth, static_cast<float>(frame->height) / imageHeight };
+					uvRect = sheet->GetUvRect(*frame);
 				}
 				reserve(1);
 				m_quads[quadCount++] = { rect, uvRect };
@@ -182,10 +180,11 @@ namespace CustomEngine
 			}
 			else
 			{
-				const SpritePass::LoadedSheet& sheet = *GetFrame(*draw.button).first;
-				constants.texture = sheet.image->texture->GetBindlessIndex();
+				const auto [sheet, frame] = GetFrame(*draw.button);
+				constants.texture = sheet->image->texture->GetBindlessIndex();
+				constants.slice = sheet->GetSlice(*frame);
 				constants.textureSampler =
-					sheet.sheet.GetFilter() == Sprites::SpriteFilter::Point ? RHI::c_pointClampSampler : RHI::c_linearClampSampler;
+					sheet->sheet.GetFilter() == Sprites::SpriteFilter::Point ? RHI::c_pointClampSampler : RHI::c_linearClampSampler;
 				constants.color = draw.button->GetColor();
 				constants.kind = UIKind::Image;
 			}

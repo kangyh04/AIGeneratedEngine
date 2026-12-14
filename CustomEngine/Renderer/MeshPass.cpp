@@ -6,7 +6,7 @@
 #include "..\Scene\AssetPath.h"
 #include "..\Scene\MeshRenderer.h"
 #include "..\Scene\SkinnedMeshRenderer.h"
-#include "..\Sprites\Png.h"
+#include "..\Textures\TextureFile.h"
 #include "VisibleDraws.h"
 
 #include <array>
@@ -28,7 +28,6 @@ namespace CustomEngine
 			uint32_t firstMeshlet;
 			uint32_t materials;
 			uint32_t material;
-			uint32_t textureSampler;
 			uint32_t skin;
 			uint32_t jointMatrices;
 		};
@@ -50,12 +49,22 @@ namespace CustomEngine
 			uint32_t emissiveTexture;
 			uint32_t occlusionTexture;
 			float occlusionStrength;
+			uint32_t baseColorSampler;
+			uint32_t metallicRoughnessSampler;
+			uint32_t normalSampler;
+			uint32_t emissiveSampler;
+			uint32_t occlusionSampler;
 		};
-		static_assert(sizeof(MeshMaterial) == 64);
+		static_assert(sizeof(MeshMaterial) == 96);
 
 		// The joint matrices of a skinned mesh, which SkinnedMeshShader.hlsl reads by joint index.
 		using JointMatrices = std::array<Math::Matrix4x4, Meshes::c_maxJoints>;
 		static_assert(sizeof(JointMatrices) <= RHI::c_maxPerFrameBufferSize);
+
+		uint32_t SamplerOf(const Meshes::TextureWraps& wraps)
+		{
+			return RHI::AnisotropicSampler(wraps.u, wraps.v);
+		}
 
 		template <typename T>
 		std::unique_ptr<RHI::Buffer> CreateBuffer(RHI::Device& device, const std::vector<T>& data, const std::string& mesh, std::string_view what)
@@ -194,7 +203,6 @@ namespace CustomEngine
 					.meshlets = mesh.meshlets->GetBindlessIndex(),
 					.triangles = mesh.triangles->GetBindlessIndex(),
 					.materials = mesh.materials->GetBindlessIndex(),
-					.textureSampler = RHI::c_linearClampSampler,
 					.skin = skinned ? mesh.skin->GetBindlessIndex() : 0,
 					.jointMatrices = draw.jointMatrices,
 				};
@@ -246,33 +254,42 @@ namespace CustomEngine
 				.metallic = submesh.metallic,
 				.roughness = submesh.roughness,
 				.normalScale = submesh.normalScale,
-				.baseColorTexture = GetTexture(submesh.texture, RHI::Format::R8G8B8A8Srgb),
-				.metallicRoughnessTexture = GetTexture(submesh.metallicRoughnessTexture, RHI::Format::R8G8B8A8Unorm),
-				.normalTexture = GetTexture(submesh.normalTexture, RHI::Format::R8G8B8A8Unorm),
-				.emissiveTexture = GetTexture(submesh.emissiveTexture, RHI::Format::R8G8B8A8Srgb),
-				.occlusionTexture = GetTexture(submesh.occlusionTexture, RHI::Format::R8G8B8A8Unorm),
+				.baseColorTexture = GetTexture(submesh.texture, true),
+				.metallicRoughnessTexture = GetTexture(submesh.metallicRoughnessTexture, false),
+				.normalTexture = GetTexture(submesh.normalTexture, false),
+				.emissiveTexture = GetTexture(submesh.emissiveTexture, true),
+				.occlusionTexture = GetTexture(submesh.occlusionTexture, false),
 				.occlusionStrength = submesh.occlusionStrength,
+				.baseColorSampler = SamplerOf(submesh.textureWraps),
+				.metallicRoughnessSampler = SamplerOf(submesh.metallicRoughnessWraps),
+				.normalSampler = SamplerOf(submesh.normalWraps),
+				.emissiveSampler = SamplerOf(submesh.emissiveWraps),
+				.occlusionSampler = SamplerOf(submesh.occlusionWraps),
 			});
 		}
 		mesh.materials = CreateBuffer(m_device, materials, path, "materials");
 		return m_meshes.emplace(path, std::move(mesh)).first->second;
 	}
 
-	uint32_t MeshPass::GetTexture(const std::string& path, RHI::Format format)
+	uint32_t MeshPass::GetTexture(const std::string& path, bool colors)
 	{
 		if (path.empty())
 		{
 			return c_noTexture;
 		}
-		std::pair<std::string, RHI::Format> key = { path, format };
+		std::pair<std::string, bool> key = { path, colors };
 		if (const auto found = m_textures.find(key); found != m_textures.end())
 		{
 			return found->second->GetBindlessIndex();
 		}
-		// Opaque surfaces and data keep the color of every pixel as the file has it.
-		const Sprites::Image image = Sprites::LoadPngFile(Scene::AssetFilePath(m_assetRoot, path), RHI::c_maxTextureSize, Sprites::PngAlpha::Straight);
-		const std::unique_ptr<RHI::SampledTexture>& texture = m_textures.emplace(std::move(key), m_device.CreateTexture(image.width, image.height,
-			format, image.pixels, path.c_str())).first->second;
+		const Textures::TextureData data = Textures::LoadTextureFile(Scene::AssetFilePath(m_assetRoot, path));
+		const bool srgb = data.format == RHI::Format::BC7Srgb || data.format == RHI::Format::R8G8B8A8Srgb;
+		if (data.sliceCount != 1 || srgb != colors)
+		{
+			throw std::runtime_error(std::format("The texture {} of a mesh is not one image of {}.", path, colors ? "colors" : "linear data"));
+		}
+		const std::unique_ptr<RHI::SampledTexture>& texture = m_textures.emplace(std::move(key), m_device.CreateTextureArray(data.width, data.height,
+			data.sliceCount, data.mipCount, data.format, data.texels, path.c_str())).first->second;
 		return texture->GetBindlessIndex();
 	}
 }

@@ -12,7 +12,7 @@ struct ParticleDrawConstants
 	uint sortList;			// StructuredBuffer<SortEntry>, far to near, or c_unsorted to draw the ring in its order.
 	uint lifetimeSamples;	// StructuredBuffer<LifetimeSample>.
 	uint settings;			// StructuredBuffer<ParticleSettings> of one element.
-	uint texture;			// Premultiplied alpha.
+	uint texture;			// Texture2DArray<float4>, premultiplied alpha: a slice for each frame of the sheet, or all frames in one.
 	uint textureSampler;
 	uint depthBuffer;		// Texture2D<float> of the depths of the scene behind the particles, or c_noDepthFade.
 	float nearZ;			// Of the perspective projection of the view, which drew the depth buffer.
@@ -46,6 +46,7 @@ struct ParticleVertex
 {
 	float4 pos : SV_Position;
 	float2 uv : TEXCOORD0;
+	nointerpolation uint slice : TEXCOORD2;
 	float4 color : COLOR0;		// Linear, alpha not premultiplied.
 	float viewDepth : TEXCOORD1;	// Distance along the view, the w of the clip position.
 };

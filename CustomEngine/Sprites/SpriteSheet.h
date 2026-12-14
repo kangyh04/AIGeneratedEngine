@@ -27,6 +27,13 @@ namespace Sprites
 		uint32_t width;
 		uint32_t height;
 		Math::Vector2 pivot;
+		uint32_t index;	// In the data, which is the slice of the frame in a texture file made from the sheet.
+	};
+
+	struct ImageSize
+	{
+		uint32_t width;
+		uint32_t height;
 	};
 
 	// Named frames of one image. Its data is UTF-8 JSON text (format in SpriteSheet.cpp), which people and tools write, and which
@@ -50,22 +57,22 @@ namespace Sprites
 
 		// nullptr if there is no frame of that name.
 		const SpriteFrame* FindFrame(std::string_view name) const;
+		const std::map<std::string, SpriteFrame, std::less<>>& GetFrames() const { return m_frames; }	// By name.
+
+		// Of each slice in a texture file made from the sheet (Textures\TextureConversion.props), which has a slice for each frame with
+		// the frame in its top left corner: the largest width and the largest height of the frames, up to the multiple of 4 that block
+		// compression needs.
+		ImageSize GetSliceSize() const;
 
 		// Throws std::runtime_error, naming the data and the frame, if a frame reaches past an image of this size in pixels.
 		void CheckImageSize(uint32_t width, uint32_t height) const;
 
 	private:
-		struct NamedFrame
-		{
-			SpriteFrame frame;
-			size_t index;	// In the data, for errors.
-		};
-
 		static SpriteSheet Load(std::span<const std::byte> data, std::string source);
 
 		std::string m_source;
 		std::string m_image;
 		SpriteFilter m_filter = SpriteFilter::Point;
-		std::map<std::string, NamedFrame, std::less<>> m_frames;
+		std::map<std::string, SpriteFrame, std::less<>> m_frames;
 	};
 }

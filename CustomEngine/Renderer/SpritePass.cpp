@@ -6,7 +6,6 @@
 #include "..\Common\Win32Helper.h"
 #include "..\Scene\AssetPath.h"
 #include "..\Sprites\Billboard.h"
-#include "..\Sprites\Png.h"
 #include "..\Sprites\ScreenTransform.h"
 #include "..\Sprites\Sprite.h"
 #include "..\Sprites\SpriteOrder.h"
@@ -26,11 +25,16 @@ namespace CustomEngine
 			uint32_t textureSampler;
 			float alphaCutoff;
 			uint32_t cutout;
+			uint32_t slice;
 		};
 		static_assert(sizeof(SpriteDrawConstants) <= RHI::c_maxDrawConstantsSize);
 
 		// The quad of a sprite has its two triangles in one group.
 		constexpr uint32_t c_groupsPerSprite = 1;
+
+		// World sprites are seen at an angle, unless they are billboards, and screen sprites never are.
+		constexpr uint32_t c_worldSampler = RHI::AnisotropicSampler(RHI::TextureWrap::Clamp, RHI::TextureWrap::Clamp);
+		constexpr uint32_t c_screenSampler = RHI::c_linearClampSampler;
 
 		// Only opaque sprites, which cut out, read the cutoff.
 		constexpr float c_unusedCutoff = 0.0f;
@@ -169,7 +173,7 @@ namespace CustomEngine
 				const LoadedSheet& sheet = GetSheet(draw.sprite->sheet);
 				const Sprites::SpriteFrame& frame = FindFrame(*draw.sprite, sheet);
 				Draw(commandList, *draw.sprite, QuadToLocal(frame, draw.sprite->pixelsPerUnit) * draw.world * viewProjection, sheet, frame,
-					draw.sprite->alphaCutoff, cutout);
+					c_worldSampler, draw.sprite->alphaCutoff, cutout);
 			}
 		};
 		commandList.SetPipeline(*m_opaquePipeline);
@@ -197,7 +201,8 @@ namespace CustomEngine
 			}
 			const LoadedSheet& sheet = GetSheet(sprite.sheet);
 			const Sprites::SpriteFrame& frame = FindFrame(sprite, sheet);
-			Draw(commandList, sprite, QuadToLocal(frame, sprite.pixelsPerUnit) * matrix * viewProjection, sheet, frame, sprite.alphaCutoff, true);
+			Draw(commandList, sprite, QuadToLocal(frame, sprite.pixelsPerUnit) * matrix * viewProjection, sheet, frame, c_worldSampler,
+				sprite.alphaCutoff, true);
 		});
 	}
 
@@ -222,7 +227,7 @@ namespace CustomEngine
 			const Sprites::SpriteFrame& frame = FindFrame(*draw.sprite, sheet);
 			const Math::Matrix4x4 transform =
 				Sprites::QuadToScreen(frame, draw.sprite->position, draw.sprite->scale, windowWidth, windowHeight);
-			Draw(commandList, *draw.sprite, transform, sheet, frame, c_unusedCutoff, false);
+			Draw(commandList, *draw.sprite, transform, sheet, frame, c_screenSampler, c_unusedCutoff, false);
 		}
 		commandList.EndEvent();
 	}
@@ -233,9 +238,7 @@ namespace CustomEngine
 		{
 			throw std::invalid_argument(std::format("A texture named \"{}\" was added before.", name));
 		}
-		std::unique_ptr<RHI::SampledTexture> texture = m_device.CreateTexture(image.width, image.height, RHI::Format::R8G8B8A8Srgb,
-			image.pixels, name.c_str());
-		AddedTexture& added = m_textures.emplace(name, AddedTexture{ { std::move(texture), image.width, image.height },
+		AddedTexture& added = m_textures.emplace(name, AddedTexture{ CreateImageTexture(m_device, image, name.c_str()),
 			{ Sprites::SpriteSheet::WholeImage(name, image.width, image.height, c_textureFrame), nullptr } }).first->second;
 		added.sheet.image = &added.image;
 	}
@@ -262,14 +265,30 @@ namespace CustomEngine
 		auto image = m_images.find(sheet.GetImage());
 		if (image == m_images.end())
 		{
-			const Sprites::Image loaded = Sprites::LoadPngFile(Scene::AssetFilePath(m_assetRoot, sheet.GetImage()), RHI::c_maxTextureSize,
-				Sprites::PngAlpha::Premultiplied);
-			std::unique_ptr<RHI::SampledTexture> texture = m_device.CreateTexture(loaded.width, loaded.height, RHI::Format::R8G8B8A8Srgb,
-				loaded.pixels, sheet.GetImage().c_str());
-			image = m_images.emplace(sheet.GetImage(), LoadedImage{ std::move(texture), loaded.width, loaded.height }).first;
+			image = m_images.emplace(sheet.GetImage(), LoadImageTexture(m_device, m_assetRoot, sheet.GetImage())).first;
 		}
-		sheet.CheckImageSize(image->second.width, image->second.height);
+		const ImageTexture& texture = image->second;
+		if (!texture.frameInSlice)
+		{
+			sheet.CheckImageSize(texture.width, texture.height);
+		}
+		else if (const Sprites::ImageSize slice = sheet.GetSliceSize();
+			texture.sliceCount != sheet.GetFrames().size() || texture.width != slice.width || texture.height != slice.height)
+		{
+			throw std::runtime_error(std::format("The sprite sheet {} has {} frames for slices of {} x {} texels, but the texture {} has {} slices "
+				"of {} x {}: it was made with another sheet.", path, sheet.GetFrames().size(), slice.width, slice.height, sheet.GetImage(),
+				texture.sliceCount, texture.width, texture.height));
+		}
 		return m_sheets.emplace(path, LoadedSheet{ std::move(sheet), &image->second }).first->second;
+	}
+
+	Math::Vector4 SpritePass::LoadedSheet::GetUvRect(const Sprites::SpriteFrame& frame) const
+	{
+		const float width = static_cast<float>(image->width);
+		const float height = static_cast<float>(image->height);
+		const float x = image->frameInSlice ? 0.0f : static_cast<float>(frame.x);
+		const float y = image->frameInSlice ? 0.0f : static_cast<float>(frame.y);
+		return { x / width, y / height, static_cast<float>(frame.width) / width, static_cast<float>(frame.height) / height };
 	}
 
 	const Sprites::SpriteFrame& SpritePass::FindFrame(const Sprites::Sprite& sprite, const LoadedSheet& sheet) const
@@ -283,20 +302,18 @@ namespace CustomEngine
 	}
 
 	void SpritePass::Draw(RHI::CommandList& commandList, const Sprites::Sprite& sprite, const Math::Matrix4x4& quadToClip,
-		const LoadedSheet& sheet, const Sprites::SpriteFrame& frame, float alphaCutoff, bool cutout)
+		const LoadedSheet& sheet, const Sprites::SpriteFrame& frame, uint32_t linearSampler, float alphaCutoff, bool cutout)
 	{
-		const float imageWidth = static_cast<float>(sheet.image->width);
-		const float imageHeight = static_cast<float>(sheet.image->height);
 		const SpriteDrawConstants constants =
 		{
 			.transform = Math::Transpose(quadToClip),
-			.uvRect = { static_cast<float>(frame.x) / imageWidth, static_cast<float>(frame.y) / imageHeight,
-				static_cast<float>(frame.width) / imageWidth, static_cast<float>(frame.height) / imageHeight },
+			.uvRect = sheet.GetUvRect(frame),
 			.color = sprite.color,
 			.texture = sheet.image->texture->GetBindlessIndex(),
-			.textureSampler = sheet.sheet.GetFilter() == Sprites::SpriteFilter::Point ? RHI::c_pointClampSampler : RHI::c_linearClampSampler,
+			.textureSampler = sheet.sheet.GetFilter() == Sprites::SpriteFilter::Point ? RHI::c_pointClampSampler : linearSampler,
 			.alphaCutoff = alphaCutoff,
 			.cutout = cutout ? 1u : 0u,
+			.slice = sheet.GetSlice(frame),
 		};
 		commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
 		commandList.DispatchMesh(c_groupsPerSprite);

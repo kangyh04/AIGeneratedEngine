@@ -17,7 +17,7 @@
   },
   "sizeOverLife": { "interpolation": "linear", "times": [0, 0.3, 1], "values": [0.12, 0.16, 0.06] },
   "blend": "additive",
-  "texture": "Particles/Flame.png",
+  "texture": "Particles/Flame.texture",
   "sheet": { "columns": 4, "rows": 2, "animation": "framesPerSecond", "framesPerSecond": 12 },
   "collision": { "enabled": false },
   "depthFade": { "enabled": true, "distance": 0.05 },

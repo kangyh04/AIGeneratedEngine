@@ -63,9 +63,10 @@ namespace RHI
 		virtual uint32_t GetBindlessIndex() const = 0;
 	};
 
-	// A 2D image without mipmaps that shaders read as Texture2D<float4>, or a cube with mipmaps that they read as TextureCube<float4>,
-	// set once at creation (Device::CreateTexture, Device::CreateCubeTexture). Sampling an R8G8B8A8Srgb texture decodes red, green
-	// and blue to linear before filtering.
+	// A 2D image without mipmaps that shaders read as Texture2D<float4>, 2D images of the same size with mipmaps that they read as
+	// Texture2DArray<float4>, or a cube with mipmaps that they read as TextureCube<float4>, set once at creation
+	// (Device::CreateTexture, Device::CreateTextureArray, Device::CreateCubeTexture). Sampling a texture of an Srgb format decodes
+	// red, green and blue to linear before filtering.
 	class SampledTexture : public Resource
 	{
 	public:

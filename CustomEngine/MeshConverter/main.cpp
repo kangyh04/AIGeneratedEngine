@@ -1,5 +1,6 @@
 // Converts a glTF file below the source asset root into a mesh file at the same asset path with the extension .mesh below the
-// output asset root, and copies the images that it uses and writes a clip file for each animation next to it (GltfConverter.h).
+// output asset root, and writes a texture file for each image that it uses and a clip file for each animation next to it
+// (GltfConverter.h).
 // Before it writes them it writes two lists for the incremental build (Meshes\MeshConversion.props): the files that it read
 // besides the glTF file, and the files that it writes.
 // Errors are printed as "file : error : message" so that MSBuild lists them and stops the build.
@@ -74,7 +75,7 @@ int wmain(int argumentCount, wchar_t* arguments[])
 		return 1;
 	}
 
-	// WIC, which checks the images, needs COM on the thread.
+	// WIC, which reads the images, needs COM on the thread.
 	if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)))
 	{
 		std::printf("MeshConverter : error : COM does not initialize.\n");
@@ -94,10 +95,13 @@ int wmain(int argumentCount, wchar_t* arguments[])
 		// The files that the conversion read, and the paths at which WriteConverted writes.
 		std::vector<std::filesystem::path> dependencies = converted.buffers;
 		std::vector<std::filesystem::path> outputs = { Scene::AssetFilePath(outputRoot, meshAssetPath) };
-		for (const MeshConverter::ConvertedMesh::Image& image : converted.images)
+		for (const MeshConverter::ConvertedMesh::Texture& texture : converted.textures)
 		{
-			dependencies.push_back(image.source);
-			outputs.push_back(Scene::AssetFilePath(outputRoot, image.assetPath));
+			if (std::ranges::find(dependencies, texture.source) == dependencies.end())
+			{
+				dependencies.push_back(texture.source);
+			}
+			outputs.push_back(Scene::AssetFilePath(outputRoot, texture.assetPath));
 		}
 		for (const MeshConverter::ConvertedMesh::Clip& clip : converted.clips)
 		{

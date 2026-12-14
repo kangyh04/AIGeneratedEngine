@@ -12,7 +12,7 @@ struct UIDrawConstants
 {
 	uint quads;			// StructuredBuffer<UIQuad>.
 	uint firstQuad;		// The quad of the first group of the draw.
-	uint texture;		// Texture2D<float> of signed distance fields for glyphs, Texture2D<float4> of a sprite sheet for images.
+	uint texture;		// Texture2D<float> of signed distance fields for glyphs, Texture2DArray<float4> of a sprite sheet for images.
 	uint textureSampler;
 	float4 color;		// Linear, alpha not premultiplied.
 	float2 toClip;		// 2 / the width and 2 / the height of the window in pixels.
@@ -20,6 +20,7 @@ struct UIDrawConstants
 	float valuePerTexel;	// Glyphs: how much the value of the atlas changes over a texel of distance.
 	float2 atlasSize;	// Glyphs: in texels.
 	uint kind;			// One of c_ui*.
+	uint slice;			// Images: that has the frame.
 };
 
 DRAW_CONSTANTS(UIDrawConstants, g_draw);

@@ -35,7 +35,8 @@
 //     "interpolation", "times" and "values", the times being fractions of the life up to 1. Sampled at c_lifetimeSamples fractions,
 //     the colors have to be finite with no negative component and an alpha up to 1, and the sizes finite and from 0.
 //   "blend": "translucent" or "additive"
-//   "texture": the asset path of a PNG file
+//   "texture": the asset path of a PNG file, which is drawn without mips, or of a .texture file made from one, with mips
+//     (ParticleEffect::texture)
 //   "sheet": an object with "columns" and "rows", integers from 1 to c_maxSheetCells, and "animation": "off", "overLifetime" or
 //     "framesPerSecond", which also has "framesPerSecond", a number above 0 and up to c_maxFramesPerSecond
 //   "collision": an object with "enabled", a bool, and while it is true "restitution" and "friction", numbers from 0 to 1

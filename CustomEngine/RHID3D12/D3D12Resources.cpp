@@ -2,30 +2,14 @@
 
 #include "D3D12Device.h"
 
-#include <algorithm>
+#include "..\RHI\TextureLayout.h"
+
 #include <cstring>
 
 namespace RHI
 {
 	namespace
 	{
-		uint64_t BytesPerTexel(Format format)
-		{
-			switch (format)
-			{
-			case Format::R8Unorm:
-				return 1;
-			case Format::R8G8B8A8Unorm:
-			case Format::R8G8B8A8Srgb:
-			case Format::R16G16Float:
-				return 4;
-			case Format::R16G16B16A16Float:
-				return 8;
-			default:
-				throw std::invalid_argument("A texture must be R8G8B8A8Srgb, R8G8B8A8Unorm, R8Unorm, R16G16B16A16Float or R16G16Float.");
-			}
-		}
-
 		constexpr uint64_t c_bytesPerMegabyte = uint64_t{ 1 } << 20;
 		static_assert(uint64_t{ c_maxPerFrameBufferSize } * c_frameCount <=
 			D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM * c_bytesPerMegabyte, "The copies of a per-frame buffer fit in one resource.");
@@ -155,6 +139,9 @@ namespace RHI
 		case Format::R16G16B16A16Float:	return DXGI_FORMAT_R16G16B16A16_FLOAT;
 		case Format::R16G16Float:	return DXGI_FORMAT_R16G16_FLOAT;
 		case Format::D32Float:		return DXGI_FORMAT_D32_FLOAT;
+		case Format::BC7Unorm:		return DXGI_FORMAT_BC7_UNORM;
+		case Format::BC7Srgb:		return DXGI_FORMAT_BC7_UNORM_SRGB;
+		case Format::BC5Unorm:		return DXGI_FORMAT_BC5_UNORM;
 		}
 		throw std::invalid_argument("Unknown format.");
 	}
@@ -256,16 +243,14 @@ namespace RHI
 	}
 
 	D3D12SampledTexture::D3D12SampledTexture(D3D12Device& device, uint32_t width, uint32_t height, uint32_t arraySize, uint32_t mipCount,
-		Format format, std::span<const std::byte> texels, const char* name) :
+		Format format, D3D12_SRV_DIMENSION dimension, std::span<const std::byte> texels, const char* name) :
 		m_device(device)
 	{
-		const uint64_t bytesPerTexel = BytesPerTexel(format);
-		uint64_t size = 0;
-		for (uint32_t mip = 0; mip < mipCount; mip++)
-		{
-			size += uint64_t{ std::max(width >> mip, 1u) } * std::max(height >> mip, 1u) * bytesPerTexel;
-		}
-		Require(texels.size() == size * arraySize, "The texels must be bytes per texel times the texels of every mip of every face.");
+		// Direct3D 12 requires it only of mip 0, unless UnalignedBlockTexturesSupported (D3D12_FEATURE_DATA_D3D12_OPTIONS8).
+		const uint32_t blockSize = GetTexelBlock(format).size;
+		Require(width % blockSize == 0 && height % blockSize == 0, "The width and the height of a BC texture must be a multiple of 4.");
+		Require(texels.size() == TextureBytes(format, width, height, arraySize, mipCount),
+			"The texels must be the bytes of every mip of every slice or face.");
 
 		D3D12_HEAP_PROPERTIES heap = {};
 		heap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -280,7 +265,7 @@ namespace RHI
 		ThrowIfFailed(device.GetNative().CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_COMMON,
 			nullptr, nullptr, 0, nullptr, IID_PPV_ARGS(&m_resource)));
 		SetName(*m_resource.Get(), name);
-		m_bindlessIndex = device.CreateTextureView(*m_resource.Get(), desc);
+		m_bindlessIndex = device.CreateTextureView(*m_resource.Get(), desc, dimension);
 
 		// Last, because an exception after it would release the resource while the GPU writes to it.
 		device.UploadTexture(*m_resource.Get(), desc, texels);

@@ -16,7 +16,7 @@
 <None Include="Assets\Meshes\Pedestal.png" />
 ```
 
-- **출력:** `$(OutDir)Assets\`의 같은 상대 경로에 `.mesh`와 그 메시가 쓰는 이미지 사본이 생긴다. 스킨에 애니메이션이 있으면 애니메이션마다 `<glTF 이름>.<애니메이션 이름>.clip`도 생긴다(예: `Meshes/Fox/Fox.Walk.clip`).
+- **출력:** `$(OutDir)Assets\`의 같은 상대 경로에 `.mesh`와 그 메시가 쓰는 이미지의 텍스처 파일(`.texture`, 밉맵 포함)이 생긴다. 스킨에 애니메이션이 있으면 애니메이션마다 `<glTF 이름>.<애니메이션 이름>.clip`도 생긴다(예: `Meshes/Fox/Fox.Walk.clip`).
 - **git:** 변환 결과는 올리지 않는다. 원본 glTF·버퍼·이미지만 올린다.
 - **증분 빌드:** glTF·버퍼·이미지 중 하나만 바뀌어도 그 glTF를 다시 바꾼다.
 - **실패:** 변환이 실패하면 glTF 파일을 가리키는 오류로 빌드가 실패한다.
@@ -59,10 +59,10 @@ fox->AddComponent<Animation::Animator>()->controller = "Animations/FoxController
 - **법선·탄젠트:** `NORMAL`이 없으면 평면 법선을 만들고 `TANGENT`는 무시한다. 노멀 텍스처가 있는데 `TANGENT`가 없으면 MikkTSpace로 만든다.
 - **재질:**
   - 쓰는 것: metallic-roughness 계수와 텍스처, 노멀(scale), 오클루전(strength), 방출(계수와 텍스처). 텍스처 좌표는 `TEXCOORD_0`만.
-  - 무시하는 것: `alphaMode`·`alphaCutoff`·`doubleSided`·확장·샘플러. 그래서 불투명·뒷면 컬링·선형 클램프·밉 없음으로 그린다.
+  - 무시하는 것: `alphaMode`·`alphaCutoff`·`doubleSided`·확장. 그래서 불투명·뒷면 컬링으로 그린다.
 - **텍스처:**
-  - 이미지는 PNG만 받고, 한 변은 `RHI::c_maxTextureSize` 이하다.
-  - UV가 0~1 밖이면 거부한다(반복 타일링 없음).
+  - 이미지는 확장자가 `.png`인 PNG만 받고, 한 변은 `RHI::c_maxTextureSize` 이하다. 가로·세로가 4의 배수면 압축한다.
+  - UV는 0~1 밖이어도 된다. 밖은 샘플러의 `wrapS`·`wrapT`대로 반복·클램프·거울 반복한다. 샘플러가 없으면 반복이다. 필터 값은 무시하고 모두 비등방 필터로 읽는다([usage/textures.md](textures.md)).
 - **스킨:**
   - 스킨이 있는 메시 노드는 기본 장면의 유일한 메시 노드여야 하고, 노드 변환을 굽지 않는다.
   - 관절 이름은 있어야 하고 서로 달라야 한다. 관절 수는 `Meshes::c_maxJoints`까지다.
@@ -95,6 +95,7 @@ fox->AddComponent<Animation::Animator>()->controller = "Animations/FoxController
 | `Pedestal` | 텍스처가 있는 정적 메시 | 저장소에서 만든 데모 에셋 |
 | `MaterialSpheres` | 메탈릭·거칠기 견본 | 저장소에서 만든 데모 에셋 |
 | `NormalTile` | `TANGENT` 없는 노멀 맵 | 저장소에서 만든 데모 에셋 |
+| `TileFloor` | `NormalTile`의 이미지를 반복하는 넓은 바닥(밉·비등방 필터 확인용). `TechDemo\CharacterDemo.cpp`가 놓는다 | 저장소에서 만든 데모 에셋 |
 | `Lamp` | 방출 재질 | 저장소에서 만든 데모 에셋 |
 | `Fox` | 스키닝·애니메이션. 컨트롤러 `Assets\Animations\FoxController.json`이 1D 블렌드 트리로 Survey·Walk·Run을 섞는다 | Khronos glTF Sample Assets. 라이선스·출처는 `Assets\Meshes\Fox\` |
 

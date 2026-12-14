@@ -61,8 +61,12 @@ void main(uint thread : SV_GroupThreadID, uint group : SV_GroupID, out vertices 
 	const float size = alive ? sample.size : 0.0f;
 	const ParticleSettings settings = GetSettings();
 	const uint frame = SheetFrame(settings, particle.age, lifeFraction);
-	const float2 frameCorner = float2(frame % settings.sheetColumns, frame / settings.sheetColumns);
-	const float2 frameSize = 1.0f / float2(settings.sheetColumns, settings.sheetRows);
+	Texture2DArray<float4> image = ResourceDescriptorHeap[g_draw.texture];
+	uint3 imageSize;
+	image.GetDimensions(imageSize.x, imageSize.y, imageSize.z);
+	const bool frameInSlice = imageSize.z > 1;	// A sheet of one frame is the same either way.
+	const float2 frameCorner = frameInSlice ? 0.0f : float2(frame % settings.sheetColumns, frame / settings.sheetColumns);
+	const float2 frameSize = frameInSlice ? 1.0f : 1.0f / float2(settings.sheetColumns, settings.sheetRows);
 
 	const uint firstVertex = thread * c_cornerCount;
 	for (uint corner = 0; corner < c_cornerCount; corner++)
@@ -73,6 +77,7 @@ void main(uint thread : SV_GroupThreadID, uint group : SV_GroupID, out vertices 
 		ParticleVertex vertex;
 		vertex.pos = mul(float4(position, 1.0f), g_draw.viewProjection);
 		vertex.uv = (frameCorner + quad) * frameSize;
+		vertex.slice = frameInSlice ? frame : 0;
 		vertex.color = sample.color;
 		vertex.viewDepth = vertex.pos.w;
 		outVertices[firstVertex + corner] = vertex;

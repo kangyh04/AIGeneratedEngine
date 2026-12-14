@@ -32,8 +32,8 @@ blender --background --factory-startup --python make_model.py -- <출력 폴더>
 - **단위와 축:** 미터다. Blender는 +Z가 위이고, 내보내기의 +Y Up 설정이 glTF·엔진의 +Y 위로 바꾼다.
 - **파일 단위:** glTF 하나가 모델 하나다. 내보낼 오브젝트만 선택하고 선택한 것만 내보낸다(카메라·조명 등은 빼고).
 - **변환:** 노드 변환은 변환이 구워 모델 공간 하나로 합친다. 모디파이어는 내보내기에서 적용한다.
-- **UV:** 텍스처를 쓰는 메시는 UV 맵 하나(`TEXCOORD_0`)를 두고, 모든 UV를 0~1 안에 둔다. 엔진은 텍스처를 반복하지 않고 밖을 거부한다.
-- **이미지:** PNG로 두고, 한 변은 `RHI::c_maxTextureSize` 이하다. 밉은 없으므로 화면에 보일 크기에 맞춘다.
+- **UV:** 텍스처를 쓰는 메시는 UV 맵 하나(`TEXCOORD_0`)를 둔다. 0~1 밖의 UV는 glTF 샘플러의 반복 방식대로 그린다. 타일링하는 모델은 내보낸 `.gltf`의 `samplers`에서 `wrapS`·`wrapT`를 확인한다([usage/textures.md](textures.md)).
+- **이미지:** PNG로 두고, 한 변은 `RHI::c_maxTextureSize` 이하다. 가로·세로를 4의 배수로 만들어야 압축된다. 밉맵은 빌드가 만든다.
 
 ### 재질
 
@@ -83,7 +83,7 @@ bpy.ops.export_scene.gltf(
 ```
 
 - **확인할 것:** 내보낸 `.gltf`에 `extensionsRequired`가 없어야 한다(있으면 엔진이 거부). 이미지 `uri`는 상대 경로 PNG여야 한다.
-- **경고:** 메탈릭·거칠기를 한 이미지에서 나눠 연결하면 "More than one shader node tex image used for a texture" 경고가 나온다. 샘플러에 관한 경고이고 엔진은 샘플러를 쓰지 않으므로 무시한다.
+- **경고:** 메탈릭·거칠기를 한 이미지에서 나눠 연결하면 "More than one shader node tex image used for a texture" 경고가 나온다. 샘플러에 관한 경고다. 엔진은 샘플러에서 반복 방식만 쓰므로, `.gltf`의 `samplers`에서 `wrapS`·`wrapT`가 뜻한 값이면 무시한다.
 
 ## 엔진에 넣기
 
@@ -119,4 +119,4 @@ bpy.ops.export_scene.gltf(
   - 텍스처 없는 계수 재질 메시: 데모 캐릭터 캡슐(`Assets\Meshes\Capsule`, 만든 스크립트는 그 폴더 `README.md`)
   - 메시 콜라이더용 메시: 데모 언덕 지형·볼록 바위·공·닫힌 고리(`Assets\Meshes\Hill`, 만든 스크립트는 그 폴더 `README.md`)
   - 단계: 내보내기 → 엔진 빌드 변환 → 실행 화면(텍스처, 휘는 자세, 그림자)
-- **확인하지 않은 것:** MCP GUI 연결로 실행하는 단계, 방출·오클루전 텍스처, 여러 재질, 여러 액션, 노멀 맵이 화면에 주는 효과의 크기.
+- **확인하지 않은 것:** MCP GUI 연결로 실행하는 단계, 0~1 밖의 UV와 반복 방식 내보내기, 방출·오클루전 텍스처, 여러 재질, 여러 액션, 노멀 맵이 화면에 주는 효과의 크기.

@@ -1,6 +1,7 @@
 #include "SpriteSheet.h"
 
 #include "..\Animation\JsonNode.h"
+#include "..\RHI\TextureLayout.h"
 
 #include <algorithm>
 #include <array>
@@ -11,9 +12,11 @@
 
 // The data is a JSON object (Json.h):
 //   "format": "CustomEngine.SpriteSheet", "version": 1
-//   "image": the asset path of a PNG file
+//   "image": the asset path of a PNG file, which is drawn without mips, or of the .texture file that the build makes from a PNG file
+//     with this sheet (Textures\TextureConversion.props), with mips and each frame apart from the others; the frames are in
+//     pixels of the PNG file either way
 //   "filter": "point" or "linear", how the image is sampled between its pixels; linear also samples the pixels around the edge of
-//     a frame, so frames that touch show a line of their neighbor
+//     a frame, so frames of a PNG file that touch show a line of their neighbor. Point needs a PNG file.
 //   "frames": an array of objects, each with "name", a string that is not empty and that no other frame has, "x", "y", "width" and
 //     "height", integers from 0 to 2^32 - 1 in pixels of the image, the width and the height not 0, and "pivot", an array of
 //     two numbers from 0 to 1 (SpriteFrame)
@@ -72,7 +75,7 @@ namespace Sprites
 		sheet.m_source = image;
 		sheet.m_image = std::move(image);
 		sheet.m_filter = SpriteFilter::Linear;
-		sheet.m_frames.emplace(std::move(frame), NamedFrame{ { 0, 0, width, height, { 0.0f, 0.0f } }, 0 });
+		sheet.m_frames.emplace(std::move(frame), SpriteFrame{ 0, 0, width, height, { 0.0f, 0.0f }, 0 });
 		return sheet;
 	}
 
@@ -114,12 +117,13 @@ namespace Sprites
 			{
 				node.Fail("the name is empty");
 			}
-			const SpriteFrame frame = { GetUInt32(node, "x"), GetUInt32(node, "y"), GetUInt32(node, "width"), GetUInt32(node, "height"), GetPivot(node) };
+			const SpriteFrame frame = { GetUInt32(node, "x"), GetUInt32(node, "y"), GetUInt32(node, "width"), GetUInt32(node, "height"), GetPivot(node),
+				static_cast<uint32_t>(i) };
 			if (frame.width == 0 || frame.height == 0)
 			{
 				node.Fail(std::format("the frame is {} x {} pixels, which is empty", frame.width, frame.height));
 			}
-			if (!sheet.m_frames.try_emplace(name, NamedFrame{ frame, i }).second)
+			if (!sheet.m_frames.try_emplace(name, frame).second)
 			{
 				node.Fail(std::format("another frame is named \"{}\"", name));
 			}
@@ -130,18 +134,29 @@ namespace Sprites
 	const SpriteFrame* SpriteSheet::FindFrame(std::string_view name) const
 	{
 		const auto found = m_frames.find(name);
-		return found == m_frames.end() ? nullptr : &found->second.frame;
+		return found == m_frames.end() ? nullptr : &found->second;
+	}
+
+	ImageSize SpriteSheet::GetSliceSize() const
+	{
+		constexpr uint32_t c_blockSize = RHI::GetTexelBlock(RHI::Format::BC7Srgb).size;
+		ImageSize size = { 0, 0 };
+		for (const auto& [name, frame] : m_frames)
+		{
+			size.width = std::max(size.width, frame.width);
+			size.height = std::max(size.height, frame.height);
+		}
+		return { (size.width + c_blockSize - 1) / c_blockSize * c_blockSize, (size.height + c_blockSize - 1) / c_blockSize * c_blockSize };
 	}
 
 	void SpriteSheet::CheckImageSize(uint32_t width, uint32_t height) const
 	{
-		for (const auto& [name, named] : m_frames)
+		for (const auto& [name, frame] : m_frames)
 		{
-			const SpriteFrame& frame = named.frame;
 			if (uint64_t{ frame.x } + frame.width > width || uint64_t{ frame.y } + frame.height > height)
 			{
 				throw std::runtime_error(std::format("{}, frames[{}]: the frame \"{}\" at ({}, {}) of {} x {} pixels reaches past the image of "
-					"{} x {} pixels.", m_source, named.index, name, frame.x, frame.y, frame.width, frame.height, width, height));
+					"{} x {} pixels.", m_source, frame.index, name, frame.x, frame.y, frame.width, frame.height, width, height));
 			}
 		}
 	}

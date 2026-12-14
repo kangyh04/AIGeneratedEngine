@@ -27,9 +27,9 @@ float4 main(UIVertex input) : SV_Target
 	}
 	if (g_draw.kind == c_uiImage)
 	{
-		Texture2D<float4> image = ResourceDescriptorHeap[g_draw.texture];
+		Texture2DArray<float4> image = ResourceDescriptorHeap[g_draw.texture];
 		SamplerState imageSampler = SamplerDescriptorHeap[g_draw.textureSampler];
-		return image.Sample(imageSampler, input.uv) * color;
+		return image.Sample(imageSampler, float3(input.uv, g_draw.slice)) * color;
 	}
 	return color * GlyphCoverage(input.uv);
 }

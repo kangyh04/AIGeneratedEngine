@@ -26,7 +26,8 @@
 //       (translation x, y, z, rotation x, y, z, w, scale x, y, z) and the inverse bind matrix (16 floats, row by row) (float each)
 //   submeshes: first meshlet, meshlet count (uint32 each), base color red, green, blue, alpha, metallic, roughness, normal scale,
 //     occlusion strength, emissive red, green, blue (float each), and for each texture, in the order base color,
-//     metallic-roughness, normal, occlusion, emissive, the byte length of its path (uint32, 0 for none) and its UTF-8 bytes
+//     metallic-roughness, normal, occlusion, emissive, its wraps along u and v (uint32 each, RHI::TextureWrap) and the byte length
+//     of its path (uint32, 0 for none) and its UTF-8 bytes
 // Nothing follows the last submesh.
 
 namespace Meshes
@@ -36,29 +37,33 @@ namespace Meshes
 		static_assert(std::endian::native == std::endian::little, "Mesh files are little-endian and copied to and from memory as they are.");
 		static_assert(sizeof(MeshVertex) == 12 * sizeof(float) && sizeof(Meshlet) == 4 * sizeof(uint32_t) &&
 			sizeof(SkinVertex) == sizeof(uint32_t) + c_jointsPerVertex * sizeof(float) && sizeof(Math::Matrix4x4) == 16 * sizeof(float) &&
-			sizeof(Math::Vector3) == 3 * sizeof(float) && sizeof(Math::Quaternion) == 4 * sizeof(float),
-			"The structures have no padding.");
+			sizeof(Math::Vector3) == 3 * sizeof(float) && sizeof(Math::Quaternion) == 4 * sizeof(float) &&
+			sizeof(TextureWraps) == 2 * sizeof(uint32_t), "The structures have no padding.");
+		static_assert(static_cast<uint32_t>(RHI::TextureWrap::Repeat) == 0 && static_cast<uint32_t>(RHI::TextureWrap::Clamp) == 1 &&
+			static_cast<uint32_t>(RHI::TextureWrap::Mirror) == 2 && RHI::c_textureWrapCount == 3, "Mesh files hold the numbers of the wraps.");
 
 		constexpr std::array<char, 4> c_magic = { 'C', 'E', 'M', 'S' };
-		constexpr uint32_t c_version = 2;
+		constexpr uint32_t c_version = 3;
 		constexpr uint32_t c_headerCounts = 6;
 		constexpr size_t c_headerBytes = c_magic.size() + (1 + c_headerCounts) * sizeof(uint32_t);
 
-		// The texture paths of a submesh in the order of the file, with the names that errors give them.
-		struct TexturePath
+		// The textures of a submesh in the order of the file, with the names that errors give them.
+		struct SubmeshTexture
 		{
 			std::string Submesh::* path;
+			TextureWraps Submesh::* wraps;
 			std::string_view name;
 		};
-		constexpr std::array<TexturePath, 5> c_texturePaths = { {
-			{ &Submesh::texture, "texture" },
-			{ &Submesh::metallicRoughnessTexture, "metallic-roughness texture" },
-			{ &Submesh::normalTexture, "normal texture" },
-			{ &Submesh::occlusionTexture, "occlusion texture" },
-			{ &Submesh::emissiveTexture, "emissive texture" } } };
+		constexpr std::array<SubmeshTexture, 5> c_textures = { {
+			{ &Submesh::texture, &Submesh::textureWraps, "texture" },
+			{ &Submesh::metallicRoughnessTexture, &Submesh::metallicRoughnessWraps, "metallic-roughness texture" },
+			{ &Submesh::normalTexture, &Submesh::normalWraps, "normal texture" },
+			{ &Submesh::occlusionTexture, &Submesh::occlusionWraps, "occlusion texture" },
+			{ &Submesh::emissiveTexture, &Submesh::emissiveWraps, "emissive texture" } } };
 
 		constexpr size_t c_submeshFloats = 4 + 4 + 3;	// Base color, the four scalars and emissive.
-		constexpr size_t c_submeshFixedBytes = 2 * sizeof(uint32_t) + c_submeshFloats * sizeof(float) + c_texturePaths.size() * sizeof(uint32_t);
+		constexpr size_t c_submeshFixedBytes = 2 * sizeof(uint32_t) + c_submeshFloats * sizeof(float) +
+			c_textures.size() * (sizeof(TextureWraps) + sizeof(uint32_t));
 		constexpr size_t c_poseFloats = 3 + 4 + 3;
 		constexpr size_t c_jointFixedBytes = 2 * sizeof(uint32_t) + c_poseFloats * sizeof(float) + sizeof(Math::Matrix4x4);
 
@@ -283,9 +288,9 @@ namespace Meshes
 				{
 					Fail(source, std::format("vertices[{}]", i), "the position is not finite");
 				}
-				if (!IsUnit(vertex.uv.x) || !IsUnit(vertex.uv.y))
+				if (!std::isfinite(vertex.uv.x) || !std::isfinite(vertex.uv.y))
 				{
-					Fail(source, std::format("vertices[{}]", i), std::format("the texture coordinates ({}, {}) are not from 0 to 1", vertex.uv.x, vertex.uv.y));
+					Fail(source, std::format("vertices[{}]", i), "the texture coordinates are not finite");
 				}
 				const Math::Vector3& normal = vertex.normal;
 				if (!HasUnitLength(normal.x, normal.y, normal.z))
@@ -362,8 +367,14 @@ namespace Meshes
 				{
 					Fail(source, where, std::format("the emissive color ({}, {}, {}) is not from 0 to 1", emissive.x, emissive.y, emissive.z));
 				}
-				for (const TexturePath& texture : c_texturePaths)
+				for (const SubmeshTexture& texture : c_textures)
 				{
+					const TextureWraps& wraps = submesh.*texture.wraps;
+					if (static_cast<uint32_t>(wraps.u) >= RHI::c_textureWrapCount || static_cast<uint32_t>(wraps.v) >= RHI::c_textureWrapCount)
+					{
+						Fail(source, where, std::format("the {} has the wraps {} and {} instead of 0 to {}", texture.name, static_cast<uint32_t>(wraps.u),
+							static_cast<uint32_t>(wraps.v), RHI::c_textureWrapCount - 1));
+					}
 					const std::string& path = submesh.*texture.path;
 					if (path.size() > c_maxTexturePathBytes)
 					{
@@ -475,8 +486,9 @@ namespace Meshes
 				submesh.normalScale = reader.Read<float>("the submeshes");
 				submesh.occlusionStrength = reader.Read<float>("the submeshes");
 				reader.Read(&submesh.emissive, sizeof(submesh.emissive), "the submeshes");
-				for (const TexturePath& texture : c_texturePaths)
+				for (const SubmeshTexture& texture : c_textures)
 				{
+					reader.Read(&(submesh.*texture.wraps), sizeof(TextureWraps), "the submeshes");
 					const uint32_t pathBytes = reader.Read<uint32_t>("the submeshes");
 					if (pathBytes > c_maxTexturePathBytes)
 					{
@@ -506,7 +518,7 @@ namespace Meshes
 	extern const uint64_t c_maxMeshFileBytes = c_headerBytes + uint64_t{ c_maxVertices } * sizeof(MeshVertex) +
 		uint64_t{ c_maxMeshletVertexIndices } * sizeof(uint32_t) + uint64_t{ c_maxTriangles } * sizeof(uint32_t) +
 		uint64_t{ c_maxMeshlets } * sizeof(Meshlet) + uint64_t{ c_maxVertices } * sizeof(SkinVertex) + sizeof(Math::Matrix4x4) +
-		uint64_t{ c_maxJoints } * (c_jointFixedBytes + c_maxJointNameBytes) + uint64_t{ c_maxSubmeshes } * (c_submeshFixedBytes + c_texturePaths.size() * c_maxTexturePathBytes);
+		uint64_t{ c_maxJoints } * (c_jointFixedBytes + c_maxJointNameBytes) + uint64_t{ c_maxSubmeshes } * (c_submeshFixedBytes + c_textures.size() * c_maxTexturePathBytes);
 
 	std::vector<std::byte> SaveMesh(const MeshData& mesh)
 	{
@@ -548,8 +560,9 @@ namespace Meshes
 			{
 				Append(data, value);
 			}
-			for (const TexturePath& texture : c_texturePaths)
+			for (const SubmeshTexture& texture : c_textures)
 			{
+				Append(data, submesh.*texture.wraps);
 				const std::string& path = submesh.*texture.path;
 				Append(data, static_cast<uint32_t>(path.size()));
 				const auto bytes = std::as_bytes(std::span(path));

@@ -17,7 +17,7 @@
   },
   "sizeOverLife": { "interpolation": "linear", "times": [0, 1], "values": [0.04, 0.035] },
   "blend": "translucent",
-  "texture": "Particles/Debris.png",
+  "texture": "Particles/Debris.texture",
   "sheet": { "columns": 1, "rows": 1, "animation": "off" },
   "collision": { "enabled": true, "restitution": 0.35, "friction": 0.6 },
   "depthFade": { "enabled": false },

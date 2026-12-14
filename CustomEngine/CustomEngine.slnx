@@ -33,7 +33,10 @@
   <Project Path="SpatialTests/SpatialTests.vcxproj" />
   <Project Path="SpriteTests/SpriteTests.vcxproj" />
   <Project Path="TechDemo/TechDemo.vcxproj" />
+  <Project Path="TextureConverter/TextureConverter.vcxproj" />
+  <Project Path="TextureTests/TextureTests.vcxproj" />
   <Project Path="UITests/UITests.vcxproj" />
+  <Project Path="../ThirdParty/bc7enc/bc7enc.vcxproj" />
   <Project Path="../ThirdParty/meshoptimizer/meshoptimizer.vcxproj" />
   <Project Path="../ThirdParty/mikktspace/mikktspace.vcxproj" />
   <Project Path="../ThirdParty/miniaudio/miniaudio.vcxproj" />

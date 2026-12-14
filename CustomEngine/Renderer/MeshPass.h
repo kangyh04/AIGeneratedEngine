@@ -67,9 +67,10 @@ namespace CustomEngine
 		void Draw(RHI::CommandList& commandList, uint32_t frameConstants, std::span<const uint32_t> visible,
 			const RHI::GraphicsPipeline& pipeline, const RHI::GraphicsPipeline& skinnedPipeline);
 		const LoadedMesh& GetMesh(const std::string& path);
-		// The bindless index of the texture of the PNG file at the path in the format, or the index for no texture if the path is
-		// empty.
-		uint32_t GetTexture(const std::string& path, RHI::Format format);
+		// The bindless index of the texture of the texture file at the path (Textures\TextureFile.h), or the index for no texture if
+		// the path is empty. Throws std::runtime_error for a file of several slices and one whose format is not sRGB for colors, or
+		// is for other data.
+		uint32_t GetTexture(const std::string& path, bool colors);
 
 		RHI::Device& m_device;
 		std::filesystem::path m_assetRoot;
@@ -86,8 +87,8 @@ namespace CustomEngine
 		// per frame.
 		std::vector<std::unique_ptr<RHI::PerFrameBuffer>> m_jointBuffers;
 
-		// By asset path, and textures also by format, as an image can be both color and data.
+		// By asset path, and textures also by whether they hold colors, so that each is checked for what reads it.
 		std::map<std::string, LoadedMesh, std::less<>> m_meshes;
-		std::map<std::pair<std::string, RHI::Format>, std::unique_ptr<RHI::SampledTexture>> m_textures;
+		std::map<std::pair<std::string, bool>, std::unique_ptr<RHI::SampledTexture>> m_textures;
 	};
 }

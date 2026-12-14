@@ -2,6 +2,7 @@
 
 #include "..\Animation\SkeletonClipFile.h"
 #include "..\Meshes\MeshFile.h"
+#include "..\Textures\TextureFile.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -11,13 +12,16 @@
 
 namespace MeshConverter
 {
-	// What one glTF file converts to: the mesh, the images that its submeshes name and a clip for each animation.
+	// What one glTF file converts to: the mesh, the textures that its submeshes name and a clip for each animation.
 	struct ConvertedMesh
 	{
-		struct Image
+		struct Texture
 		{
-			std::filesystem::path source;	// The PNG file next to the glTF file.
-			std::string assetPath;			// The texture path of the submeshes, below which the copy goes.
+			std::filesystem::path source;	// The PNG file that a relative URI in the glTF file names.
+			// The asset path of the image with .color.texture for the base color and emissive, .data.texture for the metallic-roughness
+			// and occlusion or .normal.texture for the normals instead of .png, like "Meshes/Fox/Texture.color.texture".
+			std::string assetPath;
+			Textures::TextureData data;
 		};
 
 		struct Clip
@@ -29,7 +33,7 @@ namespace MeshConverter
 		};
 
 		Meshes::MeshData mesh;
-		std::vector<Image> images;	// Each once.
+		std::vector<Texture> textures;	// Each image once for each of the three uses that it has.
 		std::vector<Clip> clips;	// In the order of the animations.
 		std::vector<std::filesystem::path> buffers;	// The buffer files that the conversion read, each once.
 	};
@@ -49,8 +53,8 @@ namespace MeshConverter
 	// The asset path of the mesh file of a glTF file that ConvertGltf accepts: the same with the extension .mesh.
 	std::string MeshAssetPath(std::string_view gltfAssetPath);
 
-	// Copies the images below outputRoot at their asset paths and writes the clip files there, then writes the mesh file at
-	// meshAssetPath below it; the clips and the mesh go through temporary files, so that each file is either whole or as it was and
-	// a mesh file is newer than its images and clips. Throws std::runtime_error if a file cannot be written.
+	// Writes the texture and clip files below outputRoot at their asset paths, then the mesh file at meshAssetPath below it, each
+	// through a temporary file, so that each file is either whole or as it was and a mesh file is newer than its textures and clips.
+	// Throws std::runtime_error if a file cannot be written.
 	void WriteConverted(const ConvertedMesh& converted, const std::filesystem::path& outputRoot, std::string_view meshAssetPath);
 }

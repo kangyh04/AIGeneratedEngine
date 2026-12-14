@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Mesh conversion for the app project: builds MeshConverter first and converts each MeshSource item, a .gltf file below Assets\,
-  into a .mesh file at the same path below $(OutDir)Assets\, where the app reads it, next to copies of the images that it uses and
-  a .clip file for each of its animations.
+  into a .mesh file at the same path below $(OutDir)Assets\, where the app reads it, next to a .texture file with the mips of each
+  image that it uses and a .clip file for each of its animations.
   Import it in the ExtensionSettings group of the project.
   Each conversion writes two lists below $(MeshListDir): the files that it read besides the glTF file (.dependencies) and the files
   that it writes (.outputs). They are the inputs and outputs of the next incremental build, and go into the read and write .tlog
@@ -84,10 +84,10 @@
                       Overwrite="true" Encoding="Unicode" />
   </Target>
 
-  <!-- Deletes the mesh files, the images copied next to them and the lists, also when a failed build left no .tlog files; the C++
-       clean deletes the .tlog files and the files that the write .tlog files name.
-       shortcut: an image or an animation that a glTF file stops naming leaves its copy or clip file in the output folder, which no
-       list names any more; delete the output folder when such files matter. -->
+  <!-- Deletes the mesh files, the texture and clip files next to them and the lists, also when a failed build left no .tlog files;
+       the C++ clean deletes the .tlog files and the files that the write .tlog files name.
+       shortcut: an image or an animation that a glTF file stops naming leaves its texture or clip file in the output folder, which
+       no list names any more; delete the output folder when such files matter. -->
   <Target Name="MeshClean" AfterTargets="Clean" Condition="'@(MeshSource)' != ''">
     <ReadLinesFromFile File="$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).outputs"
                        Condition="Exists('$(MeshListDir)%(MeshSource.RelativeDir)%(MeshSource.Filename).outputs')">

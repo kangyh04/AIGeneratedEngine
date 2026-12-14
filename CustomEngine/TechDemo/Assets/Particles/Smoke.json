@@ -17,7 +17,7 @@
   },
   "sizeOverLife": { "interpolation": "linear", "times": [0, 1], "values": [0.1, 0.3] },
   "blend": "translucent",
-  "texture": "Particles/Smoke.png",
+  "texture": "Particles/Smoke.texture",
   "sheet": { "columns": 1, "rows": 1, "animation": "off" },
   "collision": { "enabled": false },
   "depthFade": { "enabled": true, "distance": 0.1 },

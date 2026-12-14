@@ -4,7 +4,8 @@
 #include "D3D12Resources.h"
 #include "D3D12SwapChain.h"
 
-#include <bit>
+#include "..\RHI\TextureLayout.h"
+
 #include <cassert>
 #include <cstring>
 #include <stdexcept>
@@ -30,20 +31,30 @@ namespace RHI
 
 		constexpr uint32_t c_noBindlessIndex = UINT32_MAX;
 
-		// The fixed samplers, in the order of their indices in Types.h. Only a comparison filter uses the comparison function.
+		// The fixed samplers that clamp, in the order of their indices in Types.h. Only a comparison filter uses the comparison function.
 		struct SamplerSetting
 		{
 			D3D12_FILTER Filter;
 			D3D12_COMPARISON_FUNC Comparison;
 		};
-		constexpr SamplerSetting c_samplers[] =
+		constexpr SamplerSetting c_clampSamplers[] =
 		{
 			{ D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_COMPARISON_FUNC_NEVER },
 			{ D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_COMPARISON_FUNC_NEVER },
 			{ D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_COMPARISON_FUNC_LESS_EQUAL },
 		};
-		static_assert(c_pointClampSampler == 0 && c_linearClampSampler == 1 && c_depthCompareSampler == 2,
-			"c_samplers lists the samplers in index order");
+		static_assert(c_pointClampSampler == 0 && c_linearClampSampler == 1 && c_depthCompareSampler == 2 &&
+			c_anisotropicSamplers == std::size(c_clampSamplers), "c_clampSamplers lists the samplers in index order");
+
+		// In the order of TextureWrap.
+		constexpr D3D12_TEXTURE_ADDRESS_MODE c_addressModes[] =
+		{
+			D3D12_TEXTURE_ADDRESS_MODE_WRAP,
+			D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+			D3D12_TEXTURE_ADDRESS_MODE_MIRROR,
+		};
+		static_assert(std::size(c_addressModes) == c_textureWrapCount);
+		constexpr uint32_t c_samplerCount = c_anisotropicSamplers + c_textureWrapCount * c_textureWrapCount;
 
 		// Submission of objects released while a frame is recorded, until SubmitFrame gives the frame its number.
 		constexpr uint64_t c_recordingSubmission = UINT64_MAX;
@@ -242,25 +253,38 @@ namespace RHI
 	{
 		D3D12_DESCRIPTOR_HEAP_DESC heapDesc = {};
 		heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-		heapDesc.NumDescriptors = static_cast<UINT>(std::size(c_samplers));
+		heapDesc.NumDescriptors = c_samplerCount;
 		heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 		ThrowIfFailed(m_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&m_samplerHeap)));
 		SetName(*m_samplerHeap.Get(), "Sampler heap");
 
-		D3D12_CPU_DESCRIPTOR_HANDLE descriptor = m_samplerHeap->GetCPUDescriptorHandleForHeapStart();
+		const D3D12_CPU_DESCRIPTOR_HANDLE first = m_samplerHeap->GetCPUDescriptorHandleForHeapStart();
 		const UINT increment = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
-		for (const SamplerSetting& sampler : c_samplers)
+		const auto createSampler = [&](uint32_t index, D3D12_FILTER filter, D3D12_TEXTURE_ADDRESS_MODE u, D3D12_TEXTURE_ADDRESS_MODE v,
+			UINT maxAnisotropy, D3D12_COMPARISON_FUNC comparison)
 		{
 			D3D12_SAMPLER_DESC desc = {};
-			desc.Filter = sampler.Filter;
-			desc.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-			desc.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+			desc.Filter = filter;
+			desc.AddressU = u;
+			desc.AddressV = v;
 			desc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-			desc.MaxAnisotropy = 1;
-			desc.ComparisonFunc = sampler.Comparison;
+			desc.MaxAnisotropy = maxAnisotropy;
+			desc.ComparisonFunc = comparison;
 			desc.MaxLOD = D3D12_FLOAT32_MAX;
-			m_device->CreateSampler(&desc, descriptor);
-			descriptor.ptr += increment;
+			m_device->CreateSampler(&desc, { first.ptr + SIZE_T{ index } * increment });
+		};
+		for (uint32_t index = 0; index < std::size(c_clampSamplers); index++)
+		{
+			createSampler(index, c_clampSamplers[index].Filter, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1,
+				c_clampSamplers[index].Comparison);
+		}
+		for (uint32_t u = 0; u < c_textureWrapCount; u++)
+		{
+			for (uint32_t v = 0; v < c_textureWrapCount; v++)
+			{
+				createSampler(AnisotropicSampler(TextureWrap{ u }, TextureWrap{ v }), D3D12_FILTER_ANISOTROPIC, c_addressModes[u], c_addressModes[v],
+					c_maxAnisotropy, D3D12_COMPARISON_FUNC_NEVER);
+			}
 		}
 	}
 
@@ -314,15 +338,27 @@ namespace RHI
 	{
 		Require(width >= 1 && width <= c_maxTextureSize && height >= 1 && height <= c_maxTextureSize,
 			"The width and the height of a texture must be from 1 to c_maxTextureSize.");
-		return std::make_unique<D3D12SampledTexture>(*this, width, height, 1, 1, format, pixels, name);
+		return std::make_unique<D3D12SampledTexture>(*this, width, height, 1, 1, format, D3D12_SRV_DIMENSION_TEXTURE2D, pixels, name);
+	}
+
+	std::unique_ptr<SampledTexture> D3D12Device::CreateTextureArray(uint32_t width, uint32_t height, uint32_t sliceCount, uint32_t mipCount,
+		Format format, std::span<const std::byte> texels, const char* name)
+	{
+		Require(width >= 1 && width <= c_maxTextureSize && height >= 1 && height <= c_maxTextureSize,
+			"The width and the height of a texture must be from 1 to c_maxTextureSize.");
+		Require(sliceCount >= 1 && sliceCount <= c_maxTextureSlices, "A texture must have from 1 slice to c_maxTextureSlices.");
+		Require(mipCount >= 1 && mipCount <= FullMipCount(width, height), "A texture must have from 1 mip to the full chain.");
+		return std::make_unique<D3D12SampledTexture>(*this, width, height, sliceCount, mipCount, format, D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
+			texels, name);
 	}
 
 	std::unique_ptr<SampledTexture> D3D12Device::CreateCubeTexture(uint32_t size, uint32_t mipCount, Format format,
 		std::span<const std::byte> texels, const char* name)
 	{
 		Require(size >= 1 && size <= c_maxTextureSize, "The size of a cube texture must be from 1 to c_maxTextureSize.");
-		Require(mipCount >= 1 && mipCount <= static_cast<uint32_t>(std::bit_width(size)), "A cube texture must have from 1 mip to the full chain.");
-		return std::make_unique<D3D12SampledTexture>(*this, size, size, c_cubeFaces, mipCount, format, texels, name);
+		Require(mipCount >= 1 && mipCount <= FullMipCount(size, size), "A cube texture must have from 1 mip to the full chain.");
+		return std::make_unique<D3D12SampledTexture>(*this, size, size, c_cubeFaces, mipCount, format, D3D12_SRV_DIMENSION_TEXTURECUBE, texels,
+			name);
 	}
 
 	CommandList& D3D12Device::BeginFrame()
@@ -635,7 +671,8 @@ namespace RHI
 
 	void D3D12Device::UploadTexture(ID3D12Resource& destination, const D3D12_RESOURCE_DESC1& desc, std::span<const std::byte> texels)
 	{
-		// Subresource index = mip + array slice * mip count, so the texels go slice after slice, mip after mip within a slice.
+		// Subresource index = mip + array slice * mip count, so the texels go slice after slice, mip after mip within a slice. The
+		// rows of a BC format are rows of blocks.
 		const UINT subresourceCount = UINT{ desc.MipLevels } * desc.DepthOrArraySize;
 		std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(subresourceCount);
 		std::vector<UINT> rowCounts(subresourceCount);
@@ -686,20 +723,24 @@ namespace RHI
 		return CreateView(resource, desc);
 	}
 
-	uint32_t D3D12Device::CreateTextureView(ID3D12Resource& resource, const D3D12_RESOURCE_DESC1& desc)
+	uint32_t D3D12Device::CreateTextureView(ID3D12Resource& resource, const D3D12_RESOURCE_DESC1& desc, D3D12_SRV_DIMENSION dimension)
 	{
 		D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
 		view.Format = desc.Format;
+		view.ViewDimension = dimension;
 		view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-		if (desc.DepthOrArraySize == c_cubeFaces)
+		switch (dimension)
 		{
-			view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+		case D3D12_SRV_DIMENSION_TEXTURECUBE:
 			view.TextureCube.MipLevels = desc.MipLevels;
-		}
-		else
-		{
-			view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+			break;
+		case D3D12_SRV_DIMENSION_TEXTURE2DARRAY:
+			view.Texture2DArray.MipLevels = desc.MipLevels;
+			view.Texture2DArray.ArraySize = desc.DepthOrArraySize;
+			break;
+		default:	// D3D12_SRV_DIMENSION_TEXTURE2D
 			view.Texture2D.MipLevels = desc.MipLevels;
+			break;
 		}
 		return CreateView(resource, view);
 	}

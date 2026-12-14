@@ -38,6 +38,7 @@
     <Import Project="..\Environments\EnvironmentConversion.props" />
     <Import Project="..\Fonts\FontConversion.props" />
     <Import Project="..\Json\JsonConversion.props" />
+    <Import Project="..\Textures\TextureConversion.props" />
   </ImportGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
@@ -130,21 +131,6 @@
   </ItemGroup>
   <!-- Assets\ goes to $(OutDir)Assets\ with its folders, where the app reads it. -->
   <ItemGroup>
-    <CopyFileToFolders Include="Assets\Particles\Debris.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Ember.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Flame.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Particles\Smoke.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
-    <CopyFileToFolders Include="Assets\Sprites\Bubbles.png">
-      <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
-    </CopyFileToFolders>
     <CopyFileToFolders Include="Assets\Sprites\Hud.png">
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
@@ -164,6 +150,19 @@
       <DestinationFolders>$(OutDir)%(RelativeDir)</DestinationFolders>
     </CopyFileToFolders>
     <None Include="Assets\Sounds\README.md" />
+  </ItemGroup>
+  <!-- PNG files that the build converts into texture files with mips in $(OutDir)Assets\, which linearly filtered sprite sheets and the
+       particle effects draw (..\Textures\TextureConversion.props). -->
+  <ItemGroup>
+    <TextureSource Include="Assets\Particles\Debris.png" />
+    <TextureSource Include="Assets\Particles\Ember.png" />
+    <TextureSource Include="Assets\Particles\Flame.png">
+      <Grid>4x2</Grid>
+    </TextureSource>
+    <TextureSource Include="Assets\Particles\Smoke.png" />
+    <TextureSource Include="Assets\Sprites\Bubbles.png">
+      <Sheet>Assets\Sprites\Bubbles.json</Sheet>
+    </TextureSource>
   </ItemGroup>
   <!-- JSON files that the Release build converts into binary data in $(OutDir)Assets\ and other builds copy there
        (..\Json\JsonConversion.props). -->
@@ -205,6 +204,8 @@
     <None Include="Assets\Meshes\NormalTile.png" />
     <None Include="Assets\Meshes\NormalTileMetallicRoughness.png" />
     <None Include="Assets\Meshes\NormalTileNormal.png" />
+    <MeshSource Include="Assets\Meshes\TileFloor.gltf" />
+    <None Include="Assets\Meshes\TileFloor.bin" />
     <MeshSource Include="Assets\Meshes\Lamp.gltf" />
     <None Include="Assets\Meshes\Lamp.bin" />
     <None Include="Assets\Meshes\LampEmissive.png" />

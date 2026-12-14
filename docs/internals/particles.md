@@ -47,7 +47,7 @@
 ## 그리기
 
 - 메시 셰이더 그룹 하나가 입자 `c_particlesPerMeshGroup`개를 맡아, 카메라의 오른쪽·위 축으로 사각형을 만든다. 정렬 목록이 있으면 i번째 항목의 칸을 읽는다.
-- 시트 칸은 메시 셰이더가 고른다: `overLifetime`은 수명 비율 × 칸 수, `framesPerSecond`는 나이 × 초당 칸 수를 칸 수로 나눈 나머지다.
+- 시트 칸은 메시 셰이더가 고른다: `overLifetime`은 수명 비율 × 칸 수, `framesPerSecond`는 나이 × 초당 칸 수를 칸 수로 나눈 나머지다. 텍스처의 슬라이스가 둘 이상이면 칸 번호가 슬라이스 번호이고, 아니면 그림 안의 사각형이다([internals/textures.md](textures.md)).
 - 픽셀 셰이더는 텍셀 색에 텍셀 알파를 곱한 뒤 수명 색을 곱한다(미리 곱한 알파 섞기). 가산 효과는 알파 0을 내보내 뒤 알파를 바꾸지 않는다. 파이프라인은 둘 다 `PremultipliedAlpha`, 깊이 `TestOnly`다.
 - 깊이 페이드: 깊이 버퍼 값을 `Math::PerspectiveFovRH`의 식 z = f(d − n) / (d(f − n))을 거꾸로 풀어 선형 깊이로 바꾸고, (장면 깊이 − 입자 깊이) / `distance`를 0~1로 잘라 알파에 곱한다.
 

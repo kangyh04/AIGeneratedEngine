@@ -14,7 +14,6 @@ struct MeshDrawConstants
 	uint firstMeshlet;		// The groups of a dispatch draw the meshlets from this one on.
 	uint materials;			// The materials of the submeshes of the mesh,
 	uint material;			// of which the one of this draw.
-	uint textureSampler;
 	uint skin;				// Only SkinnedMeshShader reads the skin vertices and the joint matrices.
 	uint jointMatrices;
 };
@@ -24,7 +23,7 @@ DRAW_CONSTANTS(MeshDrawConstants, g_draw);
 static const uint c_noTexture = 0xFFFFFFFF;
 
 // Matches MeshMaterial in MeshPass.cpp: the material of a submesh (Meshes\MeshFile.h) with the bindless indices of its textures,
-// c_noTexture for those it does not have.
+// each a Texture2DArray<float4> of one slice, or c_noTexture for those it does not have, and of their samplers.
 struct Material
 {
 	float4 baseColor;		// Linear; alpha does not show.
@@ -34,10 +33,16 @@ struct Material
 	float normalScale;
 	uint baseColorTexture;	// sRGB.
 	uint metallicRoughnessTexture;
-	uint normalTexture;
+	uint normalTexture;		// x and y of the normal in red and green.
 	uint emissiveTexture;	// sRGB.
 	uint occlusionTexture;	// Occlusion in red.
 	float occlusionStrength;
+	uint baseColorSampler;
+	uint metallicRoughnessSampler;
+	uint normalSampler;
+	uint emissiveSampler;
+	uint occlusionSampler;
+	uint3 padding;			// Makes the size the 96 bytes of the C++ structure.
 };
 
 struct MeshVertexOutput

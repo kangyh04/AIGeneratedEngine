@@ -3,6 +3,7 @@
 #include "Skeleton.h"
 
 #include "..\Math\Vector.h"
+#include "..\RHI\Types.h"
 
 #include <array>
 #include <cstddef>
@@ -47,7 +48,8 @@ namespace Meshes
 	struct MeshVertex
 	{
 		Math::Vector3 position;	// In meters in the space of the model: right-handed, +y up.
-		Math::Vector2 uv;		// From (0, 0) at the top left corner of the texture to (1, 1) at the bottom right.
+		// (0, 0) is the top left corner of the texture and (1, 1) the bottom right; outside of them the wraps of the texture apply.
+		Math::Vector2 uv;
 		Math::Vector3 normal;	// Length 1, toward the front of the surface.
 		// x, y, z of length 1 along +u of the normal texture, and w = 1 or -1: the bitangent, cross(normal, xyz) * w, points up the
 		// image (-v), as glTF 2.0 tangents do (§3.7.2.1).
@@ -84,24 +86,38 @@ namespace Meshes
 		uint32_t triangleCount;
 	};
 
+	// How a texture goes on past its edges along u and v.
+	struct TextureWraps
+	{
+		RHI::TextureWrap u = RHI::TextureWrap::Repeat;
+		RHI::TextureWrap v = RHI::TextureWrap::Repeat;
+	};
+
 	// Meshlets that share a material and take one draw. The material is the glTF 2.0 metallic-roughness material (§3.9): each factor
-	// multiplies its texture, or stands alone without one, and the surface is opaque. Each texture is the asset path of a PNG file,
-	// sampled with RHI::c_linearClampSampler at the texture coordinates of the vertices, or empty if there is none.
+	// multiplies its texture, or stands alone without one, and the surface is opaque. Each texture is the asset path of a texture
+	// file of one slice (Textures\TextureFile.h), or empty if there is none, sampled at the texture coordinates of the vertices with
+	// the anisotropic sampler of its wraps.
 	struct Submesh
 	{
 		uint32_t firstMeshlet;
 		uint32_t meshletCount;
 		Math::Vector4 baseColor;	// Linear red, green, blue and alpha from 0 to 1, as glTF baseColorFactor.
-		std::string texture;		// The base color, sRGB.
+		std::string texture;		// The base color, of an Srgb format.
 		float metallic;				// From 0 to 1.
 		float roughness;			// From 0 to 1.
 		std::string metallicRoughnessTexture;	// Linear: roughness in green, metallic in blue.
-		std::string normalTexture;	// Linear: the normal in the space of the tangent, each component mapped from -1..1 to 0..1.
+		// Linear: x and y of the normal in the space of the tangent, mapped from -1..1 to 0..1, in red and green; z comes from them.
+		std::string normalTexture;
 		float normalScale;			// Finite: scales x and y of the normal from normalTexture.
 		std::string occlusionTexture;	// Linear: occlusion in red.
 		float occlusionStrength;	// From 0 to 1.
 		Math::Vector3 emissive;		// Linear red, green and blue from 0 to 1.
-		std::string emissiveTexture;	// sRGB.
+		std::string emissiveTexture;	// Of an Srgb format.
+		TextureWraps textureWraps;
+		TextureWraps metallicRoughnessWraps;
+		TextureWraps normalWraps;
+		TextureWraps occlusionWraps;
+		TextureWraps emissiveWraps;
 	};
 
 	// A model for mesh shaders: its vertices and triangles, split into meshlets. Meshlets follow one another in meshletVertices and
@@ -131,13 +147,12 @@ namespace Meshes
 	// Reads mesh data, treating it as untrusted. Throws std::runtime_error, naming the data and where in it, for data that is not a
 	// mesh of this format and version, is cut short or longer, or breaks a limit or a rule of MeshData: an empty array, a count
 	// above its limit, an index or a range outside its array, a meshlet triangle with an index outside its meshlet, a position or
-	// texture coordinate that is not finite or a texture coordinate outside 0 to 1, a normal or tangent that is not finite or does
-	// not have the length 1 up to c_unitLengthTolerance, a tangent w that is not 1 or -1, a color, metallic, roughness or
-	// occlusion strength outside 0 to 1, a normal scale that is not finite, a texture path that Scene::FindAssetPathError
-	// rejects, or for a skinned mesh a joint index outside the skeleton, weights that are not from 0 to 1
-	// or do not add up to 1, a joint name that is empty, too long or taken, a parent that is not an earlier joint, a pose that is
-	// not finite or whose rotation does not have the length 1, or a matrix that is not finite or whose fourth column is not
-	// 0, 0, 0, 1.
+	// texture coordinate that is not finite, a normal or tangent that is not finite or does not have the length 1 up to
+	// c_unitLengthTolerance, a tangent w that is not 1 or -1, a color, metallic, roughness or occlusion strength outside 0 to 1, a
+	// normal scale that is not finite, a texture path that Scene::FindAssetPathError rejects, a wrap that is not a RHI::TextureWrap,
+	// or for a skinned mesh a joint index outside the skeleton, weights that are not from 0 to 1 or do not add up to 1, a joint name
+	// that is empty, too long or taken, a parent that is not an earlier joint, a pose that is not finite or whose rotation does not
+	// have the length 1, or a matrix that is not finite or whose fourth column is not 0, 0, 0, 1.
 	MeshData LoadMesh(std::span<const std::byte> data);
 
 	// LoadMesh for a file, whose path the errors name ("Mesh file <path>"). Also throws std::runtime_error if the file cannot be read

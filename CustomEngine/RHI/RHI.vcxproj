@@ -72,6 +72,7 @@
     <ClInclude Include="Device.h" />
     <ClInclude Include="Resources.h" />
     <ClInclude Include="SwapChain.h" />
+    <ClInclude Include="TextureLayout.h" />
     <ClInclude Include="Types.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

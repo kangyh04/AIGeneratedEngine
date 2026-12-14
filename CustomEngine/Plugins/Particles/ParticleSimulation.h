@@ -193,7 +193,8 @@ namespace CustomEngine
 
 		// Between BeginRendering and EndRendering, after Update in the same frame: a quad facing the camera for each particle that
 		// lives, the frame of the sheet of the texture times the color of its life, far to near for a translucent effect, fading out
-		// before the depth buffer of the view for an effect with depth fade. Sets the pipeline and the draw constants.
+		// before the depth buffer of the view for an effect with depth fade. The texture is one of CreateTextureArray, with a slice for
+		// each frame of the sheet or with all of them in its only slice. Sets the pipeline and the draw constants.
 		void Draw(RHI::CommandList& commandList, const ParticlePipelines& pipelines, const ParticleView& view, const RHI::Buffer& lifetimeSamples,
 			const RHI::SampledTexture& texture) const;
 

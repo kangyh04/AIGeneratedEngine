@@ -35,18 +35,44 @@ namespace RHI
 	// Most array slices of a texture that both APIs accept: Vulkan 1.3 guarantees maxImageArrayLayers 256, Direct3D 12 2048.
 	constexpr uint32_t c_maxTextureSlices = 256;
 
-	// Indices for SamplerDescriptorHeap in shaders. Every sampler clamps texture coordinates to the edge. The point sampler reads the
-	// nearest texel of the nearest mip, the linear sampler blends the texels around the point within each of the two nearest mips
-	// and then the two mips. The depth compare sampler is a SamplerComparisonState for a DepthTexture: for each of the 2 x 2 texels
-	// around the point in mip 0, 1 where the reference value is less than or equal to the texel and 0 elsewhere, blended like the
-	// linear sampler blends texels.
+	// What a sampler reads at texture coordinates outside 0 to 1: the image again, its edge, or the image again with every other
+	// copy mirrored.
+	enum class TextureWrap : uint32_t
+	{
+		Repeat = 0,
+		Clamp = 1,
+		Mirror = 2,
+	};
+	constexpr uint32_t c_textureWrapCount = 3;
+
+	// Indices for SamplerDescriptorHeap in shaders. The point, linear and depth compare samplers clamp texture coordinates to the
+	// edge. The point sampler reads the nearest texel of the nearest mip, the linear sampler blends the texels around the point
+	// within each of the two nearest mips and then the two mips. The depth compare sampler is a SamplerComparisonState for a
+	// DepthTexture: for each of the 2 x 2 texels around the point in mip 0, 1 where the reference value is less than or equal to the
+	// texel and 0 elsewhere, blended like the linear sampler blends texels.
 	constexpr uint32_t c_pointClampSampler = 0;
 	constexpr uint32_t c_linearClampSampler = 1;
 	constexpr uint32_t c_depthCompareSampler = 2;
 
+	// The anisotropic samplers start here, one for each wrap along u and v (AnisotropicSampler). They filter like the linear sampler
+	// with up to c_maxAnisotropy samples along the direction in which the texture is stretched most on the screen, each from the mip
+	// that fits the other direction, so that a surface seen at a low angle stays sharp.
+	constexpr uint32_t c_anisotropicSamplers = 3;
+	// The largest that both APIs accept: Direct3D 12 with feature level 12_0, and Vulkan 1.3 with the device feature
+	// samplerAnisotropy (maxSamplerAnisotropy). The GPU takes the samples only where the texture is stretched that much.
+	constexpr uint32_t c_maxAnisotropy = 16;
+
+	constexpr uint32_t AnisotropicSampler(TextureWrap u, TextureWrap v)
+	{
+		return c_anisotropicSamplers + static_cast<uint32_t>(u) * c_textureWrapCount + static_cast<uint32_t>(v);
+	}
+
 	// Shaders read and write linear values in every format. The Srgb formats store red, green and blue with the sRGB transfer
 	// function (IEC 61966-2-1) and alpha as it is. The Float formats store 16-bit floats (IEEE 754 binary16); sampling one without
 	// blue and alpha reads them as 0 and 1. Sampling R8Unorm, which has only red, reads green and blue as 0 and alpha as 1.
+	// The BC formats store blocks of 4 x 4 texels in 16 bytes (TextureLayout.h) and need the device feature textureCompressionBC of
+	// Vulkan. BC7 has red, green, blue and alpha. BC5 has red and green; what its blue and alpha read as is not documented for
+	// Direct3D 12, so shaders read only the first two.
 	enum class Format
 	{
 		B8G8R8A8Unorm,
@@ -56,6 +82,9 @@ namespace RHI
 		R8Unorm,
 		R16G16B16A16Float,
 		R16G16Float,
+		BC7Unorm,
+		BC7Srgb,
+		BC5Unorm,
 		D32Float,
 	};
 

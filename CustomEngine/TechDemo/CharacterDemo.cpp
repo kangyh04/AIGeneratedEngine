@@ -31,6 +31,10 @@ namespace CustomEngine
 		constexpr float c_floorTop = -0.51f;
 		constexpr Math::Vector3 c_floorCenter = { 0.0f, c_floorTop - 0.1f, 12.0f };
 		constexpr Math::Vector3 c_floorSize = { 12.0f, 0.2f, 12.0f };
+		// A floor of 40 by 12 m that repeats the textures of the beveled tiles every meter (Assets\Meshes\TileFloor.gltf), on the left
+		// of the floor of the course and level with it. Around its origin, at the height of its surface.
+		constexpr char c_tileFloorMesh[] = "Meshes/TileFloor.mesh";
+		constexpr Math::Vector3 c_tileFloorPosition = { -26.0f, c_floorTop, 12.0f };
 		// Static blocks reach this far into the floor, so that no seam shows where they meet it.
 		constexpr float c_sinkDepth = 0.05f;
 		constexpr float c_slabThickness = 0.1f;
@@ -119,6 +123,11 @@ namespace CustomEngine
 	{
 		Scene::Level& level = world.AddLevel();
 		AddBox(level, "Course floor", c_floorCenter, c_floorSize);
+		Scene::GameObject* const tileFloor = level.CreateGameObject("Tile floor");
+		tileFloor->transform.position = c_tileFloorPosition;
+		tileFloor->AddComponent<Scene::MeshRenderer>()->mesh = c_tileFloorMesh;
+		tileFloor->AddComponent<Physics::MeshCollider>()->mesh = c_tileFloorMesh;
+
 		AddBlock(level, "Step", c_stepCenter, c_blockWidth, c_blockWidth, c_stepHeight);
 		AddBlock(level, "Ledge", c_ledgeCenter, c_blockWidth, c_blockWidth, c_ledgeHeight);
 		AddPlateau(level);

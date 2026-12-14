@@ -12,6 +12,8 @@
 #include "..\Scene\LevelFile.h"
 #include "..\Scene\MeshRenderer.h"
 #include "..\Scene\World.h"
+#include "..\Sprites\Png.h"
+#include "..\Textures\TextureFile.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -247,6 +249,11 @@ namespace
 		return mesh;
 	}
 
+	bool HasWraps(const Meshes::TextureWraps& wraps, RHI::TextureWrap u, RHI::TextureWrap v)
+	{
+		return wraps.u == u && wraps.v == v;
+	}
+
 	void TestMeshRoundTrip()
 	{
 		const MeshData mesh = SmallMesh();
@@ -265,6 +272,22 @@ namespace
 			material.normalTexture == "Meshes/SmallNormal.png" && material.normalScale == -2.0f && material.occlusionTexture == "Meshes/SmallOcclusion.png" &&
 			material.occlusionStrength == 0.5f && Near(material.emissive, { 0.125f, 0.25f, 1.0f }) && material.emissiveTexture == "Meshes/SmallEmissive.png",
 			"the normals, the tangents and every part of a material load");
+
+		// Each texture with its own wraps, so that none takes those of another.
+		using RHI::TextureWrap;
+		MeshData wrapped = mesh;
+		Meshes::Submesh& wraps = wrapped.submeshes[0];
+		wraps.textureWraps = { TextureWrap::Clamp, TextureWrap::Mirror };
+		wraps.metallicRoughnessWraps = { TextureWrap::Mirror, TextureWrap::Repeat };
+		wraps.normalWraps = { TextureWrap::Repeat, TextureWrap::Clamp };
+		wraps.occlusionWraps = { TextureWrap::Clamp, TextureWrap::Clamp };
+		wraps.emissiveWraps = { TextureWrap::Mirror, TextureWrap::Mirror };
+		const Meshes::Submesh loadedWraps = Meshes::LoadMesh(Meshes::SaveMesh(wrapped)).submeshes[0];
+		Check(HasWraps(loadedWraps.textureWraps, TextureWrap::Clamp, TextureWrap::Mirror) &&
+			HasWraps(loadedWraps.metallicRoughnessWraps, TextureWrap::Mirror, TextureWrap::Repeat) &&
+			HasWraps(loadedWraps.normalWraps, TextureWrap::Repeat, TextureWrap::Clamp) &&
+			HasWraps(loadedWraps.occlusionWraps, TextureWrap::Clamp, TextureWrap::Clamp) &&
+			HasWraps(loadedWraps.emissiveWraps, TextureWrap::Mirror, TextureWrap::Mirror), "each texture keeps its wraps");
 
 		MeshData untextured = mesh;
 		untextured.submeshes[0].texture.clear();
@@ -347,7 +370,7 @@ namespace
 		std::vector<std::byte> data = Meshes::SaveMesh(SmallMesh());
 		data[0] = std::byte{ 'X' };
 		CheckThrowsWith([&] { Meshes::LoadMesh(data); }, "Mesh data: it does not start with \"CEMS\"", "another magic");
-		CheckThrowsWith([] { Meshes::LoadMesh(WithValue(c_versionOffset, 1)); }, "the version is 1 instead of 2", "another version");
+		CheckThrowsWith([] { Meshes::LoadMesh(WithValue(c_versionOffset, 1)); }, "the version is 1 instead of 3", "another version");
 		CheckThrowsWith([] { Meshes::LoadMesh(WithValue(c_vertexCountOffset, 0)); }, "it has no vertices", "no vertices");
 		CheckThrowsWith([] { Meshes::LoadMesh(WithValue(c_vertexCountOffset, UINT32_MAX)); }, "more than the limit of 4194304",
 			"a vertex count above the limit is rejected before anything is allocated");
@@ -372,9 +395,19 @@ namespace
 			"vertices[1]: the position is not finite", "a position that is not a number");
 		CheckRejected([](MeshData& mesh) { mesh.vertices[1].position.x = std::numeric_limits<float>::infinity(); },
 			"vertices[1]: the position is not finite", "an infinite position");
-		CheckRejected([](MeshData& mesh) { mesh.vertices[2].uv.x = 1.5f; }, "vertices[2]: the texture coordinates (1.5, 0)",
-			"texture coordinates above 1");
-		CheckRejected([](MeshData& mesh) { mesh.vertices[0].uv.y = -0.25f; }, "are not from 0 to 1", "texture coordinates below 0");
+		MeshData repeated = SmallMesh();
+		repeated.vertices[2].uv.x = 1.5f;
+		repeated.vertices[0].uv.y = -0.25f;
+		const MeshData loadedRepeated = Meshes::LoadMesh(Meshes::SaveMesh(repeated));
+		Check(loadedRepeated.vertices[2].uv.x == 1.5f && loadedRepeated.vertices[0].uv.y == -0.25f, "texture coordinates outside 0 to 1 save and load");
+		CheckRejected([](MeshData& mesh) { mesh.vertices[2].uv.x = std::numeric_limits<float>::infinity(); },
+			"vertices[2]: the texture coordinates are not finite", "an infinite texture coordinate");
+		CheckRejected([](MeshData& mesh) { mesh.vertices[0].uv.y = std::numeric_limits<float>::quiet_NaN(); },
+			"vertices[0]: the texture coordinates are not finite", "a texture coordinate that is not a number");
+		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].normalWraps.v = RHI::TextureWrap{ RHI::c_textureWrapCount }; },
+			"submeshes[0]: the normal texture has the wraps 0 and 3 instead of 0 to 2", "a wrap along v that is not there");
+		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].emissiveWraps.u = RHI::TextureWrap{ RHI::c_textureWrapCount }; },
+			"submeshes[0]: the emissive texture has the wraps 3 and 0 instead of 0 to 2", "a wrap along u that is not there");
 		CheckRejected([](MeshData& mesh) { mesh.meshletVertices[3] = 4; }, "meshlet vertex indices[3]: the index 4 is not below the 4 vertices",
 			"a meshlet vertex outside the vertices");
 		CheckRejected([](MeshData& mesh) { mesh.meshlets[0].triangleCount = Meshes::c_maxMeshletTriangles + 1; },
@@ -476,6 +509,14 @@ namespace
 		0x00, 0x80, 0x0B, 0x03, 0x40, 0x05, 0x00, 0x01, 0x7D, 0x99, 0x7A, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 	};
 
+	// 2 x 2 RGBA, all (200, 100, 50), with the alpha 128 in the left column and 0 in the right one.
+	constexpr uint8_t c_fadedPng[] = {
+		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xB6, 0x0D, 0x24, 0x00, 0x00, 0x00, 0x12, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0x38, 0x91, 0x62, 0xD4,
+		0x00, 0xC4, 0x0C, 0x0C, 0x30, 0x06, 0x00, 0x3F, 0xDE, 0x06, 0x79, 0x65, 0x72, 0x9D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+		0x42, 0x60, 0x82,
+	};
+
 	// The buffer of c_quadGltf: a unit quad in the xy plane whose triangles turn counterclockwise seen from +z, as glTF front faces do.
 	struct QuadBuffer
 	{
@@ -523,6 +564,7 @@ namespace
 		WriteFile(models / "Quad.bin", buffer);
 		WriteFile(models / "Texture.png", Bytes(c_texturePng));
 		WriteFile(models / "Wide.png", Bytes(c_widePng));
+		WriteFile(models / "Faded.png", Bytes(c_fadedPng));
 		WriteText(models / "Text.png", "not a PNG file");
 		return MeshConverter::ConvertGltf(folder.path, "Models/Quad.gltf");
 	}
@@ -556,10 +598,10 @@ namespace
 		Check(mesh.triangles.size() == 2 && mesh.meshlets.size() == 1 && mesh.submeshes.size() == 1 && mesh.submeshes[0].meshletCount == 1,
 			"two triangles make one meshlet of one submesh");
 		Check(mesh.submeshes.size() == 1 && Equal(mesh.submeshes[0].baseColor, { 1.0f, 0.5f, 0.25f, 1.0f }) &&
-			mesh.submeshes[0].texture == "Models/Texture.png", "the submesh has the base color and the texture of the material");
-		Check(converted.images.size() == 1 && converted.images[0].assetPath == "Models/Texture.png" &&
-			std::filesystem::equivalent(converted.images[0].source, folder.path / "Models" / "Texture.png"),
-			"the image is named below the folder of the glTF file");
+			mesh.submeshes[0].texture == "Models/Texture.color.texture", "the submesh has the base color and the texture of the material");
+		Check(converted.textures.size() == 1 && converted.textures[0].assetPath == "Models/Texture.color.texture" &&
+			std::filesystem::equivalent(converted.textures[0].source, folder.path / "Models" / "Texture.png"),
+			"the texture file is named below the folder of the glTF file");
 		Check(converted.buffers.size() == 1 && std::filesystem::equivalent(converted.buffers[0], folder.path / "Models" / "Quad.bin"),
 			"the buffer file is listed");
 
@@ -569,16 +611,20 @@ namespace
 			"front faces toward +z turn clockwise");
 		Check(MeshConverter::MeshAssetPath("Models/Quad.gltf") == "Models/Quad.mesh", "the mesh file takes the name of the glTF file");
 
-		// The build takes the copied image as an output, which has to be newer than its source.
+		// The build takes the texture file as an output, which has to be newer than its source.
 		const std::filesystem::path source = folder.path / "Models" / "Texture.png";
 		std::filesystem::last_write_time(source, std::filesystem::last_write_time(source) - std::chrono::hours(1));
 		const std::filesystem::path output = folder.path / "Output";
 		MeshConverter::WriteConverted(converted, output, "Models/Quad.mesh");
-		Check(std::filesystem::last_write_time(output / "Models" / "Texture.png") > std::filesystem::last_write_time(source),
-			"the copied image is newer than its source");
+		const std::filesystem::path textureFile = output / "Models" / "Texture.color.texture";
+		Check(std::filesystem::last_write_time(textureFile) > std::filesystem::last_write_time(source), "the texture file is newer than its source");
 		Check(Meshes::SaveMesh(Meshes::LoadMeshFile(output / "Models" / "Quad.mesh")) == Meshes::SaveMesh(mesh), "the mesh file is written");
-		const std::span<const std::byte> png = Bytes(c_texturePng);
-		Check(ReadFile(output / "Models" / "Texture.png") == std::vector<std::byte>(png.begin(), png.end()), "the image is copied to its asset path");
+		// The image of 2 x 2 pixels is too small for blocks, so the file has its pixels and the mip of 1 x 1.
+		const Textures::TextureData texture = Textures::LoadTextureFile(textureFile);
+		const Sprites::Image image = Sprites::LoadPngFile(source, RHI::c_maxTextureSize, Sprites::PngAlpha::Straight);
+		Check(texture.format == RHI::Format::R8G8B8A8Srgb && texture.width == 2 && texture.height == 2 && texture.sliceCount == 1 &&
+			texture.mipCount == 2 && std::ranges::equal(std::span(texture.texels).first(image.pixels.size()), image.pixels),
+			"the texture file has the pixels of the image and its mips");
 		size_t files = 0;
 		for ([[maybe_unused]] const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(output / "Models"))
 		{
@@ -798,15 +844,73 @@ namespace
 			}
 			return found;
 		};
-		const auto textured = find({ 1.0f, 1.0f, 1.0f, 1.0f }, "Models/Texture.png");
-		const auto tinted = find({ 0.25f, 0.5f, 0.75f, 0.5f }, "Models/Texture.png");
+		const auto textured = find({ 1.0f, 1.0f, 1.0f, 1.0f }, "Models/Texture.color.texture");
+		const auto tinted = find({ 0.25f, 0.5f, 0.75f, 0.5f }, "Models/Texture.color.texture");
 		const auto plain = find({ 1.0f, 1.0f, 1.0f, 1.0f }, "");
 		Check(mesh.submeshes.size() == 4 && mesh.vertices.size() == 20, "each material makes one submesh; each primitive brings its vertices");
 		Check(textured.size() == 1 && TriangleCount(mesh, *textured[0]) == 4, "the primitives of material 0 in both nodes share a submesh");
 		Check(tinted.size() == 1 && TriangleCount(mesh, *tinted[0]) == 2, "material 1 keeps its base color with its alpha and its texture");
 		Check(plain.size() == 2 && TriangleCount(mesh, *plain[0]) == 2 && TriangleCount(mesh, *plain[1]) == 2,
 			"the default material and a material without a base color are white without a texture");
-		Check(converted.images.size() == 1, "an image that two textures show is copied once");
+		Check(converted.textures.size() == 2 && converted.textures[0].assetPath == "Models/Texture.color.texture" &&
+			converted.textures[1].assetPath == "Models/Texture.normal.texture", "an image that two textures show as a color makes one file of colors");
+	}
+
+	// The textures keep the wraps of their samplers, and repeat without a sampler and where it says nothing.
+	void TestWraps()
+	{
+		using RHI::TextureWrap;
+		const TemporaryFolder folder;
+		std::string text = Replace(std::string(c_quadGltf),
+			R"("materials": [ { "pbrMetallicRoughness": { "baseColorFactor": [ 1, 0.5, 0.25, 1 ], "baseColorTexture": { "index": 0 } } } ])",
+			R"("materials": [ { "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 }, "metallicRoughnessTexture": { "index": 1 } },
+			"normalTexture": { "index": 2 }, "occlusionTexture": { "index": 3 }, "emissiveTexture": { "index": 4 } } ])");
+		text = Replace(text, R"("textures": [ { "source": 0 } ])", R"("textures": [ { "source": 0 }, { "source": 0, "sampler": 0 }, { "source": 0, "sampler": 1 },
+			{ "source": 0, "sampler": 2 }, { "source": 0, "sampler": 3 } ],
+			"samplers": [ {}, { "wrapS": 33071 }, { "wrapS": 33648, "wrapT": 33071, "magFilter": 9728 }, { "wrapS": 10497, "wrapT": 33648 } ])");
+		const ConvertedMesh converted = ConvertQuad(folder, text);
+		const Meshes::Submesh& submesh = converted.mesh.submeshes[0];
+		Check(HasWraps(submesh.textureWraps, TextureWrap::Repeat, TextureWrap::Repeat), "a texture without a sampler repeats");
+		Check(HasWraps(submesh.metallicRoughnessWraps, TextureWrap::Repeat, TextureWrap::Repeat), "a sampler without wraps repeats");
+		Check(HasWraps(submesh.normalWraps, TextureWrap::Clamp, TextureWrap::Repeat), "wrapS is the wrap along u");
+		Check(HasWraps(submesh.occlusionWraps, TextureWrap::Mirror, TextureWrap::Clamp), "wrapT is the wrap along v");
+		Check(HasWraps(submesh.emissiveWraps, TextureWrap::Repeat, TextureWrap::Mirror), "every wrap is read");
+		Check(converted.textures.size() == 3, "textures of one image and use with different wraps share a file");
+	}
+
+	void TestTextureFiles()
+	{
+		const TemporaryFolder folder;
+		const std::string_view material = R"("materials": [ { "pbrMetallicRoughness": { "baseColorFactor": [ 1, 0.5, 0.25, 1 ], "baseColorTexture": { "index": 0 } } } ])";
+		const auto convert = [&](uint32_t width, uint32_t height)
+		{
+			const Sprites::Image image = { width, height, std::vector<std::byte>(size_t{ width } * height * 4, std::byte{ 128 }) };
+			WriteFile(folder.path / "Models" / "Sized.png", Sprites::EncodeOpaquePng(image));
+			std::string text = Replace(std::string(c_quadGltf), material, R"("materials": [ {
+				"pbrMetallicRoughness": { "baseColorTexture": { "index": 0 }, "metallicRoughnessTexture": { "index": 0 } }, "normalTexture": { "index": 0 } } ])");
+			return ConvertQuad(folder, Replace(text, R"("uri": "Texture.png")", R"("uri": "Sized.png")"));
+		};
+		ConvertQuad(folder, c_quadGltf);	// Makes the folder.
+		const ConvertedMesh blocks = convert(8, 4);
+		Check(blocks.textures.size() == 3 && blocks.textures[0].assetPath == "Models/Sized.color.texture" &&
+			blocks.textures[0].data.format == RHI::Format::BC7Srgb && blocks.textures[1].assetPath == "Models/Sized.data.texture" &&
+			blocks.textures[1].data.format == RHI::Format::BC7Unorm && blocks.textures[2].assetPath == "Models/Sized.normal.texture" &&
+			blocks.textures[2].data.format == RHI::Format::BC5Unorm && blocks.textures[0].data.mipCount == 4 && blocks.textures[2].data.mipCount == 4,
+			"an image whose sides are multiples of 4 becomes blocks in the format of each use, with every mip");
+		const ConvertedMesh texels = convert(6, 4);
+		Check(texels.textures.size() == 3 && texels.textures[0].data.format == RHI::Format::R8G8B8A8Srgb &&
+			texels.textures[1].data.format == RHI::Format::R8G8B8A8Unorm && texels.textures[2].data.format == RHI::Format::R8G8B8A8Unorm &&
+			texels.textures[0].data.mipCount == 3, "an image with another size stays uncompressed, with every mip");
+
+		// Meshes are opaque, so the alpha becomes 1 and does not change how the colors average.
+		const ConvertedMesh faded = ConvertQuad(folder, Replace(std::string(c_quadGltf), R"("uri": "Texture.png")", R"("uri": "Faded.png")"));
+		const std::vector<std::byte>& pixels = faded.textures[0].data.texels;
+		bool opaque = pixels.size() == 5 * 4;
+		for (size_t i = 0; opaque && i < pixels.size(); i += 4)
+		{
+			opaque = pixels[i] == std::byte{ 200 } && pixels[i + 1] == std::byte{ 100 } && pixels[i + 2] == std::byte{ 50 } && pixels[i + 3] == std::byte{ 255 };
+		}
+		Check(opaque, "a transparent image becomes opaque with its colors in every mip");
 	}
 
 	// The quad with NORMAL (accessors[3]) and, if asked for, TANGENT (accessors[4]), the same for every vertex, after the data of
@@ -948,9 +1052,10 @@ namespace
 		const Meshes::Submesh& submesh = converted.mesh.submeshes[0];
 		Check(submesh.metallic == 0.25f && submesh.roughness == 0.5f && submesh.normalScale == -0.5f && submesh.occlusionStrength == 0.75f &&
 			Near(submesh.emissive, { 0.5f, 0.25f, 0.0f }), "the factors of the material are read");
-		Check(submesh.texture == "Models/Texture.png" && submesh.metallicRoughnessTexture == "Models/Texture.png" &&
-			submesh.normalTexture == "Models/Texture.png" && submesh.occlusionTexture == "Models/Texture.png" && submesh.emissiveTexture == "Models/Texture.png" &&
-			converted.images.size() == 1, "every texture of the material names its image, which is copied once");
+		Check(submesh.texture == "Models/Texture.color.texture" && submesh.metallicRoughnessTexture == "Models/Texture.data.texture" &&
+			submesh.normalTexture == "Models/Texture.normal.texture" && submesh.occlusionTexture == "Models/Texture.data.texture" &&
+			submesh.emissiveTexture == "Models/Texture.color.texture" && converted.textures.size() == 3,
+			"every texture of the material names the file for its use of its image, each of which is made once");
 
 		const Meshes::Submesh plain = ConvertQuad(folder, Replace(std::string(c_quadGltf), R"(, "material": 0 })", " }")).mesh.submeshes[0];
 		Check(Equal(plain.baseColor, { 1.0f, 1.0f, 1.0f, 1.0f }) && plain.metallic == 1.0f && plain.roughness == 1.0f && plain.normalScale == 1.0f &&
@@ -1060,6 +1165,17 @@ namespace
 			"an image wider than a texture can be");
 		CheckQuadRejected(folder, R"("uri": "Texture.png")", R"("uri": "Text.png")", "images[0]: ", "a file that is not a PNG image");
 		CheckQuadRejected(folder, R"("uri": "Texture.png")", R"("uri": "Missing.png")", "Missing.png: cannot read it", "a missing image");
+		CheckQuadRejected(folder, R"("uri": "Texture.png")", R"("uri": "Texture.image")", "images[0]: \"Models/Texture.image\" does not have the extension .png",
+			"an image with another extension");
+
+		// Samplers.
+		const std::string_view texture = R"("textures": [ { "source": 0 } ])";
+		CheckQuadRejected(folder, texture, R"("textures": [ { "source": 0, "sampler": 1 } ], "samplers": [ {} ])", "it is 1, but there are 1 samplers",
+			"a sampler that is not there");
+		CheckQuadRejected(folder, texture, R"("textures": [ { "source": 0, "sampler": 0 } ], "samplers": [ { "wrapS": 33069 } ])",
+			"samplers[0].wrapS: it is 33069 instead of 33071 (CLAMP_TO_EDGE), 33648 (MIRRORED_REPEAT) or 10497 (REPEAT)", "an unknown wrap along u");
+		CheckQuadRejected(folder, texture, R"("textures": [ { "source": 0, "sampler": 0 } ], "samplers": [ { "wrapT": "REPEAT" } ])",
+			"samplers[0].wrapT: it is not an integer", "a wrap along v that is not a number");
 
 		// Buffers and URIs.
 		CheckQuadRejected(folder, R"("uri": "Quad.bin")", R"("uri": "data:application/octet-stream;base64,AAAA")", "data URIs are not supported",
@@ -1124,10 +1240,15 @@ namespace
 		rejectBuffer(quad, "element 1 is not finite", "an infinite position");
 		quad = {};
 		quad.uvs[0] = 1.5f;
-		rejectBuffer(quad, "TEXCOORD_0 (accessors[1]): element 0 is (1.5, 1), which is not from 0 to 1", "texture coordinates above 1");
-		quad = {};
 		quad.uvs[3] = -0.5f;
-		rejectBuffer(quad, "element 1 is (1, -0.5), which is not from 0 to 1", "texture coordinates below 0");
+		const MeshData repeated = ConvertQuad(folder, c_quadGltf, quad.Bytes()).mesh;
+		Check(repeated.vertices[0].uv.x == 1.5f && repeated.vertices[1].uv.y == -0.5f, "texture coordinates outside 0 to 1 stay as they are");
+		quad = {};
+		quad.uvs[0] = std::numeric_limits<float>::quiet_NaN();
+		rejectBuffer(quad, "TEXCOORD_0 (accessors[1]): element 0 is not finite", "a texture coordinate that is not a number");
+		quad = {};
+		quad.uvs[3] = -std::numeric_limits<float>::infinity();
+		rejectBuffer(quad, "TEXCOORD_0 (accessors[1]): element 1 is not finite", "an infinite texture coordinate");
 		quad = {};
 		quad.indices[5] = 4;
 		rejectBuffer(quad, "indices (accessors[2]): element 5 is 4, which is not below the 4 vertices", "an index past the vertices");
@@ -1768,6 +1889,8 @@ int main()
 		TestIndexGeneration();
 		TestMeshlets();
 		TestMaterials();
+		TestWraps();
+		TestTextureFiles();
 		TestNormals();
 		TestMikkTSpace();
 		TestMaterialFactors();

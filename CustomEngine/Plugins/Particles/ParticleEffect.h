@@ -99,7 +99,9 @@ namespace Particles
 		std::array<LifetimeSample, c_lifetimeSamples> lifetimeSamples;
 
 		Blend blend;
-		std::string texture;	// Asset path of a PNG file, whose color and alpha multiply those of the life.
+		// Asset path of a PNG file, or of the .texture file that the build makes from one, with mips, with the columns and rows of the
+		// sheet as its grid (Textures\TextureConversion.props). Its color and alpha multiply those of the life.
+		std::string texture;
 		uint32_t sheetColumns;	// Frames of the texture, from the top left, row by row.
 		uint32_t sheetRows;
 		SheetAnimation animation;

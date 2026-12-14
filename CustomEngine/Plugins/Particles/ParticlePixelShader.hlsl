@@ -10,9 +10,9 @@ float LinearDepth(float depth)
 // the alpha 0 it only adds. With depth fade, both shrink to nothing as the particle nears the scene behind it.
 float4 main(ParticleVertex input) : SV_Target
 {
-	Texture2D<float4> image = ResourceDescriptorHeap[g_draw.texture];
+	Texture2DArray<float4> image = ResourceDescriptorHeap[g_draw.texture];
 	SamplerState imageSampler = SamplerDescriptorHeap[g_draw.textureSampler];
-	const float4 texel = image.Sample(imageSampler, input.uv);
+	const float4 texel = image.Sample(imageSampler, float3(input.uv, input.slice));
 	float coverage = input.color.a;
 	if (g_draw.depthBuffer != c_noDepthFade)
 	{

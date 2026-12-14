@@ -12,6 +12,10 @@
 #include "..\Plugins\Particles\ParticleSystem.h"
 #include "..\Physics\TriangleMesh.h"
 #include "..\Environments\Half.h"
+#include "..\Meshes\MeshFile.h"
+#include "..\Modules\AppModule.h"
+#include "..\Renderer\MeshPass.h"
+#include "..\Renderer\SpritePass.h"
 #include "..\Renderer\WorldRenderer.h"
 #include "..\Scene\CameraComponent.h"
 #include "..\Scene\LightComponents.h"
@@ -21,6 +25,12 @@
 #include "..\Spatial\SpatialModule.h"
 #include "..\Sprites\Sprite.h"
 #include "..\Sprites\Png.h"
+#include "..\Sprites\Srgb.h"
+#include "..\TextureConverter\ImageConverter.h"
+#include "..\TextureTests\DecodeTexture.h"
+#include "..\Textures\TextureBuilder.h"
+#include "..\UI\Button.h"
+#include "..\UI\UIModule.h"
 
 #include <objbase.h>
 
@@ -35,6 +45,7 @@
 #include "ParticleSpawnComputeShader.h"
 #include "ReverseAddComputeShader.h"
 #include "SampleDepthPixelShader.h"
+#include "SampleTextureArrayPixelShader.h"
 #include "SampleTexturePixelShader.h"
 #include "SpriteMeshShader.h"
 #include "SpritePixelShader.h"
@@ -55,6 +66,7 @@
 #include <mutex>
 #include <numbers>
 #include <optional>
+#include <random>
 #include <set>
 #include <source_location>
 #include <stdexcept>
@@ -504,6 +516,7 @@ namespace
 		uint32_t textureSampler;
 		float alphaCutoff;
 		uint32_t cutout;
+		uint32_t slice;
 	};
 
 	// A texel, a clear value and what the sRGB transfer function (IEC 61966-2-1) makes of them, rounded to bytes.
@@ -527,7 +540,7 @@ namespace
 		constexpr uint32_t c_height = 1;
 		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
 		const std::array<std::byte, c_bytesPerPixel> texel = { std::byte{ c_texel }, std::byte{ c_texel }, std::byte{ c_texel }, std::byte{ c_texelAlpha } };
-		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTexture(1, 1, textureFormat, texel, "Test texel");
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(1, 1, 1, 1, textureFormat, texel, "Test texel");
 
 		D3D12_HEAP_PROPERTIES heap = {};
 		heap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -1061,6 +1074,395 @@ namespace
 		return target;
 	}
 
+	// Matches ArraySampleDrawConstants in SampleTextureArrayPixelShader.hlsl.
+	struct ArraySampleDrawConstants
+	{
+		float transform[4][4];	// Transposed, because shaders read matrices column by column.
+		float uvRect[4];
+		float coordinates[4];
+		float gradients[4];
+		uint32_t texture;
+		uint32_t textureSampler;
+		uint32_t useGradients;
+	};
+
+	struct ArraySample
+	{
+		float u;
+		float v;
+		uint32_t slice;
+		float mipLevel;
+		uint32_t textureSampler;
+		std::optional<std::array<float, 4>> gradients;	// Instead of the mip level.
+	};
+
+	using PixelBytes = std::array<uint8_t, c_bytesPerPixel>;
+
+	// Reads one sample of the texture array into each pixel of a row of an R8G8B8A8Unorm render target, through the RHI, and returns
+	// the pixels.
+	std::vector<PixelBytes> SampleArray(RHI::Device& device, const RHI::SampledTexture& texture, std::span<const ArraySample> samples)
+	{
+		const uint32_t width = static_cast<uint32_t>(samples.size());
+		constexpr uint32_t c_height = 1;
+		constexpr RHI::Color c_clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const TestRenderTarget target = CreateRenderTarget(native, width, c_height, c_clearColor);
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(width, c_height, RHI::Format::D32Float, "Test depth buffer");
+		const std::unique_ptr<RHI::GraphicsPipeline> pipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
+			std::as_bytes(std::span(g_SampleTextureArrayPixelShader)), c_testTargetFormat, RHI::Format::D32Float, RHI::BlendMode::None,
+			RHI::DepthMode::Off, RHI::CullMode::None }, "Test array sample pipeline");
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(*target.Texture, c_clearColor, *depthBuffer);
+		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(c_height) });
+		commandList.SetPipeline(*pipeline);
+		for (uint32_t pixel = 0; pixel < width; pixel++)
+		{
+			const ArraySample& sample = samples[pixel];
+			const std::array<float, 4> gradients = sample.gradients.value_or(std::array<float, 4>{});
+			// The quad covers the viewport, and the scissor rectangle keeps one pixel of it.
+			const ArraySampleDrawConstants constants =
+			{
+				.transform = { { 2.0f, 0.0f, 0.0f, -1.0f }, { 0.0f, -2.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } },
+				.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+				.coordinates = { sample.u, sample.v, static_cast<float>(sample.slice), sample.mipLevel },
+				.gradients = { gradients[0], gradients[1], gradients[2], gradients[3] },
+				.texture = texture.GetBindlessIndex(),
+				.textureSampler = sample.textureSampler,
+				.useGradients = sample.gradients ? 1u : 0u,
+			};
+			commandList.SetScissorRect({ pixel, 0, 1, c_height });
+			commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+			commandList.DispatchMesh(1);
+		}
+		commandList.EndRendering();
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+
+		const std::vector<std::byte> bytes = ReadTexture(native, *target.Resource.Get());
+		std::vector<PixelBytes> pixels(width);
+		std::memcpy(pixels.data(), bytes.data(), bytes.size());
+		return pixels;
+	}
+
+	bool Near(const PixelBytes& actual, const std::array<double, c_bytesPerPixel>& expected)
+	{
+		for (size_t channel = 0; channel < expected.size(); channel++)
+		{
+			if (std::abs(actual[channel] - expected[channel]) > c_conversionTolerance)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	void TestTextureArrayArguments(RHI::Device& device)
+	{
+		constexpr RHI::Format c_rgba = RHI::Format::R8G8B8A8Unorm;
+		constexpr RHI::Format c_bc7 = RHI::Format::BC7Srgb;
+		const std::vector<std::byte> bytes(size_t{ RHI::c_maxTextureSize + 4 } * 16);
+		const std::span<const std::byte> texels(bytes);
+		const auto throws = [&](uint32_t width, uint32_t height, uint32_t slices, uint32_t mips, RHI::Format format, size_t size, const char* expectation,
+			const std::source_location& location = std::source_location::current())
+		{
+			CheckThrows<std::invalid_argument>([&] { device.CreateTextureArray(width, height, slices, mips, format, texels.first(size), "Test"); },
+				expectation, location);
+		};
+		throws(0, 1, 1, 1, c_rgba, 0, "a texture array with a width of 0 throws");
+		throws(1, 0, 1, 1, c_rgba, 0, "a texture array with a height of 0 throws");
+		throws(RHI::c_maxTextureSize + 1, 1, 1, 1, c_rgba, size_t{ RHI::c_maxTextureSize + 1 } * 4, "a texture array with a width above the limit throws");
+		throws(1, RHI::c_maxTextureSize + 1, 1, 1, c_rgba, size_t{ RHI::c_maxTextureSize + 1 } * 4, "a texture array with a height above the limit throws");
+		throws(1, 1, 0, 1, c_rgba, 0, "a texture array without slices throws");
+		throws(1, 1, RHI::c_maxTextureSlices + 1, 1, c_rgba, size_t{ RHI::c_maxTextureSlices + 1 } * 4, "a texture array with slices above the limit throws");
+		throws(4, 4, 1, 0, c_rgba, 0, "a texture array without mips throws");
+		throws(4, 2, 1, 4, c_rgba, (8 + 2 + 1 + 1) * 4, "a texture array with more mips than the full chain throws");
+		throws(4, 2, 2, 3, c_rgba, 2 * (8 + 2 + 1) * 4 - 1, "a texture array with too few texels throws");
+		throws(4, 2, 2, 3, c_rgba, 2 * (8 + 2 + 1) * 4 + 4, "a texture array with too many texels throws");
+		throws(1, 1, 1, 1, RHI::Format::B8G8R8A8Unorm, 4, "a format that textures do not take throws for a texture array");
+		throws(1, 1, 1, 1, RHI::Format::D32Float, 4, "a depth format throws for a texture array");
+		throws(6, 4, 1, 1, c_bc7, 2 * 16, "a BC texture with a width that is not a multiple of 4 throws");
+		throws(4, 2, 1, 1, c_bc7, 16, "a BC texture with a height that is not a multiple of 4 throws");
+		throws(8, 4, 1, 1, c_bc7, 16, "a BC texture with too few blocks throws");
+		for (const RHI::Format format : { RHI::Format::BC7Srgb, RHI::Format::BC7Unorm, RHI::Format::BC5Unorm })
+		{
+			CheckThrows<std::invalid_argument>([&] { device.CreateTexture(5, 4, format, texels.first(2 * 16), "Test"); },
+				"a 2D texture of a BC format with a width that is not a multiple of 4 throws");
+			CheckThrows<std::invalid_argument>([&] { device.CreateCubeTexture(2, 1, format, texels.first(6 * 16), "Test"); },
+				"a cube of a BC format with a size that is not a multiple of 4 throws");
+			Check(device.CreateTexture(8, 4, format, texels.first(2 * 16), "Test") != nullptr, "a 2D texture of a BC format works");
+			Check(device.CreateCubeTexture(4, 3, format, texels.first(6 * 3 * 16), "Test") != nullptr, "a cube of a BC format with mips works");
+		}
+		Check(device.CreateTextureArray(1, 1, RHI::c_maxTextureSlices, 1, c_rgba, texels.first(RHI::c_maxTextureSlices * 4), "Test") != nullptr,
+			"a texture array of the most slices works");
+		Check(device.CreateTextureArray(RHI::c_maxTextureSize, 4, 1, 1, c_bc7, texels.first(RHI::c_maxTextureSize / 4 * 16), "Test") != nullptr,
+			"a BC texture of the largest width works");
+	}
+
+	// The texels of every mip of every slice are where the shader and the API expect them, also those of mips smaller than a block and
+	// of 6 slices, which are not a cube.
+	void TestTextureArrayContents(RHI::Device& device)
+	{
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		struct Case
+		{
+			RHI::Format format;
+			DXGI_FORMAT native;
+			uint32_t width;
+			uint32_t height;
+			uint32_t slices;
+			uint32_t mips;
+		};
+		const Case cases[] =
+		{
+			{ RHI::Format::R8G8B8A8Srgb, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 5, 3, 1, 3 },
+			{ RHI::Format::R8Unorm, DXGI_FORMAT_R8_UNORM, 7, 2, 2, 2 },
+			{ RHI::Format::BC7Srgb, DXGI_FORMAT_BC7_UNORM_SRGB, 12, 20, 2, 5 },
+			{ RHI::Format::BC7Unorm, DXGI_FORMAT_BC7_UNORM, 8, 8, 1, 4 },
+			{ RHI::Format::BC5Unorm, DXGI_FORMAT_BC5_UNORM, 16, 4, 6, 5 },
+		};
+		for (const Case& test : cases)
+		{
+			std::vector<std::byte> texels(static_cast<size_t>(RHI::TextureBytes(test.format, test.width, test.height, test.slices, test.mips)));
+			for (size_t i = 0; i < texels.size(); i++)
+			{
+				texels[i] = static_cast<std::byte>(i * 7 + i / 256);
+			}
+			const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(test.width, test.height, test.slices, test.mips, test.format,
+				texels, "Test texture array");
+			ID3D12Resource& resource = static_cast<RHI::D3D12SampledTexture&>(*texture).GetResource();
+			const D3D12_RESOURCE_DESC desc = resource.GetDesc();
+			Check(desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc.Format == test.native && desc.Width == test.width &&
+				desc.Height == test.height && desc.DepthOrArraySize == test.slices && desc.MipLevels == test.mips,
+				"a texture array has the format, the size, the slices and the mips");
+			std::vector<std::byte> read;
+			for (UINT subresource = 0; subresource < test.slices * test.mips; subresource++)
+			{
+				const std::vector<std::byte> mip = ReadTexture(native, resource, subresource);
+				read.insert(read.end(), mip.begin(), mip.end());
+			}
+			Check(read == texels, "a texture array holds the texels slice by slice and mip by mip");
+		}
+	}
+
+	void TestTextureArraySampling(RHI::Device& device)
+	{
+		// 8 x 8 texels, each mip of each slice in one color.
+		constexpr uint32_t c_size = 8;
+		constexpr uint32_t c_slices = RHI::c_cubeFaces;
+		constexpr uint32_t c_mips = 4;
+		const auto color = [](uint32_t slice, uint32_t mip) -> PixelBytes
+		{
+			return { static_cast<uint8_t>(20 + slice * 40), static_cast<uint8_t>(240 - mip * 60), static_cast<uint8_t>(mip * 10), c_opaque };
+		};
+		std::vector<PixelBytes> texels;
+		for (uint32_t slice = 0; slice < c_slices; slice++)
+		{
+			for (uint32_t mip = 0; mip < c_mips; mip++)
+			{
+				texels.insert(texels.end(), size_t{ RHI::MipSize(c_size, mip) } * RHI::MipSize(c_size, mip), color(slice, mip));
+			}
+		}
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(c_size, c_size, c_slices, c_mips, RHI::Format::R8G8B8A8Unorm,
+			std::as_bytes(std::span(texels)), "Test colored mips");
+
+		std::vector<ArraySample> samples;
+		std::vector<std::array<double, c_bytesPerPixel>> expected;
+		for (uint32_t slice = 0; slice < c_slices; slice++)
+		{
+			for (uint32_t mip = 0; mip < c_mips; mip++)
+			{
+				const PixelBytes exact = color(slice, mip);
+				samples.push_back({ 0.3f, 0.7f, slice, static_cast<float>(mip), RHI::c_pointClampSampler, {} });
+				expected.push_back({ double(exact[0]), double(exact[1]), double(exact[2]), double(exact[3]) });
+				if (mip + 1 < c_mips)
+				{
+					const PixelBytes next = color(slice, mip + 1);
+					samples.push_back({ 0.3f, 0.7f, slice, mip + 0.5f, RHI::c_linearClampSampler, {} });
+					expected.push_back({ (exact[0] + next[0]) / 2.0, (exact[1] + next[1]) / 2.0, (exact[2] + next[2]) / 2.0, double(c_opaque) });
+				}
+			}
+		}
+		const std::vector<PixelBytes> pixels = SampleArray(device, *texture, samples);
+		Check(std::ranges::equal(pixels, expected, [](const PixelBytes& a, const auto& b) { return Near(a, b); }),
+			"shaders read each mip of each slice, and the linear sampler blends two mips");
+
+		// Texture coordinates that change by a texel from pixel to pixel read mip 0, and by 4 texels mip 2.
+		const float texel = 1.0f / c_size;
+		const ArraySample gradients[] =
+		{
+			{ 0.5f, 0.5f, 1, 0.0f, RHI::c_linearClampSampler, std::array{ texel, 0.0f, 0.0f, texel } },
+			{ 0.5f, 0.5f, 1, 0.0f, RHI::c_linearClampSampler, std::array{ 4.0f * texel, 0.0f, 0.0f, 4.0f * texel } },
+		};
+		const std::vector<PixelBytes> chosen = SampleArray(device, *texture, gradients);
+		Check(chosen[0] == color(1, 0) && chosen[1] == color(1, 2), "the gradients pick the mip whose texels are as large as the pixels");
+	}
+
+	// What the GPU reads from blocks is what the tests of the encoder decode on the CPU: exactly for BC7, and for BC5 within 0.03 times
+	// the distance of the two end values of a block (Direct3D 11.3 functional specification, 19.5.2 "Error Tolerance").
+	void TestCompressedTextures(RHI::Device& device)
+	{
+		constexpr double c_bc5Tolerance = 0.03 * TextureTests::c_maxByte;
+		constexpr uint32_t c_width = 16;
+		constexpr uint32_t c_height = 12;
+		constexpr uint32_t c_seed = 5;
+		std::mt19937 random(c_seed);
+		// Rows of a gradient and rows of noise, with alpha, for blocks of different modes.
+		std::array<Sprites::Image, 2> images;
+		for (Sprites::Image& image : images)
+		{
+			image = { c_width, c_height, {} };
+			for (uint32_t i = 0; i < c_width * c_height; i++)
+			{
+				const uint32_t noise = random();
+				const bool smooth = i / c_width < c_height / 2;
+				const uint32_t step = i % c_width * 16;
+				for (uint32_t channel = 0; channel < c_bytesPerPixel; channel++)
+				{
+					image.pixels.push_back(static_cast<std::byte>(smooth ? (channel == 3 ? 255 : step / (channel + 1)) : noise >> (channel * 8)));
+				}
+			}
+		}
+		for (const Textures::TextureUse use : { Textures::TextureUse::Color, Textures::TextureUse::Data, Textures::TextureUse::Normal })
+		{
+			const Textures::TextureData data = Textures::BuildTexture(images, use);
+			const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(data.width, data.height, data.sliceCount, data.mipCount,
+				data.format, data.texels, "Test compressed texture");
+			std::vector<ArraySample> samples;
+			std::vector<std::array<double, c_bytesPerPixel>> expected;
+			for (uint32_t slice = 0; slice < data.sliceCount; slice++)
+			{
+				for (uint32_t mip = 0; mip < data.mipCount; mip++)
+				{
+					const uint32_t width = RHI::MipSize(data.width, mip);
+					const uint32_t height = RHI::MipSize(data.height, mip);
+					const std::vector<TextureTests::Texel> texels = TextureTests::DecodeMip(data, slice, mip);
+					for (uint32_t i = 0; i < texels.size(); i++)
+					{
+						samples.push_back({ (i % width + 0.5f) / width, (i / width + 0.5f) / height, slice, static_cast<float>(mip),
+							RHI::c_pointClampSampler, {} });
+						TextureTests::Texel texel = texels[i];
+						for (size_t channel = 0; channel < texel.size(); channel++)
+						{
+							const bool decode = use == Textures::TextureUse::Color && channel < 3;
+							texel[channel] = (decode ? Sprites::DecodeSrgb(texel[channel]) : texel[channel]) * TextureTests::c_maxByte;
+						}
+						expected.push_back(texel);
+					}
+				}
+			}
+			const std::vector<PixelBytes> pixels = SampleArray(device, *texture, samples);
+			const bool bc5 = use == Textures::TextureUse::Normal;
+			const size_t channels = bc5 ? 2 : c_bytesPerPixel;
+			double greatest = 0.0;
+			for (size_t i = 0; i < pixels.size() * channels; i++)
+			{
+				const size_t pixel = i / channels;
+				greatest = std::max(greatest, std::abs(pixels[pixel][i % channels] - expected[pixel][i % channels]));
+			}
+			Check(greatest <= c_conversionTolerance + (bc5 ? c_bc5Tolerance : 0.0), std::format("the GPU decodes the blocks of use {} as the CPU does (greatest difference {:.2f})",
+				static_cast<int>(use), greatest).c_str());
+		}
+	}
+
+	void TestWrapSamplers(RHI::Device& device)
+	{
+		// 4 x 4 texels with the column in red and the row in green.
+		constexpr uint32_t c_size = 4;
+		constexpr uint32_t c_step = 60;
+		std::vector<PixelBytes> texels;
+		for (uint32_t i = 0; i < c_size * c_size; i++)
+		{
+			texels.push_back({ static_cast<uint8_t>(i % c_size * c_step), static_cast<uint8_t>(i / c_size * c_step), 0, c_opaque });
+		}
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(c_size, c_size, 1, 1, RHI::Format::R8G8B8A8Unorm,
+			std::as_bytes(std::span(texels)), "Test wraps");
+
+		// The centers of texels left of the image, right of it and one copy further, and the column that each wrap reads there. The
+		// same holds for the rows.
+		struct Case
+		{
+			float coordinate;
+			std::array<uint32_t, RHI::c_textureWrapCount> texels;	// In the order of TextureWrap: repeat, clamp, mirror.
+		};
+		constexpr Case c_cases[] =
+		{
+			{ -0.375f, { 2, 0, 1 } },
+			{ 1.125f, { 0, 3, 3 } },
+			{ 2.375f, { 1, 3, 1 } },
+			{ 0.625f, { 2, 2, 2 } },
+		};
+		std::vector<ArraySample> samples;
+		std::vector<std::array<double, c_bytesPerPixel>> expected;
+		std::set<uint32_t> indices = { RHI::c_pointClampSampler, RHI::c_linearClampSampler, RHI::c_depthCompareSampler };
+		for (uint32_t wrapU = 0; wrapU < RHI::c_textureWrapCount; wrapU++)
+		{
+			for (uint32_t wrapV = 0; wrapV < RHI::c_textureWrapCount; wrapV++)
+			{
+				const uint32_t sampler = RHI::AnisotropicSampler(RHI::TextureWrap{ wrapU }, RHI::TextureWrap{ wrapV });
+				indices.insert(sampler);
+				for (const Case& u : c_cases)
+				{
+					for (const Case& v : c_cases)
+					{
+						samples.push_back({ u.coordinate, v.coordinate, 0, 0.0f, sampler, {} });
+						expected.push_back({ double(u.texels[wrapU] * c_step), double(v.texels[wrapV] * c_step), 0.0, double(c_opaque) });
+					}
+				}
+			}
+		}
+		const std::vector<PixelBytes> pixels = SampleArray(device, *texture, samples);
+		Check(std::ranges::equal(pixels, expected, [](const PixelBytes& a, const auto& b) { return Near(a, b); }),
+			"each anisotropic sampler wraps along u and v in its own way");
+		constexpr size_t c_samplers = 12;
+		Check(indices.size() == c_samplers && *indices.rbegin() == c_samplers - 1, "every sampler has its own index, without gaps");
+	}
+
+	// Stripes of 4 rows, seen stretched: from one pixel to the next the texture coordinates change by 16 texels along the stripes and
+	// by one across them. The linear sampler reads the mip of the larger change, where the stripes are gone, and the anisotropic one
+	// the mip of the smaller.
+	void TestAnisotropy(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 64;
+		constexpr uint32_t c_stripe = 4;
+		for (const bool columns : { false, true })
+		{
+			Sprites::Image image = { c_size, c_size, {} };
+			for (uint32_t i = 0; i < c_size * c_size; i++)
+			{
+				const bool white = (columns ? i % c_size : i / c_size) / c_stripe % 2 != 0;
+				image.pixels.insert(image.pixels.end(), 3, static_cast<std::byte>(white ? c_opaque : 0));
+				image.pixels.push_back(static_cast<std::byte>(c_opaque));
+			}
+			const Textures::TextureData data = Textures::BuildTexture(std::span(&image, 1), Textures::TextureUse::Data);
+			const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(data.width, data.height, 1, data.mipCount, data.format,
+				data.texels, "Test stripes");
+
+			constexpr float c_along = 16.0f / c_size;
+			constexpr float c_across = 1.0f / c_size;
+			const std::array<float, 4> gradients = columns ? std::array{ c_across, 0.0f, 0.0f, c_along } : std::array{ c_along, 0.0f, 0.0f, c_across };
+			constexpr uint32_t c_anisotropic = RHI::AnisotropicSampler(RHI::TextureWrap::Repeat, RHI::TextureWrap::Repeat);
+			std::vector<ArraySample> samples;
+			for (const uint32_t sampler : { RHI::c_linearClampSampler, c_anisotropic })
+			{
+				for (const float stripe : { 8.0f, 9.0f })	// A black and a white one.
+				{
+					const float center = (stripe + 0.5f) * c_stripe / c_size;
+					samples.push_back({ columns ? center : 0.5f, columns ? 0.5f : center, 0, 0.0f, sampler, gradients });
+				}
+			}
+			const std::vector<PixelBytes> pixels = SampleArray(device, *texture, samples);
+			std::printf("Stripes of 0 and 255: %d and %d with the linear sampler, %d and %d with the anisotropic one\n", pixels[0][0], pixels[1][0],
+				pixels[2][0], pixels[3][0]);
+			constexpr int c_gone = 10;
+			constexpr int c_kept = 200;
+			Check(std::abs(pixels[1][0] - pixels[0][0]) <= c_gone, "the linear sampler blurs stripes that are stretched along their length");
+			Check(pixels[3][0] - pixels[2][0] >= c_kept, "the anisotropic sampler keeps them");
+		}
+	}
+
 	// Copies a buffer back to the CPU, outside of the RHI, in an ExecuteCommandLists call after the frames that wrote it.
 	std::vector<uint32_t> ReadBuffer(RHI::D3D12Device& device, ID3D12Resource& resource)
 	{
@@ -1350,7 +1752,7 @@ namespace
 		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, clearColor);
 		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, "Test depth buffer");
 		const std::array<std::byte, c_bytesPerPixel> white = { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
-		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTexture(1, 1, RHI::Format::R8G8B8A8Unorm, white, "Test white texture");
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(1, 1, 1, 1, RHI::Format::R8G8B8A8Unorm, white, "Test white texture");
 		const std::unique_ptr<RHI::GraphicsPipeline> opaquePipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
 			std::as_bytes(std::span(g_SpritePixelShader)), c_testTargetFormat, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::TestAndWrite,
 			RHI::CullMode::None }, "Test opaque pipeline");
@@ -1834,8 +2236,9 @@ namespace
 
 	// Draws a translucent particle, sorted, in the first pixel and an additive one in the last, each a third into its life: the frame
 	// of the sheet over the life and at a number of frames per second, times the color of the sample at that fraction of the life.
-	// The dead particles of the rings draw nothing.
-	void TestParticleDraw(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines)
+	// The dead particles of the rings draw nothing. The texture has the frames side by side in one slice or a slice for each frame,
+	// whose one texel is at the same place of the data either way.
+	void TestParticleDraw(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines, bool frameInSlice)
 	{
 		constexpr uint32_t c_width = 4;
 		constexpr uint32_t c_height = 1;
@@ -1851,8 +2254,8 @@ namespace
 		constexpr float c_dimAlpha = 0.25f;		// Of the even samples; the odd ones have 1.
 		constexpr float c_size = 0.5f;			// A quarter of the width of the clip space, which covers one pixel.
 
-		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTexture(c_columns, c_rows, RHI::Format::R8G8B8A8Unorm,
-			std::as_bytes(std::span(c_frameColors)), "Test particle sheet");
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(frameInSlice ? 1 : c_columns, frameInSlice ? 1 : c_rows,
+			frameInSlice ? c_columns * c_rows : 1, 1, RHI::Format::R8G8B8A8Unorm, std::as_bytes(std::span(c_frameColors)), "Test particle sheet");
 		const std::shared_ptr<Particles::ParticleEffect> overLife = TestEffect(4, Particles::Blend::Translucent);
 		const std::shared_ptr<Particles::ParticleEffect> perSecond = TestEffect(4, Particles::Blend::Additive);
 		for (Particles::ParticleEffect* effect : { overLife.get(), perSecond.get() })
@@ -2240,7 +2643,7 @@ namespace
 
 		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
 		const std::array<std::byte, c_bytesPerPixel> white = { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
-		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTexture(1, 1, RHI::Format::R8G8B8A8Unorm, white, "Test white texture");
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(1, 1, 1, 1, RHI::Format::R8G8B8A8Unorm, white, "Test white texture");
 		const std::unique_ptr<RHI::GraphicsPipeline> surfacePipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
 			std::as_bytes(std::span(g_SpritePixelShader)), c_testTargetFormat, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::TestAndWrite,
 			RHI::CullMode::None }, "Test surface pipeline");
@@ -2309,8 +2712,9 @@ namespace
 
 	// Draws the shadow depth of a particle whose texture and color are opaque into the first texel of a depth texture, and of one
 	// whose alpha is below the cutoff into the third, which keeps the depth that the pass cleared it to; the comparison sampler then
-	// compares the texels with depths around them.
-	void TestParticleShadow(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines)
+	// compares the texels with depths around them. With `secondSlice` the particles are at the second frame of a sheet with a slice for
+	// each, whose first is transparent.
+	void TestParticleShadow(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines, bool secondSlice)
 	{
 		constexpr uint32_t c_texels = 4;
 		constexpr uint32_t c_height = 1;
@@ -2331,13 +2735,18 @@ namespace
 		const uint32_t width = static_cast<uint32_t>(std::size(depthSamples));
 		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
 
-		const std::array<std::byte, c_bytesPerPixel> white = { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
-		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTexture(1, 1, RHI::Format::R8G8B8A8Unorm, white, "Test white texture");
+		const std::array<std::byte, 2 * c_bytesPerPixel> clearAndWhite = { std::byte{ 0 }, std::byte{ 0 }, std::byte{ 0 }, std::byte{ 0 },
+			std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(1, 1, secondSlice ? 2 : 1, 1, RHI::Format::R8G8B8A8Unorm,
+			std::span(clearAndWhite).subspan(secondSlice ? 0 : c_bytesPerPixel), "Test white texture");
+		const float age = secondSlice ? 0.75f * c_lifetime : 0.0f;
 		const std::shared_ptr<Particles::ParticleEffect> opaqueEffect = TestEffect(1, Particles::Blend::Translucent);
 		const std::shared_ptr<Particles::ParticleEffect> faintEffect = TestEffect(1, Particles::Blend::Additive);
 		for (Particles::ParticleEffect* effect : { opaqueEffect.get(), faintEffect.get() })
 		{
 			effect->lifetime = { c_lifetime, c_lifetime };
+			effect->sheetColumns = secondSlice ? 2 : 1;
+			effect->animation = secondSlice ? Particles::SheetAnimation::OverLifetime : Particles::SheetAnimation::Off;
 			effect->castShadows = true;
 			for (Particles::LifetimeSample& sample : effect->lifetimeSamples)
 			{
@@ -2360,9 +2769,9 @@ namespace
 			RHI::CullMode::None }, "Test depth sample pipeline");
 
 		RHI::CommandList& commandList = device.BeginFrame();
-		opaque.Update(commandList, pipelines, { { 0, 1, 0 }, 0.0f, c_particleSeed, Math::Translation({ -0.75f, 0.0f, c_particleDepth }),
+		opaque.Update(commandList, pipelines, { { 0, 1, 0 }, age, c_particleSeed, Math::Translation({ -0.75f, 0.0f, c_particleDepth }),
 			c_cameraPosition, c_cameraForward }, *opaqueSamples);
-		faint.Update(commandList, pipelines, { { 0, 1, 0 }, 0.0f, c_particleSeed, Math::Translation({ 0.25f, 0.0f, c_particleDepth }),
+		faint.Update(commandList, pipelines, { { 0, 1, 0 }, age, c_particleSeed, Math::Translation({ 0.25f, 0.0f, c_particleDepth }),
 			c_cameraPosition, c_cameraForward }, *faintSamples);
 		commandList.TextureBarrier(*shadowMap, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
 		commandList.BeginRendering(*shadowMap, 0);
@@ -2685,6 +3094,450 @@ namespace
 		CheckThrows<std::invalid_argument>([&] { renderer.RemoveTexture(c_name); }, "a texture is removed once");
 	}
 
+	// Writes files below an asset root of its own, which goes when the test ends, also by an exception.
+	struct TemporaryAssets
+	{
+		TemporaryAssets() : root(std::filesystem::temp_directory_path() / std::format("RHID3D12Tests-{}-assets", GetCurrentProcessId()))
+		{
+			std::filesystem::create_directories(root);
+		}
+
+		~TemporaryAssets()
+		{
+			std::error_code ignored;
+			std::filesystem::remove_all(root, ignored);
+		}
+
+		void Write(std::string_view name, std::span<const std::byte> data) const
+		{
+			std::ofstream file(root / name, std::ios::binary);
+			file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+			if (!file)
+			{
+				throw std::runtime_error("Cannot write a test file.");
+			}
+		}
+
+		void WriteText(std::string_view name, std::string_view text) const
+		{
+			Write(name, std::as_bytes(std::span(text)));
+		}
+
+		const std::filesystem::path root;
+	};
+
+	// A quad that fills the view of a camera at the origin, 1 m before it, with texture coordinates from 0 at the left and the top to
+	// uvSize at the right and the bottom, and the material of the submesh.
+	Meshes::MeshData ViewQuad(Meshes::Submesh submesh, float uvSize)
+	{
+		const float half = std::tan(35.0f * std::numbers::pi_v<float> / 180.0f);	// The camera sees 70 degrees.
+		const Math::Vector3 normal = { 0.0f, 0.0f, 1.0f };
+		const Math::Vector4 tangent = { 1.0f, 0.0f, 0.0f, 1.0f };
+		submesh.meshletCount = 1;
+		Meshes::MeshData mesh;
+		mesh.vertices = { { { -half, -half, -1.0f }, { 0.0f, uvSize }, normal, tangent }, { { half, -half, -1.0f }, { uvSize, uvSize }, normal, tangent },
+			{ { half, half, -1.0f }, { uvSize, 0.0f }, normal, tangent }, { { -half, half, -1.0f }, { 0.0f, 0.0f }, normal, tangent } };
+		mesh.meshletVertices = { 0, 1, 2, 3 };
+		mesh.triangles = { Meshes::PackTriangle(0, 2, 1), Meshes::PackTriangle(0, 3, 2) };
+		mesh.meshlets = { { 0, 4, 0, 2 } };
+		mesh.submeshes = { std::move(submesh) };
+		return mesh;
+	}
+
+	// Meshes draw the texture files that their material names: past the edges as the wraps of each texture say, with the normals of a
+	// normal texture, whose z the shader computes, toward the light that they point to.
+	void TestMeshTextures(RHI::Device& device)
+	{
+		using RHI::TextureWrap;
+		const TemporaryAssets assets;
+		const auto writeTexture = [&](std::string_view name, const Sprites::Image& image, Textures::TextureUse use)
+		{
+			assets.Write(name, Textures::SaveTexture(Textures::BuildTexture(std::span(&image, 1), use)));
+		};
+		const auto solid = [](std::array<uint8_t, 3> color)
+		{
+			Sprites::Image image = { 4, 4, {} };
+			for (int i = 0; i < 16; i++)
+			{
+				image.pixels.insert(image.pixels.end(), { std::byte{ color[0] }, std::byte{ color[1] }, std::byte{ color[2] }, std::byte{ 255 } });
+			}
+			return image;
+		};
+		// The left half black and the right half white.
+		Sprites::Image halves = solid({ 255, 255, 255 });
+		for (size_t i = 0; i < 16; i++)
+		{
+			if (i % 4 < 2)
+			{
+				std::fill_n(halves.pixels.begin() + i * c_bytesPerPixel, 3, std::byte{ 0 });
+			}
+		}
+		writeTexture("Halves.texture", halves, Textures::TextureUse::Color);
+		// Normals 45 degrees to the right, the left, up and down: 0.7071 is the byte 218 and -0.7071 the byte 37.
+		writeTexture("Right.texture", solid({ 218, 128, 218 }), Textures::TextureUse::Normal);
+		writeTexture("Left.texture", solid({ 37, 128, 218 }), Textures::TextureUse::Normal);
+		writeTexture("Up.texture", solid({ 128, 218, 218 }), Textures::TextureUse::Normal);
+		writeTexture("Down.texture", solid({ 128, 37, 218 }), Textures::TextureUse::Normal);
+
+		CustomEngine::WorldRenderer renderer(device, c_testTargetFormat, assets.root, {});
+		renderer.SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
+		const auto draw = [&](const Meshes::MeshData& mesh, std::string_view name, const std::optional<Math::Quaternion>& light)
+		{
+			assets.Write(name, Meshes::SaveMesh(mesh));
+			Scene::World world;
+			Scene::Level& level = world.AddLevel();
+			world.AddModule(Spatial::CreateSpatialModule(world, assets.root));
+			level.CreateGameObject("Camera")->AddComponent<Scene::CameraComponent>();
+			level.CreateGameObject("Quad")->AddComponent<Scene::MeshRenderer>()->mesh = name;
+			if (light)
+			{
+				Scene::GameObject& lightObject = *level.CreateGameObject("Light");
+				lightObject.transform.rotation = *light;
+				lightObject.AddComponent<Scene::DirectionalLightComponent>();
+			}
+			return RenderWorld(device, renderer, world).pixels;
+		};
+		// The red of the pixel at the part of the image.
+		const auto red = [](const std::vector<std::byte>& pixels, float x, float y)
+		{
+			const size_t column = static_cast<size_t>(x * c_worldImageSize);
+			const size_t row = static_cast<size_t>(y * c_worldImageSize);
+			return static_cast<int>(pixels[(row * c_worldImageSize + column) * c_bytesPerPixel]);
+		};
+
+		// The image covers 4 copies of the texture, so 8 halves side by side: 1 for white, in the order of TextureWrap.
+		constexpr std::array<std::array<int, 8>, RHI::c_textureWrapCount> c_halves = { {
+			{ 0, 1, 0, 1, 0, 1, 0, 1 }, { 0, 1, 1, 1, 1, 1, 1, 1 }, { 0, 1, 1, 0, 0, 1, 1, 0 } } };
+		constexpr int c_dark = 40;
+		constexpr int c_bright = 150;
+		for (uint32_t wrap = 0; wrap < RHI::c_textureWrapCount; wrap++)
+		{
+			const Meshes::Submesh emissive = { .baseColor = { 0.0f, 0.0f, 0.0f, 1.0f }, .roughness = 1.0f, .emissive = { 1.0f, 1.0f, 1.0f },
+				.emissiveTexture = "Halves.texture", .emissiveWraps = { TextureWrap{ wrap }, TextureWrap::Repeat } };
+			const std::vector<std::byte> pixels = draw(ViewQuad(emissive, 4.0f), std::format("Wrap{}.mesh", wrap), {});
+			bool right = true;
+			for (size_t i = 0; i < c_halves[wrap].size(); i++)
+			{
+				const int value = red(pixels, (i + 0.5f) / c_halves[wrap].size(), 0.5f);
+				right = right && (c_halves[wrap][i] == 1 ? value >= c_bright : value <= c_dark);
+			}
+			Check(right, std::format("a mesh draws its texture with the wrap {}", wrap).c_str());
+		}
+
+		const auto lit = [&](const std::string& normalTexture, const Math::Vector3& axis, float angle)
+		{
+			const Meshes::Submesh material = { .baseColor = { 0.5f, 0.5f, 0.5f, 1.0f }, .roughness = 1.0f, .normalTexture = normalTexture, .normalScale = 1.0f };
+			return red(draw(ViewQuad(material, 1.0f), std::format("Lit{}.mesh", normalTexture), Math::QuaternionFromAxisAngle(axis, angle)), 0.5f, 0.5f);
+		};
+		constexpr float c_eighthTurn = std::numbers::pi_v<float> / 4.0f;
+		const auto checkNormals = [&](const char* toward, const char* away, const Math::Vector3& axis, float angle)
+		{
+			const int flat = lit("", axis, angle);
+			const int bright = lit(toward, axis, angle);
+			const int dark = lit(away, axis, angle);
+			Check(bright > flat && flat > dark && dark <= 5, std::format("a surface whose normal texture points to the light is brighter ({}) than a flat "
+				"one ({}), and one that points away is dark ({})", bright, flat, dark).c_str());
+		};
+		checkNormals("Right.texture", "Left.texture", { 0.0f, 1.0f, 0.0f }, c_eighthTurn);		// The light comes from the right.
+		checkNormals("Up.texture", "Down.texture", { 1.0f, 0.0f, 0.0f }, -c_eighthTurn);	// The light comes from above.
+
+		// Textures of the wrong kind, loaded outside of a frame.
+		const auto rejects = [&](const Meshes::Submesh& material, std::string_view name, std::string_view fragment, const char* expectation)
+		{
+			assets.Write(name, Meshes::SaveMesh(ViewQuad(material, 1.0f)));
+			Scene::World world;
+			Scene::GameObject& quad = *world.AddLevel().CreateGameObject("Quad");
+			quad.AddComponent<Scene::MeshRenderer>()->mesh = name;
+			CustomEngine::MeshPass pass(device, c_testTargetFormat, RHI::Format::D32Float, RHI::Format::D32Float, {}, assets.root);
+			std::string message;
+			try
+			{
+				Scene::GameObject* const gameObjects[] = { &quad };
+				pass.Prepare(gameObjects);
+			}
+			catch (const std::runtime_error& error)
+			{
+				message = error.what();
+			}
+			Check(message.find(fragment) != std::string::npos, std::format("{}: \"{}\"", expectation, message).c_str());
+		};
+		rejects({ .texture = "Right.texture" }, "Colors.mesh", "Right.texture of a mesh is not one image of colors", "a base color of linear data is rejected");
+		rejects({ .normalTexture = "Halves.texture" }, "Normals.mesh", "Halves.texture of a mesh is not one image of linear data",
+			"a normal texture of colors is rejected");
+		const std::array<Sprites::Image, 2> two = { halves, halves };
+		assets.Write("Two.texture", Textures::SaveTexture(Textures::BuildTexture(two, Textures::TextureUse::Color)));
+		rejects({ .texture = "Two.texture" }, "Slices.mesh", "Two.texture of a mesh is not one image of colors", "a texture of two slices is rejected");
+		rejects({ .texture = "Missing.texture" }, "Missing.mesh", "Missing.texture: cannot read it", "a missing texture is rejected");
+	}
+
+	constexpr std::array<uint8_t, 3> c_red = { 255, 0, 0 };
+	constexpr std::array<uint8_t, 3> c_green = { 0, 255, 0 };
+	constexpr std::array<uint8_t, 3> c_blue = { 0, 0, 255 };
+	constexpr std::array<uint8_t, 3> c_magenta = { 255, 0, 255 };
+
+	// The color of the pixel within what block compression changes of the pure colors.
+	bool IsColor(std::span<const std::byte> pixel, const std::array<uint8_t, 3>& color)
+	{
+		constexpr int c_tolerance = 4;
+		for (size_t channel = 0; channel < color.size(); channel++)
+		{
+			if (std::abs(static_cast<int>(pixel[channel]) - color[channel]) > c_tolerance)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// Writes Sheet.png, with the frames red (8 x 16), green (6 x 5), split (green on its left half and blue on its right, 6 x 5) and
+	// blue (10 x 16), each touching others, and magenta where no frame is, and Sheet.texture, which the converter makes from it with
+	// Sheet.json. Png.json has the same frames and draws the PNG file.
+	void WriteSheet(const TemporaryAssets& assets)
+	{
+		constexpr uint32_t c_width = 24;
+		constexpr uint32_t c_height = 16;
+		constexpr std::string_view c_sheet = R"({{ "format": "CustomEngine.SpriteSheet", "version": 1, "image": "{}", "filter": "linear", "frames": [
+  {{ "name": "red", "x": 0, "y": 0, "width": 8, "height": 16, "pivot": [0, 0] }},
+  {{ "name": "green", "x": 8, "y": 0, "width": 6, "height": 5, "pivot": [0, 0] }},
+  {{ "name": "split", "x": 8, "y": 5, "width": 6, "height": 5, "pivot": [0, 0] }},
+  {{ "name": "blue", "x": 14, "y": 0, "width": 10, "height": 16, "pivot": [0, 0] }}] }})";
+		Sprites::Image image = { c_width, c_height, {} };
+		for (uint32_t y = 0; y < c_height; y++)
+		{
+			for (uint32_t x = 0; x < c_width; x++)
+			{
+				const std::array<uint8_t, 3>& color = x < 8 ? c_red : x >= 14 ? c_blue : y < 5 ? c_green : y >= 10 ? c_magenta : x < 11 ? c_green : c_blue;
+				image.pixels.insert(image.pixels.end(), { std::byte{ color[0] }, std::byte{ color[1] }, std::byte{ color[2] }, std::byte{ 255 } });
+			}
+		}
+		assets.Write("Sheet.png", Sprites::EncodeOpaquePng(image));
+		assets.WriteText("Sheet.json", std::format(c_sheet, "Sheet.texture"));
+		assets.WriteText("Png.json", std::format(c_sheet, "Sheet.png"));
+		assets.Write("Sheet.texture", Textures::SaveTexture(TextureConverter::ConvertImage(assets.root, "Sheet.png", "", assets.root / "Sheet.json")));
+	}
+
+	// Every mip of a frame has only the colors of the frame, also past it in its slice and between two mips.
+	void TestSheetSlices(RHI::Device& device)
+	{
+		const TemporaryAssets assets;
+		WriteSheet(assets);
+		const CustomEngine::ImageTexture sheet = CustomEngine::LoadImageTexture(device, assets.root, "Sheet.texture");
+		Check(sheet.frameInSlice && sheet.sliceCount == 4 && sheet.width == 12 && sheet.height == 16,
+			"a sheet of frames up to 10 x 16 pixels has slices of 12 x 16 texels");
+		constexpr std::array<uint32_t, 3> c_slices = { 0, 1, 3 };
+		constexpr std::array<std::array<uint8_t, 3>, 3> c_colors = { c_red, c_green, c_blue };
+		constexpr int c_steps = 8;		// Along a side of the slice, from edge to edge.
+		constexpr int c_mipSteps = 8;	// From mip 0 to mip 4, half a mip each.
+		size_t wrong = 0;
+		for (size_t i = 0; i < c_slices.size(); i++)
+		{
+			std::vector<ArraySample> samples;
+			for (int mip = 0; mip <= c_mipSteps; mip++)
+			{
+				for (int y = 0; y <= c_steps; y++)
+				{
+					for (int x = 0; x <= c_steps; x++)
+					{
+						samples.push_back({ static_cast<float>(x) / c_steps, static_cast<float>(y) / c_steps, c_slices[i], 0.5f * mip,
+							RHI::c_linearClampSampler, {} });
+					}
+				}
+			}
+			for (const PixelBytes& pixel : SampleArray(device, *sheet.texture, samples))
+			{
+				wrong += IsColor(std::as_bytes(std::span(pixel)), c_colors[i]) ? 0 : 1;
+			}
+		}
+		Check(wrong == 0, std::format("{} samples of a frame have the color of another one", wrong).c_str());
+	}
+
+	// A screen sprite, a button and an opaque and a translucent world sprite draw the same frame of the same size, from a texture file
+	// and from a PNG file. From far away, where the frame covers a few pixels, the mips of the texture file show no other frame.
+	void TestSheetSprites(RHI::Device& device)
+	{
+		const TemporaryAssets assets;
+		WriteSheet(assets);
+		CustomEngine::WorldRenderer renderer(device, c_testTargetFormat, assets.root, {});
+		renderer.SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
+		const auto draw = [&](auto build)
+		{
+			Scene::World world;
+			world.AddModule(CustomEngine::CreateNullInputModule());
+			world.AddModule(UI::CreateUIModule(world));
+			world.AddModule(Spatial::CreateSpatialModule(world, assets.root));
+			Scene::Level& level = world.AddLevel();
+			level.CreateGameObject("Camera")->AddComponent<Scene::CameraComponent>();
+			build(level);
+			return RenderWorld(device, renderer, world).pixels;
+		};
+		const auto addWorldSprite = [](Scene::Level& level, const char* sheet, const char* frame, const Math::Vector3& position, float pixelsPerUnit)
+		{
+			Scene::GameObject& gameObject = *level.CreateGameObject("World sprite");
+			gameObject.transform.position = position;
+			Sprites::SpriteRenderer& sprite = *gameObject.AddComponent<Sprites::SpriteRenderer>();
+			sprite.sheet = sheet;
+			sprite.frame = frame;
+			sprite.pixelsPerUnit = pixelsPerUnit;
+			return &sprite;
+		};
+
+		// 48 x 40 pixels each on the screen, 8 for each of the frame, and about 55 x 46 in the world: at a distance of 1 the image is
+		// 1.4 high, so a pixel of the frame covers 0.1 and 9.1 pixels of the image.
+		constexpr float c_scale = 8.0f;
+		struct Place
+		{
+			const char* name;
+			float x;
+			float y;
+			float scale;
+		};
+		constexpr std::array<Place, 4> c_places = { { { "a screen sprite", 4.0f, 4.0f, c_scale }, { "a button", 70.0f, 4.0f, c_scale },
+			{ "an opaque world sprite", 8.0f, 70.0f, 9.14f }, { "a translucent world sprite", 68.0f, 70.0f, 9.14f } } };
+		for (const char* const sheet : { "Sheet.json", "Png.json" })
+		{
+			const std::vector<std::byte> pixels = draw([&](Scene::Level& level)
+			{
+				Sprites::ScreenSprite& screen = *level.CreateGameObject("Screen sprite")->AddComponent<Sprites::ScreenSprite>();
+				screen.sheet = sheet;
+				screen.frame = "split";
+				screen.position = { c_places[0].x, c_places[0].y };
+				screen.scale = c_scale;
+				Scene::GameObject& buttonObject = *level.CreateGameObject("Button");
+				UI::ScreenRect& rect = *buttonObject.AddComponent<UI::ScreenRect>();
+				rect.position = { c_places[1].x, c_places[1].y };
+				rect.size = { 6.0f * c_scale, 5.0f * c_scale };
+				UI::Button& button = *buttonObject.AddComponent<UI::Button>();
+				button.sheet = sheet;
+				button.frame = "split";
+				button.normalColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+				addWorldSprite(level, sheet, "split", { -0.6127f, -0.0656f, -1.0f }, 10.0f);
+				addWorldSprite(level, sheet, "split", { 0.0438f, -0.0656f, -1.0f }, 10.0f)->translucent = true;
+			});
+			for (const Place& place : c_places)
+			{
+				// Pixels of the image at pixels of the frame, where no other color is within the reach of the filter.
+				const auto isColor = [&](float x, float y, const std::array<uint8_t, 3>& color)
+				{
+					const size_t column = static_cast<size_t>(place.x + x * place.scale);
+					const size_t row = static_cast<size_t>(place.y + y * place.scale);
+					return IsColor(std::span(pixels).subspan((row * c_worldImageSize + column) * c_bytesPerPixel), color);
+				};
+				Check(isColor(0.7f, 0.7f, c_green) && isColor(2.3f, 2.5f, c_green) && isColor(2.3f, 4.3f, c_green) && isColor(3.7f, 2.5f, c_blue) &&
+					isColor(5.3f, 0.7f, c_blue) && isColor(5.3f, 4.3f, c_blue), std::format("{} draws the frame of {}", place.name, sheet).c_str());
+				Check(!isColor(6.3f, 2.5f, c_blue) && !isColor(2.5f, 5.3f, c_green), std::format("{} of {} ends with the frame", place.name, sheet).c_str());
+			}
+		}
+
+		constexpr float c_farDistance = 12.0f;	// Where a pixel of the image covers 0.13, about 1.3 pixels of the frame.
+		constexpr std::array<uint8_t, 3> c_background = { 32, 77, 216 };	// c_worldBackgroundColor.
+		for (const float distance : { c_farDistance, 3.0f * c_farDistance })
+		{
+			const std::vector<std::byte> pixels = draw([&](Scene::Level& level) { addWorldSprite(level, "Sheet.json", "green", { -0.3f, 0.25f, -distance }, 10.0f); });
+			size_t green = 0;
+			size_t other = 0;
+			for (size_t pixel = 0; pixel < pixels.size(); pixel += c_bytesPerPixel)
+			{
+				const std::span<const std::byte> color = std::span(pixels).subspan(pixel);
+				green += IsColor(color, c_green) ? 1 : 0;
+				other += IsColor(color, c_green) || IsColor(color, c_background) ? 0 : 1;
+			}
+			Check(green > 0 && other == 0, std::format("a frame at {} m is only its color: {} pixels of it, {} of others", distance, green, other).c_str());
+		}
+	}
+
+	// An opaque sprite casts the shadow of its own frame: none for the transparent first one.
+	void TestSheetSpriteShadow(RHI::Device& device)
+	{
+		constexpr std::string_view c_sheet = R"({ "format": "CustomEngine.SpriteSheet", "version": 1, "image": "Shadow.texture", "filter": "linear",
+  "frames": [{ "name": "clear", "x": 0, "y": 0, "width": 4, "height": 4, "pivot": [0.5, 0.5] },
+    { "name": "white", "x": 4, "y": 0, "width": 4, "height": 4, "pivot": [0.5, 0.5] }] })";
+		constexpr float c_downAngle = -80.0f * std::numbers::pi_v<float> / 180.0f;	// As in TestRendererShadowCulling, whose scene this is.
+		constexpr size_t c_minShadowPixels = 20;
+		const TemporaryAssets assets;
+		const std::array<Sprites::Image, 2> images = { Sprites::Image{ 4, 4, std::vector<std::byte>(64) },
+			Sprites::Image{ 4, 4, std::vector<std::byte>(64, std::byte{ 255 }) } };
+		assets.Write("Shadow.texture", Textures::SaveTexture(Textures::BuildTexture(images, Textures::TextureUse::Color)));
+		assets.WriteText("Shadow.json", c_sheet);
+		CustomEngine::WorldRenderer renderer(device, c_testTargetFormat, assets.root, {});
+		renderer.SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
+		const auto draw = [&](const char* frame)
+		{
+			Scene::World world;
+			world.AddModule(Spatial::CreateSpatialModule(world, assets.root));
+			Scene::Level& level = world.AddLevel();
+			Scene::GameObject& camera = *level.CreateGameObject("Camera");
+			camera.transform.position = { 0.0f, 2.0f, 0.0f };
+			camera.AddComponent<Scene::CameraComponent>();
+			Scene::GameObject& ground = *level.CreateGameObject("Ground");
+			ground.transform.position = { 0.0f, -1.0f, -6.0f };
+			ground.transform.scale = { 20.0f, 0.2f, 20.0f };
+			ground.AddComponent<Scene::MeshRenderer>();
+			Scene::GameObject& caster = *level.CreateGameObject("Caster");
+			caster.transform.position = { 0.0f, 8.0f, -6.0f };
+			Sprites::SpriteRenderer& sprite = *caster.AddComponent<Sprites::SpriteRenderer>();
+			sprite.sheet = "Shadow.json";
+			sprite.frame = frame;
+			sprite.pixelsPerUnit = 2.0f;	// 2 x 2 m.
+			sprite.billboard = true;
+			Scene::GameObject& light = *level.CreateGameObject("Light");
+			light.transform.rotation = Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 0.0f }, c_downAngle);
+			light.AddComponent<Scene::DirectionalLightComponent>()->castShadows = true;
+			return RenderWorld(device, renderer, world).pixels;
+		};
+		const auto [different, darker] = CountDifferentPixels(draw("white"), draw("clear"));
+		Check(different >= c_minShadowPixels && darker == different, std::format("an opaque sprite casts the shadow of its frame: {} pixels differ, "
+			"{} darker", different, darker).c_str());
+	}
+
+	// Throws a std::runtime_error that has all of the fragments.
+	template <typename TFunction>
+	void CheckThrowsWithAll(TFunction function, std::initializer_list<std::string_view> fragments, const char* expectation,
+		const std::source_location& location = std::source_location::current())
+	{
+		std::string message;
+		try
+		{
+			function();
+		}
+		catch (const std::runtime_error& error)
+		{
+			message = error.what();
+		}
+		Check(std::ranges::all_of(fragments, [&](std::string_view fragment) { return message.find(fragment) != std::string::npos; }),
+			std::format("{}: \"{}\"", expectation, message).c_str(), location);
+	}
+
+	// Sheets whose frames are not the slices of their texture, loaded outside of a frame.
+	void TestSheetErrors(RHI::Device& device)
+	{
+		const TemporaryAssets assets;
+		WriteSheet(assets);
+		const auto writeSheet = [&](std::string_view name, std::string_view image, uint32_t frames, uint32_t width)
+		{
+			std::string json = std::format(R"({{ "format": "CustomEngine.SpriteSheet", "version": 1, "image": "{}", "filter": "linear", "frames": [)", image);
+			for (uint32_t i = 0; i < frames; i++)
+			{
+				json += std::format(R"({}{{ "name": "{}", "x": 0, "y": 0, "width": {}, "height": 16, "pivot": [0, 0] }})", i == 0 ? "" : ", ", i, width);
+			}
+			json += "] }";
+			assets.WriteText(name, json);
+		};
+		CustomEngine::SpritePass pass(device, c_testTargetFormat, RHI::Format::D32Float, RHI::Format::D32Float, {}, assets.root);
+		writeSheet("Fewer.json", "Sheet.texture", 3, 10);
+		CheckThrowsWithAll([&] { pass.GetSheet("Fewer.json"); }, { "The sprite sheet Fewer.json has 3 frames", "the texture Sheet.texture has 4 slices" },
+			"a sheet with fewer frames than the slices of its texture is rejected");
+		writeSheet("Wider.json", "Sheet.texture", 4, 13);
+		CheckThrowsWithAll([&] { pass.GetSheet("Wider.json"); }, { "The sprite sheet Wider.json", "16 x 16 texels", "the texture Sheet.texture", "12 x 16" },
+			"a sheet with wider frames than the slices of its texture is rejected");
+		writeSheet("Same.json", "Sheet.texture", 4, 9);
+		Check(pass.GetSheet("Same.json").image == pass.GetSheet("Sheet.json").image, "two sheets of the same frame sizes share a texture");
+
+		const Sprites::Image image = { 4, 16, std::vector<std::byte>(4 * 16 * c_bytesPerPixel) };
+		assets.Write("Data.texture", Textures::SaveTexture(Textures::BuildTexture(std::span(&image, 1), Textures::TextureUse::Data)));
+		writeSheet("Data.json", "Data.texture", 1, 4);
+		CheckThrowsWithAll([&] { pass.GetSheet("Data.json"); }, { "The texture Data.texture", "does not hold colors" }, "a sheet of linear data is rejected");
+	}
+
 	// The renderer of a world with the particle pass, as the graphics module of the app runs it in Render, each frame into a target
 	// of its own.
 	class ParticleGraphics final : public CustomEngine::GraphicsModule
@@ -2711,6 +3564,8 @@ namespace
 		std::span<const std::unique_ptr<CustomEngine::WorldPass>> GetWorldPasses() const override { return m_renderer.GetPasses(); }
 		void AddTexture(const std::string& name, Sprites::Image image) override { m_renderer.AddTexture(name, image); }
 		void RemoveTexture(const std::string& name) override { m_renderer.RemoveTexture(name); }
+
+		std::vector<std::byte> ReadPixels() const { return ReadTexture(static_cast<RHI::D3D12Device&>(m_device), *m_target.Resource.Get()); }
 
 	private:
 		static constexpr CustomEngine::CreateWorldPassFunction c_passes[] = { &CustomEngine::CreateParticlePass };
@@ -2764,6 +3619,63 @@ namespace
 			return dynamic_cast<const Particles::GpuParticles&>(*graphics->GetWorldPasses()[0]).ReadParticles();
 		}
 	};
+
+	// A particle effect with a texture file draws the whole slice of the cell of its sheet, and rejects a file with another number of
+	// slices than the sheet has cells.
+	void TestParticleSheetTexture(RHI::Device& device)
+	{
+		// One particle of 2 x 2 m that stays where it is, about 30 pixels wide in the image.
+		constexpr std::string_view c_effect = R"({{
+  "format": "CustomEngine.ParticleEffect", "version": 1, "maxParticles": 1,
+  "emitter": {{ "shape": "point" }}, "rate": 0, "bursts": [{{ "time": 0, "count": 1 }}], "duration": 2, "loop": false,
+  "lifetime": [1, 1], "speed": [0, 0], "gravity": 0,
+  "colorOverLife": {{ "interpolation": "linear", "times": [0], "values": [[1, 1, 1, 1]] }},
+  "sizeOverLife": {{ "interpolation": "linear", "times": [0], "values": [2] }},
+  "blend": "translucent", "texture": "Particles/Frames.texture", "sheet": {{ "columns": {}, "rows": 1, "animation": "overLifetime" }},
+  "collision": {{ "enabled": false }}, "depthFade": {{ "enabled": false }}, "castShadows": false
+}})";
+		constexpr int c_framesToSecondCell = 45;	// 0.75 s of its life.
+		const TemporaryAssets assets;
+		std::filesystem::create_directories(assets.root / "Particles");
+		// The first cell is red, the second green on its left half and blue on its right.
+		Sprites::Image image = { 8, 4, {} };
+		for (uint32_t i = 0; i < image.width * image.height; i++)
+		{
+			const std::array<uint8_t, 3>& color = i % image.width < 4 ? c_red : i % image.width < 6 ? c_green : c_blue;
+			image.pixels.insert(image.pixels.end(), { std::byte{ color[0] }, std::byte{ color[1] }, std::byte{ color[2] }, std::byte{ 255 } });
+		}
+		assets.Write("Particles/Frames.png", Sprites::EncodeOpaquePng(image));
+		assets.Write("Particles/Frames.texture", Textures::SaveTexture(TextureConverter::ConvertImage(assets.root, "Particles/Frames.png", "2x1", {})));
+
+		assets.WriteText("Particles/Save.json", std::format(c_effect, 2));
+		{
+			ParticleWorld scene(device, assets.root);
+			scene.Run(c_framesToSecondCell);
+			const std::vector<std::byte> pixels = scene.graphics->ReadPixels();
+			const auto isColor = [&](int x, const std::array<uint8_t, 3>& color)	// At x pixels right of the center.
+			{
+				constexpr int c_center = ParticleGraphics::c_size / 2;
+				const size_t pixel = c_center * ParticleGraphics::c_size + c_center + x;
+				return IsColor(std::span(pixels).subspan(pixel * c_bytesPerPixel), color);
+			};
+			Check(isColor(-12, c_green) && isColor(-6, c_green) && isColor(6, c_blue) && isColor(12, c_blue),
+				"a particle draws the whole slice of the second cell of its sheet");
+		}
+
+		assets.WriteText("Particles/Save.json", std::format(c_effect, 3));
+		Scene::World world;
+		world.AddModule(Particles::CreateParticleModule(assets.root));
+		world.AddLevel().CreateGameObject("Particles")->AddComponent<Particles::ParticleSystem>()->effect = "Particles/Save.json";
+		world.Update(c_frameSeconds);
+		const std::unique_ptr<CustomEngine::WorldPass> pass =
+			CustomEngine::CreateParticlePass(device, c_testTargetFormat, RHI::Format::D32Float, RHI::Format::D32Float, {}, assets.root);
+		const Scene::Camera camera = { {}, { 0.0f, 0.0f, 0.0f, 1.0f } };
+		RHI::CommandList& commandList = device.BeginFrame();
+		CheckThrowsWithAll([&] { pass->Update(commandList, world, camera); }, { "The particle effect Particles/Save.json has a sheet of 3 x 1 frames",
+			"the texture Particles/Frames.texture has 2 slices" }, "a particle effect whose sheet has another number of frames than its texture is rejected");
+		commandList.EndEvent();		// That the update left open.
+		device.SubmitFrame();
+	}
 
 	// Saving and loading a world gives back the particles of its systems on the GPU, which then move as they would have moved,
 	// bit for bit, in the world that saved and in another one.
@@ -2844,6 +3756,12 @@ int main()
 		TestR8Texture(*device);
 		TestDepthTextureArguments(*device);
 		TestDepthTexture(*device);
+		TestTextureArrayArguments(*device);
+		TestTextureArrayContents(*device);
+		TestTextureArraySampling(*device);
+		TestCompressedTextures(*device);
+		TestWrapSamplers(*device);
+		TestAnisotropy(*device);
 		TestComputeArguments(*device);
 		TestComputeWrite(*device);
 		TestDispatchBarriers(*device);
@@ -2857,11 +3775,13 @@ int main()
 			TestParticleSimulation(*device, particlePipelines);
 			TestParticleRandomRanges(*device, particlePipelines);
 			TestParticleSort(*device, particlePipelines);
-			TestParticleDraw(*device, particlePipelines);
+			TestParticleDraw(*device, particlePipelines, false);
+			TestParticleDraw(*device, particlePipelines, true);
 			TestParticleCollision(*device, particlePipelines);
 			TestParticleMeshCollision(*device, particlePipelines);
 			TestParticleDepthFade(*device, particlePipelines);
-			TestParticleShadow(*device, particlePipelines);
+			TestParticleShadow(*device, particlePipelines, false);
+			TestParticleShadow(*device, particlePipelines, true);
 		}
 		{
 			CustomEngine::WorldRenderer renderer(*device, c_testTargetFormat, {}, {});
@@ -2870,6 +3790,12 @@ int main()
 			TestRendererShadowCulling(*device, renderer);
 			TestAddedTexture(*device, renderer);
 		}
+		TestMeshTextures(*device);
+		TestSheetSlices(*device);
+		TestSheetSprites(*device);
+		TestSheetSpriteShadow(*device);
+		TestSheetErrors(*device);
+		TestParticleSheetTexture(*device);
 		TestParticleSaveLoad(*device);
 
 		Check(!device->IsLost(), "the device is not lost");

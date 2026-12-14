@@ -10,9 +10,9 @@ namespace CustomEngine
 {
 	// A course in a level of its own, behind the camera at its start: a floor with a walkable and a too steep slope up to a block
 	// to fall off, a step that the character climbs and a ledge that it does not, a platform that moves and turns, a box to push and
-	// a trigger that logs when something enters it. A capsule character stands on it. C switches the camera between the free camera
-	// and the character, which then walks relative to the camera with the camera controls, jumps with Space and has the camera orbit
-	// it with the look controls.
+	// a trigger that logs when something enters it; and on its left a long floor of repeating tiles, to watch mips and anisotropic
+	// filtering on. A capsule character stands on the course. C switches the camera between the free camera and the character, which
+	// then walks relative to the camera with the camera controls, jumps with Space and has the camera orbit it with the look controls.
 	void CreateCharacterDemo(Scene::World& world, Scene::GameObject& camera);
 
 	// Moves the CharacterController of its game object with gravity and, while the character is controlled, with the input. C

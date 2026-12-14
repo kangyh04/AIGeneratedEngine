@@ -46,6 +46,7 @@ namespace Particles
 		// of the module has, which seeds the random values of the particles, and what the emitter did in the frame. The graphics module
 		// draws nothing for a system without an effect.
 		const std::shared_ptr<const ParticleEffect>& GetEffect() const { return m_effect; }
+		const std::string& GetEffectPath() const { return m_effectPath; }	// That the effect was loaded from, which `effect` can leave.
 		uint64_t GetInstance() const { return m_instance; }
 		const SpawnStep& GetSpawn() const { return m_spawn; }
 		float GetStepSeconds() const { return m_stepSeconds; }	// The time that the particles move in the frame.
@@ -59,7 +60,7 @@ namespace Particles
 		ParticleModule* m_module = nullptr;		// Set once Start has added the system.
 		std::optional<bool> m_playAtStart;		// What Play or Stop chose before Start, instead of playOnStart.
 		std::shared_ptr<const ParticleEffect> m_effect;
-		std::string m_effectPath;	// That m_effect was loaded from, which the property can leave.
+		std::string m_effectPath;
 		uint64_t m_instance = 0;
 		EmitterState m_emitter;
 		SpawnStep m_spawn = {};

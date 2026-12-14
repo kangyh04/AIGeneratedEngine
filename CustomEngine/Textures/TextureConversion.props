@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Texture conversion for the app project: builds TextureConverter first and converts each TextureSource item, a PNG file of colors
+  below Assets\, into a .texture file with mips at the same path below $(OutDir), which sprite sheets and particle effects draw
+  instead of the PNG file. Its metadata says which frames the image has; without any the whole image is one:
+    Sheet  the sprite sheet file, below Assets\ too, whose "image" is the .texture file
+    Grid   "<columns>x<rows>" of the cells of a particle sheet, like 4x2
+  Import it in the ExtensionSettings group of the project.
+  A conversion reads its PNG file and its sprite sheet file and writes only its output, so they are the inputs and outputs of the
+  incremental build and go into the read and write .tlog files, which the up-to-date check of Visual Studio reads
+  (https://learn.microsoft.com/en-us/visualstudio/extensibility/visual-cpp-project-extensibility, "Incremental builds and
+  up-to-date checks").
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <TextureConverterProject>$(MSBuildThisFileDirectory)..\TextureConverter\TextureConverter.vcxproj</TextureConverterProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AvailableItemName Include="TextureSource" />
+    <ProjectReference Include="$(TextureConverterProject)">
+      <Project>{f4c3dfcc-e851-4d83-a577-67f71843f121}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+
+  <Target Name="TextureConverterPath">
+    <MSBuild Projects="$(TextureConverterProject)" Targets="GetTargetPath" Properties="Configuration=$(Configuration);Platform=$(Platform)">
+      <Output TaskParameter="TargetOutputs" PropertyName="TextureConverter" />
+    </MSBuild>
+  </Target>
+
+  <!-- Converts each PNG file that is newer than its output, or whose sprite sheet file is, or every one when the converter or the
+       project file, which holds the metadata, is newer. -->
+  <Target Name="TextureConvert" AfterTargets="Build" DependsOnTargets="TextureConverterPath" Condition="'@(TextureSource)' != ''"
+          Inputs="%(TextureSource.Identity);%(TextureSource.Sheet);$(TextureConverter);$(MSBuildProjectFullPath)"
+          Outputs="$(OutDir)%(TextureSource.RelativeDir)%(TextureSource.Filename).texture">
+    <Exec Command="&quot;$(TextureConverter)&quot; &quot;$(MSBuildProjectDirectory)\Assets&quot; &quot;%(TextureSource.FullPath)&quot; &quot;$(OutDir)Assets&quot; &quot;%(TextureSource.Grid)&quot; &quot;%(TextureSource.Sheet)&quot;" />
+  </Target>
+
+  <!-- The read and write .tlog lines of each PNG file. -->
+  <Target Name="TextureTlogLines" Outputs="%(TextureSource.Identity)" Condition="'@(TextureSource)' != ''">
+    <PropertyGroup>
+      <_TextureOutput>$([System.IO.Path]::GetFullPath('$(OutDir)%(TextureSource.RelativeDir)%(TextureSource.Filename).texture'))</_TextureOutput>
+    </PropertyGroup>
+    <ItemGroup>
+      <_TextureSheet Include="%(TextureSource.Sheet)" />
+      <_TextureReadTlog Include="^%(TextureSource.FullPath);$(TextureConverter);@(_TextureSheet->'%(FullPath)')" />
+      <_TextureWriteTlog Include="^%(TextureSource.FullPath);$(_TextureOutput)" />
+      <_TextureSheet Remove="@(_TextureSheet)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- In the format of masm.targets (_WriteMasmTlogs): full paths in capitals, each source after '^' followed by its files. -->
+  <Target Name="TextureTlogs" AfterTargets="TextureConvert" DependsOnTargets="TextureTlogLines" Condition="'@(TextureSource)' != ''">
+    <WriteLinesToFile File="$(TLogLocation)TextureConvert.read.1u.tlog" Lines="@(_TextureReadTlog->MetaData('Identity')->ToUpperInvariant())"
+                      Overwrite="true" Encoding="Unicode" />
+    <WriteLinesToFile File="$(TLogLocation)TextureConvert.write.1u.tlog" Lines="@(_TextureWriteTlog->MetaData('Identity')->ToUpperInvariant())"
+                      Overwrite="true" Encoding="Unicode" />
+  </Target>
+
+  <!-- Deletes the outputs, also when a failed build left no .tlog files. -->
+  <Target Name="TextureClean" AfterTargets="Clean" Condition="'@(TextureSource)' != ''">
+    <Delete Files="@(TextureSource->'$(OutDir)%(RelativeDir)%(Filename).texture')" />
+  </Target>
+</Project>

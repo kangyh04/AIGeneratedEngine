@@ -91,7 +91,7 @@ namespace CustomEngine
 					auto found = m_instances.find(system->GetInstance());
 					if (found == m_instances.end())
 					{
-						const LoadedEffect& effect = GetEffect(system->GetEffect());
+						const LoadedEffect& effect = GetEffect(*system);
 						std::span<const std::byte> start;
 						if (m_replacement)
 						{
@@ -166,7 +166,7 @@ namespace CustomEngine
 			const LoadedEffect& effect = *draw.instance->effect;
 			if (effect.effect->castShadows)
 			{
-				draw.instance->particles->DrawShadow(commandList, m_pipelines, view, *effect.lifetimeSamples, *effect.texture);
+				draw.instance->particles->DrawShadow(commandList, m_pipelines, view, *effect.lifetimeSamples, *effect.texture->texture);
 			}
 		}
 	}
@@ -182,7 +182,7 @@ namespace CustomEngine
 		for (const DrawItem& draw : m_draws)
 		{
 			const LoadedEffect& effect = *draw.instance->effect;
-			draw.instance->particles->Draw(commandList, m_pipelines, view, *effect.lifetimeSamples, *effect.texture);
+			draw.instance->particles->Draw(commandList, m_pipelines, view, *effect.lifetimeSamples, *effect.texture->texture);
 		}
 		commandList.EndEvent();
 		m_updated = false;
@@ -196,8 +196,9 @@ namespace CustomEngine
 		}
 	}
 
-	const ParticlePass::LoadedEffect& ParticlePass::GetEffect(const std::shared_ptr<const Particles::ParticleEffect>& effect)
+	const ParticlePass::LoadedEffect& ParticlePass::GetEffect(const Particles::ParticleSystem& system)
 	{
+		const std::shared_ptr<const Particles::ParticleEffect>& effect = system.GetEffect();
 		if (const auto found = m_effects.find(effect.get()); found != m_effects.end())
 		{
 			return found->second;
@@ -205,12 +206,15 @@ namespace CustomEngine
 		auto texture = m_textures.find(effect->texture);
 		if (texture == m_textures.end())
 		{
-			const Sprites::Image image = Sprites::LoadPngFile(Scene::AssetFilePath(m_assetRoot, effect->texture), RHI::c_maxTextureSize,
-				Sprites::PngAlpha::Premultiplied);
-			texture = m_textures.emplace(effect->texture, m_device.CreateTexture(image.width, image.height, RHI::Format::R8G8B8A8Srgb,
-				image.pixels, effect->texture.c_str())).first;
+			texture = m_textures.emplace(effect->texture, LoadImageTexture(m_device, m_assetRoot, effect->texture)).first;
 		}
-		LoadedEffect loaded = { effect, CreateLifetimeBuffer(m_device, *effect, "Particle lifetime samples"), texture->second.get() };
+		if (texture->second.frameInSlice && texture->second.sliceCount != effect->sheetColumns * effect->sheetRows)
+		{
+			throw std::runtime_error(std::format("The particle effect {} has a sheet of {} x {} frames, but the texture {} has {} slices: it was "
+				"made with another grid.", system.GetEffectPath(), effect->sheetColumns, effect->sheetRows, effect->texture,
+				texture->second.sliceCount));
+		}
+		LoadedEffect loaded = { effect, CreateLifetimeBuffer(m_device, *effect, "Particle lifetime samples"), &texture->second };
 		return m_effects.emplace(effect.get(), std::move(loaded)).first->second;
 	}
 }

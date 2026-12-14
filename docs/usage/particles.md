@@ -64,7 +64,7 @@ Level·프리팹 파일의 컴포넌트 항목(`Assets\Prefabs\Campfire.json`):
 | `gravity` | 표준 중력(`c_standardGravity`)에 곱하는 배율. 음수면 위로 뜬다 |
 | `colorOverLife`, `sizeOverLife` | 수명 비율(0~1)에 따른 곡선. 클립 곡선과 같은 형식(`interpolation`·`times`·`values`). 색은 선형 RGBA(알파를 미리 곱하지 않음), 크기는 사각형 한 변의 미터 |
 | `blend` | `"translucent"`(반투명, 입자를 먼 것부터 정렬) 또는 `"additive"`(더하기, 정렬 없음) |
-| `texture` | PNG의 에셋 경로. 알파를 미리 곱하지 않은 이미지 |
+| `texture` | 빌드가 PNG로 만든 `.texture`(밉맵 있음, 칸이 여럿이면 `Grid`를 `sheet`와 같게) 또는 PNG(밉 없음)의 에셋 경로. PNG는 알파를 미리 곱하지 않은 이미지다. [usage/textures.md](textures.md) |
 | `sheet` | `columns`·`rows`와 `animation`: `"off"`(첫 칸), `"overLifetime"`(수명 동안 모든 칸), `"framesPerSecond"`(초당 칸 수로 반복, `framesPerSecond` 멤버를 함께 씀). 칸 순서는 왼쪽에서 오른쪽, 위에서 아래 |
 | `collision` | `enabled`. 켜면 `restitution`(반발)·`friction`(마찰), 둘 다 0~1 |
 | `depthFade` | `enabled`. 켜면 `distance`(미터) |
@@ -88,7 +88,7 @@ Level·프리팹 파일의 컴포넌트 항목(`Assets\Prefabs\Campfire.json`):
   "lifetime": [1, 1.8], "speed": [0.2, 0.5], "gravity": -0.05,
   "colorOverLife": { "interpolation": "linear", "times": [0, 1], "values": [[1, 0.6, 0.2, 1], [1, 0.2, 0, 0]] },
   "sizeOverLife": { "interpolation": "linear", "times": [0, 1], "values": [0.02, 0.01] },
-  "blend": "additive", "texture": "Particles/Ember.png",
+  "blend": "additive", "texture": "Particles/Ember.texture",
   "sheet": { "columns": 1, "rows": 1, "animation": "off" },
   "collision": { "enabled": false }, "depthFade": { "enabled": false }, "castShadows": false }
 ```
@@ -102,6 +102,7 @@ Level·프리팹 파일의 컴포넌트 항목(`Assets\Prefabs\Campfire.json`):
 ## 한도와 함정
 
 - 효과 파일이 잘못되면 `ParticleSystem::Start`에서 `std::runtime_error`를 던진다. 메시지는 "Particle effect file <경로>"로 시작하고 위치를 적는다.
+- `.texture`의 칸 수가 `sheet`의 `columns` × `rows`와 다르면 처음 그릴 때 `std::runtime_error`를 던진다(효과와 텍스처 이름을 적는다).
 - 입자는 월드 공간에서 움직인다. 태어난 뒤에는 게임오브젝트를 따라가지 않으므로, 움직이는 횃불은 꼬리를 남긴다.
 - 입자 칸은 `maxParticles`개의 고리다. 차면 가장 오래된 입자를 덮어쓴다. `rate` × 최대 수명 + 버스트가 `maxParticles`보다 크면 입자가 수명 전에 사라진다.
 - 게임오브젝트·조상·Level이 비활성이거나 컴포넌트가 꺼져 있으면, 이미터가 멈추고 입자도 움직이지도 그려지지도 않는다. 입자 칸은 남는다.

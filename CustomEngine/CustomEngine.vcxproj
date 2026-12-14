@@ -98,6 +98,7 @@
     <ClInclude Include="Common\Fingerprint.h" />
     <ClInclude Include="Common\StepTimer.h" />
     <ClInclude Include="Common\Win32Helper.h" />
+    <ClInclude Include="Renderer\ImageTexture.h" />
     <ClInclude Include="Renderer\SpritePass.h" />
     <ClInclude Include="Renderer\UIPass.h" />
     <ClInclude Include="Renderer\WorldPass.h" />
@@ -168,6 +169,8 @@
     <ClInclude Include="Sprites\Sprite.h" />
     <ClInclude Include="Sprites\SpriteOrder.h" />
     <ClInclude Include="Sprites\SpriteSheet.h" />
+    <ClInclude Include="Sprites\Srgb.h" />
+    <ClInclude Include="Textures\TextureFile.h" />
     <ClInclude Include="UI\Button.h" />
     <ClInclude Include="UI\ButtonListener.h" />
     <ClInclude Include="UI\ScreenRect.h" />
@@ -177,6 +180,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="App.cpp" />
+    <ClCompile Include="Renderer\ImageTexture.cpp" />
     <ClCompile Include="Renderer\SpritePass.cpp" />
     <ClCompile Include="Renderer\UIPass.cpp" />
     <ClCompile Include="Renderer\WorldRenderer.cpp" />
@@ -314,6 +318,9 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Sprites\SpriteSheet.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Textures\TextureFile.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="UI\Button.cpp">
