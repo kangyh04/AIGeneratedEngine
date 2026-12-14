@@ -12,6 +12,7 @@
 #include "..\Plugins\Particles\ParticleSystem.h"
 #include "..\Physics\TriangleMesh.h"
 #include "..\Environments\Half.h"
+#include "..\Fonts\FontFile.h"
 #include "..\Meshes\MeshFile.h"
 #include "..\Modules\AppModule.h"
 #include "..\Renderer\MeshPass.h"
@@ -30,12 +31,15 @@
 #include "..\TextureTests\DecodeTexture.h"
 #include "..\Textures\TextureBuilder.h"
 #include "..\UI\Button.h"
+#include "..\UI\Text.h"
 #include "..\UI\UIModule.h"
 
 #include <objbase.h>
 
+#include "BackgroundMeshShader.h"
 #include "BufferQuadMeshShader.h"
 #include "DepthReadPixelShader.h"
+#include "MultisampledDepthReadPixelShader.h"
 #include "ParticleMeshShader.h"
 #include "ParticlePixelShader.h"
 #include "ParticleShadowPixelShader.h"
@@ -43,6 +47,7 @@
 #include "ParticleSortKeysComputeShader.h"
 #include "ParticleSortStepComputeShader.h"
 #include "ParticleSpawnComputeShader.h"
+#include "ResolvePixelShader.h"
 #include "ReverseAddComputeShader.h"
 #include "SampleDepthPixelShader.h"
 #include "SampleTextureArrayPixelShader.h"
@@ -563,7 +568,7 @@ namespace
 		native.GetNative().CreateRenderTargetView(resource.Get(), nullptr, view);
 		RHI::D3D12Texture target(resource, view);
 
-		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, 1, "Test depth buffer");
 		const std::unique_ptr<RHI::GraphicsPipeline> pipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
 			std::as_bytes(std::span(g_SpritePixelShader)), targetFormat, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::Off,
 			RHI::CullMode::None }, "Test texel pipeline");
@@ -742,7 +747,7 @@ namespace
 		native.GetNative().CreateRenderTargetView(resource.Get(), nullptr, view);
 		RHI::D3D12Texture target(resource, view);
 
-		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(width, c_height, RHI::Format::D32Float, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(width, c_height, RHI::Format::D32Float, 1, "Test depth buffer");
 		const std::unique_ptr<RHI::GraphicsPipeline> pipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
 			std::as_bytes(std::span(g_SampleTexturePixelShader)), c_targetFormat, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::Off,
 			RHI::CullMode::None }, "Test sample pipeline");
@@ -888,7 +893,7 @@ namespace
 			"a pipeline with a render target and without a pixel shader throws");
 
 		const std::unique_ptr<RHI::DepthTexture> depthTexture = device.CreateDepthTexture(1, 1, 2, c_format, "Test depth texture");
-		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(1, 1, c_format, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(1, 1, c_format, 1, "Test depth buffer");
 		RHI::CommandList& commandList = device.BeginFrame();
 		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*depthTexture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget); },
 			"a depth texture that becomes a render target throws");
@@ -975,7 +980,7 @@ namespace
 			"Test depth texture");
 		const std::unique_ptr<RHI::GraphicsPipeline> depthPipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
 			{}, std::nullopt, c_depthFormat, RHI::BlendMode::None, RHI::DepthMode::TestAndWrite, RHI::CullMode::None }, "Test depth pipeline");
-		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(width, c_height, c_depthFormat, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(width, c_height, c_depthFormat, 1, "Test depth buffer");
 		const std::unique_ptr<RHI::GraphicsPipeline> samplePipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
 			std::as_bytes(std::span(g_SampleDepthPixelShader)), c_targetFormat, c_depthFormat, RHI::BlendMode::None, RHI::DepthMode::Off,
 			RHI::CullMode::None }, "Test depth sample pipeline");
@@ -1049,7 +1054,8 @@ namespace
 
 	constexpr RHI::Format c_testTargetFormat = RHI::Format::R8G8B8A8Unorm;
 
-	TestRenderTarget CreateRenderTarget(RHI::D3D12Device& device, uint32_t width, uint32_t height, const RHI::Color& clearColor)
+	TestRenderTarget CreateRenderTarget(RHI::D3D12Device& device, uint32_t width, uint32_t height, const RHI::Color& clearColor,
+		RHI::Format format = c_testTargetFormat)
 	{
 		D3D12_HEAP_PROPERTIES heap = {};
 		heap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -1059,7 +1065,7 @@ namespace
 		desc.Height = height;
 		desc.DepthOrArraySize = 1;
 		desc.MipLevels = 1;
-		desc.Format = RHI::ToNative(c_testTargetFormat);
+		desc.Format = RHI::ToNative(format);
 		desc.SampleDesc.Count = 1;
 		desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 		D3D12_CLEAR_VALUE clearValue = { desc.Format, { clearColor.Red, clearColor.Green, clearColor.Blue, clearColor.Alpha } };
@@ -1107,7 +1113,7 @@ namespace
 		constexpr RHI::Color c_clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
 		const TestRenderTarget target = CreateRenderTarget(native, width, c_height, c_clearColor);
-		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(width, c_height, RHI::Format::D32Float, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(width, c_height, RHI::Format::D32Float, 1, "Test depth buffer");
 		const std::unique_ptr<RHI::GraphicsPipeline> pipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
 			std::as_bytes(std::span(g_SampleTextureArrayPixelShader)), c_testTargetFormat, RHI::Format::D32Float, RHI::BlendMode::None,
 			RHI::DepthMode::Off, RHI::CullMode::None }, "Test array sample pipeline");
@@ -1540,7 +1546,7 @@ namespace
 			"a writable buffer with too much data throws");
 		Check(device.CreateWritableBuffer(RHI::c_maxBufferStride, c_largestCount, {}, "Test") != nullptr, "the largest writable buffer works");
 		CheckThrows<std::invalid_argument>([&] { device.CreateComputePipeline({}, "Test"); }, "a compute pipeline without a shader throws");
-		CheckThrows<std::invalid_argument>([&] { device.CreateDepthBuffer(1, 1, RHI::Format::R8G8B8A8Unorm, "Test"); },
+		CheckThrows<std::invalid_argument>([&] { device.CreateDepthBuffer(1, 1, RHI::Format::R8G8B8A8Unorm, 1, "Test"); },
 			"a depth buffer of a color format throws");
 
 		const std::unique_ptr<RHI::WritableBuffer> buffer = device.CreateWritableBuffer(c_stride, 1, {}, "Test writable buffer");
@@ -1679,7 +1685,7 @@ namespace
 		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
 		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 		const TestRenderTarget target = CreateRenderTarget(native, c_columns, c_rows, clearColor);
-		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_columns, c_rows, RHI::Format::D32Float, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_columns, c_rows, RHI::Format::D32Float, 1, "Test depth buffer");
 		const BufferQuadConstants drawConstants = { colors->GetBindlessIndex(), c_columns };
 
 		RHI::CommandList& commandList = device.BeginFrame();
@@ -1750,7 +1756,7 @@ namespace
 		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
 		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, clearColor);
-		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, 1, "Test depth buffer");
 		const std::array<std::byte, c_bytesPerPixel> white = { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
 		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(1, 1, 1, 1, RHI::Format::R8G8B8A8Unorm, white, "Test white texture");
 		const std::unique_ptr<RHI::GraphicsPipeline> opaquePipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
@@ -1819,6 +1825,260 @@ namespace
 			"draws test a read only depth buffer while their pixel shader reads it, and keep what the render target held");
 	}
 
+	// The pipeline that averages the samples of a multisampled texture into a target of the format, and its draw.
+	std::unique_ptr<RHI::GraphicsPipeline> CreateResolvePipeline(RHI::Device& device, RHI::Format format)
+	{
+		return device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_BackgroundMeshShader)), std::as_bytes(std::span(g_ResolvePixelShader)),
+			format, std::nullopt, RHI::BlendMode::None, RHI::DepthMode::Off, RHI::CullMode::None }, "Test resolve pipeline");
+	}
+
+	void DrawResolve(RHI::CommandList& commandList, const RHI::GraphicsPipeline& pipeline, const RHI::Texture& samples)
+	{
+		const uint32_t texture = samples.GetBindlessIndex();	// Matches ResolveDrawConstants in ResolvePixelShader.hlsl.
+		commandList.SetPipeline(pipeline);
+		commandList.SetDrawConstants(std::as_bytes(std::span(&texture, 1)));
+		commandList.DispatchMesh(1);
+	}
+
+	void TestMultisampleArguments(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 4;
+		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+		for (const uint32_t count : { 0u, 2u, 8u })
+		{
+			CheckThrows<std::invalid_argument>([&] { device.CreateDepthBuffer(c_size, c_size, RHI::Format::D32Float, count, "Test"); },
+				"a depth buffer with another sample count than 1 and c_multisampleCount throws");
+		}
+		for (const RHI::Format format : { RHI::Format::D32Float, RHI::Format::R16G16B16A16Float, RHI::Format::BC7Srgb })
+		{
+			CheckThrows<std::invalid_argument>([&] { device.CreateMultisampledTexture(c_size, c_size, format, clearColor, "Test"); },
+				"a multisampled texture of another format than 8 bit colors throws");
+		}
+		const auto create = [&]
+		{
+			return device.CreateMultisampledTexture(c_size, c_size, c_testTargetFormat, clearColor, "Test multisampled texture");
+		};
+		device.WaitForGpu();
+		std::unique_ptr<RHI::Texture> samples = create();
+		const uint32_t index = samples->GetBindlessIndex();
+		samples.reset();
+		device.WaitForGpu();
+		samples = create();
+		Check(samples->GetBindlessIndex() == index, "a destroyed multisampled texture gives its index back after the GPU is done");
+
+		const TestRenderTarget target = CreateRenderTarget(static_cast<RHI::D3D12Device&>(device), c_size, c_size, clearColor);
+		CheckThrows<std::invalid_argument>([&] { target.Texture->GetBindlessIndex(); }, "an image of a swap chain has no index");
+		CheckThrows<std::invalid_argument>([&] { device.ReadTexture(*samples); }, "ReadTexture of a multisampled texture throws");
+
+		RHI::GraphicsPipelineDesc desc = { {}, std::as_bytes(std::span(g_SpriteMeshShader)), std::as_bytes(std::span(g_SpritePixelShader)),
+			c_testTargetFormat, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::TestAndWrite, RHI::CullMode::None };
+		desc.SampleCount = 2;
+		CheckThrows<std::invalid_argument>([&] { device.CreateGraphicsPipeline(desc, "Test"); },
+			"a pipeline with another sample count than 1 and c_multisampleCount throws");
+		desc.SampleCount = 1;
+		desc.DepthFormat = std::nullopt;
+		for (const RHI::DepthMode depth : { RHI::DepthMode::TestAndWrite, RHI::DepthMode::TestOnly })
+		{
+			desc.Depth = depth;
+			CheckThrows<std::invalid_argument>([&] { device.CreateGraphicsPipeline(desc, "Test"); }, "a pipeline that tests depth without a depth format throws");
+		}
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*samples, RHI::TextureState::RenderTarget, RHI::TextureState::Present); },
+			"a multisampled texture that is presented throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget,
+			RHI::TextureState::PixelShaderRead); }, "an image of a swap chain that shaders read throws");
+		device.SubmitFrame();
+	}
+
+	// Draws a white shape with slanted sides on black, averages its samples if there are several, and then draws a gray quad into a
+	// corner of the result, without a depth buffer. The sides have the linear averages of black and white samples, encoded to sRGB.
+	void TestMultisampledEdges(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr uint32_t c_size = 32;
+		constexpr uint32_t c_cornerSize = 4;
+		constexpr RHI::Format c_format = RHI::Format::R8G8B8A8Srgb;
+		constexpr uint8_t c_half = 188;	// 1/2 encoded to sRGB.
+		constexpr std::array<uint8_t, 3> c_partial = { 137, c_half, 225 };	// 1/4, 1/2 and 3/4.
+		constexpr int c_tolerance = 1;
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const bool multisampled = sampleCount > 1;
+		const RHI::Color black = { 0.0f, 0.0f, 0.0f, 1.0f };
+		const TestRenderTarget target = CreateRenderTarget(native, c_size, c_size, black, c_format);
+		const std::unique_ptr<RHI::Texture> samples = multisampled ?
+			device.CreateMultisampledTexture(c_size, c_size, c_format, black, "Test multisampled texture") : nullptr;
+		RHI::Texture& scene = multisampled ? *samples : *target.Texture;
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_size, c_size, RHI::Format::D32Float, sampleCount,
+			"Test depth buffer");
+		const std::array<std::byte, c_bytesPerPixel> white = { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(1, 1, 1, 1, RHI::Format::R8G8B8A8Unorm, white, "Test white texture");
+		RHI::GraphicsPipelineDesc desc = { {}, std::as_bytes(std::span(g_SpriteMeshShader)), std::as_bytes(std::span(g_SpritePixelShader)),
+			c_format, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::TestAndWrite, RHI::CullMode::None };
+		desc.SampleCount = sampleCount;
+		const std::unique_ptr<RHI::GraphicsPipeline> shapePipeline = device.CreateGraphicsPipeline(desc, "Test shape pipeline");
+		const std::unique_ptr<RHI::GraphicsPipeline> resolvePipeline = CreateResolvePipeline(device, c_format);
+		desc.DepthFormat = std::nullopt;
+		desc.Depth = RHI::DepthMode::Off;
+		desc.SampleCount = 1;
+		const std::unique_ptr<RHI::GraphicsPipeline> cornerPipeline = device.CreateGraphicsPipeline(desc, "Test pipeline without depth");
+
+		SpriteDrawConstants constants =
+		{
+			// Leaves out the corner at the top left.
+			.transform = { { 0.9f, 0.5f, 0.0f, -0.7f }, { -0.3f, -1.2f, 0.0f, 0.75f }, { 0.0f, 0.0f, 0.0f, 0.5f }, { 0.0f, 0.0f, 0.0f, 1.0f } },
+			.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+			.color = { 1.0f, 1.0f, 1.0f, 1.0f },
+			.texture = texture->GetBindlessIndex(),
+			.textureSampler = RHI::c_pointClampSampler,
+		};
+		RHI::CommandList& commandList = device.BeginFrame();
+		commandList.TextureBarrier(scene, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(scene, black, *depthBuffer);
+		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(c_size), static_cast<float>(c_size) });
+		commandList.SetScissorRect({ 0, 0, c_size, c_size });
+		commandList.SetPipeline(*shapePipeline);
+		commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+		commandList.DispatchMesh(1);
+		commandList.EndRendering();
+		if (multisampled)
+		{
+			commandList.TextureBarrier(*samples, RHI::TextureState::RenderTarget, RHI::TextureState::PixelShaderRead);
+			commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+			commandList.BeginRendering(*target.Texture);
+			DrawResolve(commandList, *resolvePipeline, *samples);
+			commandList.EndRendering();
+		}
+		commandList.BeginRendering(*target.Texture);
+		commandList.SetScissorRect({ 0, 0, c_cornerSize, c_cornerSize });
+		commandList.SetPipeline(*cornerPipeline);
+		constants.transform[0][0] = 2.0f;
+		constants.transform[0][1] = 0.0f;
+		constants.transform[0][3] = -1.0f;
+		constants.transform[1][0] = 0.0f;
+		constants.transform[1][1] = -2.0f;
+		constants.transform[1][3] = 1.0f;
+		std::fill_n(constants.color, 3, 0.5f);
+		commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+		commandList.DispatchMesh(1);
+		commandList.EndRendering();
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+
+		const std::vector<std::byte> pixels = ReadTexture(native, *target.Resource.Get());
+		const auto isGray = [&](size_t pixel, int value)
+		{
+			return std::all_of(pixels.begin() + pixel * c_bytesPerPixel, pixels.begin() + pixel * c_bytesPerPixel + 3,
+				[&](std::byte channel) { return std::abs(static_cast<int>(channel) - value) <= c_tolerance; });
+		};
+		size_t blacks = 0;
+		size_t whites = 0;
+		std::array<size_t, c_partial.size()> partials = {};
+		size_t others = 0;
+		bool corner = true;
+		for (size_t pixel = 0; pixel < size_t{ c_size } * c_size; pixel++)
+		{
+			if (pixel % c_size < c_cornerSize && pixel / c_size < c_cornerSize)
+			{
+				corner = corner && isGray(pixel, c_half);
+				continue;
+			}
+			const auto partial = std::ranges::find_if(c_partial, [&](uint8_t value) { return isGray(pixel, value); });
+			if (partial != c_partial.end())
+			{
+				partials[partial - c_partial.begin()]++;
+			}
+			else
+			{
+				(isGray(pixel, 0) ? blacks : isGray(pixel, c_opaque) ? whites : others)++;
+			}
+		}
+		Check(corner, "a draw without a depth buffer covers its corner");
+		Check(blacks > 0 && whites > 0 && others == 0 && std::ranges::all_of(partials, [&](size_t count) { return (count > 0) == multisampled; }),
+			std::format("with {} samples the shape has {} black, {} white and {}, {} and {} pixels of 1/4, 1/2 and 3/4 in linear color, and {} others",
+				sampleCount, blacks, whites, partials[0], partials[1], partials[2], others).c_str());
+	}
+
+	// Draws depths into a depth buffer with several samples, then one quad that tests against them without writing while its pixel
+	// shader reads the samples. The first two pixels have one depth each, the others two, half of the samples each.
+	void TestMultisampledDepthRead(RHI::Device& device)
+	{
+		constexpr uint32_t c_width = 4;
+		constexpr uint32_t c_height = 1;
+		constexpr float c_drawDepth = 0.5f;
+		// The depths of the samples on the left and on the right half of each pixel.
+		constexpr std::array<std::array<float, 2>, c_width> c_sceneDepths = { { { 0.25f, 0.25f }, { 0.75f, 0.75f }, { 0.25f, 0.75f }, { 0.75f, 0.875f } } };
+		// The blue of the depths where they hide the quad, and the smallest and the largest depth of the pixel where the quad shows.
+		constexpr std::array<uint8_t, c_width * c_bytesPerPixel> c_expected = { 0, 0, 255, 255, 191, 191, 0, 255, 32, 96, 128, 255, 191, 223, 0, 255 };
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, clearColor);
+		const std::unique_ptr<RHI::Texture> samples = device.CreateMultisampledTexture(c_width, c_height, c_testTargetFormat, clearColor,
+			"Test multisampled texture");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float,
+			RHI::c_multisampleCount, "Test multisampled depth buffer");
+		const std::array<std::byte, c_bytesPerPixel> white = { std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 }, std::byte{ 255 } };
+		const std::unique_ptr<RHI::SampledTexture> texture = device.CreateTextureArray(1, 1, 1, 1, RHI::Format::R8G8B8A8Unorm, white, "Test white texture");
+		RHI::GraphicsPipelineDesc desc = { {}, std::as_bytes(std::span(g_SpriteMeshShader)), std::as_bytes(std::span(g_SpritePixelShader)),
+			c_testTargetFormat, RHI::Format::D32Float, RHI::BlendMode::None, RHI::DepthMode::TestAndWrite, RHI::CullMode::None };
+		desc.SampleCount = RHI::c_multisampleCount;
+		const std::unique_ptr<RHI::GraphicsPipeline> opaquePipeline = device.CreateGraphicsPipeline(desc, "Test opaque pipeline");
+		desc.PixelShader = std::as_bytes(std::span(g_MultisampledDepthReadPixelShader));
+		desc.Depth = RHI::DepthMode::TestOnly;
+		const std::unique_ptr<RHI::GraphicsPipeline> readPipeline = device.CreateGraphicsPipeline(desc, "Test depth read pipeline");
+		const std::unique_ptr<RHI::GraphicsPipeline> resolvePipeline = CreateResolvePipeline(device, c_testTargetFormat);
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		commandList.TextureBarrier(*samples, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		commandList.BeginRendering(*samples, clearColor, *depthBuffer);
+		commandList.SetViewport({ 0.0f, 0.0f, static_cast<float>(c_width), static_cast<float>(c_height) });
+		commandList.SetScissorRect({ 0, 0, c_width, c_height });
+		commandList.SetPipeline(*opaquePipeline);
+		constexpr uint32_t c_halves = 2 * c_width;
+		for (uint32_t half = 0; half < c_halves; half++)
+		{
+			constexpr float c_halfWidth = 2.0f / c_halves;
+			const SpriteDrawConstants constants =
+			{
+				.transform = { { c_halfWidth, 0.0f, 0.0f, half * c_halfWidth - 1.0f }, { 0.0f, -2.0f, 0.0f, 1.0f },
+					{ 0.0f, 0.0f, 0.0f, c_sceneDepths[half / 2][half % 2] }, { 0.0f, 0.0f, 0.0f, 1.0f } },
+				.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+				.color = { 0.0f, 0.0f, 1.0f, 1.0f },
+				.texture = texture->GetBindlessIndex(),
+				.textureSampler = RHI::c_pointClampSampler,
+			};
+			commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+			commandList.DispatchMesh(1);
+		}
+		commandList.EndRendering();
+
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead);
+		commandList.BeginRendering(*samples, *depthBuffer);
+		commandList.SetPipeline(*readPipeline);
+		const DepthReadDrawConstants constants =
+		{
+			.transform = { { 2.0f, 0.0f, 0.0f, -1.0f }, { 0.0f, -2.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, c_drawDepth }, { 0.0f, 0.0f, 0.0f, 1.0f } },
+			.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f },
+			.depthBuffer = depthBuffer->GetBindlessIndex(),
+		};
+		commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+		commandList.DispatchMesh(1);
+		commandList.EndRendering();
+
+		commandList.TextureBarrier(*samples, RHI::TextureState::RenderTarget, RHI::TextureState::PixelShaderRead);
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.BeginRendering(*target.Texture);
+		DrawResolve(commandList, *resolvePipeline, *samples);
+		commandList.EndRendering();
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+		Check(PixelsAre(ReadTexture(native, *target.Resource.Get()), c_expected),
+			"draws test the samples of a read only depth buffer while their pixel shader reads all of them");
+	}
+
 	// Barriers, dispatches and BeginRendering throw between BeginRendering and EndRendering and work outside, and the frame still
 	// finishes. A frame that ends between them leaves nothing to the next frame.
 	void TestRenderingScope(RHI::Device& device)
@@ -1827,7 +2087,7 @@ namespace
 		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
 		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 		const TestRenderTarget target = CreateRenderTarget(native, c_size, c_size, clearColor);
-		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_size, c_size, RHI::Format::D32Float, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_size, c_size, RHI::Format::D32Float, 1, "Test depth buffer");
 		const std::unique_ptr<RHI::DepthTexture> depthTexture = device.CreateDepthTexture(c_size, c_size, 1, RHI::Format::D32Float,
 			"Test depth texture");
 		const std::unique_ptr<RHI::WritableBuffer> buffer = device.CreateWritableBuffer(sizeof(uint32_t), 1, {}, "Test writable buffer");
@@ -1852,6 +2112,8 @@ namespace
 			"a clearing BeginRendering between BeginRendering and EndRendering throws");
 		CheckThrows<std::invalid_argument>([&] { commandList.BeginRendering(*target.Texture, *depthBuffer); },
 			"a read only BeginRendering between BeginRendering and EndRendering throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.BeginRendering(*target.Texture); },
+			"a BeginRendering without depth between BeginRendering and EndRendering throws");
 		CheckThrows<std::invalid_argument>([&] { commandList.BeginRendering(*depthTexture, 0); },
 			"a depth texture BeginRendering between BeginRendering and EndRendering throws");
 		commandList.EndRendering();
@@ -1966,7 +2228,7 @@ namespace
 			std::as_bytes(std::span(g_ParticleSimulateComputeShader)), std::as_bytes(std::span(g_ParticleSortKeysComputeShader)),
 			std::as_bytes(std::span(g_ParticleSortStepComputeShader)), std::as_bytes(std::span(g_ParticleMeshShader)),
 			std::as_bytes(std::span(g_ParticlePixelShader)), std::as_bytes(std::span(g_ParticleShadowPixelShader)) }, c_testTargetFormat,
-			RHI::Format::D32Float, RHI::Format::D32Float, c_noBias);
+			RHI::Format::D32Float, 1, RHI::Format::D32Float, c_noBias);
 	}
 
 	// Particles that spawn at the emitter and do not move or fall, which the tests change.
@@ -2279,7 +2541,7 @@ namespace
 		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
 		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, clearColor);
-		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, 1, "Test depth buffer");
 		// The clip space is the world: x from -1 to 1 across the pixels, depth 0.5.
 		const CustomEngine::ParticleView view = { c_noTransform, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, nullptr, 0.0f, 0.0f };
 
@@ -2660,7 +2922,7 @@ namespace
 
 		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, clearColor);
-		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, 1, "Test depth buffer");
 		// The camera is at the origin and looks along -z, so the projection is the view projection.
 		const CustomEngine::ParticleView view = { Math::PerspectiveFovRH(c_fieldOfView, static_cast<float>(c_width) / c_height, c_nearZ, c_farZ),
 			{ 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, depthBuffer.get(), c_nearZ, c_farZ };
@@ -2763,7 +3025,7 @@ namespace
 
 		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 		const TestRenderTarget target = CreateRenderTarget(native, width, c_height, clearColor);
-		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(width, c_height, c_depthFormat, "Test depth buffer");
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(width, c_height, c_depthFormat, 1, "Test depth buffer");
 		const std::unique_ptr<RHI::GraphicsPipeline> samplePipeline = device.CreateGraphicsPipeline({ {}, std::as_bytes(std::span(g_SpriteMeshShader)),
 			std::as_bytes(std::span(g_SampleDepthPixelShader)), c_testTargetFormat, c_depthFormat, RHI::BlendMode::None, RHI::DepthMode::Off,
 			RHI::CullMode::None }, "Test depth sample pipeline");
@@ -2907,7 +3169,7 @@ namespace
 		constexpr uint32_t c_height = 3;
 		const RHI::Color first = { 1.0f, 0.0f, 0.2f, 0.4f };
 		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, first);
-		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float,
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, 1,
 			"Test read back depth buffer");
 		ClearRenderTarget(device, *target.Texture, RHI::TextureState::Undefined, first, *depthBuffer);
 		const RHI::TexturePixels firstPixels = device.ReadTexture(*target.Texture);
@@ -3179,7 +3441,7 @@ namespace
 		writeTexture("Up.texture", solid({ 128, 218, 218 }), Textures::TextureUse::Normal);
 		writeTexture("Down.texture", solid({ 128, 37, 218 }), Textures::TextureUse::Normal);
 
-		CustomEngine::WorldRenderer renderer(device, c_testTargetFormat, assets.root, {});
+		CustomEngine::WorldRenderer renderer(device, c_testTargetFormat, 1, assets.root, {});
 		renderer.SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
 		const auto draw = [&](const Meshes::MeshData& mesh, std::string_view name, const std::optional<Math::Quaternion>& light)
 		{
@@ -3248,7 +3510,7 @@ namespace
 			Scene::World world;
 			Scene::GameObject& quad = *world.AddLevel().CreateGameObject("Quad");
 			quad.AddComponent<Scene::MeshRenderer>()->mesh = name;
-			CustomEngine::MeshPass pass(device, c_testTargetFormat, RHI::Format::D32Float, RHI::Format::D32Float, {}, assets.root);
+			CustomEngine::MeshPass pass(device, c_testTargetFormat, RHI::Format::D32Float, 1, RHI::Format::D32Float, {}, assets.root);
 			std::string message;
 			try
 			{
@@ -3357,7 +3619,7 @@ namespace
 	{
 		const TemporaryAssets assets;
 		WriteSheet(assets);
-		CustomEngine::WorldRenderer renderer(device, c_testTargetFormat, assets.root, {});
+		CustomEngine::WorldRenderer renderer(device, c_testTargetFormat, 1, assets.root, {});
 		renderer.SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
 		const auto draw = [&](auto build)
 		{
@@ -3445,6 +3707,237 @@ namespace
 		}
 	}
 
+	// What an image drawn with several samples in each pixel has at the pixels of the same image drawn with one.
+	struct SampledImage
+	{
+		size_t inside = 0;		// Pixels whose neighbors have nearly their color, so that no side of anything is near.
+		size_t changed = 0;		// Those of them that differ.
+		size_t between = 0;		// The other pixels with a color of neither side.
+		size_t outside = 0;		// And those beyond the colors around them, as of a bright or a dark band.
+	};
+
+	SampledImage CompareSampledImage(std::span<const std::byte> once, std::span<const std::byte> sampled, uint32_t size)
+	{
+		constexpr int c_nearly = 12;	// The colors of a cube change from pixel to pixel.
+		SampledImage result;
+		for (uint32_t y = 1; y + 1 < size; y++)
+		{
+			for (uint32_t x = 1; x + 1 < size; x++)
+			{
+				const size_t pixel = (size_t{ y } * size + x) * c_bytesPerPixel;
+				bool inside = true;
+				bool between = false;
+				bool outside = false;
+				for (size_t channel = pixel; channel < pixel + 3; channel++)
+				{
+					int low = 255;
+					int high = 0;
+					for (const size_t row : { channel - size_t{ size } * c_bytesPerPixel, channel, channel + size_t{ size } * c_bytesPerPixel })
+					{
+						for (const size_t neighbor : { row - c_bytesPerPixel, row, row + c_bytesPerPixel })
+						{
+							low = std::min(low, static_cast<int>(once[neighbor]));
+							high = std::max(high, static_cast<int>(once[neighbor]));
+						}
+					}
+					const int value = static_cast<int>(sampled[channel]);
+					inside = inside && high - low <= c_nearly;
+					between = between || (value > low + c_nearly && value < high - c_nearly);
+					outside = outside || value < low - c_nearly || value > high + c_nearly;
+				}
+				if (inside)
+				{
+					result.inside++;
+					result.changed += std::equal(once.begin() + pixel, once.begin() + pixel + c_bytesPerPixel, sampled.begin() + pixel) ? 0 : 1;
+				}
+				else
+				{
+					result.between += between && !outside ? 1 : 0;
+					result.outside += outside ? 1 : 0;
+				}
+			}
+		}
+		return result;
+	}
+
+	// Worlds drawn with 1 sample and with several: several smooth the sides of cubes and of cut out sprites, also around holes, and
+	// leave what is away from them and what lies over the world, in pixels of the window, as it is.
+	void TestMultisampledWorld(RHI::Device& device)
+	{
+		constexpr float c_turn = 0.3f;	// About the axis of the view, so that sides are slanted in the image.
+		constexpr Math::Vector3 c_viewAxis = { 0.0f, 0.0f, 1.0f };
+		constexpr size_t c_minSidePixels = 80;	// The shapes here have about 200 pixels at their sides.
+		const TemporaryAssets assets;
+		CustomEngine::WorldRenderer onceRenderer(device, c_testTargetFormat, 1, assets.root, {});
+		CustomEngine::WorldRenderer sampledRenderer(device, c_testTargetFormat, RHI::c_multisampleCount, assets.root, {});
+		// Each again with a new size, which replaces the textures of the first.
+		for (CustomEngine::WorldRenderer* const renderer : { &onceRenderer, &sampledRenderer })
+		{
+			renderer->SetOutputSize(c_worldImageSize / 2, c_worldImageSize / 2, c_worldImageSize / 2, c_worldImageSize / 2);
+			renderer->SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
+		}
+		struct Images
+		{
+			std::vector<std::byte> once;
+			std::vector<std::byte> sampled;
+		};
+		const auto draw = [&](auto build)
+		{
+			Scene::World world;
+			world.AddModule(CustomEngine::CreateNullInputModule());
+			world.AddModule(UI::CreateUIModule(world));
+			world.AddModule(Spatial::CreateSpatialModule(world, assets.root));
+			Scene::Level& level = world.AddLevel();
+			level.CreateGameObject("Camera")->AddComponent<Scene::CameraComponent>();
+			build(level);
+			Images images;
+			images.once = RenderWorld(device, onceRenderer, world).pixels;
+			images.sampled = RenderWorld(device, sampledRenderer, world).pixels;
+			return images;
+		};
+		const auto addCube = [&](Scene::Level& level, const Math::Vector3& position)
+		{
+			Scene::GameObject& cube = *level.CreateGameObject("Cube");
+			cube.transform.position = position;
+			cube.transform.rotation = Math::QuaternionFromAxisAngle(c_viewAxis, c_turn);
+			cube.AddComponent<Scene::MeshRenderer>();
+		};
+		const auto addSprite = [&](Scene::Level& level, const char* sheet, const char* frame, float pixelsPerUnit)
+		{
+			Scene::GameObject& gameObject = *level.CreateGameObject("World sprite");
+			gameObject.transform.position = { 0.0f, 0.0f, -1.0f };
+			gameObject.transform.rotation = Math::QuaternionFromAxisAngle(c_viewAxis, c_turn);
+			Sprites::SpriteRenderer& sprite = *gameObject.AddComponent<Sprites::SpriteRenderer>();
+			sprite.sheet = sheet;
+			sprite.frame = frame;
+			sprite.pixelsPerUnit = pixelsPerUnit;
+			return &sprite;
+		};
+
+		{
+			const Images images = draw([&](Scene::Level& level)
+			{
+				addCube(level, { 0.3f, 0.2f, -2.0f });
+				level.CreateGameObject("Light")->AddComponent<Scene::DirectionalLightComponent>();
+			});
+			const SampledImage cube = CompareSampledImage(images.once, images.sampled, c_worldImageSize);
+			Check(cube.between >= c_minSidePixels && cube.outside == 0 && cube.inside > 0 && cube.changed == 0, std::format("several samples smooth "
+				"the sides of a cube: {} pixels between the colors beside them, {} beyond; {} of {} others changed", cube.between, cube.outside,
+				cube.changed, cube.inside).c_str());
+		}
+
+		// What lies over the world, with a cube below it in the image.
+		{
+			// Every character takes the one glyph, whose outline goes through it at an angle.
+			Fonts::FontData font = { .emPixels = 16, .ascent = 14.0f, .descent = -2.0f, .lineHeight = 18.0f, .edgeValue = 0.5f, .valuePerTexel = 0.0625f,
+				.atlasWidth = 16, .atlasHeight = 16, .glyphs = { { Fonts::c_notdefCodepoint, 12.0f, 0, -14, 0, 0, 16, 16 } } };
+			for (int i = 0; i < 16 * 16; i++)
+			{
+				font.atlas.push_back(static_cast<uint8_t>(std::clamp(128 + 8 * (2 * (i % 16) - i / 16 - 8), 0, 255)));
+			}
+			assets.Write("Test.font", Fonts::SaveFont(font));
+			WriteSheet(assets);
+			struct Place
+			{
+				const char* name;
+				uint32_t x;
+			};
+			constexpr std::array<Place, 3> c_places = { { { "a screen sprite", 4 }, { "a button", 46 }, { "a text", 86 } } };
+			constexpr uint32_t c_placeSize = 36;
+			constexpr uint32_t c_top = 4;
+			const Images images = draw([&](Scene::Level& level)
+			{
+				addCube(level, { 0.0f, -1.2f, -2.0f });
+				Sprites::ScreenSprite& screen = *level.CreateGameObject("Screen sprite")->AddComponent<Sprites::ScreenSprite>();
+				screen.sheet = "Png.json";
+				screen.frame = "split";
+				screen.position = { c_places[0].x + 0.3f, c_top + 0.3f };
+				screen.scale = 5.3f;
+				const auto addRect = [&](const Place& place)
+				{
+					Scene::GameObject& gameObject = *level.CreateGameObject(place.name);
+					UI::ScreenRect& rect = *gameObject.AddComponent<UI::ScreenRect>();
+					rect.position = { static_cast<float>(place.x), c_top };
+					rect.size = { c_placeSize, c_placeSize };
+					return &gameObject;
+				};
+				UI::Button& button = *addRect(c_places[1])->AddComponent<UI::Button>();
+				button.sheet = "Png.json";
+				button.frame = "split";
+				button.normalColor = { 1.0f, 1.0f, 1.0f, 0.5f };
+				UI::Text& text = *addRect(c_places[2])->AddComponent<UI::Text>();
+				text.font = "Test.font";
+				text.text = "ab\nc";
+			});
+			const SampledImage cube = CompareSampledImage(images.once, images.sampled, c_worldImageSize);
+			Check(cube.between >= c_minSidePixels, "several samples smooth the cube below what lies over the world");
+			for (const Place& place : c_places)
+			{
+				size_t drawn = 0;
+				size_t changed = 0;
+				for (uint32_t y = c_top; y < c_top + c_placeSize; y++)
+				{
+					for (uint32_t x = place.x; x < place.x + c_placeSize; x++)
+					{
+						const size_t pixel = (size_t{ y } * c_worldImageSize + x) * c_bytesPerPixel;
+						drawn += std::equal(images.once.begin() + pixel, images.once.begin() + pixel + 3, images.once.begin()) ? 0 : 1;
+						changed += std::equal(images.once.begin() + pixel, images.once.begin() + pixel + c_bytesPerPixel, images.sampled.begin() + pixel) ? 0 : 1;
+					}
+				}
+				Check(drawn >= c_minSidePixels && changed == 0, std::format("several samples leave the {} pixels of {} as they are: {} changed", drawn,
+					place.name, changed).c_str());
+			}
+		}
+
+		// A pixel art frame of 8 x 8 cells, red and green in turn, with a hole of 2 x 2 cells in the middle.
+		{
+			constexpr uint32_t c_cells = 8;
+			Sprites::Image image = { c_cells, c_cells, {} };
+			for (uint32_t y = 0; y < c_cells; y++)
+			{
+				for (uint32_t x = 0; x < c_cells; x++)
+				{
+					const bool hole = (x == 3 || x == 4) && (y == 3 || y == 4);
+					const std::array<uint8_t, 3>& color = (x + y) % 2 == 0 ? c_red : c_green;
+					image.pixels.insert(image.pixels.end(), { std::byte{ color[0] }, std::byte{ color[1] }, std::byte{ color[2] }, std::byte(hole ? 0 : 255) });
+				}
+			}
+			assets.Write("Cells.texture", Textures::SaveTexture(Textures::BuildTexture(std::span(&image, 1), Textures::TextureUse::Color)));
+			assets.WriteText("Cells.json", R"({ "format": "CustomEngine.SpriteSheet", "version": 1, "image": "Cells.texture", "filter": "point",
+  "frames": [{ "name": "cells", "x": 0, "y": 0, "width": 8, "height": 8, "pivot": [0.5, 0.5] }] })");
+			const Images images = draw([&](Scene::Level& level) { addSprite(level, "Cells.json", "cells", c_cells); });
+			const SampledImage cells = CompareSampledImage(images.once, images.sampled, c_worldImageSize);
+			Check(cells.between >= c_minSidePixels && cells.outside == 0 && cells.inside > 0 && cells.changed == 0, std::format("several samples leave "
+				"the cells of pixel art as they are: {} pixels between two colors, {} beyond; {} of {} others changed", cells.between, cells.outside,
+				cells.changed, cells.inside).c_str());
+
+			// Around the hole, 2 cells of 11 pixels wide. Only the background has blue.
+			constexpr uint32_t c_holeReach = 18;
+			size_t holeSides = 0;
+			for (uint32_t y = c_worldImageSize / 2 - c_holeReach; y < c_worldImageSize / 2 + c_holeReach; y++)
+			{
+				for (uint32_t x = c_worldImageSize / 2 - c_holeReach; x < c_worldImageSize / 2 + c_holeReach; x++)
+				{
+					const int blue = static_cast<int>(images.sampled[(size_t{ y } * c_worldImageSize + x) * c_bytesPerPixel + 2]);
+					holeSides += blue > 20 && blue < 200 ? 1 : 0;
+				}
+			}
+			Check(holeSides >= c_minSidePixels / 2, std::format("several samples smooth the sides of a hole in a sprite: {} pixels", holeSides).c_str());
+		}
+
+		// The frame touches a red one in its image. Red at its sides would come from there.
+		assets.WriteText("Point.json", R"({ "format": "CustomEngine.SpriteSheet", "version": 1, "image": "Sheet.png", "filter": "point",
+  "frames": [{ "name": "green", "x": 8, "y": 0, "width": 6, "height": 5, "pivot": [0.5, 0.5] }] })");
+		for (const bool translucent : { false, true })
+		{
+			const Images images = draw([&](Scene::Level& level) { addSprite(level, "Point.json", "green", 8.0f)->translucent = translucent; });
+			const SampledImage frame = CompareSampledImage(images.once, images.sampled, c_worldImageSize);
+			Check(frame.between >= c_minSidePixels && frame.outside == 0 && frame.changed == 0, std::format("several samples smooth the sides of {} "
+				"sprite without the colors of the frame beside it: {} pixels between the colors beside them, {} beyond; {} others changed",
+				translucent ? "a translucent" : "an opaque", frame.between, frame.outside, frame.changed).c_str());
+		}
+	}
+
 	// An opaque sprite casts the shadow of its own frame: none for the transparent first one.
 	void TestSheetSpriteShadow(RHI::Device& device)
 	{
@@ -3458,7 +3951,7 @@ namespace
 			Sprites::Image{ 4, 4, std::vector<std::byte>(64, std::byte{ 255 }) } };
 		assets.Write("Shadow.texture", Textures::SaveTexture(Textures::BuildTexture(images, Textures::TextureUse::Color)));
 		assets.WriteText("Shadow.json", c_sheet);
-		CustomEngine::WorldRenderer renderer(device, c_testTargetFormat, assets.root, {});
+		CustomEngine::WorldRenderer renderer(device, c_testTargetFormat, 1, assets.root, {});
 		renderer.SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
 		const auto draw = [&](const char* frame)
 		{
@@ -3522,7 +4015,7 @@ namespace
 			json += "] }";
 			assets.WriteText(name, json);
 		};
-		CustomEngine::SpritePass pass(device, c_testTargetFormat, RHI::Format::D32Float, RHI::Format::D32Float, {}, assets.root);
+		CustomEngine::SpritePass pass(device, c_testTargetFormat, RHI::Format::D32Float, 1, RHI::Format::D32Float, {}, assets.root);
 		writeSheet("Fewer.json", "Sheet.texture", 3, 10);
 		CheckThrowsWithAll([&] { pass.GetSheet("Fewer.json"); }, { "The sprite sheet Fewer.json has 3 frames", "the texture Sheet.texture has 4 slices" },
 			"a sheet with fewer frames than the slices of its texture is rejected");
@@ -3545,9 +4038,9 @@ namespace
 	public:
 		static constexpr uint32_t c_size = 64;
 
-		ParticleGraphics(RHI::Device& device, const std::filesystem::path& assetRoot) :
+		ParticleGraphics(RHI::Device& device, const std::filesystem::path& assetRoot, uint32_t sampleCount) :
 			m_device(device),
-			m_renderer(device, c_testTargetFormat, assetRoot, c_passes),
+			m_renderer(device, c_testTargetFormat, sampleCount, assetRoot, c_passes),
 			m_target(CreateRenderTarget(static_cast<RHI::D3D12Device&>(device), c_size, c_size, c_worldBackgroundColor))
 		{
 			m_renderer.SetOutputSize(c_size, c_size, c_size, c_size);
@@ -3591,19 +4084,20 @@ namespace
 	{
 		Scene::World world;
 		ParticleGraphics* graphics;
+		Scene::Level* level;
 
-		ParticleWorld(RHI::Device& device, const std::filesystem::path& assetRoot)
+		ParticleWorld(RHI::Device& device, const std::filesystem::path& assetRoot, uint32_t sampleCount = 1)
 		{
-			auto created = std::make_unique<ParticleGraphics>(device, assetRoot);
+			auto created = std::make_unique<ParticleGraphics>(device, assetRoot, sampleCount);
 			graphics = created.get();
 			world.AddModule(std::move(created));
 			world.AddModule(Particles::CreateParticleModule(assetRoot));
-			world.AddModule(Spatial::CreateSpatialModule(world, {}));
-			Scene::Level& level = world.AddLevel();
-			Scene::GameObject& camera = *level.CreateGameObject("Camera");
+			world.AddModule(Spatial::CreateSpatialModule(world, assetRoot));
+			level = &world.AddLevel();
+			Scene::GameObject& camera = *level->CreateGameObject("Camera");
 			camera.transform.position = { 0.0f, 0.0f, 3.0f };
 			camera.AddComponent<Scene::CameraComponent>();
-			level.CreateGameObject("Particles")->AddComponent<Particles::ParticleSystem>()->effect = "Particles/Save.json";
+			level->CreateGameObject("Particles")->AddComponent<Particles::ParticleSystem>()->effect = "Particles/Save.json";
 		}
 
 		void Run(int frames)
@@ -3668,13 +4162,88 @@ namespace
 		world.AddLevel().CreateGameObject("Particles")->AddComponent<Particles::ParticleSystem>()->effect = "Particles/Save.json";
 		world.Update(c_frameSeconds);
 		const std::unique_ptr<CustomEngine::WorldPass> pass =
-			CustomEngine::CreateParticlePass(device, c_testTargetFormat, RHI::Format::D32Float, RHI::Format::D32Float, {}, assets.root);
+			CustomEngine::CreateParticlePass(device, c_testTargetFormat, RHI::Format::D32Float, 1, RHI::Format::D32Float, {}, assets.root);
 		const Scene::Camera camera = { {}, { 0.0f, 0.0f, 0.0f, 1.0f } };
 		RHI::CommandList& commandList = device.BeginFrame();
 		CheckThrowsWithAll([&] { pass->Update(commandList, world, camera); }, { "The particle effect Particles/Save.json has a sheet of 3 x 1 frames",
 			"the texture Particles/Frames.texture has 2 slices" }, "a particle effect whose sheet has another number of frames than its texture is rejected");
 		commandList.EndEvent();		// That the update left open.
 		device.SubmitFrame();
+	}
+
+	// A particle that fades near what is behind it, drawn with 1 sample and with several: the same away from the sides of objects,
+	// and without a faint band along the side of an object before it.
+	void TestMultisampledParticleFade(RHI::Device& device)
+	{
+		// A particle of 2 x 2 m that stays 3 m before the camera and that a wall 0.6 m behind it fades to 0.6.
+		constexpr std::string_view c_effect = R"({
+  "format": "CustomEngine.ParticleEffect", "version": 1, "maxParticles": 1,
+  "emitter": { "shape": "point" }, "rate": 0, "bursts": [{ "time": 0, "count": 1 }], "duration": 2, "loop": false,
+  "lifetime": [1, 1], "speed": [0, 0], "gravity": 0,
+  "colorOverLife": { "interpolation": "linear", "times": [0], "values": [[1, 1, 1, 1]] },
+  "sizeOverLife": { "interpolation": "linear", "times": [0], "values": [2] },
+  "blend": "translucent", "texture": "Particles/White.png", "sheet": { "columns": 1, "rows": 1, "animation": "off" },
+  "collision": { "enabled": false }, "depthFade": { "enabled": true, "distance": 1 }, "castShadows": false
+})";
+		constexpr float c_turn = 0.3f;
+		constexpr size_t c_minSidePixels = 80;	// The sides here have about 250 pixels.
+		const TemporaryAssets assets;
+		std::filesystem::create_directories(assets.root / "Particles");
+		assets.WriteText("Particles/Save.json", c_effect);
+		assets.Write("Particles/White.png", Sprites::EncodeOpaquePng({ 2, 2, std::vector<std::byte>(16, std::byte{ 255 }) }));
+		const auto writeQuad = [&](std::string_view name, const Math::Vector3& color)
+		{
+			assets.Write(name, Meshes::SaveMesh(ViewQuad({ .baseColor = { 0.0f, 0.0f, 0.0f, 1.0f }, .roughness = 1.0f, .emissive = color }, 1.0f)));
+		};
+		writeQuad("Green.mesh", { 0.0f, 1.0f, 0.0f });
+		writeQuad("Blue.mesh", { 0.0f, 0.0f, 1.0f });
+		const auto draw = [&](uint32_t sampleCount)
+		{
+			ParticleWorld scene(device, assets.root, sampleCount);
+			// The quads of the files are 1.4 m wide and high, 1 m before their origin.
+			const auto addQuad = [&](const char* mesh, const Math::Vector3& position, const Math::Vector3& scale)
+			{
+				Scene::GameObject& quad = *scene.level->CreateGameObject(mesh);
+				quad.transform.position = position;
+				quad.transform.rotation = Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, c_turn);
+				quad.transform.scale = scale;
+				quad.AddComponent<Scene::MeshRenderer>()->mesh = mesh;
+			};
+			addQuad("Blue.mesh", { -1.0f, 0.0f, 0.4f }, { 1.4f, 2.0f, 1.0f });	// The wall, behind the left half of the particle.
+			addQuad("Green.mesh", { 0.35f, 0.0f, 2.0f }, { 0.2f, 1.5f, 1.0f });	// A bar 1 m before the particle.
+			scene.Run(2);
+			return scene.graphics->ReadPixels();
+		};
+		const std::vector<std::byte> once = draw(1);
+		const std::vector<std::byte> sampled = draw(RHI::c_multisampleCount);
+		const SampledImage image = CompareSampledImage(once, sampled, ParticleGraphics::c_size);
+		Check(image.between >= c_minSidePixels && image.inside > 0 && image.changed == 0, std::format("several samples draw a fading particle as one "
+			"does away from the sides of objects: {} pixels between two colors; {} of {} others changed", image.between, image.changed,
+			image.inside).c_str());
+
+		// The red of the pixels around the bar where it hides the white particle: that of the bar, of the particle or of an average of
+		// their samples. Samples of a faint band would have less, toward the background.
+		constexpr uint32_t c_top = 20;
+		constexpr uint32_t c_bottom = 44;
+		constexpr uint32_t c_left = 35;
+		constexpr uint32_t c_right = 45;
+		constexpr int c_bar = 13;	// What the green bar reflects of the surroundings.
+		constexpr int c_tolerance = 2;
+		std::array<size_t, RHI::c_multisampleCount + 1> averages = {};
+		size_t others = 0;
+		for (uint32_t y = c_top; y < c_bottom; y++)
+		{
+			for (uint32_t x = c_left; x < c_right; x++)
+			{
+				const int red = static_cast<int>(sampled[(size_t{ y } * ParticleGraphics::c_size + x) * c_bytesPerPixel]);
+				const int uncovered = ((red - c_bar) * static_cast<int>(RHI::c_multisampleCount) + (255 - c_bar) / 2) / (255 - c_bar);
+				const int average = c_bar + (255 - c_bar) * uncovered / static_cast<int>(RHI::c_multisampleCount);
+				(std::abs(red - average) <= c_tolerance ? averages[uncovered] : others)++;
+			}
+		}
+		Check(others == 0 && averages.front() > 0 && averages[1] > 0 && averages[3] > 0 && averages.back() > 0, std::format("a fading particle has "
+			"no faint band beside an object before it: {} pixels of other colors, {}, {}, {}, {} and {} with 0 to 4 samples of the particle", others,
+			averages[0], averages[1], averages[2], averages[3], averages[4]).c_str());
 	}
 
 	// Saving and loading a world gives back the particles of its systems on the GPU, which then move as they would have moved,
@@ -3767,6 +4336,10 @@ int main()
 		TestDispatchBarriers(*device);
 		TestComputeToMesh(*device);
 		TestDepthRead(*device);
+		TestMultisampleArguments(*device);
+		TestMultisampledEdges(*device, 1);
+		TestMultisampledEdges(*device, RHI::c_multisampleCount);
+		TestMultisampledDepthRead(*device);
 		TestRenderingScope(*device);
 		TestReadBack(*device);
 		TestPipelines(*device);
@@ -3784,7 +4357,7 @@ int main()
 			TestParticleShadow(*device, particlePipelines, true);
 		}
 		{
-			CustomEngine::WorldRenderer renderer(*device, c_testTargetFormat, {}, {});
+			CustomEngine::WorldRenderer renderer(*device, c_testTargetFormat, 1, {}, {});
 			renderer.SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
 			TestRendererCulling(*device, renderer);
 			TestRendererShadowCulling(*device, renderer);
@@ -3794,8 +4367,10 @@ int main()
 		TestSheetSlices(*device);
 		TestSheetSprites(*device);
 		TestSheetSpriteShadow(*device);
+		TestMultisampledWorld(*device);
 		TestSheetErrors(*device);
 		TestParticleSheetTexture(*device);
+		TestMultisampledParticleFade(*device);
 		TestParticleSaveLoad(*device);
 
 		Check(!device->IsLost(), "the device is not lost");

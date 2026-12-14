@@ -31,8 +31,10 @@ namespace CustomEngine
 			uint32_t specularMipCount;
 		};
 
-		// The device must outlive the pass. Environments name their files by asset paths below the root.
-		EnvironmentPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, std::filesystem::path assetRoot);
+		// The device must outlive the pass. The sample count is that of the render target and the depth buffer. Environments name their
+		// files by asset paths below the root.
+		EnvironmentPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount,
+			std::filesystem::path assetRoot);
 
 		// The environment that Scene::FindEnvironment returns, which throws for one that it rejects.
 		Lighting GetLighting(const Scene::World& world);

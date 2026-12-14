@@ -35,6 +35,10 @@ namespace RHI
 	// Most array slices of a texture that both APIs accept: Vulkan 1.3 guarantees maxImageArrayLayers 256, Direct3D 12 2048.
 	constexpr uint32_t c_maxTextureSlices = 256;
 
+	// Samples in each pixel of a multisampled render target or depth buffer: besides 1, the only count that Vulkan 1.3 guarantees for
+	// them, also when shaders read them (framebufferColorSampleCounts, sampledImageColorSampleCounts and those of depth).
+	constexpr uint32_t c_multisampleCount = 4;
+
 	// What a sampler reads at texture coordinates outside 0 to 1: the image again, its edge, or the image again with every other
 	// copy mirrored.
 	enum class TextureWrap : uint32_t
@@ -95,12 +99,13 @@ namespace RHI
 	enum class TextureState
 	{
 		// Only as the state before: the contents are lost, but earlier GPU work on the texture still finishes first.
-		// New depth buffers, depth textures and acquired swap chain images are in this state.
+		// New depth buffers, depth textures, multisampled textures and acquired swap chain images are in this state.
 		Undefined,
 		RenderTarget,
 		DepthWrite,
+		// Only for an image of a swap chain.
 		Present,
-		// Read by pixel shaders. Only for a DepthTexture.
+		// Read by pixel shaders. Only for a DepthTexture and a multisampled Texture.
 		PixelShaderRead,
 		// Tested by draws that do not write it while pixel shaders read it. Only for a DepthBuffer.
 		DepthRead,

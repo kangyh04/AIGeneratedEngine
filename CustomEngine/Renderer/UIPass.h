@@ -25,10 +25,9 @@ namespace CustomEngine
 		static constexpr uint32_t c_maxQuadsPerFrame = 8192;
 
 		// The device and the sprite pass must outlive the pass. Fonts are named by asset paths below the root.
-		UIPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, std::filesystem::path assetRoot,
-			SpritePass& sprites);
+		UIPass(RHI::Device& device, RHI::Format renderTargetFormat, std::filesystem::path assetRoot, SpritePass& sprites);
 
-		// After the screen sprites, without depth, at pixels of a window of this client size, whatever the size of the render
+		// After the screen sprites, without a depth buffer, at pixels of a window of this client size, whatever the size of the render
 		// target: the buttons and the texts by the order of their ScreenRect, of equal orders by the order of their game objects,
 		// and on a game object the buttons before the texts.
 		void Draw(RHI::CommandList& commandList, const Scene::World& world, uint32_t windowWidth, uint32_t windowHeight);

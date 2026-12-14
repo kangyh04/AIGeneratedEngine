@@ -80,8 +80,8 @@ namespace CustomEngine
 		}
 
 		std::unique_ptr<RHI::GraphicsPipeline> CreatePipeline(RHI::Device& device, std::span<const std::byte> meshShader,
-			std::span<const std::byte> pixelShader, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::BlendMode blend,
-			RHI::DepthMode depth, const char* name)
+			std::span<const std::byte> pixelShader, RHI::Format renderTargetFormat, std::optional<RHI::Format> depthFormat, RHI::BlendMode blend,
+			RHI::DepthMode depth, uint32_t sampleCount, const char* name)
 		{
 			return device.CreateGraphicsPipeline({
 				.MeshShader = meshShader,
@@ -90,23 +90,25 @@ namespace CustomEngine
 				.DepthFormat = depthFormat,
 				.Blend = blend,
 				.Depth = depth,
-				.Cull = RHI::CullMode::None }, name);
+				.Cull = RHI::CullMode::None,
+				.SampleCount = sampleCount }, name);
 		}
 	}
 
-	SpritePass::SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::Format shadowFormat,
-		const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot) :
+	SpritePass::SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount,
+		RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot) :
 		m_device(device),
 		m_assetRoot(std::move(assetRoot))
 	{
 		const std::vector<std::byte> meshShader = ReadData(L"SpriteMeshShader.cso");
 		const std::vector<std::byte> pixelShader = ReadData(L"SpritePixelShader.cso");
-		m_opaquePipeline = CreatePipeline(device, meshShader, pixelShader, renderTargetFormat, depthFormat, RHI::BlendMode::None,
-			RHI::DepthMode::TestAndWrite, "Opaque sprite pipeline");
+		const std::vector<std::byte> cutoutPixelShader = ReadData(L"SpriteCutoutPixelShader.cso");
+		m_opaquePipeline = CreatePipeline(device, meshShader, cutoutPixelShader, renderTargetFormat, depthFormat, RHI::BlendMode::None,
+			RHI::DepthMode::TestAndWrite, sampleCount, "Opaque sprite pipeline");
 		m_translucentPipeline = CreatePipeline(device, meshShader, pixelShader, renderTargetFormat, depthFormat,
-			RHI::BlendMode::PremultipliedAlpha, RHI::DepthMode::TestOnly, "Translucent sprite pipeline");
-		m_screenPipeline = CreatePipeline(device, meshShader, pixelShader, renderTargetFormat, depthFormat,
-			RHI::BlendMode::PremultipliedAlpha, RHI::DepthMode::Off, "Screen sprite pipeline");
+			RHI::BlendMode::PremultipliedAlpha, RHI::DepthMode::TestOnly, sampleCount, "Translucent sprite pipeline");
+		m_screenPipeline = CreatePipeline(device, meshShader, pixelShader, renderTargetFormat, {}, RHI::BlendMode::PremultipliedAlpha,
+			RHI::DepthMode::Off, 1, "Screen sprite pipeline");
 		// No culling, as for the other sprites: a sprite that is not a billboard may show the light its back.
 		const std::vector<std::byte> shadowPixelShader = ReadData(L"SpriteShadowPixelShader.cso");
 		m_shadowPipeline = device.CreateGraphicsPipeline({

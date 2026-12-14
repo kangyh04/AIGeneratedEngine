@@ -114,15 +114,22 @@
 
 **텍스처와 샘플러.** 셰이더가 읽는 텍스처는 밉이 없는 2D(`CreateTexture`), 밉이 있는 2D 배열(`CreateTextureArray`, 슬라이스가 하나여도 `Texture2DArray`로 읽는다), 밉이 있는 큐브(`CreateCubeTexture`, 면 순서는 `c_cubeFaces`)이고, 크기는 `c_maxTextureSize`까지다. 넘기는 바이트의 순서는 `RHI\TextureLayout.h`가 정본이다. 형식은 색이면 `R8G8B8A8Srgb`·`BC7Srgb`, 그 밖의 0~1 데이터면 `R8G8B8A8Unorm`·`BC7Unorm`(한 채널이면 `R8Unorm`, 두 채널이면 `BC5Unorm`), 0~1 밖의 값이면 `R16G16B16A16Float`·`R16G16Float`이다. BC 형식은 밉 0의 너비·높이가 4의 배수여야 한다. 큐브에서 방향이 면·텍셀을 고르는 방식은 Vulkan의 큐브 면 선택을 따른다([rhi-mapping.md](rhi-mapping.md)). `Srgb` 텍스처는 샘플링할 때 빨강·초록·파랑을 필터 전에 선형으로 풀고 알파는 그대로 둔다. 만들 때 픽셀을 복사하고, 그 뒤에 제출한 프레임은 배리어 없이 읽는다. 렌더 타깃·배리어에 쓰는 `Texture`와는 다른 클래스다. 샘플러는 디바이스가 만드는 고정 세트(점·선형·깊이 비교, u·v 반복 방식마다 하나인 비등방)이고, 번호는 `RHI\Types.h`의 상수와 `AnisotropicSampler`가 정본이다. 샘플러를 만드는 인터페이스는 없다.
 
-**CPU로 읽기.** `ReadBuffer`(쓰기 버퍼 전체)와 `ReadTexture`(`Present` 상태인 밉 하나짜리 2D 텍스처, 패딩 없는 행)는 지금까지 제출한 작업의 결과를 CPU로 복사한다. 부를 때마다 GPU를 기다리므로 매 프레임 부르는 용도가 아니다. `BeginFrame`과 `SubmitFrame` 사이에서는 `std::invalid_argument`, 디바이스를 잃으면 `std::runtime_error`다. 스왑체인 이미지는 `SubmitFrame`과 `Present` 사이에 읽는다. `Present` 뒤에는 내용이 보장되지 않는다.
+**CPU로 읽기.** `ReadBuffer`(쓰기 버퍼 전체)와 `ReadTexture`(`Present` 상태인 밉·표본이 하나인 2D 텍스처, 패딩 없는 행)는 지금까지 제출한 작업의 결과를 CPU로 복사한다. 부를 때마다 GPU를 기다리므로 매 프레임 부르는 용도가 아니다. `BeginFrame`과 `SubmitFrame` 사이에서는 `std::invalid_argument`, 디바이스를 잃으면 `std::runtime_error`다. 스왑체인 이미지는 `SubmitFrame`과 `Present` 사이에 읽는다. `Present` 뒤에는 내용이 보장되지 않는다.
 
 **깊이 텍스처.** 깊이를 쓴 뒤 셰이더가 읽는 텍스처(그림자 맵)는 `DepthTexture`(`CreateDepthTexture`)다. 슬라이스 배열이고(슬라이스 수 상한 `c_maxTextureSlices`), `BeginRendering`이 슬라이스 하나를 지우고 깊이 대상으로 묶는다. 셰이더는 바인드리스 번호로 `Texture2DArray<float>`를 받아 깊이 비교 샘플러로 읽는다. 상태는 `Undefined`·`DepthWrite`·`PixelShaderRead`만 쓰고, 배리어는 모든 슬라이스에 한 번에 건다. 화면용 깊이 버퍼(`CreateDepthBuffer`)와는 다른 클래스다.
 
-**깊이 버퍼.** 화면 그리기의 깊이는 `DepthBuffer`(`CreateDepthBuffer`, `D32Float`)다. 상태는 `Undefined`·`DepthWrite`·`DepthRead`다. `DepthWrite`에서는 `BeginRendering(rt, 지우기 색, depth)`가 지우고 시험·쓰기를 한다. `DepthRead`에서는 `BeginRendering(rt, depth)`가 지우지 않고 묶으며, 그리기는 깊이를 시험만 하고(`TestOnly`·`Off`) 픽셀 셰이더가 같은 깊이를 바인드리스 번호로 `Texture2D<float>`로 읽는다(깊이 페이드).
+**깊이 버퍼.** 화면 그리기의 깊이는 `DepthBuffer`(`CreateDepthBuffer`, `D32Float`)다. 상태는 `Undefined`·`DepthWrite`·`DepthRead`다. `DepthWrite`에서는 `BeginRendering(rt, 지우기 색, depth)`가 지우고 시험·쓰기를 한다. `DepthRead`에서는 `BeginRendering(rt, depth)`가 지우지 않고 묶으며, 그리기는 깊이를 시험만 하고(`TestOnly`·`Off`) 픽셀 셰이더가 같은 깊이를 바인드리스 번호로 `Texture2D<float>`(표본이 여럿이면 `Texture2DMS<float>`)로 읽는다(깊이 페이드).
+
+**멀티샘플.** 픽셀마다 표본이 `c_multisampleCount`개인 렌더 타깃(`CreateMultisampledTexture`, `Texture`)과 깊이 버퍼(`CreateDepthBuffer`의 표본 수)다.
+- 표본 수는 1과 `c_multisampleCount`만 받는다. 두 API가 모든 GPU에 보장하는 수다. 파이프라인의 `SampleCount`는 그리는 대상의 표본 수와 같아야 한다.
+- 멀티샘플 `Texture`의 상태는 `Undefined`·`RenderTarget`·`PixelShaderRead`다. 픽셀 셰이더가 바인드리스 번호로 `Texture2DMS<float4>`를 읽어 평균 낸다. 고정 resolve 함수는 없다. 스왑체인 이미지는 sRGB가 뷰에만 있어서 고정 resolve가 선형 평균을 내지 못하고, 깊이 형식의 resolve 지원은 Direct3D 12 문서끼리 어긋나기 때문이다.
+- 스왑체인 이미지도 같은 `Texture`지만 상태가 `Undefined`·`RenderTarget`·`Present`이고, 셰이더가 읽지 않으며(번호를 물으면 예외) 표본이 늘 하나다.
+- 픽셀 셰이더는 픽셀마다 한 번 실행되고, `sample`로 받는 입력이 있으면 덮인 표본마다 실행된다.
+- 만들 때 적은 지우기 색으로 지운다. Direct3D 12는 다른 색이면 느리고 디버그 레이어가 경고한다.
 
 **색 공간.** 셰이더는 선형 값으로 계산한다. 스왑체인 형식은 이미지를 렌더 타깃으로 쓸 때의 형식이고, 파이프라인 `RenderTargetFormat`에도 같은 값을 넣는다. 백 버퍼 `B8G8R8A8Srgb`는 셰이더 출력과 지우기 색을 sRGB로 인코딩해 저장하고, 섞기는 선형에서 한다. 엔진의 색 값(컴포넌트 속성, 코드 상수, 메시 파일 기본색)은 선형이고, sRGB로 저장되는 것은 이미지와 백 버퍼뿐이다.
 
-**파이프라인 상태.** 섞기(`None`·`PremultipliedAlpha`), 깊이(`TestAndWrite`·`TestOnly`·`Off`, 비교는 less), 컬링(`Back`·`None`), 깊이 바이어스(상수·기울기 배율·clamp, 쓰지 않으면 0)는 desc에 기본값 없이 적는다. 렌더 타깃 형식은 비울 수 있고(깊이만 쓰는 파이프라인), 렌더 타깃이 있으면 픽셀 셰이더가 있어야 한다. 렌더 타깃이 없는 파이프라인의 픽셀 셰이더는 픽셀을 버리기만 하고 색을 내지 않는다(`SV_Target`을 내면 Direct3D 12 디버그 레이어가 경고한다. [rhi-mapping.md](rhi-mapping.md)). 채우기, 앞면 방향, 깊이 비교는 고정이다.
+**파이프라인 상태.** 섞기(`None`·`PremultipliedAlpha`), 깊이(`TestAndWrite`·`TestOnly`·`Off`, 비교는 less), 컬링(`Back`·`None`), 깊이 바이어스(상수·기울기 배율·clamp, 쓰지 않으면 0)는 desc에 기본값 없이 적는다. 렌더 타깃 형식은 비울 수 있고(깊이만 쓰는 파이프라인), 렌더 타깃이 있으면 픽셀 셰이더가 있어야 한다. 깊이 형식도 비울 수 있고(`BeginRendering(rt)`로 깊이 버퍼 없이 그리는 파이프라인), 그때 깊이는 `Off`여야 한다. 표본 수는 적지 않으면 1이다. 렌더 타깃이 없는 파이프라인의 픽셀 셰이더는 픽셀을 버리기만 하고 색을 내지 않는다(`SV_Target`을 내면 Direct3D 12 디버그 레이어가 경고한다. [rhi-mapping.md](rhi-mapping.md)). 채우기, 앞면 방향, 깊이 비교는 고정이다.
 
 **상태와 배리어.** 텍스처 상태(`TextureState`: `RenderTarget`, `DepthWrite`, `Present` 등)와 쓰기 버퍼 상태(`BufferState`: `ComputeReadWrite`, `ShaderRead`)는 RHI의 열거형으로 표현하고 호출하는 쪽이 전·후 상태를 적는다. 백엔드는 열거형 하나를 자기 API의 동기화 단계·접근·레이아웃으로 바꾸는 표를 하나 가진다. 자동 상태 추적은 하지 않는다.
 - 같은 쓰기 버퍼를 잇는 디스패치 사이에는 `ComputeReadWrite → ComputeReadWrite` 배리어로 앞 쓰기를 보이게 한다. 프레임마다 처음 쓰는 버퍼에는 배리어가 필요 없다.

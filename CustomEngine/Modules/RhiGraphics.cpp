@@ -111,8 +111,9 @@ namespace CustomEngine
 		{
 		public:
 			// The window must outlive the module.
-			RhiGraphics(HWND window, std::filesystem::path assetRoot, std::span<const CreateWorldPassFunction> worldPasses) :
+			RhiGraphics(HWND window, uint32_t sampleCount, std::filesystem::path assetRoot, std::span<const CreateWorldPassFunction> worldPasses) :
 				m_window(window),
+				m_sampleCount(sampleCount),
 				m_assetRoot(std::move(assetRoot)),
 				m_worldPasses(worldPasses.begin(), worldPasses.end())
 			{
@@ -263,7 +264,7 @@ namespace CustomEngine
 				m_device = RHI::CreateD3D12Device(LogValidationMessage);
 				Log("Graphics adapter {}", m_device->GetAdapterName());
 				m_swapChain = m_device->CreateSwapChain(m_window, size.Width, size.Height, c_backBufferFormat);
-				m_renderer = std::make_unique<WorldRenderer>(*m_device, c_backBufferFormat, m_assetRoot, m_worldPasses);
+				m_renderer = std::make_unique<WorldRenderer>(*m_device, c_backBufferFormat, m_sampleCount, m_assetRoot, m_worldPasses);
 				m_renderer->SetOutputSize(size.Width, size.Height, size.WindowWidth, size.WindowHeight);
 				for (const auto& [name, image] : m_textures)
 				{
@@ -298,6 +299,7 @@ namespace CustomEngine
 			}
 
 			const HWND m_window;
+			const uint32_t m_sampleCount;
 			const std::filesystem::path m_assetRoot;
 			const std::vector<CreateWorldPassFunction> m_worldPasses;	// Each renderer, also of a new device, creates its passes.
 
@@ -319,9 +321,9 @@ namespace CustomEngine
 		};
 	}
 
-	std::unique_ptr<Scene::Module> CreateRhiGraphicsModule(HWND window, const std::filesystem::path& assetRoot,
+	std::unique_ptr<Scene::Module> CreateRhiGraphicsModule(HWND window, uint32_t sampleCount, const std::filesystem::path& assetRoot,
 		std::span<const CreateWorldPassFunction> worldPasses)
 	{
-		return std::make_unique<RhiGraphics>(window, assetRoot, worldPasses);
+		return std::make_unique<RhiGraphics>(window, sampleCount, assetRoot, worldPasses);
 	}
 }

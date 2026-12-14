@@ -552,7 +552,7 @@ namespace
 		{
 			if (nullGraphics)
 			{
-				world.AddModule(CustomEngine::CreateNullGraphicsModule(nullptr, BuiltAssets(), {}));
+				world.AddModule(CustomEngine::CreateNullGraphicsModule(nullptr, 1, BuiltAssets(), {}));
 			}
 			if (createPhysics != nullptr)
 			{

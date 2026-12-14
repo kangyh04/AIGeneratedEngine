@@ -14,7 +14,9 @@ struct ParticleDrawConstants
 	uint settings;			// StructuredBuffer<ParticleSettings> of one element.
 	uint texture;			// Texture2DArray<float4>, premultiplied alpha: a slice for each frame of the sheet, or all frames in one.
 	uint textureSampler;
-	uint depthBuffer;		// Texture2D<float> of the depths of the scene behind the particles, or c_noDepthFade.
+	// The depths of the scene behind the particles, Texture2D<float> in ParticlePixelShader and Texture2DMS<float> in
+	// ParticleMultisampledPixelShader, or c_noDepthFade.
+	uint depthBuffer;
 	float nearZ;			// Of the perspective projection of the view, which drew the depth buffer.
 	float farZ;
 	float fadeDistance;		// Meters before the scene at which the particles start to fade.

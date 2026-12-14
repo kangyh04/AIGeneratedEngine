@@ -97,8 +97,9 @@ graphics.RemoveTexture("texture:slot-1");
 3. 불투명: 큐브·메시, 그다음 컷아웃 스프라이트. 깊이 테스트와 쓰기를 한다.
 4. 반투명 월드 스프라이트: 뷰 깊이가 먼 것부터. 깊이 테스트만 한다.
 5. 플러그인 패스: 파티클 등.
-6. 화면 스프라이트: `order` 오름차순, 깊이를 끈다.
-7. UI.
+6. 표본이 여럿이면 여기까지의 장면을 평균 낸다([usage/antialiasing.md](antialiasing.md)).
+7. 화면 스프라이트: `order` 오름차순, 깊이 버퍼 없이.
+8. UI.
 
 같으면 World 안의 순서다. 정렬의 정본은 `Sprites\SpriteOrder.h`다.
 

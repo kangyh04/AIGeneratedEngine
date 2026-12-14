@@ -231,7 +231,7 @@ namespace CustomEngine
 	}
 
 	ParticlePipelines::ParticlePipelines(RHI::Device& device, const ParticleShaders& shaders, RHI::Format renderTargetFormat,
-		RHI::Format depthFormat, RHI::Format shadowFormat, const RHI::DepthBias& shadowBias) :
+		RHI::Format depthFormat, uint32_t sampleCount, RHI::Format shadowFormat, const RHI::DepthBias& shadowBias) :
 		m_spawn(device.CreateComputePipeline(shaders.spawn, "Particle spawn pipeline")),
 		m_simulate(device.CreateComputePipeline(shaders.simulate, "Particle simulation pipeline")),
 		m_sortKeys(device.CreateComputePipeline(shaders.sortKeys, "Particle sort key pipeline")),
@@ -243,7 +243,8 @@ namespace CustomEngine
 			.DepthFormat = depthFormat,
 			.Blend = RHI::BlendMode::PremultipliedAlpha,
 			.Depth = RHI::DepthMode::TestOnly,
-			.Cull = RHI::CullMode::None }, "Particle pipeline")),
+			.Cull = RHI::CullMode::None,
+			.SampleCount = sampleCount }, "Particle pipeline")),
 		m_shadow(device.CreateGraphicsPipeline({
 			.MeshShader = shaders.mesh,
 			.PixelShader = shaders.shadowPixel,

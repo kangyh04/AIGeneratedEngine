@@ -73,7 +73,7 @@ namespace CustomEngine
 		}
 	}
 
-	MeshPass::MeshPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::Format shadowFormat,
+	MeshPass::MeshPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount, RHI::Format shadowFormat,
 		const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot) :
 		m_device(device),
 		m_assetRoot(std::move(assetRoot))
@@ -87,7 +87,8 @@ namespace CustomEngine
 			.DepthFormat = depthFormat,
 			.Blend = RHI::BlendMode::None,
 			.Depth = RHI::DepthMode::TestAndWrite,
-			.Cull = RHI::CullMode::Back }, "Static mesh pipeline");
+			.Cull = RHI::CullMode::Back,
+			.SampleCount = sampleCount }, "Static mesh pipeline");
 		const std::vector<std::byte> skinnedMeshShader = ReadData(L"SkinnedMeshShader.cso");
 		m_skinnedPipeline = device.CreateGraphicsPipeline({
 			.MeshShader = skinnedMeshShader,
@@ -96,7 +97,8 @@ namespace CustomEngine
 			.DepthFormat = depthFormat,
 			.Blend = RHI::BlendMode::None,
 			.Depth = RHI::DepthMode::TestAndWrite,
-			.Cull = RHI::CullMode::Back }, "Skinned mesh pipeline");
+			.Cull = RHI::CullMode::Back,
+			.SampleCount = sampleCount }, "Skinned mesh pipeline");
 		m_shadowPipeline = device.CreateGraphicsPipeline({
 			.MeshShader = meshShader,
 			.DepthFormat = shadowFormat,

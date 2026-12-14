@@ -25,9 +25,10 @@ namespace CustomEngine
 	class ParticlePass final : public WorldPass, public Particles::GpuParticles
 	{
 	public:
-		// The device must outlive the pass. The shadow format and bias are those of the shadow maps that DrawShadows draws into.
-		ParticlePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::Format shadowFormat,
-			const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
+		// The device must outlive the pass. The sample count is that of the render target and the depth buffer. The shadow format and
+		// bias are those of the shadow maps that DrawShadows draws into.
+		ParticlePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount,
+			RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
 
 		// Once per frame, outside BeginRendering and EndRendering, before DrawShadows and Draw: spawns, moves and sorts the particles.
 		void Update(RHI::CommandList& commandList, const Scene::World& world, const Scene::Camera& camera) override;
@@ -94,5 +95,5 @@ namespace CustomEngine
 
 	// A ParticlePass, for the renderer of the graphics module (CreateWorldPassFunction).
 	std::unique_ptr<WorldPass> CreateParticlePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat,
-		RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, const std::filesystem::path& assetRoot);
+		uint32_t sampleCount, RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, const std::filesystem::path& assetRoot);
 }

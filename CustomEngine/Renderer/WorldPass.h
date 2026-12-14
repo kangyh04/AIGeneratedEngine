@@ -25,14 +25,16 @@ namespace CustomEngine
 		virtual void DrawShadows(RHI::CommandList& commandList, const Math::Matrix4x4& viewProjection) = 0;
 
 		// Between BeginRendering and EndRendering after the translucent world sprites and before the screen sprites and the UI, after
-		// Update: tests depth without writing it. The depth buffer, which the camera drew with the view-projection matrix, is in
-		// RHI::TextureState::DepthRead.
+		// Update: tests depth without writing it. The depth buffer, which the camera drew with the view-projection matrix, has the sample
+		// count of CreateWorldPassFunction and is in RHI::TextureState::DepthRead.
 		virtual void Draw(RHI::CommandList& commandList, const Math::Matrix4x4& viewProjection, const Scene::Camera& camera,
 			const RHI::DepthBuffer& depthBuffer) = 0;
 	};
 
-	// Creates a pass for a device that outlives it, with the formats of the render target, the depth buffer and the shadow maps, the
-	// bias of the shadow maps and the folder of the assets.
+	// Creates a pass for a device that outlives it, with the formats of the render target and the depth buffer, the sample count of
+	// both, 1 or RHI::c_multisampleCount, the format and the bias of the shadow maps, which have one sample, and the folder of the
+	// assets.
 	using CreateWorldPassFunction = std::unique_ptr<WorldPass> (*)(RHI::Device& device, RHI::Format renderTargetFormat,
-		RHI::Format depthFormat, RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, const std::filesystem::path& assetRoot);
+		RHI::Format depthFormat, uint32_t sampleCount, RHI::Format shadowFormat, const RHI::DepthBias& shadowBias,
+		const std::filesystem::path& assetRoot);
 }

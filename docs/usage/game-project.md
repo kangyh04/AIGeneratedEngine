@@ -78,6 +78,7 @@ AI 예: `TechDemo\AIDemo.cpp`의 `CreateFoxAIModule`(설정 `c_foxNavMeshSetting
 | 옵션 | 뜻 |
 |---|---|
 | `-graphics=<이름>`, `-physics=<이름>`, `-broadphase=<이름>`, `-audio=<이름>` | 모듈 구현을 고른다. 이름과 기본값은 `App.cpp`의 `c_graphicsModules`·`c_physicsModules`·`c_broadPhases`·`c_audioModules` |
+| `-msaa=<표본 수>` | 장면을 픽셀마다 표본 몇 개로 그릴지 고른다. 값과 기본값은 `App.cpp`의 `c_sampleCounts`([antialiasing.md](antialiasing.md)) |
 | `-console` | Release에서도 콘솔 로그 창을 연다([logging.md](logging.md)) |
 | `-savecheck=<K>,<M>` | 불러온 게임이 저장한 게임과 똑같이 이어지는지 검사하고 끝낸다([save-load.md](save-load.md)) |
 

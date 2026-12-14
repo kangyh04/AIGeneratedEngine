@@ -21,16 +21,16 @@ namespace CustomEngine
 			std::vector<std::byte> sortKeys = ReadData(L"ParticleSortKeysComputeShader.cso");
 			std::vector<std::byte> sortStep = ReadData(L"ParticleSortStepComputeShader.cso");
 			std::vector<std::byte> mesh = ReadData(L"ParticleMeshShader.cso");
-			std::vector<std::byte> pixel = ReadData(L"ParticlePixelShader.cso");
 			std::vector<std::byte> shadowPixel = ReadData(L"ParticleShadowPixelShader.cso");
 		};
 
-		ParticlePipelines CreatePipelines(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::Format shadowFormat,
-			const RHI::DepthBias& shadowBias)
+		ParticlePipelines CreatePipelines(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount,
+			RHI::Format shadowFormat, const RHI::DepthBias& shadowBias)
 		{
 			const LoadedShaders shaders;
-			return ParticlePipelines(device, { shaders.spawn, shaders.simulate, shaders.sortKeys, shaders.sortStep, shaders.mesh, shaders.pixel,
-				shaders.shadowPixel }, renderTargetFormat, depthFormat, shadowFormat, shadowBias);
+			const std::vector<std::byte> pixelShader = ReadData(sampleCount > 1 ? L"ParticleMultisampledPixelShader.cso" : L"ParticlePixelShader.cso");
+			return ParticlePipelines(device, { shaders.spawn, shaders.simulate, shaders.sortKeys, shaders.sortStep, shaders.mesh, pixelShader,
+				shaders.shadowPixel }, renderTargetFormat, depthFormat, sampleCount, shadowFormat, shadowBias);
 		}
 
 		// The direction in world space along which x or y of the projection of the matrix grows: the first or second column of a view
@@ -47,19 +47,19 @@ namespace CustomEngine
 		}
 	}
 
-	ParticlePass::ParticlePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::Format shadowFormat,
-		const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot) :
+	ParticlePass::ParticlePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount,
+		RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot) :
 		m_device(device),
 		m_assetRoot(std::move(assetRoot)),
-		m_pipelines(CreatePipelines(device, renderTargetFormat, depthFormat, shadowFormat, shadowBias)),
+		m_pipelines(CreatePipelines(device, renderTargetFormat, depthFormat, sampleCount, shadowFormat, shadowBias)),
 		m_meshes(device)
 	{
 	}
 
 	std::unique_ptr<WorldPass> CreateParticlePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat,
-		RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, const std::filesystem::path& assetRoot)
+		uint32_t sampleCount, RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, const std::filesystem::path& assetRoot)
 	{
-		return std::make_unique<ParticlePass>(device, renderTargetFormat, depthFormat, shadowFormat, shadowBias, assetRoot);
+		return std::make_unique<ParticlePass>(device, renderTargetFormat, depthFormat, sampleCount, shadowFormat, shadowBias, assetRoot);
 	}
 
 	// shortcut: every frame walks all game objects and casts their components to find the systems; keep a list that the components

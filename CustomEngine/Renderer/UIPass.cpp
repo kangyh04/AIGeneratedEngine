@@ -53,8 +53,7 @@ namespace CustomEngine
 		}
 	}
 
-	UIPass::UIPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, std::filesystem::path assetRoot,
-		SpritePass& sprites) :
+	UIPass::UIPass(RHI::Device& device, RHI::Format renderTargetFormat, std::filesystem::path assetRoot, SpritePass& sprites) :
 		m_device(device),
 		m_assetRoot(std::move(assetRoot)),
 		m_sprites(sprites),
@@ -67,7 +66,6 @@ namespace CustomEngine
 			.MeshShader = meshShader,
 			.PixelShader = pixelShader,
 			.RenderTargetFormat = renderTargetFormat,
-			.DepthFormat = depthFormat,
 			.Blend = RHI::BlendMode::PremultipliedAlpha,
 			.Depth = RHI::DepthMode::Off,
 			.Cull = RHI::CullMode::None }, "UI pipeline");

@@ -78,16 +78,26 @@ namespace RHI
 		uint32_t m_bindlessIndex;
 	};
 
-	// A texture and its render target view. The owner of the view keeps the descriptor heap.
+	// A texture and its render target view.
 	class D3D12Texture final : public Texture
 	{
 	public:
+		// An image of a swap chain, which releases it at once, as ResizeBuffers needs. The owner of the view keeps the descriptor heap.
 		D3D12Texture(ComPtr<ID3D12Resource> resource, D3D12_CPU_DESCRIPTOR_HANDLE view);
+		// A multisampled texture. Checks the format.
+		D3D12Texture(D3D12Device& device, uint32_t width, uint32_t height, Format format, const Color& clearColor, const char* name);
+		~D3D12Texture() override;
 
+		uint32_t GetBindlessIndex() const override;
 		ID3D12Resource& GetResource() const { return *m_resource.Get(); }
 		D3D12_CPU_DESCRIPTOR_HANDLE GetView() const { return m_view; }
+		bool IsMultisampled() const { return m_device != nullptr; }
 
 	private:
+		D3D12Device* m_device = nullptr;	// Of a multisampled texture, with the two members below it.
+		uint32_t m_bindlessIndex = 0;
+		// Not kept for the GPU, which never reads it: recording a command copies the view.
+		ComPtr<ID3D12DescriptorHeap> m_viewHeap;
 		ComPtr<ID3D12Resource> m_resource;
 		D3D12_CPU_DESCRIPTOR_HANDLE m_view;
 	};
@@ -97,8 +107,8 @@ namespace RHI
 	class D3D12DepthBuffer final : public DepthBuffer
 	{
 	public:
-		// Checks the format.
-		D3D12DepthBuffer(D3D12Device& device, uint32_t width, uint32_t height, Format format, const char* name);
+		// Checks the format and the sample count.
+		D3D12DepthBuffer(D3D12Device& device, uint32_t width, uint32_t height, Format format, uint32_t sampleCount, const char* name);
 		~D3D12DepthBuffer() override;
 
 		uint32_t GetBindlessIndex() const override { return m_bindlessIndex; }

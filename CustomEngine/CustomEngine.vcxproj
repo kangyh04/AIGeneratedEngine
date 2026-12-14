@@ -355,8 +355,14 @@
     <FxCompile Include="Renderer\MeshPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
+    <FxCompile Include="Renderer\ResolvePixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
     <FxCompile Include="Renderer\SkinnedMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Renderer\SpriteCutoutPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
     </FxCompile>
     <FxCompile Include="Renderer\SpriteMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>

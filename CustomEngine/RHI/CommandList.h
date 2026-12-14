@@ -16,13 +16,17 @@ namespace RHI
 		// Throws between BeginRendering and EndRendering.
 		virtual void BufferBarrier(WritableBuffer& buffer, BufferState before, BufferState after) = 0;
 
-		// Each BeginRendering throws between BeginRendering and EndRendering.
+		// Each BeginRendering throws between BeginRendering and EndRendering. The draws until EndRendering use pipelines with the formats
+		// and the sample count of the targets.
 		// Clears both, the depth buffer in TextureState::DepthWrite to c_clearDepth, and makes them the targets of the draws until
 		// EndRendering.
 		virtual void BeginRendering(Texture& renderTarget, const Color& clearColor, DepthBuffer& depthBuffer) = 0;
 		// Keeps what both hold and makes them the targets of the draws until EndRendering. The depth buffer is in
 		// TextureState::DepthRead: the draws use pipelines with DepthMode::TestOnly or Off, and pixel shaders can read it.
 		virtual void BeginRendering(Texture& renderTarget, DepthBuffer& depthBuffer) = 0;
+		// Keeps what the render target holds and makes it the only target of the draws until EndRendering, which use pipelines without
+		// a depth format.
+		virtual void BeginRendering(Texture& renderTarget) = 0;
 		// Clears one slice of a depth texture in TextureState::DepthWrite to c_clearDepth and makes it the only target of the draws
 		// until EndRendering, which use pipelines without a render target.
 		virtual void BeginRendering(DepthTexture& depthTexture, uint32_t slice) = 0;

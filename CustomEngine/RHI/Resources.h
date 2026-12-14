@@ -49,13 +49,19 @@ namespace RHI
 		virtual uint32_t GetWritableIndex() const = 0;
 	};
 
-	// An image of a swap chain.
+	// What draws render color into: an image of a swap chain, in the states Undefined, RenderTarget and Present, or a multisampled
+	// texture (Device::CreateMultisampledTexture), which pixel shaders then read, in Undefined, RenderTarget and PixelShaderRead.
 	class Texture : public Resource
 	{
+	public:
+		// Index for ResourceDescriptorHeap in shaders, read only in TextureState::PixelShaderRead, fixed for the lifetime of the
+		// texture. Throws std::invalid_argument for an image of a swap chain, which shaders do not read.
+		virtual uint32_t GetBindlessIndex() const = 0;
 	};
 
-	// The depth of what draws render into a Texture, D32Float. Draws test and write it in TextureState::DepthWrite, or test it while
-	// pixel shaders read it as Texture2D<float> in TextureState::DepthRead. Its states are Undefined, DepthWrite and DepthRead.
+	// The depth of what draws render into a Texture, D32Float, with as many samples. Draws test and write it in
+	// TextureState::DepthWrite, or test it while pixel shaders read it in TextureState::DepthRead: as Texture2D<float>, or as
+	// Texture2DMS<float> with c_multisampleCount samples. Its states are Undefined, DepthWrite and DepthRead.
 	class DepthBuffer : public Resource
 	{
 	public:
@@ -122,11 +128,15 @@ namespace RHI
 		std::span<const std::byte> MeshShader;
 		std::span<const std::byte> PixelShader;	// Empty for drawing only depth; without a render target it outputs no color.
 		std::optional<Format> RenderTargetFormat;	// None for drawing without a render target, as into a DepthTexture.
-		Format DepthFormat;
+		std::optional<Format> DepthFormat;	// None for drawing without a depth buffer, only with DepthMode::Off.
 		BlendMode Blend;
 		DepthMode Depth;	// The depth test is "less".
 		CullMode Cull;
 		DepthBias Bias;
+		// Of the render target and the depth buffer, 1 or c_multisampleCount. The pixel shader runs once for each pixel that a triangle
+		// covers a sample of, or for each covered sample if it reads an input declared `sample` (the device feature sampleRateShading of
+		// Vulkan).
+		uint32_t SampleCount = 1;
 	};
 
 	// Shaders with the state of the description and what every draw uses: the mesh shader outputs triangles, solid fill,

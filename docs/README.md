@@ -27,6 +27,7 @@
 | 스프라이트 | [usage/sprites.md](usage/sprites.md) | [internals/sprites.md](internals/sprites.md) |
 | 메시와 스켈레탈 | [usage/meshes.md](usage/meshes.md) | [internals/meshes.md](internals/meshes.md) |
 | 텍스처와 밉맵 | [usage/textures.md](usage/textures.md) | [internals/textures.md](internals/textures.md) |
+| 안티앨리어싱 | [usage/antialiasing.md](usage/antialiasing.md) | [internals/antialiasing.md](internals/antialiasing.md) |
 | 조명과 그림자 | [usage/lighting.md](usage/lighting.md) | [internals/lighting.md](internals/lighting.md) |
 | 환경 조명과 배경 | [usage/environment.md](usage/environment.md) | [internals/environment.md](internals/environment.md) |
 | 오디오 | [usage/audio.md](usage/audio.md) | [internals/audio.md](internals/audio.md) |

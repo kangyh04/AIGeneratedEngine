@@ -41,13 +41,19 @@ namespace RHI
 		// The format of a swap chain is that of its images as render targets. The display takes their values as sRGB, so with
 		// B8G8R8A8Srgb shaders write linear color.
 		virtual std::unique_ptr<SwapChain> CreateSwapChain(HWND__* window, uint32_t width, uint32_t height, Format format) = 0;
-		// The format is D32Float.
-		virtual std::unique_ptr<DepthBuffer> CreateDepthBuffer(uint32_t width, uint32_t height, Format format, const char* name) = 0;
+		// The format is D32Float, the sample count 1 or c_multisampleCount.
+		virtual std::unique_ptr<DepthBuffer> CreateDepthBuffer(uint32_t width, uint32_t height, Format format, uint32_t sampleCount,
+			const char* name) = 0;
+		// A Texture with c_multisampleCount samples in each pixel, which pixel shaders read as Texture2DMS<float4>, linear also from an
+		// Srgb format. The format is B8G8R8A8Srgb, B8G8R8A8Unorm, R8G8B8A8Srgb or R8G8B8A8Unorm. BeginRendering clears it to the clear
+		// color: Direct3D 12 clears to another one more slowly, and its debug layer warns about it.
+		virtual std::unique_ptr<Texture> CreateMultisampledTexture(uint32_t width, uint32_t height, Format format, const Color& clearColor,
+			const char* name) = 0;
 		// A DepthTexture of `slices` slices, from 1 to c_maxTextureSlices, each width x height texels with the limits of CreateTexture.
 		// The format is D32Float.
 		virtual std::unique_ptr<DepthTexture> CreateDepthTexture(uint32_t width, uint32_t height, uint32_t slices, Format format,
 			const char* name) = 0;
-		// A pipeline with a render target needs a pixel shader.
+		// A pipeline with a render target needs a pixel shader, one that tests depth a depth format.
 		virtual std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc, const char* name) = 0;
 		// DXIL for the Direct3D 12 backend, SPIR-V with the entry point named "main" for the Vulkan backend. Groups have at most 128
 		// threads and 16 KiB of groupshared memory, what Vulkan 1.3 guarantees.
@@ -99,9 +105,9 @@ namespace RHI
 		virtual void WaitForGpu() = 0;
 
 		// Copies to the CPU what the work submitted so far leaves in the buffer, stride * count bytes, or in the texture, which that
-		// work leaves in TextureState::Present and gets back in it, like a swap chain image after SubmitFrame and before Present.
+		// work leaves in TextureState::Present and gets back in it: a swap chain image after SubmitFrame and before Present.
 		// Each waits for the GPU, so it costs a stall: outside BeginFrame and SubmitFrame, for the frames that need it. Throws
-		// std::invalid_argument while a frame is recorded, and std::runtime_error once the device is lost.
+		// std::invalid_argument while a frame is recorded or for a multisampled texture, and std::runtime_error once the device is lost.
 		virtual std::vector<std::byte> ReadBuffer(const WritableBuffer& buffer) = 0;
 		virtual TexturePixels ReadTexture(const Texture& texture) = 0;
 

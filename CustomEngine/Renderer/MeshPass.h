@@ -18,8 +18,9 @@ namespace CustomEngine
 	class MeshPass
 	{
 	public:
-		// The device must outlive the pass. The shadow format and bias are those of the shadow map that DrawShadows draws into.
-		MeshPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::Format shadowFormat,
+		// The device must outlive the pass. The sample count is that of the render target and the depth buffer. The shadow format and
+		// bias are those of the shadow map that DrawShadows draws into.
+		MeshPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount, RHI::Format shadowFormat,
 			const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
 
 		// Finds the meshes of the game objects, the active ones of the world in order (Spatial::SpatialModule::GetGameObjects), and

@@ -20,8 +20,13 @@ namespace RHI
 				"The stride of a buffer must be a multiple of 4 and at most c_maxBufferStride.");
 		}
 
+		void RequireSampleCount(uint32_t sampleCount)
+		{
+			Require(sampleCount == 1 || sampleCount == c_multisampleCount, "The sample count must be 1 or c_multisampleCount.");
+		}
+
 		// The clear value has the format of the depth views, which can differ from a typeless resource format.
-		ComPtr<ID3D12Resource> CreateDepthResource(ID3D12Device10& device, uint32_t width, uint32_t height, uint32_t slices,
+		ComPtr<ID3D12Resource> CreateDepthResource(ID3D12Device10& device, uint32_t width, uint32_t height, uint32_t slices, uint32_t sampleCount,
 			DXGI_FORMAT resourceFormat, DXGI_FORMAT viewFormat)
 		{
 			D3D12_HEAP_PROPERTIES heap = {};
@@ -34,7 +39,7 @@ namespace RHI
 			desc.DepthOrArraySize = static_cast<UINT16>(slices);
 			desc.MipLevels = 1;
 			desc.Format = resourceFormat;
-			desc.SampleDesc.Count = 1;
+			desc.SampleDesc.Count = sampleCount;
 			desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
 
 			D3D12_CLEAR_VALUE clearValue = {};
@@ -66,6 +71,7 @@ namespace RHI
 			PipelineSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL, D3D12_DEPTH_STENCIL_DESC> DepthStencil;
 			PipelineSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, D3D12_RT_FORMAT_ARRAY> RenderTargetFormats;
 			PipelineSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT, DXGI_FORMAT> DepthFormat;
+			PipelineSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC, DXGI_SAMPLE_DESC> Samples;
 		};
 
 		D3D12_SHADER_BYTECODE ToNative(std::span<const std::byte> shader)
@@ -283,11 +289,62 @@ namespace RHI
 	{
 	}
 
-	D3D12DepthBuffer::D3D12DepthBuffer(D3D12Device& device, uint32_t width, uint32_t height, Format format, const char* name) :
+	D3D12Texture::D3D12Texture(D3D12Device& device, uint32_t width, uint32_t height, Format format, const Color& clearColor, const char* name) :
+		m_device(&device)
+	{
+		Require(format == Format::B8G8R8A8Srgb || format == Format::B8G8R8A8Unorm || format == Format::R8G8B8A8Srgb ||
+			format == Format::R8G8B8A8Unorm, "A multisampled texture must be B8G8R8A8Srgb, B8G8R8A8Unorm, R8G8B8A8Srgb or R8G8B8A8Unorm.");
+
+		D3D12_HEAP_PROPERTIES heap = {};
+		heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+		D3D12_RESOURCE_DESC1 desc = {};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+		desc.Width = width;
+		desc.Height = height;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.Format = ToNative(format);
+		desc.SampleDesc.Count = c_multisampleCount;
+		desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+		const D3D12_CLEAR_VALUE clearValue = { desc.Format, { clearColor.Red, clearColor.Green, clearColor.Blue, clearColor.Alpha } };
+		ThrowIfFailed(device.GetNative().CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED,
+			&clearValue, nullptr, 0, nullptr, IID_PPV_ARGS(&m_resource)));
+		SetName(*m_resource.Get(), name);
+
+		m_viewHeap = CreateViewHeap(device.GetNative(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
+		m_view = m_viewHeap->GetCPUDescriptorHandleForHeapStart();
+		device.GetNative().CreateRenderTargetView(m_resource.Get(), nullptr, m_view);
+
+		D3D12_SHADER_RESOURCE_VIEW_DESC shaderView = {};
+		shaderView.Format = desc.Format;
+		shaderView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+		shaderView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		m_bindlessIndex = device.CreateView(*m_resource.Get(), shaderView);
+	}
+
+	D3D12Texture::~D3D12Texture()
+	{
+		if (IsMultisampled())
+		{
+			m_device->ReleaseAfterGpu(std::move(m_resource));
+			m_device->ReleaseAfterGpu(m_bindlessIndex);
+		}
+	}
+
+	uint32_t D3D12Texture::GetBindlessIndex() const
+	{
+		Require(IsMultisampled(), "Shaders do not read the images of a swap chain.");
+		return m_bindlessIndex;
+	}
+
+	D3D12DepthBuffer::D3D12DepthBuffer(D3D12Device& device, uint32_t width, uint32_t height, Format format, uint32_t sampleCount,
+		const char* name) :
 		m_device(device)
 	{
 		Require(format == Format::D32Float, "A depth buffer must be D32Float.");
-		m_resource = CreateDepthResource(device.GetNative(), width, height, 1, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_D32_FLOAT);
+		RequireSampleCount(sampleCount);
+		const bool multisampled = sampleCount > 1;
+		m_resource = CreateDepthResource(device.GetNative(), width, height, 1, sampleCount, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_D32_FLOAT);
 		SetName(*m_resource.Get(), name);
 
 		constexpr uint32_t c_viewCount = 2;
@@ -295,16 +352,23 @@ namespace RHI
 		m_viewIncrement = device.GetNative().GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
 		D3D12_DEPTH_STENCIL_VIEW_DESC view = {};
 		view.Format = DXGI_FORMAT_D32_FLOAT;
-		view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+		view.ViewDimension = multisampled ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
 		device.GetNative().CreateDepthStencilView(m_resource.Get(), &view, GetView());
 		view.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
 		device.GetNative().CreateDepthStencilView(m_resource.Get(), &view, GetReadOnlyView());
 
 		D3D12_SHADER_RESOURCE_VIEW_DESC shaderView = {};
 		shaderView.Format = DXGI_FORMAT_R32_FLOAT;
-		shaderView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
 		shaderView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-		shaderView.Texture2D.MipLevels = 1;
+		if (multisampled)
+		{
+			shaderView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+		}
+		else
+		{
+			shaderView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+			shaderView.Texture2D.MipLevels = 1;
+		}
 		m_bindlessIndex = device.CreateView(*m_resource.Get(), shaderView);
 	}
 
@@ -332,7 +396,7 @@ namespace RHI
 		m_slices(slices)
 	{
 		Require(format == Format::D32Float, "A depth texture must be D32Float.");
-		m_resource = CreateDepthResource(device.GetNative(), width, height, slices, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_D32_FLOAT);
+		m_resource = CreateDepthResource(device.GetNative(), width, height, slices, 1, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_D32_FLOAT);
 		SetName(*m_resource.Get(), name);
 
 		m_viewHeap = CreateViewHeap(device.GetNative(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, slices);
@@ -373,6 +437,8 @@ namespace RHI
 		m_device(device)
 	{
 		Require(!desc.PixelShader.empty() || !desc.RenderTargetFormat, "A pipeline with a render target needs a pixel shader.");
+		Require(desc.DepthFormat || desc.Depth == DepthMode::Off, "A pipeline that tests depth needs a depth format.");
+		RequireSampleCount(desc.SampleCount);
 
 		MeshPipelineStream stream;
 		stream.RootSignature.Value = &device.GetRootSignature();
@@ -393,7 +459,8 @@ namespace RHI
 			stream.RenderTargetFormats.Value.NumRenderTargets = 1;
 			stream.RenderTargetFormats.Value.RTFormats[0] = ToNative(*desc.RenderTargetFormat);
 		}
-		stream.DepthFormat.Value = ToNative(desc.DepthFormat);
+		stream.DepthFormat.Value = desc.DepthFormat ? ToNative(*desc.DepthFormat) : DXGI_FORMAT_UNKNOWN;
+		stream.Samples.Value.Count = desc.SampleCount;
 
 		const D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = { sizeof(stream), &stream };
 		ThrowIfFailed(device.GetNative().CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_pipeline)));

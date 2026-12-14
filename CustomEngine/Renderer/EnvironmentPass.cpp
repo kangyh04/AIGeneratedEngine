@@ -21,7 +21,8 @@ namespace CustomEngine
 		constexpr RHI::Format c_environmentFormat = RHI::Format::R16G16B16A16Float;
 	}
 
-	EnvironmentPass::EnvironmentPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, std::filesystem::path assetRoot) :
+	EnvironmentPass::EnvironmentPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount,
+		std::filesystem::path assetRoot) :
 		m_device(device),
 		m_assetRoot(std::move(assetRoot))
 	{
@@ -37,7 +38,8 @@ namespace CustomEngine
 			.DepthFormat = depthFormat,
 			.Blend = RHI::BlendMode::None,
 			.Depth = RHI::DepthMode::Off,
-			.Cull = RHI::CullMode::None }, "Background pipeline");
+			.Cull = RHI::CullMode::None,
+			.SampleCount = sampleCount }, "Background pipeline");
 	}
 
 	EnvironmentPass::Lighting EnvironmentPass::GetLighting(const Scene::World& world)

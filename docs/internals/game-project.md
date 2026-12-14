@@ -56,6 +56,6 @@
 - 활성 카메라가 있는 프레임마다 `WorldRenderer`가 패스를 플러그인 순서로 다음 세 지점에서 부른다.
   - `Update`: 그림자·메인 패스 전, 렌더 패스 밖.
   - `DrawShadows`: 그리는 그림자 맵 슬라이스마다.
-  - `Draw`: 반투명 월드 스프라이트 뒤, 화면 스프라이트·UI 앞. 깊이 버퍼는 `DepthRead`.
+  - `Draw`: 반투명 월드 스프라이트 뒤, 화면 스프라이트·UI 앞. 깊이 버퍼는 `DepthRead`이고, 표본 수는 패스를 만들 때 받은 값이다([internals/antialiasing.md](antialiasing.md)).
 - 계약(렌더 패스 안팎, 깊이 상태)의 정본은 `Renderer\WorldPass.h` 주석이다. 파티클 패스가 유일한 구현이다([internals/particles.md](particles.md)).
 - Null 그래픽스 모듈은 목록을 받아도 패스를 만들지 않는다.

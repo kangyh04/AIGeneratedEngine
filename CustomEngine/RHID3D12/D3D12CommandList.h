@@ -21,6 +21,7 @@ namespace RHI
 		void BufferBarrier(WritableBuffer& buffer, BufferState before, BufferState after) override;
 		void BeginRendering(Texture& renderTarget, const Color& clearColor, DepthBuffer& depthBuffer) override;
 		void BeginRendering(Texture& renderTarget, DepthBuffer& depthBuffer) override;
+		void BeginRendering(Texture& renderTarget) override;
 		void BeginRendering(DepthTexture& depthTexture, uint32_t slice) override;
 		void EndRendering() override;
 		void SetViewport(const Viewport& viewport) override;

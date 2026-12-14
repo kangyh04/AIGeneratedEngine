@@ -111,6 +111,15 @@ namespace
 		{ L"null", CreateNullGraphicsModule },
 	};
 
+	// -msaa=<count> chooses how many samples the scene has in each pixel, also with -graphics=null, which ignores it. Without the
+	// option, the first. One sample leaves the edges jagged.
+	constexpr std::wstring_view c_msaaOption = L"-msaa=";
+	constexpr Choice<uint32_t> c_sampleCounts[] =
+	{
+		{ L"4", RHI::c_multisampleCount },
+		{ L"1", 1 },
+	};
+
 	// -physics=<name> chooses one. Without the option, the first.
 	constexpr std::wstring_view c_physicsOption = L"-physics=";
 	constexpr Choice<Physics::CreatePhysicsFunction> c_physicsModules[] =
@@ -362,12 +371,13 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 	// Before the window, so that a wrong command line or game ends the app before anything shows.
 	Scene::CheckSlotName(WideToUtf8(game.windowTitle), "game folder");
 	const auto& graphics = Choose(c_graphicsOption, c_graphicsModules, "graphics module");
+	const auto& sampleCount = Choose(c_msaaOption, c_sampleCounts, "sample count");
 	const auto& physics = Choose(c_physicsOption, c_physicsModules, "physics module");
 	const auto& broadPhase = Choose(c_broadPhaseOption, c_broadPhases, "broad phase");
 	const auto& audio = Choose(c_audioOption, c_audioModules, "audio module");
 	m_saveCheck = FindSaveCheck();
-	Log("Graphics module {}, physics module {} with broad phase {}, audio module {}", WideToUtf8(graphics.name),
-		WideToUtf8(physics.name), WideToUtf8(broadPhase.name), WideToUtf8(audio.name));
+	Log("Graphics module {} with sample count {}, physics module {} with broad phase {}, audio module {}", WideToUtf8(graphics.name),
+		WideToUtf8(sampleCount.name), WideToUtf8(physics.name), WideToUtf8(broadPhase.name), WideToUtf8(audio.name));
 	const std::filesystem::path assetRoot = GetExecutableDirectory() / "Assets";
 	Log("Asset root {}", WideToUtf8(assetRoot.native()));
 	// Before the scene, which can copy game objects from prefabs.
@@ -412,7 +422,7 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 			worldPasses.push_back(plugin.createWorldPass);
 		}
 	}
-	m_world.AddModule(graphics.value(m_window.get(), assetRoot, worldPasses));
+	m_world.AddModule(graphics.value(m_window.get(), sampleCount.value, assetRoot, worldPasses));
 	// Also before the physics module, so that what the modules of the plugins move takes part in the steps of the same frame.
 	for (const Plugin& plugin : game.plugins)
 	{

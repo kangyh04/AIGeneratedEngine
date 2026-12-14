@@ -101,6 +101,9 @@
     <FxCompile Include="ParticleMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
+    <FxCompile Include="ParticleMultisampledPixelShader.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
     <FxCompile Include="ParticlePixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
@@ -121,6 +124,7 @@
     </FxCompile>
     <None Include="Particle.hlsli" />
     <None Include="ParticleDraw.hlsli" />
+    <None Include="ParticlePixel.hlsli" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

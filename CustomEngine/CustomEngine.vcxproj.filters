@@ -535,6 +535,12 @@
     <FxCompile Include="Renderer\UIPixelShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>
+    <FxCompile Include="Renderer\ResolvePixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\SpriteCutoutPixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
     <FxCompile Include="Renderer\SpritePixelShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>

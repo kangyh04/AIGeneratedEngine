@@ -29,8 +29,9 @@ namespace CustomEngine
 	class SpritePass
 	{
 	public:
-		// The device must outlive the pass. The shadow format and bias are those of the shadow maps that DrawShadows draws into.
-		SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, RHI::Format shadowFormat,
+		// The device must outlive the pass. The depth format and the sample count are those of the targets of DrawWorld, the shadow
+		// format and bias those of the shadow maps that DrawShadows draws into.
+		SpritePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount, RHI::Format shadowFormat,
 			const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
 
 		// Finds the world sprites of the game objects, the active ones of the world in order (Spatial::SpatialModule::GetGameObjects).
@@ -45,12 +46,13 @@ namespace CustomEngine
 			const Math::Matrix4x4& viewProjection);
 
 		// After the opaque meshes: the opaque world sprites, which test and write depth, then the translucent ones from far to
-		// near, which only test it. The camera looks along -z of its rotation in world space.
+		// near, which only test it. The opaque ones cut out each sample of a pixel on its own, so that the edges inside an image are as
+		// smooth as those of its quad. The camera looks along -z of its rotation in world space.
 		void DrawWorld(RHI::CommandList& commandList, std::span<const uint32_t> visible, const Math::Matrix4x4& view,
 			const Math::Matrix4x4& viewProjection, const Math::Quaternion& cameraRotation);
 
-		// Last: the screen sprites by order, without depth, at pixels of a window of this client size, whatever the size of the
-		// render target.
+		// The screen sprites by order, into a render target of one sample without a depth buffer, at pixels of a window of this client
+		// size, whatever the size of the render target.
 		void DrawScreen(RHI::CommandList& commandList, const Scene::World& world, uint32_t windowWidth, uint32_t windowHeight);
 
 		struct LoadedSheet

@@ -24,7 +24,7 @@ namespace CustomEngine
 		std::span<const std::byte> sortKeys;
 		std::span<const std::byte> sortStep;
 		std::span<const std::byte> mesh;
-		std::span<const std::byte> pixel;
+		std::span<const std::byte> pixel;	// ParticlePixelShader, or ParticleMultisampledPixelShader for more than one sample.
 		std::span<const std::byte> shadowPixel;
 	};
 
@@ -34,9 +34,9 @@ namespace CustomEngine
 	class ParticlePipelines
 	{
 	public:
-		// The device must outlive the pipelines.
+		// The device must outlive the pipelines. The sample count is that of the render target and the depth buffer.
 		ParticlePipelines(RHI::Device& device, const ParticleShaders& shaders, RHI::Format renderTargetFormat, RHI::Format depthFormat,
-			RHI::Format shadowFormat, const RHI::DepthBias& shadowBias);
+			uint32_t sampleCount, RHI::Format shadowFormat, const RHI::DepthBias& shadowBias);
 
 	private:
 		friend class ParticleInstance;

@@ -81,6 +81,12 @@ namespace CustomEngine
 		};
 		static_assert(sizeof(DrawConstants) <= RHI::c_maxDrawConstantsSize);
 
+		// Matches ResolveDrawConstants in ResolvePixelShader.hlsl.
+		struct ResolveDrawConstants
+		{
+			uint32_t texture;
+		};
+
 		// Three 8-bit vertex indices, counted from the first vertex of the meshlet.
 		constexpr uint32_t PackTriangle(uint32_t a, uint32_t b, uint32_t c)
 		{
@@ -182,20 +188,22 @@ namespace CustomEngine
 		}
 
 		std::vector<std::unique_ptr<WorldPass>> CreatePasses(std::span<const CreateWorldPassFunction> passes, RHI::Device& device,
-			RHI::Format renderTargetFormat, const std::filesystem::path& assetRoot)
+			RHI::Format renderTargetFormat, uint32_t sampleCount, const std::filesystem::path& assetRoot)
 		{
 			std::vector<std::unique_ptr<WorldPass>> created;
 			for (const CreateWorldPassFunction create : passes)
 			{
-				created.push_back(create(device, renderTargetFormat, c_depthFormat, c_shadowFormat, c_shadowBias, assetRoot));
+				created.push_back(create(device, renderTargetFormat, c_depthFormat, sampleCount, c_shadowFormat, c_shadowBias, assetRoot));
 			}
 			return created;
 		}
 	}
 
-	WorldRenderer::WorldRenderer(RHI::Device& device, RHI::Format renderTargetFormat, const std::filesystem::path& assetRoot,
-		std::span<const CreateWorldPassFunction> passes) :
+	WorldRenderer::WorldRenderer(RHI::Device& device, RHI::Format renderTargetFormat, uint32_t sampleCount,
+		const std::filesystem::path& assetRoot, std::span<const CreateWorldPassFunction> passes) :
 		m_device(device),
+		m_renderTargetFormat(renderTargetFormat),
+		m_sampleCount(sampleCount),
 		m_vertices(device.CreateBuffer(std::as_bytes(std::span(c_vertices)), sizeof(Vertex), "Cube vertices")),
 		m_meshlets(device.CreateBuffer(std::as_bytes(std::span(c_meshlets)), sizeof(Meshlet), "Cube meshlets")),
 		m_triangles(device.CreateBuffer(std::as_bytes(std::span(c_triangles)), sizeof(uint32_t), "Cube triangles")),
@@ -203,11 +211,11 @@ namespace CustomEngine
 		m_directionalLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::DirectionalLight), Scene::c_maxDirectionalLights, "Directional lights")),
 		m_pointLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::PointLight), Scene::c_maxPointLights, "Point lights")),
 		m_spotLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::SpotLight), Scene::c_maxSpotLights, "Spot lights")),
-		m_meshes(device, renderTargetFormat, c_depthFormat, c_shadowFormat, c_shadowBias, assetRoot),
-		m_sprites(device, renderTargetFormat, c_depthFormat, c_shadowFormat, c_shadowBias, assetRoot),
-		m_passes(CreatePasses(passes, device, renderTargetFormat, assetRoot)),
-		m_ui(device, renderTargetFormat, c_depthFormat, assetRoot, m_sprites),
-		m_environment(device, renderTargetFormat, c_depthFormat, assetRoot)
+		m_meshes(device, renderTargetFormat, c_depthFormat, sampleCount, c_shadowFormat, c_shadowBias, assetRoot),
+		m_sprites(device, renderTargetFormat, c_depthFormat, sampleCount, c_shadowFormat, c_shadowBias, assetRoot),
+		m_passes(CreatePasses(passes, device, renderTargetFormat, sampleCount, assetRoot)),
+		m_ui(device, renderTargetFormat, assetRoot, m_sprites),
+		m_environment(device, renderTargetFormat, c_depthFormat, sampleCount, assetRoot)
 	{
 		const std::vector<std::byte> meshShader = ReadData(L"CubeMeshShader.cso");
 		const std::vector<std::byte> pixelShader = ReadData(L"CubePixelShader.cso");
@@ -218,7 +226,8 @@ namespace CustomEngine
 			.DepthFormat = c_depthFormat,
 			.Blend = RHI::BlendMode::None,
 			.Depth = RHI::DepthMode::TestAndWrite,
-			.Cull = RHI::CullMode::Back }, "Cube pipeline");
+			.Cull = RHI::CullMode::Back,
+			.SampleCount = sampleCount }, "Cube pipeline");
 		m_shadowPipeline = device.CreateGraphicsPipeline({
 			.MeshShader = meshShader,
 			.DepthFormat = c_shadowFormat,
@@ -226,6 +235,19 @@ namespace CustomEngine
 			.Depth = RHI::DepthMode::TestAndWrite,
 			.Cull = RHI::CullMode::Back,
 			.Bias = c_shadowBias }, "Cube shadow pipeline");
+
+		if (sampleCount > 1)
+		{
+			const std::vector<std::byte> fullScreenMeshShader = ReadData(L"BackgroundMeshShader.cso");
+			const std::vector<std::byte> resolvePixelShader = ReadData(L"ResolvePixelShader.cso");
+			m_resolvePipeline = device.CreateGraphicsPipeline({
+				.MeshShader = fullScreenMeshShader,
+				.PixelShader = resolvePixelShader,
+				.RenderTargetFormat = renderTargetFormat,
+				.Blend = RHI::BlendMode::None,
+				.Depth = RHI::DepthMode::Off,
+				.Cull = RHI::CullMode::None }, "Resolve pipeline");
+		}
 
 		// shortcut: the shadow maps take their 64 MiB and 28 MiB also in worlds without lights that cast shadows; create them when the
 		// first such light appears if memory gets tight.
@@ -245,7 +267,11 @@ namespace CustomEngine
 		m_height = height;
 		m_windowWidth = windowWidth;
 		m_windowHeight = windowHeight;
-		m_depthBuffer = m_device.CreateDepthBuffer(width, height, c_depthFormat, "Depth buffer");
+		m_depthBuffer = m_device.CreateDepthBuffer(width, height, c_depthFormat, m_sampleCount, "Depth buffer");
+		if (m_sampleCount > 1)
+		{
+			m_multisampledColor = m_device.CreateMultisampledTexture(width, height, m_renderTargetFormat, c_backgroundColor, "Multisampled color");
+		}
 	}
 
 	void WorldRenderer::Render(RHI::CommandList& commandList, RHI::Texture& renderTarget, const Scene::World& world)
@@ -325,15 +351,15 @@ namespace CustomEngine
 				.gameObjects = static_cast<uint32_t>(m_drawing.size()) };
 		}
 
-		commandList.TextureBarrier(renderTarget, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
-		// Undefined also takes the depth buffer from DepthRead, where the frame before left it.
+		// Undefined also takes the depth buffer and the multisampled texture from where the frame before left them.
+		RHI::Texture& sceneColor = m_multisampledColor != nullptr ? *m_multisampledColor : renderTarget;
+		commandList.TextureBarrier(sceneColor, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
 		commandList.TextureBarrier(*m_depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
 
-		// The scene and the world sprites write and test depth; the world passes, the screen sprites and the UI after them only test
-		// it, so the world passes can read it.
+		// The scene and the world sprites write and test depth; the world passes after them only test it, so they can read it.
 		const RHI::Viewport viewport = { 0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height) };
 		const RHI::ScissorRect scissorRect = { 0, 0, m_width, m_height };
-		commandList.BeginRendering(renderTarget, c_backgroundColor, *m_depthBuffer);
+		commandList.BeginRendering(sceneColor, c_backgroundColor, *m_depthBuffer);
 		commandList.SetViewport(viewport);
 		commandList.SetScissorRect(scissorRect);
 		if (cameraComponent != nullptr)
@@ -346,7 +372,7 @@ namespace CustomEngine
 		commandList.EndRendering();
 
 		commandList.TextureBarrier(*m_depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead);
-		commandList.BeginRendering(renderTarget, *m_depthBuffer);
+		commandList.BeginRendering(sceneColor, *m_depthBuffer);
 		commandList.SetViewport(viewport);
 		commandList.SetScissorRect(scissorRect);
 		if (cameraComponent != nullptr)
@@ -355,6 +381,25 @@ namespace CustomEngine
 			{
 				pass->Draw(commandList, viewProjection, camera, *m_depthBuffer);
 			}
+		}
+		commandList.EndRendering();
+
+		if (m_multisampledColor != nullptr)
+		{
+			commandList.TextureBarrier(*m_multisampledColor, RHI::TextureState::RenderTarget, RHI::TextureState::PixelShaderRead);
+			commandList.TextureBarrier(renderTarget, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		}
+		commandList.BeginRendering(renderTarget);
+		commandList.SetViewport(viewport);
+		commandList.SetScissorRect(scissorRect);
+		if (m_multisampledColor != nullptr)
+		{
+			commandList.BeginEvent("Average the samples");
+			commandList.SetPipeline(*m_resolvePipeline);
+			const ResolveDrawConstants constants = { m_multisampledColor->GetBindlessIndex() };
+			commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+			commandList.DispatchMesh(1);
+			commandList.EndEvent();
 		}
 		m_sprites.DrawScreen(commandList, world, m_windowWidth, m_windowHeight);
 		m_ui.Draw(commandList, world, m_windowWidth, m_windowHeight);

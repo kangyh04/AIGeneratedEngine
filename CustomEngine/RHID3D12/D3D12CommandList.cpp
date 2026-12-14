@@ -94,12 +94,14 @@ namespace RHI
 
 	void D3D12CommandList::TextureBarrier(Texture& texture, TextureState before, TextureState after)
 	{
-		const auto isTextureState = [](TextureState state)
+		const TextureState lastState = ToNative(texture).IsMultisampled() ? TextureState::PixelShaderRead : TextureState::Present;
+		const auto isTextureState = [&](TextureState state)
 		{
-			return state == TextureState::Undefined || state == TextureState::RenderTarget || state == TextureState::Present;
+			return state == TextureState::Undefined || state == TextureState::RenderTarget || state == lastState;
 		};
 		RequireOutsideRendering();
-		Require(isTextureState(before) && isTextureState(after), "A texture can only be in TextureState::Undefined, RenderTarget and Present.");
+		Require(isTextureState(before) && isTextureState(after), "A texture can only be in TextureState::Undefined and RenderTarget, and an image "
+			"of a swap chain in Present, a multisampled texture in PixelShaderRead.");
 		Barrier(ToNative(texture).GetResource(), before, after);
 	}
 
@@ -189,6 +191,14 @@ namespace RHI
 		const D3D12_CPU_DESCRIPTOR_HANDLE renderTargetView = ToNative(renderTarget).GetView();
 		const D3D12_CPU_DESCRIPTOR_HANDLE depthView = ToNative(depthBuffer).GetReadOnlyView();
 		m_list->OMSetRenderTargets(1, &renderTargetView, FALSE, &depthView);
+		m_rendering = true;
+	}
+
+	void D3D12CommandList::BeginRendering(Texture& renderTarget)
+	{
+		RequireOutsideRendering();
+		const D3D12_CPU_DESCRIPTOR_HANDLE renderTargetView = ToNative(renderTarget).GetView();
+		m_list->OMSetRenderTargets(1, &renderTargetView, FALSE, nullptr);
 		m_rendering = true;
 	}
 
