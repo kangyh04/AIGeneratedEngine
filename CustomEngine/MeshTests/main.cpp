@@ -242,6 +242,7 @@ namespace
 		mesh.meshletVertices = { 0, 1, 2, 3 };
 		mesh.triangles = { Meshes::PackTriangle(0, 2, 1), Meshes::PackTriangle(0, 3, 2) };
 		mesh.meshlets = { { 0, 4, 0, 2 } };
+		mesh.meshletBounds = { Meshes::EncloseMeshlet(mesh, mesh.meshlets[0]) };
 		mesh.submeshes = { { .firstMeshlet = 0, .meshletCount = 1, .baseColor = { 1.0f, 0.5f, 0.25f, 1.0f }, .texture = "Meshes/Small.png",
 			.metallic = 0.25f, .roughness = 0.75f, .metallicRoughnessTexture = "Meshes/SmallMetallicRoughness.png",
 			.normalTexture = "Meshes/SmallNormal.png", .normalScale = -2.0f, .occlusionTexture = "Meshes/SmallOcclusion.png",
@@ -370,7 +371,7 @@ namespace
 		std::vector<std::byte> data = Meshes::SaveMesh(SmallMesh());
 		data[0] = std::byte{ 'X' };
 		CheckThrowsWith([&] { Meshes::LoadMesh(data); }, "Mesh data: it does not start with \"CEMS\"", "another magic");
-		CheckThrowsWith([] { Meshes::LoadMesh(WithValue(c_versionOffset, 1)); }, "the version is 1 instead of 3", "another version");
+		CheckThrowsWith([] { Meshes::LoadMesh(WithValue(c_versionOffset, 1)); }, "the version is 1 instead of 4", "another version");
 		CheckThrowsWith([] { Meshes::LoadMesh(WithValue(c_vertexCountOffset, 0)); }, "it has no vertices", "no vertices");
 		CheckThrowsWith([] { Meshes::LoadMesh(WithValue(c_vertexCountOffset, UINT32_MAX)); }, "more than the limit of 4194304",
 			"a vertex count above the limit is rejected before anything is allocated");
@@ -465,6 +466,44 @@ namespace
 			"an absolute occlusion texture path");
 		CheckRejected([](MeshData& mesh) { mesh.submeshes[0].emissiveTexture = "/Emissive.png"; }, "the emissive texture path \"/Emissive.png\" starts with '/'",
 			"an emissive texture path from the drive root");
+	}
+
+	// Meshlet bounds save and load as they are, and only finite ones of a radius from 0 and a cutoff from 0 to 1, whose axis has the
+	// length 1 unless the cutoff is 1.
+	void TestMeshletBoundsFile()
+	{
+		const Meshes::MeshletBounds enclosing = SmallMesh().meshletBounds[0];
+		Check(Near(enclosing.center, { 0.5f, 0.5f, 0.0f }) && std::abs(enclosing.radius - std::sqrt(0.5f)) <= c_tolerance &&
+			enclosing.coneCutoff == 1.0f, "EncloseMeshlet gives the sphere around the middle of the box of the vertices and a cone that culls nothing");
+
+		MeshData mesh = SmallMesh();
+		mesh.meshletBounds[0] = { { 1.0f, -2.0f, 3.0f }, 4.0f, { 0.0f, 0.6f, -0.8f }, 0.25f };
+		const Meshes::MeshletBounds loaded = Meshes::LoadMesh(Meshes::SaveMesh(mesh)).meshletBounds.at(0);
+		Check(loaded.center.x == 1.0f && loaded.center.y == -2.0f && loaded.center.z == 3.0f && loaded.radius == 4.0f && loaded.coneAxis.x == 0.0f &&
+			loaded.coneAxis.y == 0.6f && loaded.coneAxis.z == -0.8f && loaded.coneCutoff == 0.25f, "meshlet bounds save and load");
+		mesh.meshletBounds[0] = { { 0.0f, 0.0f, 0.0f }, 0.0f, { 0.0f, 0.0f, 0.0f }, 1.0f };
+		Check(Meshes::LoadMesh(Meshes::SaveMesh(mesh)).meshletBounds.at(0).coneCutoff == 1.0f,
+			"a radius of 0 and a cone of the cutoff 1 without an axis save and load");
+
+		constexpr float c_nan = std::numeric_limits<float>::quiet_NaN();
+		constexpr float c_infinity = std::numeric_limits<float>::infinity();
+		CheckRejected([](MeshData& mesh) { mesh.meshletBounds.clear(); }, "it has 0 meshlet bounds for 1 meshlets", "no bounds for a meshlet");
+		CheckRejected([](MeshData& mesh) { mesh.meshletBounds.push_back(mesh.meshletBounds[0]); }, "it has 2 meshlet bounds for 1 meshlets",
+			"bounds without a meshlet");
+		CheckRejected([&](MeshData& mesh) { mesh.meshletBounds[0].center.y = c_nan; }, "meshlet bounds[0]: the center is not finite",
+			"a center that is not a number");
+		CheckRejected([](MeshData& mesh) { mesh.meshletBounds[0].radius = -0.5f; }, "the radius -0.5 is not from 0", "a negative radius");
+		CheckRejected([&](MeshData& mesh) { mesh.meshletBounds[0].radius = c_infinity; }, "the radius inf is not from 0", "an infinite radius");
+		CheckRejected([](MeshData& mesh) { mesh.meshletBounds[0].coneCutoff = 1.5f; }, "meshlet bounds[0]: the cone cutoff 1.5 is not from 0 to 1",
+			"a cutoff above 1");
+		CheckRejected([](MeshData& mesh) { mesh.meshletBounds[0] = { { 0.0f, 0.0f, 0.0f }, 1.0f, { 0.0f, 0.0f, 1.0f }, -0.25f }; },
+			"the cone cutoff -0.25", "a negative cutoff");
+		CheckRejected([&](MeshData& mesh) { mesh.meshletBounds[0].coneAxis.x = c_nan; }, "or the axis (nan, 0, 0) is not finite",
+			"an axis that is not a number, also with the cutoff 1");
+		CheckRejected([](MeshData& mesh) { mesh.meshletBounds[0] = { { 0.0f, 0.0f, 0.0f }, 1.0f, { 0.0f, 0.0f, 0.5f }, 0.5f }; },
+			"the axis (0, 0, 0.5) is not finite or does not have the length 1", "a short axis below the cutoff 1");
+		CheckRejected([](MeshData& mesh) { mesh.meshletBounds[0] = { { 0.0f, 0.0f, 0.0f }, 1.0f, { 0.0f, 0.0f, 0.0f }, 0.0f }; },
+			"the axis (0, 0, 0)", "no axis below the cutoff 1");
 	}
 
 	void TestMeshFiles()
@@ -1845,6 +1884,52 @@ namespace
 		}
 	}
 
+	// The converter bounds each meshlet with a sphere that holds its vertices and a cone of the front normals of its triangles, which
+	// the engine turns clockwise: a normal makes at most the angle whose sine is the cutoff with the axis. A flat tile and a ball.
+	void TestConvertedMeshletBounds()
+	{
+		constexpr float c_distanceTolerance = 1e-5f;
+		constexpr float c_cosineTolerance = 1e-4f;
+		for (const std::string_view asset : { "Meshes/TileFloor.gltf", "Meshes/Hill/Ball.gltf" })
+		{
+			const MeshData mesh = MeshConverter::ConvertGltf(SourceAssets(), asset).mesh;
+			size_t outside = 0;
+			size_t outsideCone = 0;
+			size_t cones = 0;
+			for (size_t i = 0; i < mesh.meshlets.size(); i++)
+			{
+				const Meshes::Meshlet& meshlet = mesh.meshlets[i];
+				const Meshes::MeshletBounds& bounds = mesh.meshletBounds[i];
+				for (uint32_t v = 0; v < meshlet.vertexCount; v++)
+				{
+					const Math::Vector3& position = mesh.vertices[mesh.meshletVertices[meshlet.firstVertex + v]].position;
+					outside += Math::Length(position - bounds.center) > bounds.radius * (1.0f + c_distanceTolerance) + c_distanceTolerance;
+				}
+				if (bounds.coneCutoff == 1.0f)
+				{
+					continue;
+				}
+				cones++;
+				const float leastCosine = std::sqrt(1.0f - bounds.coneCutoff * bounds.coneCutoff);
+				for (uint32_t t = 0; t < meshlet.triangleCount; t++)
+				{
+					const uint32_t packed = mesh.triangles[meshlet.firstTriangle + t];
+					std::array<Math::Vector3, Meshes::c_cornersPerTriangle> corners;
+					for (uint32_t corner = 0; corner < Meshes::c_cornersPerTriangle; corner++)
+					{
+						const uint32_t local = (packed >> (corner * Meshes::c_triangleIndexBits)) & Meshes::c_triangleIndexMask;
+						corners[corner] = mesh.vertices[mesh.meshletVertices[meshlet.firstVertex + local]].position;
+					}
+					const Math::Vector3 front = Math::Normalize(Math::Cross(corners[2] - corners[0], corners[1] - corners[0]));
+					outsideCone += Math::Dot(front, bounds.coneAxis) < leastCosine - c_cosineTolerance;
+				}
+			}
+			Check(outside == 0, std::format("{}: the spheres of the {} meshlets hold their vertices ({} outside)", asset, mesh.meshlets.size(), outside));
+			Check(cones > 0 && outsideCone == 0, std::format("{}: the cones of {} meshlets hold the front normals of their triangles ({} outside)",
+				asset, cones, outsideCone));
+		}
+	}
+
 	// ---------------------------------------------------------------------------------------------------------------- Levels
 
 	void TestLevelRoundTrip()
@@ -1882,6 +1967,7 @@ int main()
 		TestMeshDamage();
 		TestMeshHeader();
 		TestMeshRules();
+		TestMeshletBoundsFile();
 		TestMeshFiles();
 		TestConvertQuad();
 		TestWinding();
@@ -1903,6 +1989,7 @@ int main()
 		TestRejectedSkins();
 		TestRejectedAnimations();
 		TestFox();
+		TestConvertedMeshletBounds();
 		TestLevelRoundTrip();
 		std::printf("%d checks, %d failed\n", g_checks, g_failures);
 		result = g_failures == 0 ? 0 : 1;

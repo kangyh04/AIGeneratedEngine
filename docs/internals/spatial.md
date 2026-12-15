@@ -57,12 +57,12 @@ Gribb·Hartmann 방식으로 view-projection 행렬의 열에서 평면을 뽑�
 
 - `Render`가 공간 모듈의 `GetGameObjects()`로 프레임의 활성 게임오브젝트를 받는다. `WorldRenderer::Prepare`·`MeshPass::Prepare`·`MeshPass::AddInstances`·`SpritePass::AddInstances`가 그 순서대로 인스턴스를 만들고, 공간 모듈의 경계(`GetBounds`, 대량 배치는 `GetInstanceBounds`)를 인스턴스에 싣는다. 카메라도 이 목록에서 찾는다.
 - `InstanceCulling::Cull`이 카메라와 그림자 시점마다 GPU에서 인스턴스를 거른다. 보이는 목록이 인스턴스 순서를 지켜 그리기 순서는 컬링과 상관없다([internals/instancing.md](instancing.md)).
-- 카메라 통계(`DrawStats`)만 CPU에서 `FindInFrustum(ToFrustum(viewProjection))`으로 센다.
+- 카메라 통계(`DrawStats`)의 게임오브젝트 수만 CPU에서 `FindInFrustum(ToFrustum(viewProjection))`으로 센다.
 - **그림자 시점:** 각 캐스케이드·스포트·점광원 면의 view-projection으로 거른다.
   - CSM 캐스케이드는 `Scene\ShadowCascades.h`의 `casterDistance`만큼 빛 쪽으로 늘어나 있어, 카메라 밖 투사체도 절두체 안에 든다.
   - RHI에 깊이 클램프가 없어 근평면 밖 물체는 그려도 그림자 맵에 남지 않는다. 그래서 같은 절두체로 걸러도 결과가 같다.
   - 점광원은 6면을 모두 그리고(`shortcut:`), 면마다 투사체만 거른다.
-- **통계:** `DrawStats`는 그리는 게임오브젝트(`MeshRenderer`, 메시가 있는 `SkinnedMeshRenderer`, 시트가 있는 `SpriteRenderer`) 수와, 그중 카메라 가시 목록에 든 수다.
+- **통계:** `DrawStats`는 그리는 게임오브젝트(`MeshRenderer`, 메시가 있는 `SkinnedMeshRenderer`, 시트가 있는 `SpriteRenderer`) 수와, 그중 카메라 가시 목록에 든 수다. 메시렛 수는 [internals/meshlet-culling.md](meshlet-culling.md).
 - **스킨 자세:** `MeshPass::Prepare`는 가시 여부와 무관하게 모든 스킨 메시의 관절 행렬을 계산한다(`shortcut:`).
 
 ## 물리 질의 가속 (`ImpulsePhysics.cpp`)

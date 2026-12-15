@@ -1841,6 +1841,7 @@ namespace MeshConverter
 				const size_t count = meshopt_buildMeshlets(meshlets.data(), meshletVertices.data(), meshletTriangles.data(), indices.data(),
 					indices.size(), &mesh.vertices.front().position.x, mesh.vertices.size(), sizeof(Meshes::MeshVertex),
 					Meshes::c_maxMeshletVertices, Meshes::c_maxMeshletTriangles, c_meshletConeWeight);
+				std::vector<unsigned char> frontTriangles;
 				for (size_t i = 0; i < count; i++)
 				{
 					const meshopt_Meshlet& meshlet = meshlets[i];
@@ -1848,11 +1849,20 @@ namespace MeshConverter
 						static_cast<uint32_t>(mesh.triangles.size()), meshlet.triangle_count });
 					mesh.meshletVertices.insert(mesh.meshletVertices.end(), meshletVertices.begin() + meshlet.vertex_offset,
 						meshletVertices.begin() + meshlet.vertex_offset + meshlet.vertex_count);
+					frontTriangles.clear();
 					for (uint32_t t = 0; t < meshlet.triangle_count; t++)
 					{
 						const unsigned char* const corners = &meshletTriangles[meshlet.triangle_offset + t * Meshes::c_cornersPerTriangle];
 						mesh.triangles.push_back(Meshes::PackTriangle(corners[0], corners[1], corners[2]));
+						// meshoptimizer takes counterclockwise triangles as front faces, and the engine clockwise ones.
+						frontTriangles.insert(frontTriangles.end(), { corners[0], corners[2], corners[1] });
 					}
+					const meshopt_Bounds bounds = meshopt_computeMeshletBounds(&meshletVertices[meshlet.vertex_offset], frontTriangles.data(),
+						meshlet.triangle_count, &mesh.vertices.front().position.x, mesh.vertices.size(), sizeof(Meshes::MeshVertex));
+					// A radius of 0 is a meshlet whose triangles have no area, for which meshoptimizer gives no sphere and a cone that culls it.
+					mesh.meshletBounds.push_back(bounds.radius == 0.0f ? Meshes::EncloseMeshlet(mesh, mesh.meshlets.back()) : Meshes::MeshletBounds{
+						{ bounds.center[0], bounds.center[1], bounds.center[2] }, bounds.radius,
+						{ bounds.cone_axis[0], bounds.cone_axis[1], bounds.cone_axis[2] }, bounds.cone_cutoff });
 				}
 			}
 

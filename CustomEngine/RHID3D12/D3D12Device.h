@@ -29,6 +29,7 @@ namespace RHI
 		std::unique_ptr<PerFrameBuffer> CreatePerFrameBuffer(uint32_t stride, uint32_t count, const char* name) override;
 		std::unique_ptr<WritableBuffer> CreateWritableBuffer(uint32_t stride, uint32_t count, std::span<const std::byte> data,
 			const char* name) override;
+		std::unique_ptr<ReadbackBuffer> CreateReadbackBuffer(uint32_t size, const char* name) override;
 		std::unique_ptr<SampledTexture> CreateTexture(uint32_t width, uint32_t height, Format format, std::span<const std::byte> pixels,
 			const char* name) override;
 		std::unique_ptr<SampledTexture> CreateTextureArray(uint32_t width, uint32_t height, uint32_t sliceCount, uint32_t mipCount, Format format,
@@ -57,6 +58,11 @@ namespace RHI
 
 		// Index of the frame being recorded, from 0 to c_frameCount - 1. Throws if no frame is being recorded.
 		uint32_t GetFrameIndex() const;
+		// Number of the frame being recorded, counting from 1. Throws if no frame is being recorded.
+		uint64_t GetFrameNumber() const;
+		// The number of the latest frame that the GPU finished, 0 for none: the GPU finishes frames in order. Once the device is lost,
+		// every frame submitted counts as finished.
+		uint64_t GetFinishedFrameNumber() const;
 
 		// Returns false if the call failed because the device is lost. Throws for every other failure.
 		bool Succeeded(HRESULT hr, const std::source_location& location = std::source_location::current());
@@ -89,6 +95,7 @@ namespace RHI
 		{
 			ComPtr<ID3D12CommandAllocator> Allocator;
 			uint64_t Submission = 0;
+			uint64_t Number = 0;	// Of the frame last submitted with it, 0 for none.
 		};
 
 		// What a destroyed object leaves behind: a native object or a bindless index.
@@ -160,6 +167,7 @@ namespace RHI
 
 		std::array<Frame, c_frameCount> m_frames;
 		uint32_t m_frameIndex = 0;
+		uint64_t m_frameNumber = 0;	// Of the frame being recorded or the last one.
 		std::unique_ptr<D3D12CommandList> m_commandList;
 		bool m_recording = false;
 

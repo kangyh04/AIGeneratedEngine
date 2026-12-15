@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace RHI
 {
@@ -37,17 +38,27 @@ namespace RHI
 		virtual uint32_t Write(std::span<const std::byte> data) = 0;
 	};
 
-	// Elements that compute shaders write and any shader reads, set at creation (Device::CreateWritableBuffer). Compute shaders write
-	// it as RWStructuredBuffer<T> through the writable index, and compute, task, mesh and pixel shaders read it as StructuredBuffer<T>
-	// through the bindless index. Draws also read their group counts from it (CommandList::DispatchMeshIndirect). Shaders do not use
-	// the hidden counter (IncrementCounter, DecrementCounter, Append, Consume). Uses within a frame are separated by barriers
-	// (CommandList::BufferBarrier).
+	// Elements that compute shaders write and any shader reads, set at creation (Device::CreateWritableBuffer). Compute shaders, and
+	// task shaders in BufferState::DrawReadWrite, write it as RWStructuredBuffer<T> through the writable index, and compute, task, mesh
+	// and pixel shaders read it as StructuredBuffer<T> through the bindless index. Draws also read their group counts from it
+	// (CommandList::DispatchMeshIndirect). Shaders do not use the hidden counter (IncrementCounter, DecrementCounter, Append,
+	// Consume). Uses within a frame are separated by barriers (CommandList::BufferBarrier).
 	class WritableBuffer : public Resource
 	{
 	public:
 		// Indices for ResourceDescriptorHeap in shaders, fixed for the lifetime of the buffer.
 		virtual uint32_t GetBindlessIndex() const = 0;
 		virtual uint32_t GetWritableIndex() const = 0;
+	};
+
+	// Bytes that the CPU reads some frames after the GPU copied them (CommandList::CopyToReadback), without waiting for the GPU. Holds a
+	// copy for each frame in progress, so the GPU never writes the copy that the CPU reads.
+	class ReadbackBuffer : public Resource
+	{
+	public:
+		// The bytes of the copy of the latest frame that the GPU finished and that copied into the buffer, as many as passed at
+		// creation, or nothing before the GPU finished such a frame or once the device is lost.
+		virtual std::optional<std::vector<std::byte>> Read() const = 0;
 	};
 
 	// What draws render color into: an image of a swap chain, in the states Undefined, RenderTarget and Present, or a render texture

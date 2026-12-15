@@ -191,6 +191,7 @@ namespace CustomEngine
 				{
 					return;
 				}
+				m_renderer->SetMeshletCulling(m_meshletCulling);
 				m_renderer->Render(*m_commandList, *backBuffer, world);
 				// Kept here, as the renderer goes with a lost device.
 				m_drawStats = m_renderer->GetDrawStats();

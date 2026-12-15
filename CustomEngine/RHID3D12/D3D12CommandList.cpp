@@ -60,6 +60,11 @@ namespace RHI
 				return { D3D12_BARRIER_SYNC_ALL_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE };
 			case BufferState::IndirectArgument:
 				return { D3D12_BARRIER_SYNC_EXECUTE_INDIRECT, D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT };
+			case BufferState::DrawReadWrite:
+				// Vertex shading covers amplification and mesh shaders.
+				return { D3D12_BARRIER_SYNC_VERTEX_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS };
+			case BufferState::CopySource:
+				return { D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE };
 			}
 			throw std::invalid_argument("Unknown buffer state.");
 		}
@@ -297,6 +302,16 @@ namespace RHI
 		Require(groupCountX <= c_maxComputeGroupCount && groupCountY <= c_maxComputeGroupCount && groupCountZ <= c_maxComputeGroupCount,
 			"The group count of every dimension must be at most c_maxComputeGroupCount.");
 		m_list->Dispatch(groupCountX, groupCountY, groupCountZ);
+	}
+
+	void D3D12CommandList::CopyToReadback(const WritableBuffer& source, ReadbackBuffer& destination)
+	{
+		RequireOutsideRendering();
+		const D3D12WritableBuffer& buffer = static_cast<const D3D12WritableBuffer&>(source);
+		D3D12ReadbackBuffer& readback = static_cast<D3D12ReadbackBuffer&>(destination);
+		Require(readback.GetSize() <= uint64_t{ buffer.GetStride() } * buffer.GetCount(),
+			"CopyToReadback copies at most the stride times the count of the buffer.");
+		m_list->CopyBufferRegion(&readback.GetResource(), readback.TakeFrameCopy(), &buffer.GetResource(), 0, readback.GetSize());
 	}
 
 	void D3D12CommandList::BeginEvent(const char* name)

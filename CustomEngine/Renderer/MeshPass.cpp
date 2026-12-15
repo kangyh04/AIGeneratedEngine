@@ -9,7 +9,10 @@
 #include "..\Scene\SkinnedMeshRenderer.h"
 #include "..\Textures\TextureFile.h"
 
+#include <cassert>
+#include <cstring>
 #include <iterator>
+#include <optional>
 
 namespace CustomEngine
 {
@@ -29,8 +32,25 @@ namespace CustomEngine
 			uint32_t material;
 			uint32_t skin;
 			uint32_t jointMatrices;
+			uint32_t meshletCount;
+			uint32_t meshletBounds;
+			uint32_t views;
+			uint32_t view;
+			uint32_t cullMeshlets;
+			uint32_t drawnMeshlets;
 		};
 		static_assert(sizeof(MeshDrawConstants) <= RHI::c_maxDrawConstantsSize);
+
+		// These match MeshletCulling.hlsli.
+		constexpr uint32_t c_meshletsPerTask = 32;
+		constexpr uint32_t c_noCounter = UINT32_MAX;
+		static_assert(sizeof(Meshes::MeshletBounds) == 32);
+
+		// Matches ClearCountConstants in ClearCountComputeShader.hlsl.
+		struct ClearCountConstants
+		{
+			uint32_t count;
+		};
 
 		constexpr uint32_t c_noTexture = UINT32_MAX;	// Matches c_noTexture in Mesh.hlsli.
 
@@ -73,9 +93,11 @@ namespace CustomEngine
 		m_device(device),
 		m_assetRoot(std::move(assetRoot))
 	{
+		const std::vector<std::byte> taskShader = ReadData(L"StaticMeshTaskShader.cso");
 		const std::vector<std::byte> meshShader = ReadData(L"StaticMeshShader.cso");
 		const std::vector<std::byte> pixelShader = ReadData(L"MeshPixelShader.cso");
 		m_pipeline = device.CreateGraphicsPipeline({
+			.TaskShader = taskShader,
 			.MeshShader = meshShader,
 			.PixelShader = pixelShader,
 			.RenderTargetFormat = renderTargetFormat,
@@ -95,6 +117,7 @@ namespace CustomEngine
 			.Cull = RHI::CullMode::Back,
 			.SampleCount = sampleCount }, "Skinned mesh pipeline");
 		m_shadowPipeline = device.CreateGraphicsPipeline({
+			.TaskShader = taskShader,
 			.MeshShader = meshShader,
 			.DepthFormat = shadowFormat,
 			.Blend = RHI::BlendMode::None,
@@ -109,6 +132,7 @@ namespace CustomEngine
 			.Cull = RHI::CullMode::Back,
 			.Bias = shadowBias }, "Skinned mesh shadow pipeline");
 		m_depthPipeline = device.CreateGraphicsPipeline({
+			.TaskShader = taskShader,
 			.MeshShader = meshShader,
 			.DepthFormat = depthFormat,
 			.Blend = RHI::BlendMode::None,
@@ -120,6 +144,9 @@ namespace CustomEngine
 			.Blend = RHI::BlendMode::None,
 			.Depth = RHI::DepthMode::TestAndWrite,
 			.Cull = RHI::CullMode::Back }, "Skinned mesh depth pipeline");
+		m_clearCountPipeline = device.CreateComputePipeline(ReadData(L"ClearCountComputeShader.cso"), "Clear count pipeline");
+		m_drawnMeshlets = device.CreateWritableBuffer(sizeof(uint32_t), 1, {}, "Drawn meshlets");
+		m_drawnMeshletsReadback = device.CreateReadbackBuffer(sizeof(uint32_t), "Drawn meshlets readback");
 	}
 
 	// shortcut: poses every skinned mesh of the game objects in every frame, also those that no pass draws; pose only those that
@@ -203,13 +230,52 @@ namespace CustomEngine
 
 	void MeshPass::AddInstances(InstanceCulling& instances, Spatial::SpatialModule& spatial)
 	{
-		AddBatches(instances, spatial, m_staticInstances, m_staticBatches);
-		AddBatches(instances, spatial, m_skinnedInstances, m_skinnedBatches);
+		AddBatches(instances, spatial, m_staticInstances, false, m_staticBatches);
+		AddBatches(instances, spatial, m_skinnedInstances, true, m_skinnedBatches);
+		m_meshletCount = 0;
+		for (const MeshInstance& instance : m_staticInstances)
+		{
+			m_meshletCount += instance.mesh->meshletCount;
+		}
+	}
+
+	void MeshPass::BeginViews(RHI::CommandList& commandList, std::span<const Math::Matrix4x4> viewProjections, std::span<const Math::Vector4> eyes,
+		bool cullMeshlets)
+	{
+		assert(viewProjections.size() == eyes.size());
+		m_views.clear();
+		for (size_t view = 0; view < viewProjections.size(); view++)
+		{
+			m_views.push_back({ Spatial::ToFrustum(viewProjections[view]), eyes[view] });
+		}
+		m_viewsIndex = m_viewBuffer.Write(m_device, m_views);
+		m_cullMeshlets = cullMeshlets;
+
+		const ClearCountConstants constants = { m_drawnMeshlets->GetWritableIndex() };
+		commandList.SetPipeline(*m_clearCountPipeline);
+		commandList.SetComputeConstants(std::as_bytes(std::span(&constants, 1)));
+		commandList.Dispatch(1, 1, 1);
+		commandList.BufferBarrier(*m_drawnMeshlets, RHI::BufferState::ComputeReadWrite, RHI::BufferState::DrawReadWrite);
+	}
+
+	void MeshPass::EndCount(RHI::CommandList& commandList)
+	{
+		commandList.BufferBarrier(*m_drawnMeshlets, RHI::BufferState::DrawReadWrite, RHI::BufferState::CopySource);
+		commandList.CopyToReadback(*m_drawnMeshlets, *m_drawnMeshletsReadback);
+	}
+
+	MeshPass::MeshletStats MeshPass::GetMeshletStats()
+	{
+		if (const std::optional<std::vector<std::byte>> drawn = m_drawnMeshletsReadback->Read())
+		{
+			std::memcpy(&m_lastDrawnMeshlets, drawn->data(), sizeof(m_lastDrawnMeshlets));
+		}
+		return { m_lastDrawnMeshlets, m_meshletCount };
 	}
 
 	// Puts the instances of each mesh that cast shadows or not together, in the order in which they first come.
 	void MeshPass::AddBatches(InstanceCulling& instances, Spatial::SpatialModule& spatial, std::span<const MeshInstance> meshInstances,
-		std::vector<MeshBatch>& batches)
+		bool skinned, std::vector<MeshBatch>& batches)
 	{
 		const std::span<const Spatial::Bounds> bounds = spatial.GetBounds();
 		std::vector<std::pair<std::pair<const LoadedMesh*, bool>, std::vector<Instance>>> meshes;
@@ -236,7 +302,7 @@ namespace CustomEngine
 		batches.clear();
 		for (const auto& [key, ofMesh] : meshes)
 		{
-			for (const InstanceCulling::Batch& batch : instances.Add(ofMesh, key.first->meshletCounts))
+			for (const InstanceCulling::Batch& batch : instances.Add(ofMesh, skinned ? key.first->meshletCounts : key.first->taskGroupCounts))
 			{
 				batches.push_back({ key.first, key.second, batch });
 			}
@@ -246,24 +312,24 @@ namespace CustomEngine
 	void MeshPass::Draw(RHI::CommandList& commandList, uint32_t frameConstants, const InstanceCulling& instances, uint32_t view)
 	{
 		commandList.BeginEvent("Draw meshes");
-		Draw(commandList, frameConstants, instances, view, *m_pipeline, *m_skinnedPipeline, false);
+		Draw(commandList, frameConstants, instances, view, *m_pipeline, *m_skinnedPipeline, false, true);
 		commandList.EndEvent();
 	}
 
 	void MeshPass::DrawShadows(RHI::CommandList& commandList, uint32_t frameConstants, const InstanceCulling& instances, uint32_t view)
 	{
 		commandList.BeginEvent("Draw meshes into the shadow map");
-		Draw(commandList, frameConstants, instances, view, *m_shadowPipeline, *m_skinnedShadowPipeline, true);
+		Draw(commandList, frameConstants, instances, view, *m_shadowPipeline, *m_skinnedShadowPipeline, true, false);
 		commandList.EndEvent();
 	}
 
 	void MeshPass::DrawDepth(RHI::CommandList& commandList, uint32_t frameConstants, const InstanceCulling& instances, uint32_t view)
 	{
-		Draw(commandList, frameConstants, instances, view, *m_depthPipeline, *m_skinnedDepthPipeline, false);
+		Draw(commandList, frameConstants, instances, view, *m_depthPipeline, *m_skinnedDepthPipeline, false, false);
 	}
 
 	void MeshPass::Draw(RHI::CommandList& commandList, uint32_t frameConstants, const InstanceCulling& instances, uint32_t view,
-		const RHI::GraphicsPipeline& pipeline, const RHI::GraphicsPipeline& skinnedPipeline, bool shadows)
+		const RHI::GraphicsPipeline& pipeline, const RHI::GraphicsPipeline& skinnedPipeline, bool shadows, bool count)
 	{
 		const auto drawMeshes = [&](std::span<const MeshBatch> batches, bool skinned)
 		{
@@ -286,11 +352,17 @@ namespace CustomEngine
 					.materials = mesh.materials->GetBindlessIndex(),
 					.skin = skinned ? mesh.skin->GetBindlessIndex() : 0,
 					.jointMatrices = m_jointMatricesIndex,
+					.meshletBounds = mesh.meshletBounds->GetBindlessIndex(),
+					.views = m_viewsIndex,
+					.view = view,
+					.cullMeshlets = m_cullMeshlets ? 1u : 0u,
+					.drawnMeshlets = count && !skinned ? m_drawnMeshlets->GetWritableIndex() : c_noCounter,
 				};
 				for (uint32_t index = 0; index < mesh.draws.size(); index++)
 				{
 					constants.firstMeshlet = mesh.draws[index].firstMeshlet;
 					constants.material = mesh.draws[index].material;
+					constants.meshletCount = mesh.meshletCounts[index];
 					commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
 					instances.Draw(commandList, meshBatch.batch, view, index);
 				}
@@ -316,7 +388,9 @@ namespace CustomEngine
 			.meshletVertices = CreateBuffer(m_device, data.meshletVertices, path, "meshlet vertices"),
 			.triangles = CreateBuffer(m_device, data.triangles, path, "triangles"),
 			.meshlets = CreateBuffer(m_device, data.meshlets, path, "meshlets"),
+			.meshletBounds = CreateBuffer(m_device, data.meshletBounds, path, "meshlet bounds"),
 			.skin = data.skin.empty() ? nullptr : CreateBuffer(m_device, data.skin, path, "skin vertices"),
+			.meshletCount = static_cast<uint32_t>(data.meshlets.size()),
 			.skeleton = std::move(data.skeleton),
 		};
 		std::vector<MeshMaterial> materials;
@@ -327,6 +401,7 @@ namespace CustomEngine
 			{
 				mesh.draws.push_back({ submesh.firstMeshlet + drawn, static_cast<uint32_t>(materials.size()) });
 				mesh.meshletCounts.push_back(std::min(submesh.meshletCount - drawn, RHI::c_maxMeshGroupCount));
+				mesh.taskGroupCounts.push_back((mesh.meshletCounts.back() + c_meshletsPerTask - 1) / c_meshletsPerTask);
 			}
 			// glTF 2.0 §3.9: the colors are sRGB, the other textures linear.
 			materials.push_back({

@@ -424,7 +424,10 @@ namespace CustomEngine
 			m_sprites.AddInstances(m_instances, gameObjects, bounds, view);
 			m_viewProjections.assign(1, viewProjection);
 			std::ranges::transform(m_shadowViews, std::back_inserter(m_viewProjections), &ShadowView::viewProjection);
+			m_eyes.assign(1, { camera.position.x, camera.position.y, camera.position.z, 1.0f });
+			std::ranges::transform(m_shadowViews, std::back_inserter(m_eyes), &ShadowView::light);
 			m_instances.Cull(commandList, m_viewProjections);
+			m_meshes.BeginViews(commandList, m_viewProjections, m_eyes, m_meshletCulling);
 
 			if (cascades)
 			{
@@ -464,6 +467,13 @@ namespace CustomEngine
 			m_sprites.DrawWorld(commandList, frameConstantsIndex, m_instances, c_cameraView);
 		}
 		commandList.EndRendering();
+		if (cameraComponent != nullptr)
+		{
+			m_meshes.EndCount(commandList);
+			const MeshPass::MeshletStats meshlets = m_meshes.GetMeshletStats();
+			m_drawStats.drawnMeshlets = meshlets.drawn;
+			m_drawStats.meshlets = meshlets.total;
+		}
 
 		commandList.TextureBarrier(*m_depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead);
 		commandList.BeginRendering(*m_sceneColor, *m_depthBuffer);

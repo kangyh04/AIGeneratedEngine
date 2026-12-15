@@ -125,6 +125,11 @@ namespace RHI
 		ShaderRead,
 		// Read by CommandList::DispatchMeshIndirect as its arguments.
 		IndirectArgument,
+		// Read and written by task shaders through the writable index. A barrier from this state to itself makes the writes of
+		// earlier draws visible to later ones.
+		DrawReadWrite,
+		// Read by CommandList::CopyToReadback.
+		CopySource,
 	};
 
 	// The group counts that CommandList::DispatchMeshIndirect reads from an element of a WritableBuffer, each at most

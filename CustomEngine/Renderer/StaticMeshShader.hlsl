@@ -6,4 +6,5 @@ float4x4 VertexMatrix(uint vertex, Instance instance)
 	return float4x4(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
 }
 
+#define TASK_PAYLOAD
 #include "MeshShader.hlsli"

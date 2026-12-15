@@ -21,7 +21,9 @@ namespace CustomEngine
 	Scene::GameObject& CreateUIDemo(Scene::Level& level);
 
 	// Shows the frames per second, the mean frame time and the mean physics time per frame over each half second in the UI::Text of
-	// its game object, and of the game objects that draw how many the camera pass of the last frame drew.
+	// its game object, of the game objects that draw how many the camera pass of the last frame drew, of the meshlets of the meshes
+	// how many a recent camera pass drew, and whether meshlet culling is on, which L turns on and off
+	// (GraphicsModule::SetMeshletCulling).
 	CLASS()
 	class FrameStats : public Scene::Component
 	{

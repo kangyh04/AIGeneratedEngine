@@ -55,7 +55,7 @@ Scene::GameObject* const enemy = spatial.FindNearest(GetGameObject().transform.p
 
 | 함수 | 값 |
 |---|---|
-| `CustomEngine::GraphicsModule::GetDrawStats()` | 마지막 프레임에 경계가 카메라 절두체에 닿은, 그리는 게임오브젝트 수 / 그리는 게임오브젝트 전체(`DrawStats`). 카메라가 없거나 Null 그래픽스면 0 |
+| `CustomEngine::GraphicsModule::GetDrawStats()` | 마지막 프레임에 경계가 카메라 절두체에 닿은, 그리는 게임오브젝트 수 / 그리는 게임오브젝트 전체(`DrawStats`), 그린 메시렛 수 / 메시렛 전체([usage/meshlet-culling.md](meshlet-culling.md)). 카메라가 없거나 Null 그래픽스면 0 |
 | `Physics::PhysicsModule::GetStats()` | 마지막 `Simulate`의 고정 스텝 수, 스텝들에 든 시간(ms), 넓은 단계 방식(`PhysicsStats`) |
 
 데모 화면의 FPS 줄이 이 두 값을 보여 준다(`TechDemo\UIDemo.cpp`).
@@ -65,7 +65,7 @@ Scene::GameObject* const enemy = spatial.FindNearest(GetGameObject().transform.p
 - 각 패스는 자기 view-projection 행렬의 절두체로 거른다: 카메라 패스, 방향광 그림자 캐스케이드마다, 스포트 그림자, 점광원 그림자 6면마다.
 - 그래서 카메라 밖에 있는 물체도 화면 안에 그림자를 드리우면 그 그림자 패스에서 그린다.
 - 대상은 엔진의 큐브(`mesh`가 빈 `MeshRenderer`), 메시, 스킨 메시, 월드 스프라이트다. 플러그인 렌더 패스(파티클)는 거르지 않는다.
-- GPU가 물체 단위(게임오브젝트, 대량 배치의 물체)로 거른다([usage/instancing.md](instancing.md)). 메시렛 단위 컬링, 가림(occlusion) 컬링, LOD는 없다.
+- GPU가 물체 단위(게임오브젝트, 대량 배치의 물체)로 거른다([usage/instancing.md](instancing.md)). 정적 메시는 메시렛 단위로도 거른다([usage/meshlet-culling.md](meshlet-culling.md)). 가림(occlusion) 컬링, LOD는 없다.
 
 ## 한도와 함정
 

@@ -86,6 +86,18 @@ namespace Meshes
 		uint32_t triangleCount;
 	};
 
+	// Matches the meshlet bounds structure of MeshletCulling.hlsli: the sphere that holds the vertices of a meshlet and the cone of the
+	// normals of its triangles, toward their front, in the space of the model (meshopt_computeMeshletBounds). An eye at e sees only the
+	// backs of the triangles if dot(center - e, coneAxis) >= coneCutoff * length(center - e) + radius, and so does an eye far away along
+	// a direction v if dot(v, coneAxis) >= coneCutoff. A cutoff of 1 culls nothing, as the normals spread too far.
+	struct MeshletBounds
+	{
+		Math::Vector3 center;
+		float radius;			// From 0.
+		Math::Vector3 coneAxis;	// Length 1, unless the cutoff is 1.
+		float coneCutoff;		// From 0 to 1: the sine of the largest angle between the axis and a normal.
+	};
+
 	// How a texture goes on past its edges along u and v.
 	struct TextureWraps
 	{
@@ -130,12 +142,17 @@ namespace Meshes
 		// GraphicsPipeline wants.
 		std::vector<uint32_t> triangles;
 		std::vector<Meshlet> meshlets;
+		std::vector<MeshletBounds> meshletBounds;	// Of each meshlet.
 		std::vector<Submesh> submeshes;
 		// A skinned mesh has joints in its skeleton and a skin vertex for each vertex, whose position is in the space that the joint
 		// matrices take it from (ComputeJointMatrices); a static mesh has neither.
 		Skeleton skeleton;
 		std::vector<SkinVertex> skin;
 	};
+
+	// Bounds of the vertices of the meshlet of the mesh that cull nothing by the normals: for a meshlet whose triangles have no area,
+	// and so no normals, and for meshes made in code. The meshlet needs a vertex, and its vertices have to be within those of the mesh.
+	MeshletBounds EncloseMeshlet(const MeshData& mesh, const Meshlet& meshlet);
 
 	// Largest mesh file within the limits above.
 	extern const uint64_t c_maxMeshFileBytes;
@@ -146,13 +163,15 @@ namespace Meshes
 
 	// Reads mesh data, treating it as untrusted. Throws std::runtime_error, naming the data and where in it, for data that is not a
 	// mesh of this format and version, is cut short or longer, or breaks a limit or a rule of MeshData: an empty array, a count
-	// above its limit, an index or a range outside its array, a meshlet triangle with an index outside its meshlet, a position or
-	// texture coordinate that is not finite, a normal or tangent that is not finite or does not have the length 1 up to
-	// c_unitLengthTolerance, a tangent w that is not 1 or -1, a color, metallic, roughness or occlusion strength outside 0 to 1, a
-	// normal scale that is not finite, a texture path that Scene::FindAssetPathError rejects, a wrap that is not a RHI::TextureWrap,
-	// or for a skinned mesh a joint index outside the skeleton, weights that are not from 0 to 1 or do not add up to 1, a joint name
-	// that is empty, too long or taken, a parent that is not an earlier joint, a pose that is not finite or whose rotation does not
-	// have the length 1, or a matrix that is not finite or whose fourth column is not 0, 0, 0, 1.
+	// above its limit, an index or a range outside its array, a meshlet triangle with an index outside its meshlet, meshlet bounds
+	// that are not one for each meshlet, not finite, of a negative radius, a cutoff outside 0 to 1 or an axis that does not have the
+	// length 1 up to c_unitLengthTolerance below a cutoff of 1, a position or texture coordinate that is not finite, a normal or
+	// tangent that is not finite or does not have the length 1 up to c_unitLengthTolerance, a tangent w that is not 1 or -1, a color,
+	// metallic, roughness or occlusion strength outside 0 to 1, a normal scale that is not finite, a texture path that
+	// Scene::FindAssetPathError rejects, a wrap that is not a RHI::TextureWrap, or for a skinned mesh a joint index outside the
+	// skeleton, weights that are not from 0 to 1 or do not add up to 1, a joint name that is empty, too long or taken, a parent that
+	// is not an earlier joint, a pose that is not finite or whose rotation does not have the length 1, or a matrix that is not finite
+	// or whose fourth column is not 0, 0, 0, 1.
 	MeshData LoadMesh(std::span<const std::byte> data);
 
 	// LoadMesh for a file, whose path the errors name ("Mesh file <path>"). Also throws std::runtime_error if the file cannot be read

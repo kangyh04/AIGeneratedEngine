@@ -47,6 +47,8 @@
 #include "BufferQuadMeshShader.h"
 #include "DepthReadPixelShader.h"
 #include "GroupGridMeshShader.h"
+#include "KeptCellsMeshShader.h"
+#include "KeptCellsTaskShader.h"
 #include "MultisampledDepthReadPixelShader.h"
 #include "ParticleMeshShader.h"
 #include "ParticlePixelShader.h"
@@ -1855,6 +1857,259 @@ namespace
 		device.SubmitFrame();
 		Check(PixelsAre(ReadTexture(native, *target.Resource.Get()), expected),
 			"each indirect draw launches the groups that the compute shader wrote for it, also after it writes them again");
+	}
+
+	// Matches KeptCellsConstants in KeptCells.hlsli.
+	struct KeptCellsConstants
+	{
+		std::array<uint32_t, 4> keep;
+		uint32_t rows;
+		uint32_t counter;
+	};
+
+	constexpr uint32_t c_cellsPerRow = 32;	// Matches KeptCells.hlsli.
+
+	// The bytes of the readback buffer as one value, if it has a copy.
+	std::optional<uint32_t> ReadValue(const RHI::ReadbackBuffer& readback)
+	{
+		const std::optional<std::vector<std::byte>> bytes = readback.Read();
+		if (!bytes.has_value())
+		{
+			return std::nullopt;
+		}
+		uint32_t value = 0;
+		Check(bytes->size() == sizeof(value), "Read returns as many bytes as the readback buffer has");
+		std::memcpy(&value, bytes->data(), std::min(bytes->size(), sizeof(value)));
+		return value;
+	}
+
+	// Task shader groups that launch mesh shader groups for the cells that their payload lists, none for a row without cells, and
+	// count them in a buffer that two renderings add to, which a copy then reads back.
+	void TestTaskShader(RHI::Device& device)
+	{
+		constexpr uint32_t c_rows = 4;
+		constexpr std::array<uint32_t, c_rows> c_keep = { 0b1011, 0, 0xFFFFFFFF, 0x80000001 };
+		constexpr uint32_t c_colorStep = 4;	// Matches c_colorStep in KeptCellsMeshShader.hlsl.
+		constexpr uint32_t c_passes = 2;
+		const std::unique_ptr<RHI::WritableBuffer> counter = device.CreateWritableBuffer(sizeof(uint32_t), 1, {}, "Test cell counter");
+		const std::unique_ptr<RHI::ReadbackBuffer> readback = device.CreateReadbackBuffer(sizeof(uint32_t), "Test cell count");
+		const std::unique_ptr<RHI::GraphicsPipeline> pipeline = device.CreateGraphicsPipeline({
+			.TaskShader = std::as_bytes(std::span(g_KeptCellsTaskShader)),
+			.MeshShader = std::as_bytes(std::span(g_KeptCellsMeshShader)),
+			.PixelShader = std::as_bytes(std::span(g_VertexColorPixelShader)),
+			.RenderTargetFormat = c_testTargetFormat,
+			.DepthFormat = RHI::Format::D32Float,
+			.Blend = RHI::BlendMode::None,
+			.Depth = RHI::DepthMode::Off,
+			.Cull = RHI::CullMode::None }, "Test kept cells pipeline");
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const TestRenderTarget target = CreateRenderTarget(native, c_cellsPerRow, c_rows, clearColor);
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_cellsPerRow, c_rows, RHI::Format::D32Float, 1,
+			"Test depth buffer");
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		for (uint32_t pass = 0; pass < c_passes; pass++)
+		{
+			if (pass == 0)
+			{
+				commandList.BeginRendering(*target.Texture, clearColor, *depthBuffer);
+			}
+			else
+			{
+				commandList.BufferBarrier(*counter, RHI::BufferState::DrawReadWrite, RHI::BufferState::DrawReadWrite);
+				commandList.TextureBarrier(*depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead);
+				commandList.BeginRendering(*target.Texture, *depthBuffer);
+			}
+			commandList.SetViewport({ 0.0f, 0.0f, c_cellsPerRow, c_rows });
+			commandList.SetScissorRect({ 0, 0, c_cellsPerRow, c_rows });
+			commandList.SetPipeline(*pipeline);
+			const KeptCellsConstants constants = { c_keep, c_rows, counter->GetWritableIndex() };
+			commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+			commandList.DispatchMesh(c_rows);
+			const KeptCellsConstants none = { {}, c_rows, counter->GetWritableIndex() };
+			commandList.SetDrawConstants(std::as_bytes(std::span(&none, 1)));
+			commandList.DispatchMesh(c_rows);
+			commandList.EndRendering();
+		}
+		commandList.BufferBarrier(*counter, RHI::BufferState::DrawReadWrite, RHI::BufferState::CopySource);
+		commandList.CopyToReadback(*counter, *readback);
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+		device.WaitForGpu();
+
+		std::vector<uint8_t> expected(size_t{ c_cellsPerRow } * c_rows * c_bytesPerPixel);
+		uint32_t cells = 0;
+		for (uint32_t row = 0; row < c_rows; row++)
+		{
+			for (uint32_t cell = 0; cell < c_cellsPerRow; cell++)
+			{
+				if ((c_keep[row] >> cell) & 1)
+				{
+					const std::array<uint8_t, c_bytesPerPixel> color = { static_cast<uint8_t>((cell + 1) * c_colorStep),
+						static_cast<uint8_t>((row + 1) * c_colorStep), 0, 255 };
+					std::ranges::copy(color, expected.begin() + (size_t{ row } * c_cellsPerRow + cell) * c_bytesPerPixel);
+					cells++;
+				}
+			}
+		}
+		Check(PixelsAre(ReadTexture(native, *target.Resource.Get()), expected),
+			"task shader groups launch a mesh shader group for each cell in their payload, and none for a row without cells");
+		Check(ReadValue(*readback) == cells * c_passes,
+			"task shaders add to a buffer across draws and renderings, and a copy reads it back after the GPU finished the frame");
+	}
+
+	// A readback buffer returns the copy of the latest frame that the GPU finished, without waiting for the frames after it: none
+	// before a frame copied, the one before the frame being recorded, and the last copy after frames that do not copy.
+	void TestReadbackBuffer(RHI::Device& device)
+	{
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		CheckThrows<std::invalid_argument>([&] { device.CreateReadbackBuffer(0, "Test"); }, "a readback buffer of no bytes throws");
+		CheckThrows<std::invalid_argument>([&] { device.CreateReadbackBuffer(RHI::c_maxPerFrameBufferSize + 1, "Test"); },
+			"a readback buffer above the limit throws");
+
+		constexpr uint32_t c_valueCount = 2;
+		const std::unique_ptr<RHI::WritableBuffer> zero = device.CreateWritableBuffer(sizeof(uint32_t), 1, {}, "Test zero");
+		const std::unique_ptr<RHI::WritableBuffer> value = device.CreateWritableBuffer(sizeof(uint32_t), c_valueCount, {}, "Test value");
+		std::unique_ptr<RHI::ReadbackBuffer> readback = device.CreateReadbackBuffer(sizeof(uint32_t), "Test readback");
+		const std::unique_ptr<RHI::ReadbackBuffer> tooLarge = device.CreateReadbackBuffer((c_valueCount + 1) * sizeof(uint32_t), "Test readback");
+		const std::unique_ptr<RHI::ComputePipeline> pipeline = CreateReverseAddPipeline(device);
+		Check(!readback->Read().has_value(), "a readback buffer reads nothing before a frame copied into it");
+
+		// Begins a frame that sets the value and copies it, and returns the number of the frame.
+		const auto recordCopy = [&](uint32_t written)
+		{
+			RHI::CommandList& commandList = device.BeginFrame();
+			commandList.SetPipeline(*pipeline);
+			ReverseAdd(commandList, zero->GetBindlessIndex(), false, value->GetWritableIndex(), 1, written);
+			commandList.BufferBarrier(*value, RHI::BufferState::ComputeReadWrite, RHI::BufferState::CopySource);
+			commandList.CopyToReadback(*value, *readback);
+			return native.GetFrameNumber();
+		};
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		CheckThrows<std::invalid_argument>([&] { commandList.CopyToReadback(*value, *tooLarge); }, "a copy of more bytes than the buffer has throws");
+		device.SubmitFrame();
+
+		uint32_t written = 1;
+		std::vector<uint64_t> frames = { 0, recordCopy(written) };	// The frame of each value.
+		Check(!readback->Read().has_value(), "Read does not wait for the frame being recorded");
+		device.SubmitFrame();
+		device.WaitForGpu();
+		Check(ReadValue(*readback) == written, "Read returns the copy once the GPU finished the frame");
+
+		constexpr uint32_t c_frames = 4 * RHI::c_frameCount;
+		bool earlierWhileRecorded = true;
+		bool finishedAfterSubmit = true;
+		for (uint32_t frame = 0; frame < c_frames; frame++)
+		{
+			written++;
+			frames.push_back(recordCopy(written));
+			const std::optional<uint32_t> recorded = ReadValue(*readback);
+			earlierWhileRecorded = earlierWhileRecorded && recorded.has_value() && *recorded < written;
+			device.SubmitFrame();
+
+			const uint64_t before = native.GetFinishedFrameNumber();
+			const std::optional<uint32_t> submitted = ReadValue(*readback);
+			const uint64_t after = native.GetFinishedFrameNumber();
+			finishedAfterSubmit = finishedAfterSubmit && submitted.has_value() && *submitted <= written && frames[*submitted] >= before &&
+				frames[*submitted] <= after;
+		}
+		Check(earlierWhileRecorded, "while a frame is recorded, Read returns the copy of an earlier frame");
+		Check(finishedAfterSubmit, "after SubmitFrame, Read returns the copy of the latest frame that the GPU finished");
+
+		// The queue waits for a fence before the frames after a finished one, so that none of them finishes while the frame that takes
+		// the place of its copy is recorded.
+		{
+			written++;
+			recordCopy(written);
+			device.SubmitFrame();
+			device.WaitForGpu();
+			const uint32_t finishedValue = written;
+			RHI::ComPtr<ID3D12Fence> gate;
+			RHI::ThrowIfFailed(native.GetNative().CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate)));
+			RHI::ThrowIfFailed(native.GetQueue().Wait(gate.Get(), 1));
+			struct Gate
+			{
+				ID3D12Fence& fence;
+				bool open = false;
+				void Open()
+				{
+					RHI::ThrowIfFailed(fence.Signal(1));
+					open = true;
+				}
+				// Only while an exception unwinds, which nothing may throw from; without it the GPU would wait forever.
+				~Gate() { if (!open) { (void)fence.Signal(1); } }
+			} stalled{ *gate.Get() };
+			for (uint32_t frame = 1; frame < RHI::c_frameCount; frame++)
+			{
+				written++;
+				recordCopy(written);
+				device.SubmitFrame();
+			}
+			written++;
+			recordCopy(written);
+			Check(ReadValue(*readback) == finishedValue,
+				"while the frames after a finished one wait on the GPU, the frame that takes the place of its copy still reads it");
+			stalled.Open();
+			device.SubmitFrame();
+			device.WaitForGpu();
+			Check(ReadValue(*readback) == written, "once the GPU finished the frames, Read returns the copy of the latest");
+		}
+
+		device.BeginFrame();
+		device.SubmitFrame();
+		device.WaitForGpu();
+		Check(ReadValue(*readback) == written, "a frame without a copy leaves the copy of the frame before");
+		written++;
+		recordCopy(written);
+		device.SubmitFrame();
+		device.WaitForGpu();
+		Check(ReadValue(*readback) == written, "the copy of a later frame replaces the one in its place");
+
+		RHI::CommandList& copyList = device.BeginFrame();
+		copyList.CopyToReadback(*value, *readback);
+		CheckThrows<std::invalid_argument>([&] { copyList.CopyToReadback(*value, *readback); },
+			"a second copy into a readback buffer in a frame throws");
+		device.SubmitFrame();
+		device.WaitForGpu();
+		Check(ReadValue(*readback) == written, "the first copy of the frame stays after a second one threw");
+
+		recordCopy(written + 1);
+		readback.reset();
+		device.SubmitFrame();
+		device.WaitForGpu();
+	}
+
+	// Last, because the device stays lost: Read returns nothing, though the fences of a removed device report every frame finished.
+	void TestReadbackAfterRemoval(RHI::Device& device)
+	{
+		constexpr uint32_t c_written = 5;
+		const std::unique_ptr<RHI::WritableBuffer> zero = device.CreateWritableBuffer(sizeof(uint32_t), 1, {}, "Test zero");
+		const std::unique_ptr<RHI::WritableBuffer> value = device.CreateWritableBuffer(sizeof(uint32_t), 1, {}, "Test value");
+		const std::unique_ptr<RHI::ReadbackBuffer> readback = device.CreateReadbackBuffer(sizeof(uint32_t), "Test readback");
+		const std::unique_ptr<RHI::ComputePipeline> pipeline = CreateReverseAddPipeline(device);
+		const auto copyFrame = [&]
+		{
+			RHI::CommandList& commandList = device.BeginFrame();
+			commandList.SetPipeline(*pipeline);
+			ReverseAdd(commandList, zero->GetBindlessIndex(), false, value->GetWritableIndex(), 1, c_written);
+			commandList.BufferBarrier(*value, RHI::BufferState::ComputeReadWrite, RHI::BufferState::CopySource);
+			commandList.CopyToReadback(*value, *readback);
+			device.SubmitFrame();
+		};
+		copyFrame();
+		device.WaitForGpu();
+		Check(ReadValue(*readback) == c_written, "the copy is read before the device is removed");
+
+		static_cast<RHI::D3D12Device&>(device).GetNative().RemoveDevice();
+		Check(device.IsLost(), "removing the device loses it");
+		Check(!readback->Read().has_value(), "a lost device reads nothing back");
+		copyFrame();
+		Check(!readback->Read().has_value(), "a lost device reads nothing back after a frame that copied");
 	}
 
 	// Matches DepthReadDrawConstants in DepthReadPixelShader.hlsl.
@@ -3756,6 +4011,7 @@ namespace
 		mesh.meshletVertices = { 0, 1, 2, 3 };
 		mesh.triangles = { Meshes::PackTriangle(0, 2, 1), Meshes::PackTriangle(0, 3, 2) };
 		mesh.meshlets = { { 0, 4, 0, 2 } };
+		mesh.meshletBounds = { Meshes::EncloseMeshlet(mesh, mesh.meshlets[0]) };
 		mesh.submeshes = { std::move(submesh) };
 		return mesh;
 	}
@@ -5128,6 +5384,7 @@ namespace
 		}
 		const uint32_t count = static_cast<uint32_t>(mesh.vertices.size());
 		mesh.meshlets = { { 0, count, 0, count / 2 } };
+		mesh.meshletBounds = { Meshes::EncloseMeshlet(mesh, mesh.meshlets[0]) };
 		submesh.meshletCount = 1;
 		mesh.submeshes = { std::move(submesh) };
 		return mesh;
@@ -6674,6 +6931,7 @@ namespace
 					{ { center.x - half.x, center.y + half.y, center.z }, { 0.0f, 0.0f }, normal, tangent } });
 				mesh.meshletVertices.insert(mesh.meshletVertices.end(), { first, first + 1, first + 2, first + 3 });
 				mesh.triangles.insert(mesh.triangles.end(), { Meshes::PackTriangle(0, 2, 1), Meshes::PackTriangle(0, 3, 2) });
+				mesh.meshletBounds.push_back(Meshes::EncloseMeshlet(mesh, mesh.meshlets.back()));
 			}
 		}
 		return mesh;
@@ -6983,6 +7241,11 @@ namespace
 		large.triangles.insert(large.triangles.end(), few.triangles.begin() + first.triangleCount, few.triangles.end());
 		large.submeshes[0].meshletCount += added;
 		large.submeshes[1].firstMeshlet += added;
+		large.meshletBounds.clear();
+		for (const Meshes::Meshlet& meshlet : large.meshlets)
+		{
+			large.meshletBounds.push_back(Meshes::EncloseMeshlet(large, meshlet));
+		}
 
 		const TemporaryAssets assets;
 		assets.Write("Small.mesh", Meshes::SaveMesh(few));
@@ -7006,6 +7269,196 @@ namespace
 			}
 		});
 		Check(images[0] == images[1], "65 meshes of 65,537 meshlets draw the picture of 65 meshes of 3");
+	}
+
+	// Gives the tiles of a mesh from TileMesh the cone of their fronts, toward +z, as the mesh converter gives flat meshlets.
+	void AddTileCones(Meshes::MeshData& mesh)
+	{
+		for (Meshes::MeshletBounds& bounds : mesh.meshletBounds)
+		{
+			bounds.coneAxis = { 0.0f, 0.0f, 1.0f };
+			bounds.coneCutoff = 0.0f;
+		}
+	}
+
+	// Draws the picture in two frames, the second after the GPU finished the first, so that the draw stats of the second count the
+	// meshlets of the first, which draws the same.
+	RenderedWorld DrawCounted(RHI::Device& device, CustomEngine::WorldRenderer& renderer, PictureWorld& picture)
+	{
+		const std::vector<std::vector<std::byte>> first = DrawFrames(device, renderer, picture, 1, [](size_t) {});
+		std::vector<std::vector<std::byte>> second = DrawFrames(device, renderer, picture, 1, [](size_t) {});
+		Check(first == second, "the frames before and after the count draw the same picture");
+		return { std::move(second[0]), renderer.GetDrawStats() };
+	}
+
+	// The task shader of static meshes skips the meshlets wholly outside the view and those whose triangles all face away from the
+	// camera, but not those partly in the view, nor any for a scale that is not uniform or that mirrors, and draws the same picture as
+	// without meshlet culling, which draws every meshlet of the instances in the view.
+	void TestMeshletCulling(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr uint32_t c_size = 128;
+		constexpr float c_distance = 4.0f;
+		constexpr Math::Vector2 c_half = { 0.25f, 0.25f };
+		const float edge = c_distance * std::tan(35.0f * std::numbers::pi_v<float> / 180.0f);	// Of the view at that distance.
+		// Two tiles in the view, one with its center past the right edge and the rest of it in the view, and one past each edge.
+		const TileSubmesh tiles = { TileMaterial({ 0.75f, 0.5f, 0.25f }), { { { 0.0f, 0.0f, 0.0f }, c_half }, { { 1.0f, 1.0f, 0.0f }, c_half },
+			{ { edge + c_half.x / 2.0f, 0.0f, 0.0f }, c_half }, { { 6.0f, 0.0f, 0.0f }, c_half }, { { -6.0f, 0.0f, 0.0f }, c_half },
+			{ { 0.0f, 6.0f, 0.0f }, c_half }, { { 0.0f, -6.0f, 0.0f }, c_half } } };
+		constexpr uint32_t c_inView = 3;
+		const uint32_t all = static_cast<uint32_t>(tiles.tiles.size());
+
+		const TemporaryAssets assets;
+		Meshes::MeshData mesh = TileMesh(std::span(&tiles, 1));
+		AddTileCones(mesh);
+		assets.Write("Tiles.mesh", Meshes::SaveMesh(mesh));
+		PictureWorld picture(assets, c_size, c_size);
+		Scene::GameObject& object = *picture.level->CreateGameObject("Tiles");
+		object.transform.position = { 0.0f, 0.0f, -c_distance };
+		object.AddComponent<Scene::MeshRenderer>()->mesh = "Tiles.mesh";
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, sampleCount, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+
+		object.active = false;
+		const RenderedWorld empty = DrawCounted(device, renderer, picture);
+		Check(empty.stats.drawnMeshlets == 0 && empty.stats.meshlets == 0, "without meshes there are no meshlets");
+		object.active = true;
+
+		// Turned around, the tiles face away from the camera. Mirrored along x as well, they lie where they were, with the corners of
+		// each triangle in the order that faces the camera, although the cone turned with the matrix faces away.
+		const Math::Quaternion turned = Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, std::numbers::pi_v<float>);
+		struct Case
+		{
+			const char* name;
+			Math::Quaternion rotation;
+			Math::Vector3 scale;
+			uint32_t drawn;
+			bool shows;
+		};
+		const Case cases[] = {
+			{ "facing the camera", { 0.0f, 0.0f, 0.0f, 1.0f }, { 1.0f, 1.0f, 1.0f }, c_inView, true },
+			{ "facing away", turned, { 0.5f, 0.5f, 0.5f }, 0, false },
+			{ "facing away, scaled more along y", turned, { 1.0f, 1.5f, 1.0f }, c_inView, false },
+			{ "mirrored to face the camera", turned, { -1.0f, 1.0f, 1.0f }, c_inView, true } };
+		for (const Case& each : cases)
+		{
+			object.transform.rotation = each.rotation;
+			object.transform.scale = each.scale;
+			renderer.SetMeshletCulling(true);
+			const RenderedWorld culled = DrawCounted(device, renderer, picture);
+			renderer.SetMeshletCulling(false);
+			const RenderedWorld unculled = DrawCounted(device, renderer, picture);
+			Check(culled.stats.drawnMeshlets == each.drawn && culled.stats.meshlets == all, std::format("tiles {}: {} of {} meshlets drawn with culling, {} expected, with {} samples",
+				each.name, culled.stats.drawnMeshlets, culled.stats.meshlets, each.drawn, sampleCount).c_str());
+			Check(unculled.stats.drawnMeshlets == all && unculled.stats.meshlets == all, std::format("tiles {}: {} of {} meshlets drawn without culling, with {} samples",
+				each.name, unculled.stats.drawnMeshlets, unculled.stats.meshlets, sampleCount).c_str());
+			Check(culled.pixels == unculled.pixels, std::format("tiles {} draw the same picture with and without meshlet culling, with {} samples",
+				each.name, sampleCount).c_str());
+			Check((culled.pixels != empty.pixels) == each.shows, std::format("tiles {} {}, with {} samples", each.name, each.shows ? "show" : "do not show",
+				sampleCount).c_str());
+		}
+	}
+
+	// A submesh of more meshlets than a task shader group tests draws all of them, the picture of the same tiles each in a game object of
+	// its own. The tiles lie on multiples of powers of two, so both come to the same floats.
+	void TestManyMeshlets(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 128;
+		constexpr uint32_t c_columns = 10;
+		constexpr uint32_t c_rows = 7;
+		constexpr float c_spacing = 0.5f;
+		constexpr Math::Vector2 c_half = { 0.125f, 0.125f };
+		constexpr Math::Vector3 c_offset = { 0.0f, 0.0f, -5.0f };
+		TileSubmesh grid = { TileMaterial({ 0.75f, 0.5f, 0.25f }), {} };
+		for (uint32_t i = 0; i < c_columns * c_rows; i++)
+		{
+			grid.tiles.push_back({ { c_spacing * (static_cast<float>(i % c_columns) - c_columns / 2), c_spacing * (static_cast<float>(i / c_columns) - c_rows / 2), 0.0f },
+				c_half });
+		}
+		const TileSubmesh one = { grid.material, { { { 0.0f, 0.0f, 0.0f }, c_half } } };
+		const TemporaryAssets assets;
+		assets.Write("Grid.mesh", Meshes::SaveMesh(TileMesh(std::span(&grid, 1))));
+		assets.Write("Tile.mesh", Meshes::SaveMesh(TileMesh(std::span(&one, 1))));
+
+		PictureWorld whole(assets, c_size, c_size);
+		Scene::GameObject& gridObject = *whole.level->CreateGameObject("Grid");
+		gridObject.transform.position = c_offset;
+		gridObject.AddComponent<Scene::MeshRenderer>()->mesh = "Grid.mesh";
+		PictureWorld apart(assets, c_size, c_size);
+		for (const Tile& tile : grid.tiles)
+		{
+			Scene::GameObject& tileObject = *apart.level->CreateGameObject("Tile");
+			tileObject.transform.position = tile.center + c_offset;
+			tileObject.AddComponent<Scene::MeshRenderer>()->mesh = "Tile.mesh";
+		}
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, 1, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		const std::vector<std::vector<std::byte>> wholeImages = DrawFrames(device, renderer, whole, 1, [](size_t) {});
+		const std::vector<std::vector<std::byte>> apartImages = DrawFrames(device, renderer, apart, 1, [](size_t) {});
+		Check(wholeImages[0] == apartImages[0], std::format("a submesh of {} tiles draws them all", grid.tiles.size()).c_str());
+	}
+
+	// The meshlets that the camera does not see, past its view or facing away from it, still cast the shadows of the lights that they
+	// face, a directional and a point light, which draw the same picture as without meshlet culling.
+	void TestMeshletShadowCulling(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr uint32_t c_size = 128;
+		constexpr Math::Vector2 c_half = { 0.25f, 0.25f };
+		const TemporaryAssets assets;
+		const auto writeTiles = [&](const char* name, const TileSubmesh& tiles)
+		{
+			Meshes::MeshData mesh = TileMesh(std::span(&tiles, 1));
+			AddTileCones(mesh);
+			assets.Write(name, Meshes::SaveMesh(mesh));
+		};
+		writeTiles("Floor.mesh", { c_grayMaterial, { { { 0.0f, 0.0f, 0.0f }, { 16.0f, 16.0f } } } });
+		// One tile in the view and one above it.
+		writeTiles("Caster.mesh", { c_grayMaterial, { { { 0.0f, 0.0f, 0.0f }, c_half }, { { 0.0f, 3.0f, 0.0f }, c_half } } });
+		writeTiles("Tile.mesh", { c_grayMaterial, { { { 0.0f, 0.0f, 0.0f }, c_half } } });
+
+		PictureWorld picture(assets, c_size, c_size);
+		AddWhiteEnvironment(picture).intensity = 0.25f;
+		const auto add = [&](const char* name, const char* mesh, const Math::Vector3& position, const Math::Vector3& axis, float angle)
+		{
+			Scene::GameObject& gameObject = *picture.level->CreateGameObject(name);
+			gameObject.transform.position = position;
+			gameObject.transform.rotation = Math::QuaternionFromAxisAngle(axis, angle);
+			gameObject.AddComponent<Scene::MeshRenderer>()->mesh = mesh;
+			return &gameObject;
+		};
+		constexpr float c_quarterTurn = std::numbers::pi_v<float> / 2.0f;
+		add("Floor", "Floor.mesh", { 0.0f, -1.0f, -8.0f }, { 1.0f, 0.0f, 0.0f }, -c_quarterTurn);
+		// It faces +x, toward the sun and away from the camera.
+		Scene::GameObject* const sunCaster = add("Sun caster", "Caster.mesh", { 1.0f, -0.5f, -3.0f }, { 0.0f, 1.0f, 0.0f }, c_quarterTurn);
+		// It faces -x, toward the point light and away from the camera.
+		Scene::GameObject* const pointCaster = add("Point caster", "Tile.mesh", { -1.0f, -0.5f, -3.0f }, { 0.0f, 1.0f, 0.0f }, -c_quarterTurn);
+
+		Scene::GameObject& sun = *picture.level->CreateGameObject("Sun");
+		// The sun shines along (-1, -2, 0), which the turn takes -z to.
+		sun.transform.rotation = Math::QuaternionFromAxisAngle(Math::Normalize(Math::Vector3{ -2.0f, 1.0f, 0.0f }), c_quarterTurn);
+		sun.AddComponent<Scene::DirectionalLightComponent>()->castShadows = true;
+		Scene::GameObject& point = *picture.level->CreateGameObject("Point light");
+		point.transform.position = { -2.5f, 0.0f, -3.0f };
+		Scene::PointLightComponent& pointLight = *point.AddComponent<Scene::PointLightComponent>();
+		pointLight.intensity = 10.0f;
+		pointLight.castShadows = true;
+
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, sampleCount, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		const auto draw = [&](bool sunCasts, bool pointCasts, bool cull)
+		{
+			sunCaster->active = sunCasts;
+			pointCaster->active = pointCasts;
+			renderer.SetMeshletCulling(cull);
+			return DrawCounted(device, renderer, picture);
+		};
+		const RenderedWorld none = draw(false, false, true);
+		const RenderedWorld culled = draw(true, true, true);
+		const RenderedWorld unculled = draw(true, true, false);
+		Check(culled.stats.drawnMeshlets == 1 && culled.stats.meshlets == 4, std::format("the camera draws the floor alone of {} meshlets: {} drawn, with {} samples",
+			culled.stats.meshlets, culled.stats.drawnMeshlets, sampleCount).c_str());
+		Check(culled.pixels == unculled.pixels, std::format("the shadows are the same with and without meshlet culling, with {} samples", sampleCount).c_str());
+		Check(draw(true, false, true).pixels != none.pixels, std::format("the tiles facing the sun cast shadows, with {} samples", sampleCount).c_str());
+		Check(draw(false, true, true).pixels != none.pixels, std::format("the tile facing the point light casts a shadow, with {} samples", sampleCount).c_str());
 	}
 
 	// The objects of a MeshInstances of a mesh and of one of cubes draw the picture of child game objects of the same transforms, with
@@ -8120,6 +8573,8 @@ int main()
 		TestDispatchBarriers(*device);
 		TestComputeToMesh(*device);
 		TestDispatchMeshIndirect(*device);
+		TestTaskShader(*device);
+		TestReadbackBuffer(*device);
 		TestDepthRead(*device);
 		TestMultisampleArguments(*device);
 		TestRenderTexture(*device, 1);
@@ -8159,6 +8614,11 @@ int main()
 		TestInstancedCubes(*device);
 		TestInstancedCubeOrder(*device);
 		TestInstancedMeshlets(*device);
+		TestMeshletCulling(*device, 1);
+		TestMeshletCulling(*device, RHI::c_multisampleCount);
+		TestMeshletShadowCulling(*device, 1);
+		TestMeshletShadowCulling(*device, RHI::c_multisampleCount);
+		TestManyMeshlets(*device);
 		TestMeshInstancesPicture(*device, 1);
 		TestMeshInstancesPicture(*device, RHI::c_multisampleCount);
 		TestMeshInstancesErrors(*device);
@@ -8196,6 +8656,7 @@ int main()
 			Check(false, message.c_str());
 		}
 #endif
+		TestReadbackAfterRemoval(*device);
 	}
 	catch (const std::exception& exception)
 	{

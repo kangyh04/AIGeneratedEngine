@@ -17,6 +17,15 @@ struct MeshDrawConstants
 	uint material;			// of which the one of this draw.
 	uint skin;				// Only SkinnedMeshShader reads the skin vertices and the joint matrices of the frame.
 	uint jointMatrices;
+	// Only StaticMeshTaskShader reads these (MeshletCulling.hlsli): the meshlets of the draw for one instance, the bindless index of
+	// their bounds, of the views and which of them the draw is of, whether it culls meshlets, and the writable index of the count of
+	// the meshlets that it draws, or c_noCounter.
+	uint meshletCount;
+	uint meshletBounds;
+	uint views;
+	uint view;
+	uint cullMeshlets;
+	uint drawnMeshlets;
 };
 
 DRAW_CONSTANTS(MeshDrawConstants, g_draw);

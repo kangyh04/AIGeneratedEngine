@@ -16,6 +16,7 @@ namespace CustomEngine
 	// Draws the first Scene::MeshRenderer component with a mesh file (Meshes\MeshFile.h) and the first Scene::SkinnedMeshRenderer
 	// component of game objects, one mesh shader group per meshlet, lit by the lights and the environment of the frame
 	// (Lighting.hlsli); a skinned mesh in the pose of its joints, or in the bind pose while the component has no poses for its mesh.
+	// Before the mesh shader of a static mesh a task shader may skip meshlets that the view does not show (BeginViews).
 	// A game object with a Scene::MeshInstances has its MeshRenderer drawn at each of its objects instead. The game objects and
 	// objects with the same mesh draw together (InstanceCulling), in their order.
 	// Loads each mesh and each texture once, when a frame first needs it, so a new device needs a new pass. Throws
@@ -36,6 +37,26 @@ namespace CustomEngine
 		// Adds the meshes that Prepare found, with the bounds of each of its game objects and objects (Spatial::SpatialModule::GetBounds
 		// and GetInstanceBounds) of the same refresh. Once per frame, before InstanceCulling::Cull.
 		void AddInstances(InstanceCulling& instances, Spatial::SpatialModule& spatial);
+
+		// Outside BeginRendering and EndRendering, once per frame after AddInstances and before the draws: the view-projection matrices of
+		// InstanceCulling::Cull and the eye of each view, its position with w 1, or for a parallel projection the direction toward it with
+		// w 0. With cullMeshlets the draws of static meshes skip the meshlets wholly outside the view and those whose triangles all face
+		// away from the eye, which draws the same picture; without, they draw every meshlet of the instances in the view. Starts the
+		// count of the meshlets that Draw draws.
+		void BeginViews(RHI::CommandList& commandList, std::span<const Math::Matrix4x4> viewProjections, std::span<const Math::Vector4> eyes,
+			bool cullMeshlets);
+
+		// Outside BeginRendering and EndRendering, after Draw: copies the count of the meshlets that it drew for GetMeshletStats.
+		void EndCount(RHI::CommandList& commandList);
+
+		// The meshlets of static meshes: of the instances that Draw dispatched, those that it drew in the latest frame whose count the
+		// GPU finished, a few frames ago, and all those of every instance of the frame.
+		struct MeshletStats
+		{
+			uint32_t drawn;
+			uint32_t total;
+		};
+		MeshletStats GetMeshletStats();
 
 		// Between BeginRendering and EndRendering: the meshes that the view of InstanceCulling::Cull shows, testing and writing depth.
 		// frameConstants is the bindless index of the camera and the lights of the frame (FrameConstants of Frame.hlsli).
@@ -62,10 +83,13 @@ namespace CustomEngine
 			std::unique_ptr<RHI::Buffer> meshletVertices;
 			std::unique_ptr<RHI::Buffer> triangles;
 			std::unique_ptr<RHI::Buffer> meshlets;
+			std::unique_ptr<RHI::Buffer> meshletBounds;
 			std::unique_ptr<RHI::Buffer> skin;		// nullptr for a static mesh.
 			std::unique_ptr<RHI::Buffer> materials;	// One for each submesh, in their order.
 			std::vector<LoadedDraw> draws;
-			std::vector<uint32_t> meshletCounts;	// Of each draw.
+			std::vector<uint32_t> meshletCounts;	// Of each draw,
+			std::vector<uint32_t> taskGroupCounts;	// and the task shader groups that take them.
+			uint32_t meshletCount;
 			Meshes::Skeleton skeleton;
 		};
 
@@ -91,10 +115,20 @@ namespace CustomEngine
 			InstanceCulling::Batch batch;
 		};
 
+		// Matches MeshletView in MeshletCulling.hlsli.
+		struct MeshletView
+		{
+			Spatial::Frustum frustum;
+			Math::Vector4 eye;
+		};
+		static_assert(sizeof(MeshletView) == 112);
+
+		// The static meshes take a draw for each task shader group count, the skinned ones for each meshlet count.
 		static void AddBatches(InstanceCulling& instances, Spatial::SpatialModule& spatial, std::span<const MeshInstance> meshInstances,
-			std::vector<MeshBatch>& batches);
+			bool skinned, std::vector<MeshBatch>& batches);
+		// Counts the meshlets of the static meshes for EndCount.
 		void Draw(RHI::CommandList& commandList, uint32_t frameConstants, const InstanceCulling& instances, uint32_t view,
-			const RHI::GraphicsPipeline& pipeline, const RHI::GraphicsPipeline& skinnedPipeline, bool shadows);
+			const RHI::GraphicsPipeline& pipeline, const RHI::GraphicsPipeline& skinnedPipeline, bool shadows, bool count);
 		const LoadedMesh& GetMesh(const std::string& path);
 		// The bindless index of the texture of the texture file at the path (Textures\TextureFile.h), or the index for no texture if
 		// the path is empty. Throws std::runtime_error for a file of several slices and one whose format is not sRGB for colors, or
@@ -115,6 +149,20 @@ namespace CustomEngine
 		std::vector<MeshInstance> m_skinnedInstances;
 		std::vector<MeshBatch> m_staticBatches;
 		std::vector<MeshBatch> m_skinnedBatches;
+
+		// The views of the frame and their bindless index, whether the draws of the frame cull meshlets, and the meshlets of its
+		// static meshes.
+		std::vector<MeshletView> m_views;
+		GrowingFrameBuffer<MeshletView> m_viewBuffer{ "Meshlet culling views" };
+		uint32_t m_viewsIndex = 0;
+		bool m_cullMeshlets = true;
+		uint32_t m_meshletCount = 0;
+
+		// The count of the meshlets that Draw draws, which a compute shader clears in BeginViews, and its copies for the CPU.
+		std::unique_ptr<RHI::ComputePipeline> m_clearCountPipeline;
+		std::unique_ptr<RHI::WritableBuffer> m_drawnMeshlets;
+		std::unique_ptr<RHI::ReadbackBuffer> m_drawnMeshletsReadback;
+		uint32_t m_lastDrawnMeshlets = 0;
 
 		// The joint matrices of the skinned meshes of the frame, one after the other, and their bindless index.
 		std::vector<Math::Matrix4x4> m_jointMatrices;

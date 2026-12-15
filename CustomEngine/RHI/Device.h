@@ -74,6 +74,9 @@ namespace RHI
 		virtual std::unique_ptr<WritableBuffer> CreateWritableBuffer(uint32_t stride, uint32_t count, std::span<const std::byte> data,
 			const char* name) = 0;
 
+		// `size` bytes, from 1 to c_maxPerFrameBufferSize, which CommandList::CopyToReadback fills.
+		virtual std::unique_ptr<ReadbackBuffer> CreateReadbackBuffer(uint32_t size, const char* name) = 0;
+
 		// The format is R8G8B8A8Srgb for colors or R8G8B8A8Unorm for other data, 4 bytes per texel, R8Unorm (1 byte) for one channel
 		// of data, or R16G16B16A16Float (8 bytes) or R16G16Float (4 bytes) for values beyond 0 to 1, or compressed: BC7Srgb for
 		// colors, BC7Unorm for other data or BC5Unorm for two channels of data, with width and height a multiple of 4. The pixels are

@@ -64,6 +64,32 @@ namespace RHI
 		uint32_t m_writableIndex;
 	};
 
+	// A readback heap buffer with a copy for each frame in progress, one after the other.
+	class D3D12ReadbackBuffer final : public ReadbackBuffer
+	{
+	public:
+		D3D12ReadbackBuffer(D3D12Device& device, uint32_t size, const char* name);
+		~D3D12ReadbackBuffer() override;
+
+		std::optional<std::vector<std::byte>> Read() const override;
+		ID3D12Resource& GetResource() const { return *m_resource.Get(); }
+		uint32_t GetSize() const { return m_size; }
+		// Gives the copy of the frame being recorded to that frame and returns where it starts.
+		uint64_t TakeFrameCopy();
+
+	private:
+		// The bytes of a copy that the GPU finished, or nothing once the device is lost.
+		std::optional<std::vector<std::byte>> ReadCopy(uint32_t copy) const;
+
+		D3D12Device& m_device;
+		uint32_t m_size;
+		ComPtr<ID3D12Resource> m_resource;
+		std::array<uint64_t, c_frameCount> m_copyFrames = {};	// The number of the frame that copied into each copy, 0 for none.
+		// The latest copy that a frame being recorded took the place of, and the number of its frame, 0 for none.
+		std::vector<std::byte> m_kept;
+		uint64_t m_keptFrame = 0;
+	};
+
 	class D3D12SampledTexture final : public SampledTexture
 	{
 	public:

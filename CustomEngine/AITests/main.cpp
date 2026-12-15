@@ -1266,6 +1266,7 @@ namespace
 				const uint32_t local = i * Meshes::c_cornersPerTriangle;
 				data.triangles.push_back(Meshes::PackTriangle(local, local + 1, local + 2));
 			}
+			data.meshletBounds.push_back(Meshes::EncloseMeshlet(data, data.meshlets.back()));
 		}
 		data.submeshes.push_back({ .firstMeshlet = 0, .meshletCount = static_cast<uint32_t>(data.meshlets.size()),
 			.baseColor = { 1.0f, 1.0f, 1.0f, 1.0f }, .metallic = 0.0f, .roughness = 1.0f, .normalScale = 1.0f, .occlusionStrength = 1.0f,

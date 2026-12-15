@@ -32,11 +32,14 @@ namespace CustomEngine
 
 	// The game objects that draw in the world, the active ones with a Scene::MeshRenderer, a Scene::SkinnedMeshRenderer with a
 	// mesh or a Sprites::SpriteRenderer with a sheet, and how many of them the camera pass of the last frame drew: those whose
-	// bounds (Spatial::SpatialModule) may meet the view of the camera.
+	// bounds (Spatial::SpatialModule) may meet the view of the camera. Of the meshlets of the meshes of the MeshRenderer components,
+	// those that the camera pass drew in a frame a few before the last, which the GPU counts, and all of them in the last frame.
 	struct DrawStats
 	{
 		uint32_t drawnGameObjects;
 		uint32_t gameObjects;
+		uint32_t drawnMeshlets;
+		uint32_t meshlets;
 	};
 
 	// The graphics module of a world, as its components see it: World::GetModule<CustomEngine::GraphicsModule>().
@@ -58,5 +61,13 @@ namespace CustomEngine
 		// only the names.
 		virtual void AddTexture(const std::string& name, Sprites::Image image) = 0;
 		virtual void RemoveTexture(const std::string& name) = 0;
+
+		// Whether the frames from the next one on skip the meshlets of static meshes that the camera or a shadow map does not show,
+		// which draws the same picture (CustomEngine::MeshPass::BeginViews). On at first.
+		void SetMeshletCulling(bool on) { m_meshletCulling = on; }
+		bool GetMeshletCulling() const { return m_meshletCulling; }
+
+	protected:
+		bool m_meshletCulling = true;
 	};
 }

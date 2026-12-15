@@ -73,6 +73,7 @@
   <ItemGroup>
     <ClCompile Include="src\clusterizer.cpp" />
     <ClCompile Include="src\indexgenerator.cpp" />
+    <ClCompile Include="src\meshletutils.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

@@ -2972,6 +2972,7 @@ namespace
 		mesh.meshletVertices = { 0, 1, 2, 3 };
 		mesh.triangles = { Meshes::PackTriangle(0, 2, 1), Meshes::PackTriangle(0, 3, 2) };
 		mesh.meshlets = { { 0, 4, 0, 2 } };
+		mesh.meshletBounds = { Meshes::EncloseMeshlet(mesh, mesh.meshlets[0]) };
 		mesh.submeshes = { { 0, 1, { 1.0f, 1.0f, 1.0f, 1.0f }, "" } };
 		const std::array<std::string_view, 3> names = { "Root", "Tip", "End" };
 		for (uint32_t i = 0; i < jointCount; i++)

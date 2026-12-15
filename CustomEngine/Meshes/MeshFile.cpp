@@ -2,8 +2,11 @@
 
 #include "..\Scene\AssetPath.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cassert>
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -19,6 +22,7 @@
 //   meshlet vertex indices (uint32 each)
 //   triangles (uint32 each, packed by PackTriangle)
 //   meshlets: first vertex, vertex count, first triangle, triangle count (uint32 each)
+//   meshlet bounds, one for each meshlet: center x, y, z, radius, cone axis x, y, z, cone cutoff (float each)
 //   only for a skinned mesh:
 //     skin vertices, one for each vertex: the joints (uint32, packed by PackJoints) and their weights (float each)
 //     the root parent matrix (16 floats, row by row)
@@ -35,7 +39,7 @@ namespace Meshes
 	namespace
 	{
 		static_assert(std::endian::native == std::endian::little, "Mesh files are little-endian and copied to and from memory as they are.");
-		static_assert(sizeof(MeshVertex) == 12 * sizeof(float) && sizeof(Meshlet) == 4 * sizeof(uint32_t) &&
+		static_assert(sizeof(MeshVertex) == 12 * sizeof(float) && sizeof(Meshlet) == 4 * sizeof(uint32_t) && sizeof(MeshletBounds) == 8 * sizeof(float) &&
 			sizeof(SkinVertex) == sizeof(uint32_t) + c_jointsPerVertex * sizeof(float) && sizeof(Math::Matrix4x4) == 16 * sizeof(float) &&
 			sizeof(Math::Vector3) == 3 * sizeof(float) && sizeof(Math::Quaternion) == 4 * sizeof(float) &&
 			sizeof(TextureWraps) == 2 * sizeof(uint32_t), "The structures have no padding.");
@@ -43,7 +47,7 @@ namespace Meshes
 			static_cast<uint32_t>(RHI::TextureWrap::Mirror) == 2 && RHI::c_textureWrapCount == 3, "Mesh files hold the numbers of the wraps.");
 
 		constexpr std::array<char, 4> c_magic = { 'C', 'E', 'M', 'S' };
-		constexpr uint32_t c_version = 3;
+		constexpr uint32_t c_version = 4;
 		constexpr uint32_t c_headerCounts = 6;
 		constexpr size_t c_headerBytes = c_magic.size() + (1 + c_headerCounts) * sizeof(uint32_t);
 
@@ -337,6 +341,25 @@ namespace Meshes
 			{
 				Fail(source, "the meshlets leave meshlet vertex indices or triangles at the end unused");
 			}
+			if (mesh.meshletBounds.size() != mesh.meshlets.size())
+			{
+				Fail(source, std::format("it has {} meshlet bounds for {} meshlets", mesh.meshletBounds.size(), mesh.meshlets.size()));
+			}
+			for (size_t i = 0; i < mesh.meshletBounds.size(); i++)
+			{
+				const MeshletBounds& bounds = mesh.meshletBounds[i];
+				const std::string where = std::format("meshlet bounds[{}]", i);
+				if (!IsFinite(bounds.center) || !(bounds.radius >= 0.0f && bounds.radius <= FLT_MAX))
+				{
+					Fail(source, where, std::format("the center is not finite or the radius {} is not from 0", bounds.radius));
+				}
+				const Math::Vector3& axis = bounds.coneAxis;
+				if (!IsUnit(bounds.coneCutoff) || !IsFinite(axis) || (bounds.coneCutoff < 1.0f && !HasUnitLength(axis.x, axis.y, axis.z)))
+				{
+					Fail(source, where, std::format("the cone cutoff {} is not from 0 to 1, or the axis ({}, {}, {}) is not finite or does not "
+						"have the length 1 below a cutoff of 1", bounds.coneCutoff, axis.x, axis.y, axis.z));
+				}
+			}
 
 			uint64_t nextMeshlet = 0;
 			for (size_t i = 0; i < mesh.submeshes.size(); i++)
@@ -445,6 +468,7 @@ namespace Meshes
 			mesh.meshletVertices = reader.ReadArray<uint32_t>(meshletVertexCount, "the meshlet vertex indices");
 			mesh.triangles = reader.ReadArray<uint32_t>(triangleCount, "the triangles");
 			mesh.meshlets = reader.ReadArray<Meshlet>(meshletCount, "the meshlets");
+			mesh.meshletBounds = reader.ReadArray<MeshletBounds>(meshletCount, "the meshlet bounds");
 			if (jointCount > 0)
 			{
 				mesh.skin = reader.ReadArray<SkinVertex>(vertexCount, "the skin vertices");
@@ -517,8 +541,29 @@ namespace Meshes
 
 	extern const uint64_t c_maxMeshFileBytes = c_headerBytes + uint64_t{ c_maxVertices } * sizeof(MeshVertex) +
 		uint64_t{ c_maxMeshletVertexIndices } * sizeof(uint32_t) + uint64_t{ c_maxTriangles } * sizeof(uint32_t) +
-		uint64_t{ c_maxMeshlets } * sizeof(Meshlet) + uint64_t{ c_maxVertices } * sizeof(SkinVertex) + sizeof(Math::Matrix4x4) +
+		uint64_t{ c_maxMeshlets } * (sizeof(Meshlet) + sizeof(MeshletBounds)) + uint64_t{ c_maxVertices } * sizeof(SkinVertex) + sizeof(Math::Matrix4x4) +
 		uint64_t{ c_maxJoints } * (c_jointFixedBytes + c_maxJointNameBytes) + uint64_t{ c_maxSubmeshes } * (c_submeshFixedBytes + c_textures.size() * c_maxTexturePathBytes);
+
+	MeshletBounds EncloseMeshlet(const MeshData& mesh, const Meshlet& meshlet)
+	{
+		const std::span<const uint32_t> indices = std::span(mesh.meshletVertices).subspan(meshlet.firstVertex, meshlet.vertexCount);
+		assert(!indices.empty());
+		Math::Vector3 low = mesh.vertices[indices.front()].position;
+		Math::Vector3 high = low;
+		for (const uint32_t index : indices)
+		{
+			const Math::Vector3& position = mesh.vertices[index].position;
+			low = { std::min(low.x, position.x), std::min(low.y, position.y), std::min(low.z, position.z) };
+			high = { std::max(high.x, position.x), std::max(high.y, position.y), std::max(high.z, position.z) };
+		}
+		const Math::Vector3 center = (low + high) * 0.5f;
+		float radius = 0.0f;
+		for (const uint32_t index : indices)
+		{
+			radius = std::max(radius, Math::Length(mesh.vertices[index].position - center));
+		}
+		return { center, radius, { 0.0f, 0.0f, 0.0f }, 1.0f };
+	}
 
 	std::vector<std::byte> SaveMesh(const MeshData& mesh)
 	{
@@ -535,6 +580,7 @@ namespace Meshes
 		AppendArray(data, mesh.meshletVertices);
 		AppendArray(data, mesh.triangles);
 		AppendArray(data, mesh.meshlets);
+		AppendArray(data, mesh.meshletBounds);
 		if (!mesh.skeleton.joints.empty())
 		{
 			AppendArray(data, mesh.skin);

@@ -21,14 +21,14 @@
 4. `Cull`에 시점의 view-projection을 넘긴다. 시점 0이 카메라, 1부터 그림자 시점이다.
 5. 그림자 맵 슬라이스와 카메라 패스가 자기 시점 번호로 묶음을 그린다.
 
-카메라 통계(`DrawStats`)만 CPU에서 `SpatialModule::FindInFrustum`으로 센다. 그리기는 CPU 컬링을 쓰지 않는다.
+카메라 통계(`DrawStats`)의 게임오브젝트 수만 CPU에서 `SpatialModule::FindInFrustum`으로 센다. 메시렛 수는 GPU가 센다([internals/meshlet-culling.md](meshlet-culling.md)). 그리기는 CPU 컬링을 쓰지 않는다.
 
 ## 인스턴스와 묶음
 
 - `Instance`는 96바이트다: 전치한 모델 행렬, 월드 축 경계 상자(`boundsMin`·`boundsMax`), `data`. `data`는 스킨 메시면 프레임 관절 행렬에서 첫 행렬의 자리, 월드 스프라이트면 프레임 `WorldSprite` 값의 번호다.
 - 프레임의 인스턴스는 모두 한 프레임 버퍼(`GrowingFrameBuffer<Instance>`)에 들어간다. 그리기 그룹 수, 시점 절두체도 프레임 버퍼다.
-- `Add`는 인스턴스와 "인스턴스 하나를 그리는 그룹 수" 목록(메시는 서브메시 그리기마다 메시렛 수)을 받아 `Batch`로 나눈다. 묶음 하나의 인스턴스 수는 `min(c_maxMeshGroupCount, c_maxMeshGroupProduct / 가장 큰 그룹 수)`까지다.
-- 그리기 하나는 `DispatchMeshIndirect`다. 인자는 (그룹 수, 보이는 인스턴스 수, 1)이다. 메시 셰이더는 `SV_GroupID.x`를 인스턴스 안의 그룹, `y`를 보이는 목록의 자리로 읽어 `LoadInstance`로 인스턴스를 찾는다.
+- `Add`는 인스턴스와 "인스턴스 하나를 그리는 그룹 수" 목록(서브메시 그리기마다, 정적 메시는 증폭 셰이더 그룹 수, 스킨 메시는 메시렛 수)을 받아 `Batch`로 나눈다. 묶음 하나의 인스턴스 수는 `min(c_maxMeshGroupCount, c_maxMeshGroupProduct / 가장 큰 그룹 수)`까지다.
+- 그리기 하나는 `DispatchMeshIndirect`다. 인자는 (그룹 수, 보이는 인스턴스 수, 1)이다. 메시 셰이더(정적 메시는 증폭 셰이더)는 `SV_GroupID.x`를 인스턴스 안의 그룹, `y`를 보이는 목록의 자리로 읽어 `LoadInstance`로 인스턴스를 찾는다.
 
 ## 컬링 (`InstanceCulling::Cull`)
 
@@ -39,7 +39,7 @@
 
 - 배리어: 두 디스패치 사이에 표시 버퍼 `ComputeReadWrite → ComputeReadWrite`, 끝에 인자 버퍼 `→ IndirectArgument`, 보이는 목록 `→ ShaderRead`.
 - 판정은 `Spatial::OverlapFrustum`과 같다. 평면 하나의 바깥에 상자가 통째로 있을 때만 거른다. 반올림 여유는 더한 항 크기 합의 2^-20이다. 유한하지 않은 상자는 그린다.
-- 보이는 목록이 `Add` 순서를 지키므로, 증폭 셰이더 없는 디스패치는 그룹 순서대로 래스터화되어(아래 근거) 깊이가 같은 물체도 프레임마다 같게 그려진다. 반투명 스프라이트는 이 순서로 먼 것부터 그린다.
+- 보이는 목록이 `Add` 순서를 지킨다. 그래서 증폭 셰이더 없는 디스패치(큐브, 스킨 메시, 스프라이트)는 그룹 순서대로 래스터화되어(아래 근거) 깊이가 같은 물체도 프레임마다 같게 그려진다. 증폭 셰이더가 있는 정적 메시는 증폭 그룹끼리만 순서가 지켜진다([internals/meshlet-culling.md](meshlet-culling.md)). 반투명 스프라이트는 이 순서로 먼 것부터 그린다.
 
 ## 묶음마다
 
@@ -72,7 +72,7 @@
 - `RHI\CommandList.h`의 `DispatchMeshIndirect`: 호출 하나가 그리기 하나다. 프레임 기록 시간이 문제가 되면 여러 원소를 한 호출로 읽는다.
 - `MeshPass.cpp`: 그림자를 드리우지 않는 묶음도 그림자 시점에서 컬링 시험을 한다.
 
-메시렛 단위 컬링, 가림 컬링, LOD는 없다.
+정적 메시의 메시렛 컬링은 [internals/meshlet-culling.md](meshlet-culling.md)에 있다. 가림 컬링, LOD는 없다.
 
 ## 근거
 

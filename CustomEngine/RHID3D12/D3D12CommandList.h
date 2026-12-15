@@ -33,6 +33,7 @@ namespace RHI
 		void SetPipeline(const ComputePipeline& pipeline) override;
 		void SetComputeConstants(std::span<const std::byte> data) override;
 		void Dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) override;
+		void CopyToReadback(const WritableBuffer& source, ReadbackBuffer& destination) override;
 		void BeginEvent(const char* name) override;
 		void EndEvent() override;
 

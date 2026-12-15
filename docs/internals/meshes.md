@@ -24,7 +24,7 @@ meshoptimizer와 mikktspace(`ThirdParty\`)는 변환 도구와 `MeshTests`만 �
   1. 기본 장면의 메시 노드를 노드 변환으로 장면 공간에 굽는다. 스킨 메시는 굽지 않는다.
   2. 법선 행렬은 전역 변환의 역전치이고, 탄젠트 w는 행렬식 부호를 곱한다.
   3. 행렬식이 양수인 곳은 삼각형 감김을 뒤집는다(glTF 앞면은 반시계, 엔진은 시계).
-  4. 다른 법선·탄젠트를 받는 꼭짓점을 나누고, 서브메시(프리미티브·재질)마다 meshoptimizer로 메시렛을 만든다.
+  4. 다른 법선·탄젠트를 받는 꼭짓점을 나누고, 서브메시(프리미티브·재질)마다 meshoptimizer로 메시렛과 그 경계(구, 법선 원뿔)를 만든다.
 - **메시렛 크기:** `c_maxMeshletVertices`·`c_maxMeshletTriangles`(`Meshes\MeshFile.h`)는 `Renderer\MeshShader.hlsli`의 상수와 같아야 한다.
 - **스킨:**
   - 관절을 부모가 먼저 오게 정렬한다. 관절이 아닌 조상의 전역 변환은 뼈대의 root parent 행렬이 된다.
@@ -40,8 +40,9 @@ meshoptimizer와 mikktspace(`ThirdParty\`)는 변환 도구와 `MeshTests`만 �
 3. 메시렛 정점 번호
 4. 삼각형(묶은 번호)
 5. 메시렛
-6. 스키닝 메시만: 스킨 정점, root parent 행렬, 관절
-7. 서브메시: 메시렛 범위, 재질 계수, 텍스처 다섯(경로와 u·v 반복 방식)
+6. 메시렛 경계([internals/meshlet-culling.md](meshlet-culling.md))
+7. 스키닝 메시만: 스킨 정점, root parent 행렬, 관절
+8. 서브메시: 메시렛 범위, 재질 계수, 텍스처 다섯(경로와 u·v 반복 방식)
 
 읽기는 신뢰하지 않는 입력으로 다루고, 파일 크기 상한(`c_maxMeshFileBytes`)으로 메모리를 제한한다.
 
@@ -57,4 +58,4 @@ meshoptimizer와 mikktspace(`ThirdParty\`)는 변환 도구와 `MeshTests`만 �
   - 자세가 그 `mesh`의 것이 아니면(애니메이션 모듈이 아직 정하지 않았거나 경로가 바뀜) 바인드 자세를 그린다.
 - **그림자:** 같은 메시를 그림자 맵에 깊이만 그린다.
 - **오클루전:** 빨강 채널을 strength로 섞어 간접광(IBL)에만 곱한다(glTF 2.0 §3.9.3).
-- **컬링:** GPU가 인스턴스(게임오브젝트, 대량 배치의 물체) 단위로 시점마다 절두체 컬링을 한다([internals/instancing.md](instancing.md)). 그리는 메시는 모든 메시렛을 그린다(메시렛 컬링 없음).
+- **컬링:** GPU가 인스턴스(게임오브젝트, 대량 배치의 물체) 단위로 시점마다 절두체 컬링을 한다([internals/instancing.md](instancing.md)). 정적 메시는 증폭 셰이더가 시점 밖이나 뒷면뿐인 메시렛을 더 거르고([internals/meshlet-culling.md](meshlet-culling.md)), 스킨 메시는 모든 메시렛을 그린다.

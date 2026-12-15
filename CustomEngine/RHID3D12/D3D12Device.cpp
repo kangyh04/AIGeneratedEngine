@@ -6,6 +6,7 @@
 
 #include "..\RHI\TextureLayout.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <stdexcept>
@@ -340,6 +341,11 @@ namespace RHI
 		return std::make_unique<D3D12WritableBuffer>(*this, stride, count, data, name);
 	}
 
+	std::unique_ptr<ReadbackBuffer> D3D12Device::CreateReadbackBuffer(uint32_t size, const char* name)
+	{
+		return std::make_unique<D3D12ReadbackBuffer>(*this, size, name);
+	}
+
 	std::unique_ptr<SampledTexture> D3D12Device::CreateTexture(uint32_t width, uint32_t height, Format format,
 		std::span<const std::byte> pixels, const char* name)
 	{
@@ -371,6 +377,7 @@ namespace RHI
 	CommandList& D3D12Device::BeginFrame()
 	{
 		m_frameIndex = (m_frameIndex + 1) % c_frameCount;
+		m_frameNumber++;
 		Frame& frame = m_frames[m_frameIndex];
 		Succeeded(WaitForSubmission(frame.Submission));
 		ReleaseFinished();
@@ -396,6 +403,7 @@ namespace RHI
 		if (Succeeded(list.Close()) && Execute(list))
 		{
 			m_frames[m_frameIndex].Submission = m_lastSubmission;
+			m_frames[m_frameIndex].Number = m_frameNumber;
 		}
 
 		for (Released& released : m_released)
@@ -568,6 +576,32 @@ namespace RHI
 	{
 		Require(m_recording, "This is only allowed between BeginFrame and SubmitFrame.");
 		return m_frameIndex;
+	}
+
+	uint64_t D3D12Device::GetFrameNumber() const
+	{
+		Require(m_recording, "This is only allowed between BeginFrame and SubmitFrame.");
+		return m_frameNumber;
+	}
+
+	uint64_t D3D12Device::GetFinishedFrameNumber() const
+	{
+		// The frames of the slots are the last ones submitted: those before the oldest unfinished one are finished.
+		const uint64_t completed = m_fence->GetCompletedValue();
+		uint64_t finished = 0;
+		uint64_t oldestUnfinished = UINT64_MAX;
+		for (const Frame& frame : m_frames)
+		{
+			if (frame.Submission <= completed)
+			{
+				finished = std::max(finished, frame.Number);
+			}
+			else
+			{
+				oldestUnfinished = std::min(oldestUnfinished, frame.Number);
+			}
+		}
+		return oldestUnfinished == UINT64_MAX ? finished : oldestUnfinished - 1;
 	}
 
 	bool D3D12Device::Succeeded(HRESULT hr, const std::source_location& location)

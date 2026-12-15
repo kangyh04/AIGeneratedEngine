@@ -4,6 +4,7 @@
 
 #include "..\RHI\TextureLayout.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace RHI
@@ -12,7 +13,8 @@ namespace RHI
 	{
 		constexpr uint64_t c_bytesPerMegabyte = uint64_t{ 1 } << 20;
 		static_assert(uint64_t{ c_maxPerFrameBufferSize } * c_frameCount <=
-			D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM * c_bytesPerMegabyte, "The copies of a per-frame buffer fit in one resource.");
+			D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM * c_bytesPerMegabyte,
+			"The copies of a per-frame buffer or a readback buffer fit in one resource.");
 
 		void RequireStride(uint32_t stride)
 		{
@@ -248,6 +250,75 @@ namespace RHI
 		m_device.ReleaseAfterGpu(std::move(m_resource));
 		m_device.ReleaseAfterGpu(m_bindlessIndex);
 		m_device.ReleaseAfterGpu(m_writableIndex);
+	}
+
+	D3D12ReadbackBuffer::D3D12ReadbackBuffer(D3D12Device& device, uint32_t size, const char* name) :
+		m_device(device),
+		m_size(size)
+	{
+		Require(size >= 1 && size <= c_maxPerFrameBufferSize, "A readback buffer must have from 1 to c_maxPerFrameBufferSize bytes.");
+		// Buffers start in the layout UNDEFINED; a readback heap holds only buffers.
+		m_resource = device.CreateBufferResource(D3D12_HEAP_TYPE_READBACK, uint64_t{ size } * c_frameCount, D3D12_RESOURCE_FLAG_NONE, name);
+	}
+
+	D3D12ReadbackBuffer::~D3D12ReadbackBuffer()
+	{
+		m_device.ReleaseAfterGpu(std::move(m_resource));
+	}
+
+	std::optional<std::vector<std::byte>> D3D12ReadbackBuffer::Read() const
+	{
+		const uint64_t finished = m_device.GetFinishedFrameNumber();
+		// A lost device signals every fence, so the number says nothing about the copies.
+		if (m_device.IsLost())
+		{
+			return std::nullopt;
+		}
+		const auto latest = std::ranges::max_element(m_copyFrames, {}, [finished](uint64_t frame) { return frame <= finished ? frame : 0; });
+		if (*latest <= finished && *latest > m_keptFrame)
+		{
+			return ReadCopy(static_cast<uint32_t>(latest - m_copyFrames.begin()));
+		}
+		if (m_keptFrame == 0)
+		{
+			return std::nullopt;
+		}
+		return m_kept;
+	}
+
+	std::optional<std::vector<std::byte>> D3D12ReadbackBuffer::ReadCopy(uint32_t copy) const
+	{
+		const uint64_t offset = uint64_t{ m_size } * copy;
+		void* mapped = nullptr;
+		// Map makes what the GPU wrote visible to the CPU; the frame number says the GPU finished writing it.
+		const D3D12_RANGE readRange = { static_cast<SIZE_T>(offset), static_cast<SIZE_T>(offset + m_size) };
+		if (!m_device.Succeeded(m_resource->Map(0, &readRange, &mapped)))
+		{
+			return std::nullopt;
+		}
+		std::vector<std::byte> bytes(m_size);
+		std::memcpy(bytes.data(), static_cast<const std::byte*>(mapped) + offset, m_size);
+		const D3D12_RANGE noWrite = {};
+		m_resource->Unmap(0, &noWrite);
+		return bytes;
+	}
+
+	uint64_t D3D12ReadbackBuffer::TakeFrameCopy()
+	{
+		const uint32_t frame = m_device.GetFrameIndex();
+		// A second copy would keep the first, which the GPU has not written yet, as the copy of a finished frame.
+		Require(m_copyFrames[frame] != m_device.GetFrameNumber(), "CopyToReadback copies into a readback buffer at most once per frame.");
+		// BeginFrame waited for the frame that copied here before, so Read can still return its copy while no later one is finished.
+		if (m_copyFrames[frame] > m_keptFrame)
+		{
+			if (std::optional<std::vector<std::byte>> bytes = ReadCopy(frame))
+			{
+				m_kept = std::move(*bytes);
+				m_keptFrame = m_copyFrames[frame];
+			}
+		}
+		m_copyFrames[frame] = m_device.GetFrameNumber();
+		return uint64_t{ m_size } * frame;
 	}
 
 	D3D12SampledTexture::D3D12SampledTexture(D3D12Device& device, uint32_t width, uint32_t height, uint32_t arraySize, uint32_t mipCount,

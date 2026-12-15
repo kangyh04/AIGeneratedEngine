@@ -78,7 +78,7 @@ fox->AddComponent<Animation::Animator>()->controller = "Animations/FoxController
 
 - **메시 파일 한도:** 정점·삼각형·서브메시 수 등의 정본은 `Meshes\MeshFile.h`의 `c_max*`다.
 - **읽기 오류:** 런타임 읽기도 신뢰하지 않는 입력으로 다룬다. 읽을 수 없는 메시 파일이면 그래픽스 모듈이 `std::runtime_error`(출처 `Mesh file <경로>`)를 던진다.
-- **컬링·LOD:** 카메라·그림자 시야 밖의 게임오브젝트는 그리지 않는다([usage/spatial.md](spatial.md)). 메시렛 컬링과 LOD는 없다.
+- **컬링·LOD:** 카메라·그림자 시야 밖의 게임오브젝트는 그리지 않는다([usage/spatial.md](spatial.md)). 정적 메시는 보이지 않는 메시렛도 거른다([usage/meshlet-culling.md](meshlet-culling.md)). LOD는 없다.
 - **뼈 마스크:** 뼈 단위 레이어 마스크는 없다. 마스크는 렌더러가 붙은 게임오브젝트 경로로 거른다.
 
 ## 프레임 시점

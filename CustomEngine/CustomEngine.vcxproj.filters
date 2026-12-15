@@ -565,6 +565,12 @@
     <FxCompile Include="Renderer\StaticMeshShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>
+    <FxCompile Include="Renderer\StaticMeshTaskShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\ClearCountComputeShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
     <FxCompile Include="Renderer\PlaceInstancesComputeShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>
@@ -653,6 +659,9 @@
       <Filter>Renderer</Filter>
     </None>
     <None Include="Renderer\MeshShader.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
+    <None Include="Renderer\MeshletCulling.hlsli">
       <Filter>Renderer</Filter>
     </None>
     <None Include="Renderer\Sprite.hlsli">

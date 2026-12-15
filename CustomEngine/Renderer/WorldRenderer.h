@@ -65,6 +65,10 @@ namespace CustomEngine
 		// The time of the frames that Render draws from now on, for the auto exposure. 0 at first, which keeps its factor.
 		void SetFrameTime(float seconds) { m_frameSeconds = seconds; }
 
+		// Whether the frames that Render draws from now on skip the meshlets that a view does not show (MeshPass::BeginViews). On at
+		// first.
+		void SetMeshletCulling(bool on) { m_meshletCulling = on; }
+
 		// Takes the render target in TextureState::Undefined and leaves it in TextureState::Present.
 		void Render(RHI::CommandList& commandList, RHI::Texture& renderTarget, const Scene::World& world);
 
@@ -206,7 +210,8 @@ namespace CustomEngine
 		std::vector<Instance> m_shadowlessCubes;	// Of a MeshInstances that casts no shadows.
 		std::vector<InstanceCulling::Batch> m_shadowlessCubeBatches;
 		std::vector<ShadowView> m_shadowViews;
-		std::vector<Math::Matrix4x4> m_viewProjections;	// Of the views of m_instances.
+		std::vector<Math::Matrix4x4> m_viewProjections;	// Of the views of m_instances,
+		std::vector<Math::Vector4> m_eyes;				// and their eyes, as MeshPass::BeginViews takes them.
 		std::vector<uint32_t> m_drawing;
 		std::vector<uint32_t> m_cameraVisible;
 		DrawStats m_drawStats = {};
@@ -216,5 +221,6 @@ namespace CustomEngine
 		uint32_t m_windowWidth = 0;
 		uint32_t m_windowHeight = 0;
 		float m_frameSeconds = 0.0f;
+		bool m_meshletCulling = true;
 	};
 }

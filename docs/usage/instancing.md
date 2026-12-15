@@ -72,7 +72,7 @@ for (const Math::Vector3& position : places)
 - **스킨 메시와 함께 쓸 수 없다:** `SkinnedMeshRenderer`가 있는 게임오브젝트에 붙이면 그릴 때 `std::logic_error`다.
 - **배열 길이:** 세 배열의 길이가 다르면 읽는 모듈이 게임오브젝트 이름과 함께 `std::logic_error`를 던진다. 그래픽스와 공간 모듈은 매 프레임, 물리는 충돌체 시작과 스텝·질의에서 읽는다.
 - **한 프레임의 물체 수:** 묶어 그리는 물체(게임오브젝트와 대량 배치의 물체)는 하나에 96바이트를 프레임 버퍼에 쓴다. 합이 `RHI::c_maxPerFrameBufferSize`를 넘으면 `std::runtime_error`다.
-- **통계:** `GetDrawStats()`는 게임오브젝트를 센다. 대량 배치 하나는 물체 수와 상관없이 하나다.
+- **통계:** `GetDrawStats()`의 게임오브젝트 수에서 대량 배치 하나는 물체 수와 상관없이 하나다. 메시렛 수는 물체마다 센다([usage/meshlet-culling.md](meshlet-culling.md)).
 - **Level 크기:** Level 텍스트는 `Json::c_maxTextBytes`까지 읽는다. 물체가 아주 많으면 Level을 나누거나 대량 배치를 여러 게임오브젝트로 나눈다. Release 빌드가 만드는 바이너리 Level은 소수가 많으면 텍스트보다 클 수 있다. Debug에서는 큰 JSON Level을 읽는 데 시간이 걸린다.
 - **애니메이션:** 애니메이션 트랙은 배열 속성을 대상으로 할 수 없다.
 

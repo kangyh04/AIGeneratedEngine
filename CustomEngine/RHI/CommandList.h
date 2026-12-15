@@ -59,6 +59,11 @@ namespace RHI
 		// EndRendering.
 		virtual void Dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) = 0;
 
+		// Copies the first bytes of the buffer, which is in BufferState::CopySource, into the copy of this frame in the readback buffer,
+		// as many as the readback buffer has and at most stride * count. Call at most once per readback buffer and frame. Throws between
+		// BeginRendering and EndRendering and for a second copy into the readback buffer in the frame.
+		virtual void CopyToReadback(const WritableBuffer& source, ReadbackBuffer& destination) = 0;
+
 		// Named, nestable section shown by PIX and RenderDoc. Names are UTF-8.
 		virtual void BeginEvent(const char* name) = 0;
 		virtual void EndEvent() = 0;

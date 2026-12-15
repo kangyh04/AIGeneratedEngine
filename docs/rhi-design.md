@@ -78,6 +78,7 @@
 | `DepthTexture` | 형식 없는(typeless) `ID3D12Resource` + 슬라이스마다 DSV + 배열 SRV | `VkImage` + 슬라이스마다 뷰 + 배열 뷰 + 메모리 |
 | `DepthBuffer` | 형식 없는 `ID3D12Resource` + 쓰기 DSV + 읽기 전용 DSV + SRV | `VkImage` + 뷰 + 메모리 |
 | `WritableBuffer` | 기본 힙 `ID3D12Resource`(UAV 허용) + 구조체 SRV + 구조체 UAV | storage buffer `VkBuffer` + 메모리 |
+| `ReadbackBuffer` | `READBACK` 힙 `ID3D12Resource`(진행 중인 프레임 수만큼 사본) | host visible `VkBuffer` + 메모리 |
 | 고정 샘플러 | 셰이더에서 보이는 샘플러 힙의 디스크립터 | 바인딩 1의 `VkSampler` |
 | `GraphicsPipeline` | 증폭·메시·픽셀 셰이더 PSO(파이프라인 상태 스트림) | 태스크·메시·프래그먼트 `VkPipeline` |
 | `ComputePipeline` | 컴퓨트 PSO | 컴퓨트 `VkPipeline` |
@@ -102,7 +103,7 @@
 
 **컴퓨트.** 컴퓨트 셰이더는 `ComputePipeline`(`CreateComputePipeline`)이고, `SetPipeline` → `SetComputeConstants` → `Dispatch`로 돌린다.
 - 그룹은 스레드 128개, groupshared 16 KiB까지(Vulkan 1.3 보장). `Dispatch`는 차원마다 `c_maxComputeGroupCount`까지다. 상수 크기 규칙은 드로우별 상수와 같다.
-- 컴퓨트가 쓰는 버퍼는 `WritableBuffer`(`CreateWritableBuffer`)다. 번호가 둘이다: 컴퓨트가 `RWStructuredBuffer<T>`로 쓰는 쓰기 번호, 모든 셰이더가 `StructuredBuffer<T>`로 읽는 바인드리스 번호. 크기는 `c_maxWritableBufferSize`까지이고, 데이터를 주지 않으면 0으로 시작한다(커밋된 자원의 0 초기화는 보장되지 않아 0을 업로드한다). 숨은 카운터(`Append`·`Consume` 등)는 쓰지 않는다.
+- 컴퓨트가 쓰는 버퍼는 `WritableBuffer`(`CreateWritableBuffer`)다. 번호가 둘이다: 컴퓨트(그리고 `DrawReadWrite` 상태에서 증폭 셰이더)가 `RWStructuredBuffer<T>`로 쓰는 쓰기 번호, 모든 셰이더가 `StructuredBuffer<T>`로 읽는 바인드리스 번호. 크기는 `c_maxWritableBufferSize`까지이고, 데이터를 주지 않으면 0으로 시작한다(커밋된 자원의 0 초기화는 보장되지 않아 0을 업로드한다). 숨은 카운터(`Append`·`Consume` 등)는 쓰지 않는다.
 - 그리기와 디스패치를 오가면 다른 쪽의 파이프라인과 상수를 잃는다. 바꾼 뒤 첫 그리기·디스패치 전에 다시 설정한다.
 
 **자원 해제.** GPU가 다 쓴 자원만 해제한다. 이 책임은 RHI 안에 있다.
@@ -114,7 +115,7 @@
 
 **텍스처와 샘플러.** 셰이더가 읽는 텍스처는 밉이 없는 2D(`CreateTexture`), 밉이 있는 2D 배열(`CreateTextureArray`, 슬라이스가 하나여도 `Texture2DArray`로 읽는다), 밉이 있는 큐브(`CreateCubeTexture`, 면 순서는 `c_cubeFaces`)이고, 크기는 `c_maxTextureSize`까지다. 넘기는 바이트의 순서는 `RHI\TextureLayout.h`가 정본이다. 형식은 색이면 `R8G8B8A8Srgb`·`BC7Srgb`, 그 밖의 0~1 데이터면 `R8G8B8A8Unorm`·`BC7Unorm`(한 채널이면 `R8Unorm`, 두 채널이면 `BC5Unorm`), 0~1 밖의 값이면 `R16G16B16A16Float`·`R16G16Float`이다. BC 형식은 밉 0의 너비·높이가 4의 배수여야 한다. 큐브에서 방향이 면·텍셀을 고르는 방식은 Vulkan의 큐브 면 선택을 따른다([rhi-mapping.md](rhi-mapping.md)). `Srgb` 텍스처는 샘플링할 때 빨강·초록·파랑을 필터 전에 선형으로 풀고 알파는 그대로 둔다. 만들 때 픽셀을 복사하고, 그 뒤에 제출한 프레임은 배리어 없이 읽는다. 렌더 타깃·배리어에 쓰는 `Texture`와는 다른 클래스다. 샘플러는 디바이스가 만드는 고정 세트(점·선형·깊이 비교, u·v 반복 방식마다 하나인 비등방)이고, 번호는 `RHI\Types.h`의 상수와 `AnisotropicSampler`가 정본이다. 샘플러를 만드는 인터페이스는 없다.
 
-**CPU로 읽기.** `ReadBuffer`(쓰기 버퍼 전체)와 `ReadTexture`(`Present` 상태인 밉·표본이 하나인 2D 텍스처, 패딩 없는 행)는 지금까지 제출한 작업의 결과를 CPU로 복사한다. 부를 때마다 GPU를 기다리므로 매 프레임 부르는 용도가 아니다. `BeginFrame`과 `SubmitFrame` 사이에서는 `std::invalid_argument`, 디바이스를 잃으면 `std::runtime_error`다. 스왑체인 이미지는 `SubmitFrame`과 `Present` 사이에 읽는다. `Present` 뒤에는 내용이 보장되지 않는다.
+**CPU로 읽기.** `ReadBuffer`(쓰기 버퍼 전체)와 `ReadTexture`(`Present` 상태인 밉·표본이 하나인 2D 텍스처, 패딩 없는 행)는 지금까지 제출한 작업의 결과를 CPU로 복사한다. 부를 때마다 GPU를 기다리므로 매 프레임 부르는 용도가 아니다. `BeginFrame`과 `SubmitFrame` 사이에서는 `std::invalid_argument`, 디바이스를 잃으면 `std::runtime_error`다. 스왑체인 이미지는 `SubmitFrame`과 `Present` 사이에 읽는다. `Present` 뒤에는 내용이 보장되지 않는다. 매 프레임 읽을 값은 `ReadbackBuffer`(`CreateReadbackBuffer`)에 `CommandList::CopyToReadback`(렌더링 구간 밖, 버퍼마다 한 프레임에 한 번)으로 복사하고 `Read`로 읽는다. GPU를 기다리지 않고, GPU가 끝낸 가장 늦은 프레임의 사본을 돌려준다. 그런 프레임이 아직 없거나 디바이스를 잃었으면 값이 없다.
 
 **깊이 텍스처.** 깊이를 쓴 뒤 셰이더가 읽는 텍스처(그림자 맵)는 `DepthTexture`(`CreateDepthTexture`)다. 슬라이스 배열이고(슬라이스 수 상한 `c_maxTextureSlices`), `BeginRendering`이 슬라이스 하나를 지우고 깊이 대상으로 묶는다. 셰이더는 바인드리스 번호로 `Texture2DArray<float>`를 받아 깊이 비교 샘플러로 읽는다. 상태는 `Undefined`·`DepthWrite`·`PixelShaderRead`만 쓰고, 배리어는 모든 슬라이스에 한 번에 건다. 화면용 깊이 버퍼(`CreateDepthBuffer`)와는 다른 클래스다.
 
@@ -131,7 +132,7 @@
 
 **파이프라인 상태.** 섞기(`None`·`PremultipliedAlpha`), 깊이(`TestAndWrite`·`TestOnly`·`Off`, 비교는 less), 컬링(`Back`·`None`), 깊이 바이어스(상수·기울기 배율·clamp, 쓰지 않으면 0)는 desc에 기본값 없이 적는다. 렌더 타깃 형식은 비울 수 있고(깊이만 쓰는 파이프라인), 렌더 타깃이 있으면 픽셀 셰이더가 있어야 한다. 깊이 형식도 비울 수 있고(`BeginRendering(rt)`로 깊이 버퍼 없이 그리는 파이프라인), 그때 깊이는 `Off`여야 한다. 표본 수는 적지 않으면 1이다. 렌더 타깃이 없는 파이프라인의 픽셀 셰이더는 픽셀을 버리기만 하고 색을 내지 않는다(`SV_Target`을 내면 Direct3D 12 디버그 레이어가 경고한다. [rhi-mapping.md](rhi-mapping.md)). 채우기, 앞면 방향, 깊이 비교는 고정이다.
 
-**상태와 배리어.** 텍스처 상태(`TextureState`: `RenderTarget`, `DepthWrite`, `Present` 등)와 쓰기 버퍼 상태(`BufferState`: `ComputeReadWrite`, `ShaderRead`, `IndirectArgument`)는 RHI의 열거형으로 표현하고 호출하는 쪽이 전·후 상태를 적는다. 백엔드는 열거형 하나를 자기 API의 동기화 단계·접근·레이아웃으로 바꾸는 표를 하나 가진다. 자동 상태 추적은 하지 않는다.
+**상태와 배리어.** 텍스처 상태(`TextureState`: `RenderTarget`, `DepthWrite`, `Present` 등)와 쓰기 버퍼 상태(`BufferState`: `ComputeReadWrite`, `ShaderRead`, `IndirectArgument`, `DrawReadWrite`, `CopySource`)는 RHI의 열거형으로 표현하고 호출하는 쪽이 전·후 상태를 적는다. 백엔드는 열거형 하나를 자기 API의 동기화 단계·접근·레이아웃으로 바꾸는 표를 하나 가진다. 자동 상태 추적은 하지 않는다.
 - `Undefined`에서 나오는 배리어는 내용을 버린다. 그 뒤에는 지우지 않고 전체를 덮어 그려도 된다.
 - 같은 쓰기 버퍼를 잇는 디스패치 사이에는 `ComputeReadWrite → ComputeReadWrite` 배리어로 앞 쓰기를 보이게 한다. 프레임마다 처음 쓰는 버퍼에는 배리어가 필요 없다.
 - 렌더링 구간(`BeginRendering`~`EndRendering`) 안에서는 배리어, `Dispatch`, 또 다른 `BeginRendering`을 부를 수 없다(Vulkan 동적 렌더링의 규칙). 짝 없는 `EndRendering`과 렌더링 구간을 연 채의 `SubmitFrame`도 마찬가지다. 백엔드는 이때 예외를 던진다.

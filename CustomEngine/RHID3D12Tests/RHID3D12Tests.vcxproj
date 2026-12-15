@@ -124,6 +124,12 @@
     <FxCompile Include="GroupGridMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
+    <FxCompile Include="KeptCellsMeshShader.hlsl">
+      <ShaderType>Mesh</ShaderType>
+    </FxCompile>
+    <FxCompile Include="KeptCellsTaskShader.hlsl">
+      <ShaderType>Amplification</ShaderType>
+    </FxCompile>
     <FxCompile Include="MultisampledDepthReadPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>

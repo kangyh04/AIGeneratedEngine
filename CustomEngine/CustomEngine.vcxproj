@@ -394,6 +394,9 @@
     <FxCompile Include="Renderer\DepthOfFieldFirstPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
+    <FxCompile Include="Renderer\ClearCountComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
     <FxCompile Include="Renderer\CubeMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
@@ -433,6 +436,9 @@
     <FxCompile Include="Renderer\StaticMeshShader.hlsl">
       <ShaderType>Mesh</ShaderType>
     </FxCompile>
+    <FxCompile Include="Renderer\StaticMeshTaskShader.hlsl">
+      <ShaderType>Amplification</ShaderType>
+    </FxCompile>
     <FxCompile Include="Renderer\ToneMapMultisampledPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
@@ -463,6 +469,7 @@
     <None Include="Renderer\Instancing.hlsli" />
     <None Include="Renderer\Mesh.hlsli" />
     <None Include="Renderer\MeshShader.hlsli" />
+    <None Include="Renderer\MeshletCulling.hlsli" />
     <None Include="Renderer\Sprite.hlsli" />
     <None Include="Renderer\UI.hlsli" />
     <None Include="Renderer\WorldSprite.hlsli" />
