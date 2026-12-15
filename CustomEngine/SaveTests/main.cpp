@@ -22,6 +22,7 @@
 #include "..\Plugins\Animation\AnimationModule.h"
 #include "..\Plugins\Particles\ParticleModule.h"
 #include "..\Plugins\Particles\ParticleSystem.h"
+#include "..\Scene\MeshInstances.h"
 #include "..\Scene\PrefabModule.h"
 #include "..\Scene\SaveCheck.h"
 #include "..\Scene\SaveModule.h"
@@ -1096,6 +1097,170 @@ namespace
 		Run(world, 1);
 	}
 
+	// ------------------------------------------------------------------------------------------------------------- MeshInstances
+
+	constexpr int c_tiles = 5;
+
+	// Two rows of tiles at the objects of a game object each, and a ball that rolls along the first one.
+	void BuildTiles(World& world)
+	{
+		Level& level = world.AddLevel();
+		for (const auto& [name, z] : { std::pair("Tiles", 0.0f), std::pair("More tiles", 3.0f) })
+		{
+			Scene::MeshInstances* const tiles = AddBox(level, name, { 0.0f, -0.25f, z }, { 1.0f, 0.5f, 1.0f })->GetGameObject()
+				.AddComponent<Scene::MeshInstances>();
+			for (int i = 0; i < c_tiles; i++)
+			{
+				tiles->positions.push_back({ static_cast<float>(i - c_tiles / 2), 0.0f, 0.0f });
+				tiles->rotations.push_back({ 0.0f, 0.0f, 0.0f, 1.0f });
+				tiles->scales.push_back({ 1.0f, 1.0f, 1.0f });
+			}
+			tiles->castShadows = false;
+		}
+		GameObject* const ball = AddObject(level, "Ball", { -2.0f, 0.5f, 0.0f });
+		ball->AddComponent<Physics::SphereCollider>()->radius = 0.25f;
+		ball->AddComponent<Physics::Rigidbody>()->linearVelocity = { 2.0f, 0.0f, 0.0f };
+	}
+
+	// A save holds the arrays and a body at each object, a load runs on as the world ran on, and bodies at objects that the
+	// MeshInstances does not have are rejected.
+	void TestMeshInstances()
+	{
+		TemporaryFolder assets;
+		World world;
+		AddModules(world, assets.path);
+		BuildTiles(world);
+		Run(world, c_framesBeforeSave / 2);
+		Continuity continuity;
+		continuity.atSave = WorldSnapshot::Save(world);
+		continuity.afterFrames = RunFrames(world);
+		const Json::Value snapshot = Parse(continuity.atSave);
+
+		const Json::Value& properties = Member(Member(FindComponentValue(snapshot, "Tiles", "Scene::MeshInstances"), "properties"),
+			"Scene::MeshInstances");
+		Check(Elements(Member(properties, "positions")).size() == c_tiles && Elements(Member(properties, "scales")).size() == c_tiles &&
+			*Member(properties, "castShadows").AsBool() == false, "the save holds the arrays of the MeshInstances");
+		std::vector<int> places;
+		for (const Json::Value& body : Elements(Member(ModuleState(snapshot, "physics"), "bodies")))
+		{
+			const Json::Value* const place = body.Find("place");
+			places.push_back(place != nullptr ? Number<int>(*place) : -1);
+		}
+		Check(places == std::vector<int>{ 0, 1, 2, 3, 4, 0, 1, 2, 3, 4, -1 }, "the save holds a body at each object, and the ball without a place");
+		Check(FindObject(world, "Ball")->transform.position.x > 0.0f, "the ball rolled over the tiles");
+
+		World loaded;
+		AddModules(loaded, assets.path);
+		WorldSnapshot::Load(loaded, continuity.atSave);
+		Check(Same(WorldSnapshot::Save(loaded), continuity.atSave, "tiles saved after a load"), "a loaded snapshot with tiles saves to the same bytes");
+		Check(SameFrames(RunFrames(loaded), continuity.afterFrames, "tiles loaded in another world"),
+			"a world with tiles runs on from the save as the world ran on");
+
+		World target;
+		AddModules(target, assets.path);
+		BuildTiles(target);
+		Run(target, 1);
+		const Bytes before = WorldSnapshot::Save(target);
+		const auto editBodies = [&](const std::function<Json::Value(const Json::Array&)>& edit)
+			{
+				return ToBytes(WithMember(snapshot, "modules", [&](const Json::Value& modules)
+					{
+						return WithMember(modules, "physics", [&](const Json::Value& physics)
+							{
+								return WithMember(physics, "bodies", [&](const Json::Value& bodies) { return edit(Elements(bodies)); });
+							});
+					}));
+			};
+		const auto checkRejected = [&](const Bytes& data, const std::string& expectation, const std::source_location& location = std::source_location::current())
+			{
+				CheckThrows<std::runtime_error>([&] { WorldSnapshot::Load(target, data); }, expectation, { "physics" }, location);
+				Check(Same(WorldSnapshot::Save(target), before, "after a rejected load"), expectation + ": the world stays as it was", location);
+			};
+		checkRejected(editBodies([](const Json::Array& bodies)
+			{
+				Json::Array edited = bodies;
+				edited[2] = WithoutMember(edited[2], "place");
+				return edited;
+			}), "a body of a collider at objects without a place is rejected");
+		checkRejected(editBodies([](const Json::Array& bodies)
+			{
+				Json::Array edited = bodies;
+				edited[10] = WithMember(edited[10], "place", Set(0));
+				return edited;
+			}), "a place of a game object without a MeshInstances is rejected");
+		checkRejected(editBodies([](const Json::Array& bodies)
+			{
+				Json::Array edited = bodies;
+				edited[4] = WithMember(edited[4], "place", Set(c_tiles));
+				return edited;
+			}), "a place past the objects is rejected");
+		checkRejected(editBodies([](const Json::Array& bodies)
+			{
+				// One body more for the first collider and one less for the second one, each in order.
+				Json::Array edited = bodies;
+				edited[c_tiles] = WithMember(WithMember(edited[c_tiles], "collider", Set(Member(edited[0], "collider"))), "place", Set(c_tiles));
+				for (int i = 1; i < c_tiles; i++)
+				{
+					edited[c_tiles + i] = WithMember(edited[c_tiles + i], "place", Set(i - 1));
+				}
+				return edited;
+			}), "a place past the objects of its collider is rejected");
+		checkRejected(editBodies([](const Json::Array& bodies)
+			{
+				Json::Array edited = bodies;
+				edited[1] = WithMember(edited[1], "place", Set(2));
+				edited[2] = WithMember(edited[2], "place", Set(1));
+				return edited;
+			}), "places out of order are rejected");
+		checkRejected(editBodies([](const Json::Array& bodies)
+			{
+				Json::Array edited = bodies;
+				edited.erase(edited.begin() + 3);
+				return edited;
+			}), "a missing object is rejected");
+		// Without the bodies of the first tiles and the pairs, some of which name them.
+		const Json::Value noTileBodies = WithMember(snapshot, "modules", [](const Json::Value& modules)
+			{
+				return WithMember(modules, "physics", [](const Json::Value& physics)
+					{
+						const Json::Array& bodies = Elements(Member(physics, "bodies"));
+						return WithMember(WithMember(physics, "bodies", Set(Json::Array(bodies.begin() + c_tiles, bodies.end()))), "pairs",
+							Set(Json::Array()));
+					});
+			});
+		const Bytes noTiles = ToBytes(EditComponent(noTileBodies, "Tiles", "Scene::MeshInstances", [](const Json::Value& component)
+			{
+				return WithMember(component, "properties", [](const Json::Value& properties)
+					{
+						return WithMember(properties, "Scene::MeshInstances", [](const Json::Value& values)
+							{
+								Json::Value emptied = values;
+								for (const char* const name : { "positions", "rotations", "scales" })
+								{
+									emptied = WithMember(emptied, name, Set(Json::Array()));
+								}
+								return emptied;
+							});
+					});
+			}));
+		CheckThrows<std::runtime_error>([&] { WorldSnapshot::Load(target, noTiles); }, "a collider started at a MeshInstances without objects is rejected",
+			{ "\"Tiles\"", "which has none" });
+		Check(Same(WorldSnapshot::Save(target), before, "after a rejected load without objects"),
+			"a collider started at a MeshInstances without objects is rejected: the world stays as it was");
+		Run(target, 1);
+	}
+
+	// A world without a MeshInstances saves its bodies without places.
+	void TestSceneSnapshotPlaces()
+	{
+		TemporaryFolder assets;
+		WriteAssets(assets.path);
+		World world;
+		const Bytes saved = RunScene(assets.path, world).atSave;
+		Check(std::ranges::none_of(Elements(Member(ModuleState(Parse(saved), "physics"), "bodies")),
+			[](const Json::Value& body) { return body.Find("place") != nullptr; }), "no body of the scene has a place");
+	}
+
 	// ------------------------------------------------------------------------------------------------------------- Audio
 
 	constexpr uint32_t c_sampleRate = 48000;
@@ -1640,6 +1805,8 @@ int main()
 		TestLenient();
 		TestRestartedParticles();
 		TestRejected();
+		TestMeshInstances();
+		TestSceneSnapshotPlaces();
 		TestAudio();
 		TestBase64();
 		TestSlots();

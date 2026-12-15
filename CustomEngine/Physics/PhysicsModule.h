@@ -113,8 +113,9 @@ namespace Physics
 		// Replace the colliders with those that the shape touches or holds or that hold it: the sphere around the center, the box with
 		// the half extents along the axes that the rotation turns, or the capsule of the spheres around the two points and the segment
 		// between them. A triangle MeshCollider counts if the shape touches one of its triangles from either side or, for a closed
-		// mesh, lies inside it, as for a trigger. The colliders go in the order in which the module took the first Rigidbody or
-		// collider of their game objects, which a game object keeps while it has either. Read the transforms as Raycast does and
+		// mesh, lies inside it, as for a trigger. Each collider is there once, also one that the shape touches at several objects of
+		// a Scene::MeshInstances. The colliders go in the order in which the module took the first Rigidbody or collider of their game
+		// objects, which a game object keeps while it has either. Read the transforms as Raycast does and
 		// skip triggers, colliders on layers outside the mask, colliders that have not started and colliders of inactive game
 		// objects; a collider destroyed in this frame counts until World deletes it at the end of the frame. Throw
 		// std::invalid_argument for a center or point that is not finite, a radius or half extent that is not more than 0 or a

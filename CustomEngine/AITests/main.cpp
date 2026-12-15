@@ -20,6 +20,7 @@
 #include "..\Physics\Rigidbody.h"
 #include "..\Scene\Level.h"
 #include "..\Scene\LevelFile.h"
+#include "..\Scene\MeshInstances.h"
 #include "..\Scene\World.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -1513,6 +1514,101 @@ namespace
 			"where it moved last");
 	}
 
+	Scene::MeshInstances* AddObjects(GameObject* gameObject, const std::vector<Vector3>& positions, const std::vector<Quaternion>& rotations,
+		const std::vector<Vector3>& scales)
+	{
+		Scene::MeshInstances* const instances = gameObject->AddComponent<Scene::MeshInstances>();
+		instances->positions = positions;
+		instances->rotations = rotations;
+		instances->scales = scales;
+		return instances;
+	}
+
+	// A collider at the objects of a MeshInstances gives a shape at each object, where physics collides it.
+	void TestNavMeshShapesAtObjects()
+	{
+		const Quaternion turned = Math::QuaternionFromAxisAngle(c_up, 0.5f);
+		World world;
+		Level& level = world.AddLevel();
+		GameObject* const stones = AddBox(level, "Stones", { 1.0f, 2.0f, 3.0f }, { 1.0f, 2.0f, 4.0f }, turned);
+		stones->transform.scale = { 2.0f, 2.0f, 2.0f };
+		AddObjects(stones, { { 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 2.0f } }, { c_noRotation, turned }, { { 1.0f, 1.0f, 1.0f }, { 1.0f, -0.5f, 2.0f } });
+		GameObject* const pebbles = level.CreateGameObject("Pebbles");
+		pebbles->AddComponent<SphereCollider>()->radius = 0.5f;
+		AddObjects(pebbles, { {}, { 3.0f, 0.0f, 0.0f } }, { c_noRotation, c_noRotation }, { { 1.0f, 1.0f, 1.0f }, { 1.0f, 2.0f, 1.0f } });
+		AddObjects(AddBox(level, "None", {}, { 1.0f, 1.0f, 1.0f }), {}, {}, {});
+
+		const AI::NavMeshShapes shapes = AI::CollectNavMeshShapes(level);
+		Check(shapes.boxes.size() == 2 && shapes.spheres.size() == 2, std::format("a box and a sphere at each of two objects, and none "
+			"without objects: {} boxes and {} spheres", shapes.boxes.size(), shapes.spheres.size()));
+		if (shapes.boxes.size() == 2 && shapes.spheres.size() == 2)
+		{
+			const Navigation::Box& first = shapes.boxes[0];
+			const Navigation::Box& second = shapes.boxes[1];
+			Check(first.name == "Stones" && second.name == "Stones", "the shapes have the name of their game object");
+			Check(Near(first.center, Vector3{ 1.0f, 2.0f, 3.0f } + Math::Rotate({ 2.0f, 0.0f, 0.0f }, turned), c_near) &&
+				Near(second.center, Vector3{ 1.0f, 2.0f, 3.0f } + Math::Rotate({ 0.0f, 0.0f, 4.0f }, turned), c_near),
+				"each box is at its object, as for a child game object");
+			const Quaternion both = turned * turned;
+			Check(Near(first.rotation.y, turned.y, c_near) && Near(first.rotation.w, turned.w, c_near) && Near(second.rotation.y, both.y, c_near) &&
+				Near(second.rotation.w, both.w, c_near), "each box is turned by its object and its game object");
+			Check(Near(first.halfExtents, { 1.0f, 2.0f, 4.0f }, c_near) && Near(second.halfExtents, { 1.0f, 1.0f, 8.0f }, c_near),
+				std::format("each box is scaled by the absolute scale of its object and its game object: {} and {}", Shown(first.halfExtents),
+					Shown(second.halfExtents)));
+			Check(Near(shapes.spheres[0].center, {}, c_near) && Near(shapes.spheres[0].radius, 0.5f, c_near) &&
+				Near(shapes.spheres[1].center, { 3.0f, 0.0f, 0.0f }, c_near) && Near(shapes.spheres[1].radius, 1.0f, c_near),
+				"each sphere is at its object, scaled by its largest scale");
+		}
+
+		const TemporaryFolder folder;
+		WriteSlab(folder.path / "Meshes" / "Slab.mesh");
+		AIWorld meshes(folder.path);
+		GameObject* const slabs = AddMesh(meshes.level, "Slabs", "Meshes/Slab.mesh", true, { 0.0f, 0.0f, 0.0f });
+		AddObjects(slabs, { { -5.0f, 0.0f, 0.0f }, { 5.0f, 0.0f, 0.0f } }, { c_noRotation, c_noRotation }, { { 1.0f, 1.0f, 1.0f }, { 1.0f, 1.0f, 1.0f } });
+		meshes.Run(1);
+		const AI::NavMeshShapes slabShapes = AI::CollectNavMeshShapes(meshes.level);
+		const size_t slabTriangles = 12;
+		size_t left = 0;
+		for (const Navigation::Triangle& triangle : slabShapes.triangles)
+		{
+			left += triangle.corners[0].x < 0.0f && triangle.corners[1].x < 0.0f && triangle.corners[2].x < 0.0f ? 1 : 0;
+		}
+		Check(slabShapes.triangles.size() == 2 * slabTriangles && left == slabTriangles,
+			std::format("a mesh collider gives its triangles at each object, the first object first: {} triangles, {} at the first",
+				slabShapes.triangles.size(), left));
+	}
+
+	// The nav mesh leaves out the ground under an object, as under a game object.
+	void TestPathAroundObject()
+	{
+		AIWorld world;
+		AddFloor(world.level, -1.0f, 1.0f, -0.75f, 0.75f);
+		// The obstacle of TestPathFollowing at the one object of a game object off the floor.
+		GameObject* const obstacles = AddBox(world.level, "Obstacles", { 5.0f, 0.0f, 5.0f }, { 0.2f, 0.3f, 0.6f });
+		AddObjects(obstacles, { { -5.0f, 0.15f, -5.0f } }, { c_noRotation }, { { 1.0f, 1.0f, 1.0f } });
+		NavAgent* const agent = AddAgent(world.level, { -0.7f, 0.0f, 0.0f });
+		GameObject& gameObject = agent->GetGameObject();
+		world.Run(1);
+
+		const Vector3 destination = { 0.7f, 0.0f, 0.0f };
+		const uint64_t request = agent->SetDestination(destination, c_walk);
+		float nearest = std::numeric_limits<float>::infinity();
+		float walked = 0.0f;
+		Vector3 previous = gameObject.transform.position;
+		for (int frame = 0; frame < FramesFor(c_maxSeconds) && agent->GetStatus(request) == MoveStatus::Moving; frame++)
+		{
+			world.world.Update(c_step);
+			nearest = std::min(nearest, DistanceToObstacle(gameObject.transform.position));
+			walked += GroundDistance(previous, gameObject.transform.position);
+			previous = gameObject.transform.position;
+		}
+		Check(agent->GetStatus(request) == MoveStatus::Arrived, "the agent arrives past the object");
+		Check(nearest >= c_navMeshSettings.agentRadius - c_navMeshSettings.cellSize, std::format("it keeps its radius from the object, to a "
+			"cell: {} m", nearest));
+		Check(walked > GroundDistance({ -0.7f, 0.0f, 0.0f }, destination) + c_navMeshSettings.agentRadius, std::format("it walks around the "
+			"object: {} m", walked));
+	}
+
 	void TestNoPath()
 	{
 		AIWorld world;
@@ -2315,6 +2411,8 @@ int main()
 		TestNavMeshShapes();
 		TestNavMeshFromMeshColliders();
 		TestPathFollowing();
+		TestNavMeshShapesAtObjects();
+		TestPathAroundObject();
 		TestNoPath();
 		TestHeightContinuity();
 		TestRequests();

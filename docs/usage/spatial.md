@@ -46,6 +46,7 @@ Scene::GameObject* const enemy = spatial.FindNearest(GetGameObject().transform.p
 | `BoxCollider`, `SphereCollider` | 모양. 구 반지름은 가장 큰 배율로 늘린다 |
 | `CharacterController` | 위치를 가운데로 세운 캡슐. 회전·배율은 무시한다 |
 | `MeshCollider` | 불러온 충돌 메시의 상자. 콜라이더가 시작하기 전에는 빠진다 |
+| `MeshInstances` | 위의 `MeshRenderer`와 콜라이더 경계를 게임오브젝트 자리 대신 물체마다 구한다([usage/instancing.md](instancing.md)) |
 
 - 위 컴포넌트가 하나도 없는 게임오브젝트(빈 게임오브젝트, `ScreenSprite`·UI만 있는 것)는 위치 한 점이다.
 - 경계는 넉넉하다. 실제 모양보다 클 수 있지만 작지는 않다.
@@ -54,7 +55,7 @@ Scene::GameObject* const enemy = spatial.FindNearest(GetGameObject().transform.p
 
 | 함수 | 값 |
 |---|---|
-| `CustomEngine::GraphicsModule::GetDrawStats()` | 마지막 프레임의 카메라 패스가 그린 게임오브젝트 수 / 그리는 게임오브젝트 전체(`DrawStats`). 카메라가 없거나 Null 그래픽스면 0 |
+| `CustomEngine::GraphicsModule::GetDrawStats()` | 마지막 프레임에 경계가 카메라 절두체에 닿은, 그리는 게임오브젝트 수 / 그리는 게임오브젝트 전체(`DrawStats`). 카메라가 없거나 Null 그래픽스면 0 |
 | `Physics::PhysicsModule::GetStats()` | 마지막 `Simulate`의 고정 스텝 수, 스텝들에 든 시간(ms), 넓은 단계 방식(`PhysicsStats`) |
 
 데모 화면의 FPS 줄이 이 두 값을 보여 준다(`TechDemo\UIDemo.cpp`).
@@ -64,7 +65,7 @@ Scene::GameObject* const enemy = spatial.FindNearest(GetGameObject().transform.p
 - 각 패스는 자기 view-projection 행렬의 절두체로 거른다: 카메라 패스, 방향광 그림자 캐스케이드마다, 스포트 그림자, 점광원 그림자 6면마다.
 - 그래서 카메라 밖에 있는 물체도 화면 안에 그림자를 드리우면 그 그림자 패스에서 그린다.
 - 대상은 엔진의 큐브(`mesh`가 빈 `MeshRenderer`), 메시, 스킨 메시, 월드 스프라이트다. 플러그인 렌더 패스(파티클)는 거르지 않는다.
-- 게임오브젝트 단위로 거른다. 메시렛 단위 컬링, 가림(occlusion) 컬링, LOD는 없다.
+- GPU가 물체 단위(게임오브젝트, 대량 배치의 물체)로 거른다([usage/instancing.md](instancing.md)). 메시렛 단위 컬링, 가림(occlusion) 컬링, LOD는 없다.
 
 ## 한도와 함정
 
@@ -94,7 +95,7 @@ Scene::GameObject* const enemy = spatial.FindNearest(GetGameObject().transform.p
 |---|---|---|
 | `Spatial\SpatialModule.*` | 공간 모듈, 경계 계산, 질의 | `SpatialTests`(`TestComponentBounds`, `TestSkinnedBounds`, `TestQueriesMatchTests`, `TestNearest`, `TestRefresh`, `TestNullGraphics`, `TestArgumentChecks`) |
 | `Spatial\Octree.*`, `Spatial\Bounds.h` | 느슨한 옥트리, 상자·이동 상자·절두체 판정 | `SpatialTests`(`TestOctree`, `TestOverlapAlongAndFrustum`, `TestFrustums`) |
-| `Renderer\WorldRenderer.*`, `MeshPass.*`, `SpritePass.*`, `VisibleDraws.h` | 패스별 컬링 | `SpatialTests`(`TestFrustums`), `RHID3D12Tests`(`TestRendererCulling`, `TestRendererShadowCulling`) |
+| `Renderer\InstanceCulling.*`, `WorldRenderer.*`, `MeshPass.*`, `SpritePass.*` | 시점별 GPU 컬링 | `SpatialTests`(`TestFrustums`), `RHID3D12Tests`(`TestInstanceCulling`, `TestRendererCulling`, `TestRendererShadowCulling`) |
 | `Renderer\GraphicsModule.h`, `Physics\PhysicsModule.h` | `DrawStats`, `PhysicsStats` | `PhysicsTests`(`TestStats`), `RHID3D12Tests` |
 | `Scene\World.h` | `GetDeleteCount` | `SceneTests`(`TestDeleteCount`) |
 | `TechDemo\CullingDemo.*` | 컬링 데모 | 실행 확인 |

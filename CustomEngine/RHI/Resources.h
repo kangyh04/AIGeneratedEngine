@@ -39,8 +39,9 @@ namespace RHI
 
 	// Elements that compute shaders write and any shader reads, set at creation (Device::CreateWritableBuffer). Compute shaders write
 	// it as RWStructuredBuffer<T> through the writable index, and compute, task, mesh and pixel shaders read it as StructuredBuffer<T>
-	// through the bindless index. Shaders do not use the hidden counter (IncrementCounter, DecrementCounter, Append, Consume). Uses
-	// within a frame are separated by barriers (CommandList::BufferBarrier).
+	// through the bindless index. Draws also read their group counts from it (CommandList::DispatchMeshIndirect). Shaders do not use
+	// the hidden counter (IncrementCounter, DecrementCounter, Append, Consume). Uses within a frame are separated by barriers
+	// (CommandList::BufferBarrier).
 	class WritableBuffer : public Resource
 	{
 	public:

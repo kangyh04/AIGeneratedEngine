@@ -1,5 +1,6 @@
 // The mesh shader of the meshes of MeshPass, which a mesh shader file includes after Mesh.hlsli and a definition of
-// float4x4 VertexMatrix(uint vertex): the matrix that takes the vertex at that index of the vertex buffer to the space of the model.
+// float4x4 VertexMatrix(uint vertex, Instance instance): the matrix that takes the vertex at that index of the vertex buffer to the
+// space of the model of the instance.
 
 #include "Frame.hlsli"
 
@@ -23,10 +24,11 @@ struct Meshlet
 static const uint c_maxVertices = 64;
 static const uint c_maxTriangles = 126;
 
-// Each group draws one meshlet, each thread writes one vertex and one triangle of it.
+// Each group draws one meshlet of one instance, each thread writes one vertex and one triangle of it. Along x the groups go over the
+// meshlets, along y over the instances.
 [outputtopology("triangle")]
 [numthreads(c_maxTriangles, 1, 1)]
-void main(uint group : SV_GroupID, uint thread : SV_GroupThreadID,
+void main(uint3 group : SV_GroupID, uint thread : SV_GroupThreadID,
 	out vertices MeshVertexOutput outVertices[c_maxVertices], out indices uint3 outTriangles[c_maxTriangles])
 {
 	StructuredBuffer<FrameConstants> frameConstants = ResourceDescriptorHeap[g_draw.frameConstants];
@@ -35,7 +37,7 @@ void main(uint group : SV_GroupID, uint thread : SV_GroupThreadID,
 	StructuredBuffer<Meshlet> meshlets = ResourceDescriptorHeap[g_draw.meshlets];
 	StructuredBuffer<uint> triangles = ResourceDescriptorHeap[g_draw.triangles];
 
-	const Meshlet meshlet = meshlets[g_draw.firstMeshlet + group];
+	const Meshlet meshlet = meshlets[g_draw.firstMeshlet + group.x];
 	SetMeshOutputCounts(meshlet.vertexCount, meshlet.triangleCount);
 
 	if (thread < meshlet.vertexCount)
@@ -43,8 +45,9 @@ void main(uint group : SV_GroupID, uint thread : SV_GroupThreadID,
 		const uint index = meshletVertices[meshlet.firstVertex + thread];
 		const MeshVertex vertex = vertexBuffer[index];
 		const FrameConstants constants = frameConstants[0];
+		const Instance instance = LoadInstance(g_draw.instances, group.y);
 
-		const float4x4 world = mul(VertexMatrix(index), g_draw.model);
+		const float4x4 world = mul(VertexMatrix(index, instance), instance.model);
 		const float4 worldPosition = mul(float4(vertex.position, 1.0f), world);
 		outVertices[thread].pos = mul(mul(worldPosition, constants.view), constants.projection);
 		outVertices[thread].worldPosition = worldPosition.xyz;

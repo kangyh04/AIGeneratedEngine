@@ -10,6 +10,7 @@
 #include "..\Math\Quaternion.h"
 #include "..\Meshes\MeshFile.h"
 #include "..\Scene\AssetPath.h"
+#include "..\Scene\MeshInstances.h"
 #include "..\Scene\World.h"
 #include "..\Scene\WorldSnapshot.h"
 
@@ -93,6 +94,7 @@ namespace Physics
 		constexpr float c_radiansPerDegree = std::numbers::pi_v<float> / 180.0f;
 
 		constexpr uint32_t c_noPlatform = UINT32_MAX;
+		constexpr uint32_t c_noPlace = UINT32_MAX;
 
 		constexpr size_t c_pairValues = 2;	// The key and whether a trigger, of a pair in a snapshot.
 		constexpr Math::Quaternion c_noRotation = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -118,6 +120,10 @@ namespace Physics
 			Rigidbody* rigidbody = nullptr;
 			Collider* collider = nullptr;
 			ShapeType shapeType = ShapeType::Box;
+			// Of a collider at the objects of the MeshInstances of its game object: the index of its object, and the number of objects
+			// when the collider started. c_noPlace and 0 for a collider at its game object.
+			uint32_t place = c_noPlace;
+			uint32_t placeCount = 0;
 			// In the broad phase while it has a collider and its game object was active in the last step or in a query that tested it
 			// since. Queries update it.
 			mutable int32_t proxy = c_noProxy;
@@ -365,23 +371,97 @@ namespace Physics
 			return axes;
 		}
 
-		// Puts the center and the axes of the shape where the transform of a root game object is.
-		void ReadTransform(const Scene::GameObject& gameObject, Shape& shape)
+		Placement PlacementOf(const Scene::Transform& transform)
+		{
+			return { transform.position, transform.rotation, transform.scale };
+		}
+
+		// The transform of the object at the index after that of the game object, a root, as for a child game object. Throws for a scale
+		// that is not the same along each axis, with which turned objects would slant.
+		Placement PlaceObject(const Scene::GameObject& gameObject, const Scene::MeshInstances& instances, uint32_t object)
+		{
+			const Scene::Transform& transform = gameObject.transform;
+			const Math::Vector3& scale = transform.scale;
+			if (!(scale.x == scale.y && scale.y == scale.z))
+			{
+				ThrowInvalid(gameObject, std::format("a MeshInstances and a collider, and the scale ({}, {}, {}), which is not the same along "
+					"each axis", scale.x, scale.y, scale.z));
+			}
+			return { transform.position + Math::Rotate(instances.positions[object] * scale.x, transform.rotation),
+				instances.rotations[object] * transform.rotation, instances.scales[object] * scale.x };
+		}
+
+		[[noreturn]] void ThrowChangedObjects(const Scene::GameObject& gameObject, const Scene::MeshInstances* instances, uint32_t placeCount)
+		{
+			constexpr std::string_view c_readOnce = "Physics reads the objects only when the collider starts.";
+			if (instances == nullptr)
+			{
+				throw std::logic_error(std::format("The game object \"{}\" has no MeshInstances, whose objects physics took when its collider "
+					"started. {}", gameObject.name, c_readOnce));
+			}
+			throw std::logic_error(std::format("The MeshInstances of the game object \"{}\" has {} objects instead of the {} that physics took "
+				"when its collider started. {}", gameObject.name, instances->GetCount(), placeCount, c_readOnce));
+		}
+
+		// Where the collider of the body is. `instances` is the MeshInstances of its game object.
+		Placement PlacementOf(const Body& body, const Scene::MeshInstances* instances)
+		{
+			if (body.place == c_noPlace)
+			{
+				return PlacementOf(body.gameObject->transform);
+			}
+			if (instances == nullptr || instances->GetCount() != body.placeCount)
+			{
+				ThrowChangedObjects(*body.gameObject, instances, body.placeCount);
+			}
+			return PlaceObject(*body.gameObject, *instances, body.place);
+		}
+
+		Placement PlacementOf(const Body& body)
+		{
+			return PlacementOf(body, body.place == c_noPlace ? nullptr : body.gameObject->GetComponent<Scene::MeshInstances>());
+		}
+
+		// Finds the MeshInstances of the game objects of bodies, once for the bodies of a collider one after another, as in the order
+		// of the bodies.
+		class InstancesFinder
+		{
+		public:
+			const Scene::MeshInstances* Find(const Body& body)
+			{
+				if (body.place == c_noPlace)
+				{
+					return nullptr;
+				}
+				if (body.collider != m_collider)
+				{
+					m_collider = body.collider;
+					m_instances = body.gameObject->GetComponent<Scene::MeshInstances>();
+				}
+				return m_instances;
+			}
+
+		private:
+			const Collider* m_collider = nullptr;
+			const Scene::MeshInstances* m_instances = nullptr;
+		};
+
+		// Puts the center and the axes of the shape at the placement of a collider or of a Rigidbody of the game object.
+		void ReadPlacement(const Scene::GameObject& gameObject, const Placement& placement, Shape& shape)
 		{
 			// A level file or code can hold any value; NaN would pass every separating axis and reach uninitialized contact data.
-			const Scene::Transform& transform = gameObject.transform;
-			if (!IsFinite(transform.position))
+			if (!IsFinite(placement.position))
 			{
 				ThrowInvalid(gameObject, std::format("a Rigidbody or a collider at the position ({}, {}, {}), which is not finite",
-					transform.position.x, transform.position.y, transform.position.z));
+					placement.position.x, placement.position.y, placement.position.z));
 			}
-			if (!IsUnit(transform.rotation))
+			if (!IsUnit(placement.rotation))
 			{
 				ThrowInvalid(gameObject, std::format("a Rigidbody or a collider with the rotation ({}, {}, {}, {}), which is not of length 1",
-					transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w));
+					placement.rotation.x, placement.rotation.y, placement.rotation.z, placement.rotation.w));
 			}
-			shape.center = transform.position;
-			shape.axes = Axes(transform.rotation);
+			shape.center = placement.position;
+			shape.axes = Axes(placement.rotation);
 		}
 
 		// Upright and unscaled, whatever the transform (CharacterController.h). Checks the properties that only moves use as well,
@@ -446,8 +526,8 @@ namespace Physics
 				"trigger needs a closed mesh, each edge of which two triangles share, one each way round", path));
 		}
 
-		// The mesh that Start loaded for the collider, scaled by the scale of its game object along each axis.
-		void ReadMesh(const MeshCollider& collider, Shape& shape)
+		// The mesh that Start loaded for the collider, scaled by the scale of its placement along each axis.
+		void ReadMesh(const MeshCollider& collider, const Math::Vector3& scale, Shape& shape)
 		{
 			const Scene::GameObject& gameObject = collider.GetGameObject();
 			const CollisionMesh* const mesh = collider.GetCollisionMesh();
@@ -461,7 +541,6 @@ namespace Physics
 					"after it started. Physics reads the mesh only when the collider starts.", gameObject.name, mesh->path,
 					mesh->convex ? "convex" : "triangles", collider.mesh, collider.convex ? "convex" : "triangles"));
 			}
-			const Math::Vector3& scale = gameObject.transform.scale;
 			if (!IsFinite(scale) || scale.x == 0.0f || scale.y == 0.0f || scale.z == 0.0f)
 			{
 				ThrowInvalid(gameObject, std::format("a MeshCollider and the scale ({}, {}, {}), which is not finite or 0 on an axis", scale.x,
@@ -477,11 +556,10 @@ namespace Physics
 			shape.meshOffset = { 0.0f, 0.0f, 0.0f };
 		}
 
-		// The size of the collider of the type times the scale of its game object.
-		void ReadShape(const Collider& collider, ShapeType type, Shape& shape)
+		// The size of the collider of the type times the scale of its placement.
+		void ReadShape(const Collider& collider, ShapeType type, const Math::Vector3& scale, Shape& shape)
 		{
 			const Scene::GameObject& gameObject = collider.GetGameObject();
-			const Math::Vector3& scale = gameObject.transform.scale;
 			shape.type = type;
 
 			const Math::Vector3 absoluteScale = { std::abs(scale.x), std::abs(scale.y), std::abs(scale.z) };
@@ -501,7 +579,7 @@ namespace Physics
 			}
 			else if (type == ShapeType::ConvexHull || type == ShapeType::TriangleMesh)
 			{
-				ReadMesh(static_cast<const MeshCollider&>(collider), shape);
+				ReadMesh(static_cast<const MeshCollider&>(collider), scale, shape);
 			}
 			else
 			{
@@ -542,15 +620,14 @@ namespace Physics
 			return { shape.center - extent, shape.center + extent };
 		}
 
-		// What GetWorldShape reads of the collider of the body and its game object, apart from the path of a mesh, which ReadMesh
-		// compares with the mesh that it loaded: while these stay, so do the shape, its bounds and whether physics can use it.
-		std::array<float, c_queryInputCount> ReadQueryInputs(const Body& body)
+		// What GetWorldShape reads of the collider of the body at its placement, apart from the path of a mesh, which ReadMesh compares
+		// with the mesh that it loaded: while these stay, so do the shape, its bounds and whether physics can use it.
+		std::array<float, c_queryInputCount> ReadQueryInputs(const Body& body, const Placement& placement)
 		{
-			const Scene::Transform& transform = body.gameObject->transform;
 			const Collider& collider = *body.collider;
-			std::array<float, c_queryInputCount> inputs = { transform.position.x, transform.position.y, transform.position.z,
-				transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w, transform.scale.x, transform.scale.y,
-				transform.scale.z, collider.trigger ? 1.0f : 0.0f };
+			std::array<float, c_queryInputCount> inputs = { placement.position.x, placement.position.y, placement.position.z,
+				placement.rotation.x, placement.rotation.y, placement.rotation.z, placement.rotation.w, placement.scale.x, placement.scale.y,
+				placement.scale.z, collider.trigger ? 1.0f : 0.0f };
 			const auto properties = [&](std::initializer_list<float> values)
 			{
 				assert(values.size() <= c_maxShapeInputs && "the properties fit");
@@ -677,7 +754,7 @@ namespace Physics
 					{
 						continue;
 					}
-					const Shape shape = GetWorldShape(*body.collider);
+					const Shape shape = GetWorldShape(*body.collider, PlacementOf(body));
 					RayHit hit;
 					// Each hit shortens the ray, so the last hit is the nearest; of two equally near, the body added later.
 					if (CastRay(shape, origin, direction, nearest ? nearest->distance : maxDistance, hit))
@@ -695,7 +772,7 @@ namespace Physics
 				CheckRadius("sweep", radius);
 				CheckPath("sweep", direction, maxDistance);
 				UpdateQueryBounds(layerMask, ignored, QueryBodies::All);
-				return FindNearestHit(SphereShape(center, radius), direction, maxDistance, 0.0f, layerMask, ignored);
+				return FindNearestHit(SphereShape(center, radius), direction, maxDistance, 0.0f, layerMask, ignored, nullptr);
 			}
 
 			std::optional<SweepHit> SweepCapsule(const Math::Vector3& pointA, const Math::Vector3& pointB, float radius,
@@ -706,7 +783,7 @@ namespace Physics
 				CheckRadius("sweep", radius);
 				CheckPath("sweep", direction, maxDistance);
 				UpdateQueryBounds(layerMask, ignored, QueryBodies::All);
-				return FindNearestHit(CapsuleShape(pointA, pointB, radius), direction, maxDistance, 0.0f, layerMask, ignored);
+				return FindNearestHit(CapsuleShape(pointA, pointB, radius), direction, maxDistance, 0.0f, layerMask, ignored, nullptr);
 			}
 
 			std::optional<SweepHit> SweepBox(const Math::Vector3& center, const Math::Vector3& halfExtents, const Math::Quaternion& rotation,
@@ -716,7 +793,7 @@ namespace Physics
 				CheckBox("sweep", halfExtents, rotation);
 				CheckPath("sweep", direction, maxDistance);
 				UpdateQueryBounds(layerMask, ignored, QueryBodies::All);
-				return FindNearestHit(BoxShape(center, halfExtents, rotation), direction, maxDistance, 0.0f, layerMask, ignored);
+				return FindNearestHit(BoxShape(center, halfExtents, rotation), direction, maxDistance, 0.0f, layerMask, ignored, nullptr);
 			}
 
 			void OverlapSphere(const Math::Vector3& center, float radius, uint32_t layerMask, std::vector<Collider*>& colliders) const override
@@ -755,6 +832,10 @@ namespace Physics
 					entry.push_back({ "id", body.id });
 					entry.push_back({ "rigidbody", writer.Reference(body.rigidbody) });
 					entry.push_back({ "collider", writer.Reference(body.collider) });
+					if (body.place != c_noPlace)
+					{
+						entry.push_back({ "place", body.place });
+					}
 					entry.push_back({ "hasLast", body.hasLast });
 					entry.push_back({ "lastPosition", writer.Write(body.lastPosition) });
 					entry.push_back({ "lastRotation", writer.Write(body.lastRotation) });
@@ -895,6 +976,22 @@ namespace Physics
 					{
 						at.Fail("the rigidbody and the collider are on different game objects");
 					}
+					// The collider of a game object with a MeshInstances is at one of its objects, as AddCollider put it.
+					const Scene::MeshInstances* const instances = body.gameObject->GetComponent<Scene::MeshInstances>();
+					const Json::Value* const place = Scene::StateReader::Find(entry, "place");
+					if ((instances != nullptr) != (place != nullptr) || (instances != nullptr && (body.collider == nullptr || body.rigidbody != nullptr)))
+					{
+						at.Fail("the body has a place without a collider of a game object with a MeshInstances, or such a collider without a place");
+					}
+					if (instances != nullptr)
+					{
+						body.place = at.Number<uint32_t>(*place, "place");
+						body.placeCount = instances->GetCount();
+						if (body.place >= body.placeCount)
+						{
+							at.Fail(std::format("the place {} is not of one of the {} objects of the MeshInstances", body.place, body.placeCount));
+						}
+					}
 					if (body.collider != nullptr)
 					{
 						body.shapeType = GetShapeType(*body.collider);
@@ -941,12 +1038,22 @@ namespace Physics
 				return found != bodies.end() && found->id == id && found->collider != nullptr;
 			}
 
-			// Each started Rigidbody and collider of the snapshot is in one body, as Start put it there.
+			// Each started Rigidbody and collider of the snapshot is in one body, and a collider of a game object with a MeshInstances in
+			// one for each of its objects, as Start put them there.
 			static void CheckBodies(const std::vector<Body>& bodies, const Scene::StateReader& reader)
 			{
-				std::set<const Scene::Component*> inBodies;
+				std::set<std::pair<const Scene::Component*, uint32_t>> inBodies;	// With the place of a collider.
+				const Body* previous = nullptr;
 				for (const Body& body : bodies)
 				{
+					// RemoveCollider finds the bodies of the objects of a collider one after another, in the order of the objects.
+					const bool follows = previous != nullptr && previous->collider == body.collider && previous->place + 1 == body.place;
+					if (body.place != c_noPlace && (body.place == 0 ? previous != nullptr && previous->collider == body.collider : !follows))
+					{
+						reader.Fail(std::format("the physics state has the bodies of the objects of the MeshInstances of the game object \"{}\" "
+							"out of order", body.gameObject->name));
+					}
+					previous = &body;
 					for (const Scene::Component* const component : { static_cast<const Scene::Component*>(body.rigidbody),
 						static_cast<const Scene::Component*>(body.collider) })
 					{
@@ -954,19 +1061,29 @@ namespace Physics
 						{
 							continue;
 						}
-						if (!component->HasStarted() || !inBodies.insert(component).second)
+						const uint32_t place = component == body.collider ? body.place : c_noPlace;
+						if (!component->HasStarted() || !inBodies.insert({ component, place }).second)
 						{
 							reader.Fail(std::format("the physics state names the {} of the game object \"{}\", which did not start or is in "
 								"another body", component->GetType().name, component->GetGameObject().name));
 						}
 					}
 				}
-				const std::vector<Rigidbody*> rigidbodies = reader.GetStarted<Rigidbody>();
-				const std::vector<Collider*> colliders = reader.GetStarted<Collider>();
-				if (rigidbodies.size() + colliders.size() != inBodies.size())
+				size_t started = reader.GetStarted<Rigidbody>().size();
+				for (const Collider* const collider : reader.GetStarted<Collider>())
 				{
-					reader.Fail(std::format("the physics state has {} rigidbodies and colliders, but {} started", inBodies.size(),
-						rigidbodies.size() + colliders.size()));
+					const Scene::MeshInstances* const instances = collider->GetGameObject().GetComponent<Scene::MeshInstances>();
+					if (instances != nullptr && instances->GetCount() == 0)
+					{
+						reader.Fail(std::format("the collider of the game object \"{}\" started at the objects of its MeshInstances, which has none",
+							collider->GetGameObject().name));
+					}
+					started += instances != nullptr ? instances->GetCount() : 1;
+				}
+				if (started != inBodies.size())
+				{
+					reader.Fail(std::format("the physics state has {} rigidbodies and colliders at their places, but {} started", inBodies.size(),
+						started));
 				}
 			}
 
@@ -1089,6 +1206,7 @@ namespace Physics
 			// colliders; have Scene mark the transforms and properties that change if such worlds make queries slow.
 			void UpdateQueryBounds(uint32_t layerMask, const Collider* ignored, QueryBodies bodies) const
 			{
+				InstancesFinder finder;
 				for (const Body& body : m_bodies)
 				{
 					if (!IsQueried(body, layerMask, ignored) || (bodies == QueryBodies::NotDynamic && IsDynamic(body)) ||
@@ -1096,13 +1214,14 @@ namespace Physics
 					{
 						continue;
 					}
-					const std::array<float, c_queryInputCount> inputs = ReadQueryInputs(body);
+					const Placement placement = PlacementOf(body, finder.Find(body));
+					const std::array<float, c_queryInputCount> inputs = ReadQueryInputs(body, placement);
 					// NaN differs from itself, so GetWorldShape below throws for it as it would for a query.
 					if (body.proxy != c_noProxy && inputs == body.queryInputs && KeepsMesh(body))
 					{
 						continue;
 					}
-					SetProxy(body, ShapeBounds(GetWorldShape(*body.collider)));
+					SetProxy(body, ShapeBounds(GetWorldShape(*body.collider, placement)));
 					body.queryInputs = inputs;
 				}
 			}
@@ -1142,8 +1261,9 @@ namespace Physics
 			// The nearest collider that the shape moving along the unit direction comes within the skin of (CastShape), of the ones whose
 			// bounds in the broad phase, which UpdateQueryBounds made hold them, the bounds of the shape reach on the way. The others
 			// cannot be hit, so the colliders are tested in the order of the bodies as if all were.
+			// hitBody: set to the body of the hit, if not nullptr.
 			std::optional<SweepHit> FindNearestHit(const Shape& shape, const Math::Vector3& direction, float maxDistance, float skin,
-				uint32_t layerMask, const Collider* ignored) const
+				uint32_t layerMask, const Collider* ignored, const Body** hitBody) const
 			{
 				// CastShape stops up to its tolerance beyond the skin.
 				const float reach = skin + c_castTolerance;
@@ -1160,9 +1280,14 @@ namespace Physics
 					}
 					CastHit hit;
 					// Each hit shortens the sweep, so the last hit is the nearest; of two equally near, the body added later.
-					if (CastShape(shape, GetWorldShape(*body.collider), direction, nearest ? nearest->distance : maxDistance, skin, hit))
+					if (CastShape(shape, GetWorldShape(*body.collider, PlacementOf(body)), direction, nearest ? nearest->distance : maxDistance, skin,
+						hit))
 					{
 						nearest = SweepHit{ body.collider, hit.point, hit.normal, hit.distance };
+						if (hitBody != nullptr)
+						{
+							*hitBody = &body;
+						}
 					}
 				}
 				return nearest;
@@ -1178,7 +1303,9 @@ namespace Physics
 				for (const uint32_t id : m_queryIds)
 				{
 					const Body& body = BodyWithId(id);
-					if (IsQueried(body, layerMask, nullptr) && Overlap(shape, GetWorldShape(*body.collider)))
+					// The bodies of the objects of a collider come one after another; the collider is listed once.
+					if ((colliders.empty() || colliders.back() != body.collider) && IsQueried(body, layerMask, nullptr) &&
+						Overlap(shape, GetWorldShape(*body.collider, PlacementOf(body))))
 					{
 						colliders.push_back(body.collider);
 					}
@@ -1187,6 +1314,10 @@ namespace Physics
 
 			void AddRigidbody(Rigidbody& rigidbody) override
 			{
+				if (rigidbody.GetGameObject().GetComponent<Scene::MeshInstances>() != nullptr)
+				{
+					ThrowInstancesWith(rigidbody.GetGameObject(), "a Rigidbody");
+				}
 				Body& body = FindOrAddBody(rigidbody.GetGameObject());
 				if (body.rigidbody != nullptr)
 				{
@@ -1198,6 +1329,12 @@ namespace Physics
 					ThrowControllerWithRigidbody(*body.gameObject);
 				}
 				body.rigidbody = &rigidbody;
+			}
+
+			[[noreturn]] static void ThrowInstancesWith(const Scene::GameObject& gameObject, std::string_view component)
+			{
+				throw std::logic_error(std::format("The game object \"{}\" has a MeshInstances and {}. The objects of a MeshInstances are "
+					"static colliders.", gameObject.name, component));
 			}
 
 			[[noreturn]] static void ThrowControllerWithRigidbody(const Scene::GameObject& gameObject)
@@ -1232,10 +1369,15 @@ namespace Physics
 					SetCollisionMesh(*meshCollider, std::move(mesh));
 				}
 
+				if (const Scene::MeshInstances* const instances = gameObject.GetComponent<Scene::MeshInstances>())
+				{
+					AddInstancedCollider(collider, shapeType, *instances);
+					return;
+				}
 				Body& body = FindOrAddBody(collider.GetGameObject());
 				if (body.collider != nullptr)
 				{
-					throw std::logic_error(std::format("The game object \"{}\" has a second collider. A game object can have one.", gameObject.name));
+					ThrowSecondCollider(gameObject);
 				}
 				if (shapeType == ShapeType::Capsule && body.rigidbody != nullptr)
 				{
@@ -1245,26 +1387,70 @@ namespace Physics
 				body.shapeType = shapeType;
 			}
 
+			[[noreturn]] static void ThrowSecondCollider(const Scene::GameObject& gameObject)
+			{
+				throw std::logic_error(std::format("The game object \"{}\" has a second collider. A game object can have one.", gameObject.name));
+			}
+
+			// A static body for each object, one after another.
+			void AddInstancedCollider(Collider& collider, ShapeType shapeType, const Scene::MeshInstances& instances)
+			{
+				Scene::GameObject& gameObject = collider.GetGameObject();
+				if (shapeType == ShapeType::Capsule)
+				{
+					ThrowInstancesWith(gameObject, "a CharacterController");
+				}
+				const auto found = FindBody(gameObject);
+				if (found != m_bodies.end())
+				{
+					if (found->collider != nullptr)
+					{
+						ThrowSecondCollider(gameObject);
+					}
+					ThrowInstancesWith(gameObject, "a Rigidbody");
+				}
+				const uint32_t count = instances.GetCount();
+				if (count == 0)
+				{
+					// Objects added later would be drawn and collide nowhere, as physics reads them only here.
+					throw std::logic_error(std::format("The MeshInstances of the game object \"{}\" has no objects when its collider starts. "
+						"Physics reads the objects only then.", gameObject.name));
+				}
+				for (uint32_t object = 0; object < count; object++)
+				{
+					m_bodies.push_back({ .gameObject = &gameObject, .id = m_nextBodyId++, .collider = &collider, .shapeType = shapeType,
+						.place = object, .placeCount = count });
+				}
+			}
+
 			void RemoveCollider(Collider& collider) override
 			{
-				const auto body = FindBody(collider.GetGameObject());
-				assert(body != m_bodies.end() && body->collider == &collider && "the collider was not added");
-				if (body->proxy != c_noProxy)
+				// The bodies of the objects of a MeshInstances come one after another, with ids one after another; a collider that did not
+				// start has none.
+				const auto first = std::ranges::find(m_bodies, &collider, &Body::collider);
+				if (first == m_bodies.end())
 				{
-					m_broadPhase->Remove(body->proxy);
-					body->proxy = c_noProxy;
+					return;
+				}
+				const auto end = std::find_if(first, m_bodies.end(), [&](const Body& body) { return body.collider != &collider; });
+				const uint32_t firstId = first->id;
+				const uint32_t lastId = std::prev(end)->id;
+				for (auto body = first; body != end; ++body)
+				{
+					if (body->proxy != c_noProxy)
+					{
+						m_broadPhase->Remove(body->proxy);
+						body->proxy = c_noProxy;
+					}
+					body->collider = nullptr;
 				}
 				// Its pairs end without exit events.
-				const uint32_t id = body->id;
-				std::erase_if(m_pairs, [id](const Pair& pair)
+				const auto removed = [&](uint32_t id) { return id >= firstId && id <= lastId; };
+				std::erase_if(m_pairs, [&](const Pair& pair)
 					{
-						return static_cast<uint32_t>(pair.key >> 32) == id || static_cast<uint32_t>(pair.key) == id;
+						return removed(static_cast<uint32_t>(pair.key >> 32)) || removed(static_cast<uint32_t>(pair.key));
 					});
-				body->collider = nullptr;
-				if (body->rigidbody == nullptr)
-				{
-					m_bodies.erase(body);
-				}
+				m_bodies.erase(std::remove_if(first, end, [](const Body& body) { return body.rigidbody == nullptr; }), end);
 			}
 
 			// The mesh of the path and kind of the collider: loaded once and kept for the life of the module.
@@ -1370,6 +1556,7 @@ namespace Physics
 				Collider* ground = nullptr;
 				bool steep = false;	// Whether it came down onto something that it cannot stand on.
 				bool dynamicBoundsUpdated = false;	// For FindMoveHit.
+				const Body* hitBody = nullptr;		// Of the last hit of FindMoveHit.
 			};
 
 			ControllerCollisions MoveController(CharacterController& controller, const Math::Vector3& displacement) override
@@ -1446,7 +1633,7 @@ namespace Physics
 				}
 				CheckRoot(*platform->gameObject);
 				Shape checked = {};
-				ReadTransform(*platform->gameObject, checked);
+				ReadPlacement(*platform->gameObject, PlacementOf(platform->gameObject->transform), checked);
 				const Scene::Transform& transform = platform->gameObject->transform;
 				const Math::Vector3 local = Math::Rotate(capsule.center - body.platformPosition, Math::Conjugate(body.platformRotation));
 				capsule.center = transform.position + Math::Rotate(local, transform.rotation);
@@ -1492,7 +1679,7 @@ namespace Physics
 					{
 						const Body& other = BodyWithId(id);
 						if (!IsQueried(other, move.layerMask, move.controller) || IsDynamic(other) ||
-							!FindContacts(capsule, GetWorldShape(*other.collider), false, 0.0f, contacts))
+							!FindContacts(capsule, GetWorldShape(*other.collider, PlacementOf(other)), false, 0.0f, contacts))
 						{
 							continue;
 						}
@@ -1604,7 +1791,7 @@ namespace Physics
 					}
 					capsule.center = capsule.center + direction * hit->distance;
 					AddHit(move, *hit, direction);
-					if (IsGround(*hit, move.minGroundNormal, move.maxGroundEdge))
+					if (IsGround(*hit, GetWorldShape(*hit->collider, PlacementOf(*move.hitBody)), move.minGroundNormal, move.maxGroundEdge))
 					{
 						move.collisions.below = true;
 						move.ground = hit->collider;
@@ -1627,7 +1814,7 @@ namespace Physics
 					UpdateQueryBounds(move.layerMask, move.controller, QueryBodies::Dynamic);
 					move.dynamicBoundsUpdated = true;
 				}
-				return FindNearestHit(capsule, direction, distance, move.skin, move.layerMask, move.controller);
+				return FindNearestHit(capsule, direction, distance, move.skin, move.layerMask, move.controller, &move.hitBody);
 			}
 
 			static void AddHit(ControllerMove& move, const SweepHit& hit, const Math::Vector3& direction)
@@ -1639,13 +1826,12 @@ namespace Physics
 			// point lies on decides, also at its edges, up to the height of a step: a capsule that steps onto a box touches its edge
 			// first, with a normal that leans as far as its round bottom reaches over it, and one that a higher box stopped touches its
 			// edge the same way (PhysX's constrained climbing).
-			static bool IsGround(const SweepHit& hit, float minGroundNormal, float maxGroundEdge)
+			static bool IsGround(const SweepHit& hit, const Shape& shape, float minGroundNormal, float maxGroundEdge)
 			{
 				if (hit.normal.y >= minGroundNormal)
 				{
 					return true;
 				}
-				const Shape shape = GetWorldShape(*hit.collider);
 				if (hit.point.y > maxGroundEdge)
 				{
 					return false;
@@ -1744,6 +1930,7 @@ namespace Physics
 			{
 				m_stepBodies.clear();
 				m_continuousBodies = 0;
+				InstancesFinder finder;
 				for (Body& body : m_bodies)
 				{
 					Scene::GameObject& gameObject = *body.gameObject;
@@ -1770,18 +1957,19 @@ namespace Physics
 					const Scene::Transform& transform = gameObject.transform;
 					StepBody& step = m_stepBodies.emplace_back();
 					step.body = &body;
-					ReadTransform(gameObject, step.shape);
+					const Placement placement = PlacementOf(body, finder.Find(body));
+					ReadPlacement(gameObject, placement, step.shape);
 					// The capsule of a controller does not turn with its game object.
-					step.rotation = controller ? c_noRotation : transform.rotation;
+					step.rotation = controller ? c_noRotation : placement.rotation;
 					step.dynamic = body.rigidbody != nullptr && !kinematic;
 					step.collides = body.collider != nullptr;
 
 					if (step.collides)
 					{
-						ReadCollider(body, step);
-						// The shape of GetWorldShape: queries keep its bounds while the transform and the properties stay.
+						ReadCollider(body, placement.scale, step);
+						// The shape of GetWorldShape: queries keep its bounds while the placement and the properties stay.
 						SetProxy(body, ShapeBounds(step.shape));
-						body.queryInputs = ReadQueryInputs(body);
+						body.queryInputs = ReadQueryInputs(body, placement);
 					}
 					if (step.dynamic)
 					{
@@ -1816,7 +2004,7 @@ namespace Physics
 				}
 			}
 
-			static void ReadCollider(const Body& body, StepBody& step)
+			static void ReadCollider(const Body& body, const Math::Vector3& scale, StepBody& step)
 			{
 				const Collider& collider = *body.collider;
 				if (!(collider.friction >= 0.0f && collider.friction <= FLT_MAX))
@@ -1831,7 +2019,7 @@ namespace Physics
 				step.restitution = collider.restitution;
 				step.trigger = collider.trigger;
 				step.layer = ReadLayer(body);
-				ReadShape(*body.collider, body.shapeType, step.shape);
+				ReadShape(*body.collider, body.shapeType, scale, step.shape);
 			}
 
 			static int32_t ReadLayer(const Body& body)
@@ -2524,12 +2712,40 @@ namespace Physics
 		};
 	}
 
-	Shape GetWorldShape(const Collider& collider)
+	void GetPlacements(const Collider& collider, std::vector<Placement>& placements)
+	{
+		placements.clear();
+		const Scene::GameObject& gameObject = collider.GetGameObject();
+		const Scene::MeshInstances* const instances = gameObject.GetComponent<Scene::MeshInstances>();
+		if (instances == nullptr)
+		{
+			placements.push_back(PlacementOf(gameObject.transform));
+			return;
+		}
+		const uint32_t count = instances->GetCount();
+		for (uint32_t object = 0; object < count; object++)
+		{
+			placements.push_back(PlaceObject(gameObject, *instances, object));
+		}
+	}
+
+	Shape GetWorldShape(const Collider& collider, const Placement& placement)
 	{
 		Shape shape = {};
-		ReadTransform(collider.GetGameObject(), shape);
-		ReadShape(collider, GetShapeType(collider), shape);
+		ReadPlacement(collider.GetGameObject(), placement, shape);
+		ReadShape(collider, GetShapeType(collider), placement.scale, shape);
 		return shape;
+	}
+
+	Shape GetWorldShape(const Collider& collider)
+	{
+		const Scene::GameObject& gameObject = collider.GetGameObject();
+		if (gameObject.GetComponent<Scene::MeshInstances>() != nullptr)
+		{
+			throw std::logic_error(std::format("The collider of the game object \"{}\" is at the objects of its MeshInstances, not at the game "
+				"object.", gameObject.name));
+		}
+		return GetWorldShape(collider, PlacementOf(gameObject.transform));
 	}
 
 	std::unique_ptr<PhysicsModule> CreateImpulsePhysicsModule(BroadPhaseKind broadPhase, const std::filesystem::path& assetRoot)

@@ -30,6 +30,7 @@ renderer->mesh = "Meshes/Pedestal.mesh";	// Assets\Meshes\Pedestal.gltf에서 �
 
 - `mesh`가 비면 1 단위 내장 큐브를 그린다. 면마다 법선이 있고, 정점색이 기본색이며, 메탈릭 0·거칠기 0.5다.
 - 게임오브젝트의 월드 행렬로 그린다. 불투명이고 뒷면을 버린다. 재질 계수는 glTF처럼 선형이다.
+- 같은 메시 파일을 쓰는 게임오브젝트는 함께 그린다. 같은 메시를 아주 많이 놓을 때는 `Scene::MeshInstances`를 쓴다([usage/instancing.md](instancing.md)).
 
 ### 스키닝 메시와 뼈대 애니메이션
 

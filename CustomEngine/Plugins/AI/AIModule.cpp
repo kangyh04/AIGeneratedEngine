@@ -366,6 +366,7 @@ namespace AI
 	NavMeshShapes CollectNavMeshShapes(const Scene::Level& level)
 	{
 		NavMeshShapes shapes;
+		std::vector<Physics::Placement> placements;
 		for (const std::unique_ptr<Scene::GameObject>& gameObject : level.GetGameObjects())
 		{
 			if (gameObject->GetComponent<Physics::Rigidbody>() != nullptr)
@@ -385,17 +386,26 @@ namespace AI
 					throw std::logic_error(std::format("The game object \"{}\" has a collider but has a parent. Physics and nav meshes take "
 						"colliders only of game objects without a parent.", gameObject->name));
 				}
-				const Math::Vector3& scale = transform.scale;
 				if (const Physics::BoxCollider* const box = dynamic_cast<const Physics::BoxCollider*>(collider))
 				{
-					const Math::Vector3 halfExtents = { std::abs(box->size.x * scale.x) * c_half, std::abs(box->size.y * scale.y) * c_half,
-						std::abs(box->size.z * scale.z) * c_half };
-					shapes.boxes.push_back({ transform.position, transform.rotation, halfExtents, gameObject->name });
+					Physics::GetPlacements(*collider, placements);
+					for (const Physics::Placement& placement : placements)
+					{
+						const Math::Vector3& scale = placement.scale;
+						const Math::Vector3 halfExtents = { std::abs(box->size.x * scale.x) * c_half, std::abs(box->size.y * scale.y) * c_half,
+							std::abs(box->size.z * scale.z) * c_half };
+						shapes.boxes.push_back({ placement.position, placement.rotation, halfExtents, gameObject->name });
+					}
 				}
 				else if (const Physics::SphereCollider* const sphere = dynamic_cast<const Physics::SphereCollider*>(collider))
 				{
-					const float largestScale = std::max({ std::abs(scale.x), std::abs(scale.y), std::abs(scale.z) });
-					shapes.spheres.push_back({ transform.position, sphere->radius * largestScale, gameObject->name });
+					Physics::GetPlacements(*collider, placements);
+					for (const Physics::Placement& placement : placements)
+					{
+						const Math::Vector3& scale = placement.scale;
+						const float largestScale = std::max({ std::abs(scale.x), std::abs(scale.y), std::abs(scale.z) });
+						shapes.spheres.push_back({ placement.position, sphere->radius * largestScale, gameObject->name });
+					}
 				}
 				else if (const Physics::MeshCollider* const mesh = dynamic_cast<const Physics::MeshCollider*>(collider))
 				{
@@ -409,11 +419,15 @@ namespace AI
 					{
 						continue;
 					}
-					const Physics::MeshMap map = Physics::GetMeshMap(Physics::GetWorldShape(*mesh));
 					const Physics::TriangleMesh& triangles = mesh->GetCollisionMesh()->triangles;
-					for (uint32_t triangle = 0; triangle < triangles.triangles.size(); triangle++)
+					Physics::GetPlacements(*collider, placements);
+					for (const Physics::Placement& placement : placements)
 					{
-						shapes.triangles.push_back({ Physics::GetWorldTriangle(map, triangles, triangle), gameObject->name });
+						const Physics::MeshMap map = Physics::GetMeshMap(Physics::GetWorldShape(*mesh, placement));
+						for (uint32_t triangle = 0; triangle < triangles.triangles.size(); triangle++)
+						{
+							shapes.triangles.push_back({ Physics::GetWorldTriangle(map, triangles, triangle), gameObject->name });
+						}
 					}
 				}
 			}

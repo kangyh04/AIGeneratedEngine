@@ -16,6 +16,8 @@
 
 `Physics\`는 플랫폼과 무관하다. 시험 프로젝트가 같은 소스를 컴파일한다.
 
+`Scene::MeshInstances`가 있는 게임오브젝트의 콜라이더는 물체마다 정적 바디 하나가 된다(`Body::place`). 스텝과 질의는 그때의 물체 자리를 읽는다([internals/instancing.md](instancing.md)).
+
 ## 스텝
 
 `Simulate`가 프레임 시간을 누적해 `c_fixedStepSeconds`마다 `Step`을 돌고, `c_maxStepsPerFrame`을 넘은 몫은 버린다. 스텝이 끝나면 `SendEvents`로 이벤트를 보낸다.

@@ -293,7 +293,8 @@ namespace Animation
 			}
 			break;
 		case PropertyType::Pointer:
-			assert(false && "a pose has no pointers");
+		case PropertyType::Array:
+			assert(false && "a pose has no pointers or arrays");
 			break;
 		}
 		return value;
@@ -334,7 +335,8 @@ namespace Animation
 				*static_cast<std::string*>(value.target) = value.text;
 				break;
 			case PropertyType::Pointer:
-				assert(false && "a pose has no pointers");
+			case PropertyType::Array:
+				assert(false && "a pose has no pointers or arrays");
 				break;
 			}
 		}

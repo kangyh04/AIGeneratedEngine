@@ -81,7 +81,7 @@
 | 고정 샘플러 | 셰이더에서 보이는 샘플러 힙의 디스크립터 | 바인딩 1의 `VkSampler` |
 | `GraphicsPipeline` | 증폭·메시·픽셀 셰이더 PSO(파이프라인 상태 스트림) | 태스크·메시·프래그먼트 `VkPipeline` |
 | `ComputePipeline` | 컴퓨트 PSO | 컴퓨트 `VkPipeline` |
-| 메시 그리기 | `DispatchMesh` | `vkCmdDrawMeshTasksEXT` |
+| 메시 그리기 | `DispatchMesh`, 버퍼의 그룹 수로는 `ExecuteIndirect` | `vkCmdDrawMeshTasksEXT`, 버퍼의 그룹 수로는 `vkCmdDrawMeshTasksIndirectEXT` |
 | 컴퓨트 디스패치 | `Dispatch` | `vkCmdDispatch` |
 | 제출 번호 | 펜스 값 | timeline semaphore 값 |
 | 렌더 타깃 시작·끝 | `OMSetRenderTargets` + Clear | `vkCmdBeginRendering`·`vkCmdEndRendering` |
@@ -131,7 +131,7 @@
 
 **파이프라인 상태.** 섞기(`None`·`PremultipliedAlpha`), 깊이(`TestAndWrite`·`TestOnly`·`Off`, 비교는 less), 컬링(`Back`·`None`), 깊이 바이어스(상수·기울기 배율·clamp, 쓰지 않으면 0)는 desc에 기본값 없이 적는다. 렌더 타깃 형식은 비울 수 있고(깊이만 쓰는 파이프라인), 렌더 타깃이 있으면 픽셀 셰이더가 있어야 한다. 깊이 형식도 비울 수 있고(`BeginRendering(rt)`로 깊이 버퍼 없이 그리는 파이프라인), 그때 깊이는 `Off`여야 한다. 표본 수는 적지 않으면 1이다. 렌더 타깃이 없는 파이프라인의 픽셀 셰이더는 픽셀을 버리기만 하고 색을 내지 않는다(`SV_Target`을 내면 Direct3D 12 디버그 레이어가 경고한다. [rhi-mapping.md](rhi-mapping.md)). 채우기, 앞면 방향, 깊이 비교는 고정이다.
 
-**상태와 배리어.** 텍스처 상태(`TextureState`: `RenderTarget`, `DepthWrite`, `Present` 등)와 쓰기 버퍼 상태(`BufferState`: `ComputeReadWrite`, `ShaderRead`)는 RHI의 열거형으로 표현하고 호출하는 쪽이 전·후 상태를 적는다. 백엔드는 열거형 하나를 자기 API의 동기화 단계·접근·레이아웃으로 바꾸는 표를 하나 가진다. 자동 상태 추적은 하지 않는다.
+**상태와 배리어.** 텍스처 상태(`TextureState`: `RenderTarget`, `DepthWrite`, `Present` 등)와 쓰기 버퍼 상태(`BufferState`: `ComputeReadWrite`, `ShaderRead`, `IndirectArgument`)는 RHI의 열거형으로 표현하고 호출하는 쪽이 전·후 상태를 적는다. 백엔드는 열거형 하나를 자기 API의 동기화 단계·접근·레이아웃으로 바꾸는 표를 하나 가진다. 자동 상태 추적은 하지 않는다.
 - `Undefined`에서 나오는 배리어는 내용을 버린다. 그 뒤에는 지우지 않고 전체를 덮어 그려도 된다.
 - 같은 쓰기 버퍼를 잇는 디스패치 사이에는 `ComputeReadWrite → ComputeReadWrite` 배리어로 앞 쓰기를 보이게 한다. 프레임마다 처음 쓰는 버퍼에는 배리어가 필요 없다.
 - 렌더링 구간(`BeginRendering`~`EndRendering`) 안에서는 배리어, `Dispatch`, 또 다른 `BeginRendering`을 부를 수 없다(Vulkan 동적 렌더링의 규칙). 짝 없는 `EndRendering`과 렌더링 구간을 연 채의 `SubmitFrame`도 마찬가지다. 백엔드는 이때 예외를 던진다.

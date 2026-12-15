@@ -60,7 +60,7 @@ PNG ─ 디코드 ─ 프레임 자르기 ─ 밉(선형 공간 평균) ─ 압�
 | 화면 스프라이트, 버튼, 파티클 | `c_linearClampSampler`(화면과 나란하거나 카메라를 본다) |
 | `point` 시트 | `c_pointClampSampler` |
 
-- **상수 한도:** `SpriteDrawConstants`는 드로우별 상수 한도(`c_maxDrawConstantsSize`)를 꽉 채운다. 값을 더하려면 버퍼로 옮겨야 한다.
+- **상수 한도:** 화면 스프라이트의 `SpriteDrawConstants`는 드로우별 상수 한도(`c_maxDrawConstantsSize`)를 꽉 채운다. 값을 더하려면 월드 스프라이트처럼 프레임 버퍼(`WorldSprite.hlsli`)로 옮겨야 한다.
 
 ## 백엔드
 

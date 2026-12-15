@@ -8,6 +8,8 @@ namespace RHI
 {
 	namespace
 	{
+		static_assert(sizeof(DispatchMeshArguments) == sizeof(D3D12_DISPATCH_MESH_ARGUMENTS));
+
 		struct BarrierState
 		{
 			D3D12_BARRIER_SYNC Sync;
@@ -56,6 +58,8 @@ namespace RHI
 				return { D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS };
 			case BufferState::ShaderRead:
 				return { D3D12_BARRIER_SYNC_ALL_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE };
+			case BufferState::IndirectArgument:
+				return { D3D12_BARRIER_SYNC_EXECUTE_INDIRECT, D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT };
 			}
 			throw std::invalid_argument("Unknown buffer state.");
 		}
@@ -81,6 +85,16 @@ namespace RHI
 	{
 		ThrowIfFailed(device.CreateCommandList1(0, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_FLAG_NONE, IID_PPV_ARGS(&m_list)));
 		SetName(*m_list.Get(), "Frame command list");
+
+		// Without a root signature, as the commands change no root argument.
+		D3D12_INDIRECT_ARGUMENT_DESC argument = {};
+		argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH;
+		D3D12_COMMAND_SIGNATURE_DESC signature = {};
+		signature.ByteStride = sizeof(DispatchMeshArguments);
+		signature.NumArgumentDescs = 1;
+		signature.pArgumentDescs = &argument;
+		ThrowIfFailed(device.CreateCommandSignature(&signature, nullptr, IID_PPV_ARGS(&m_dispatchMeshSignature)));
+		SetName(*m_dispatchMeshSignature.Get(), "Dispatch mesh command signature");
 	}
 
 	HRESULT D3D12CommandList::Reset(ID3D12CommandAllocator& allocator)
@@ -255,6 +269,15 @@ namespace RHI
 	{
 		Require(groupCount <= c_maxMeshGroupCount, "The mesh group count must be at most c_maxMeshGroupCount.");
 		m_list->DispatchMesh(groupCount, 1, 1);
+	}
+
+	void D3D12CommandList::DispatchMeshIndirect(WritableBuffer& arguments, uint32_t index)
+	{
+		const D3D12WritableBuffer& buffer = static_cast<const D3D12WritableBuffer&>(arguments);
+		Require(buffer.GetStride() == sizeof(DispatchMeshArguments) && index < buffer.GetCount(),
+			"The arguments must be an element of a buffer of DispatchMeshArguments.");
+		m_list->ExecuteIndirect(m_dispatchMeshSignature.Get(), 1, &buffer.GetResource(), uint64_t{ index } * sizeof(DispatchMeshArguments),
+			nullptr, 0);
 	}
 
 	void D3D12CommandList::SetPipeline(const ComputePipeline& pipeline)

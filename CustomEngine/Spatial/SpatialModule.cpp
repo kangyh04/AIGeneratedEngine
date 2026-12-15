@@ -5,6 +5,7 @@
 #include "..\Physics\Collider.h"
 #include "..\Scene\AssetPath.h"
 #include "..\Scene\Level.h"
+#include "..\Scene\MeshInstances.h"
 #include "..\Scene\MeshRenderer.h"
 #include "..\Scene\SkinnedMeshRenderer.h"
 #include "..\Scene\World.h"
@@ -202,6 +203,18 @@ namespace Spatial
 				return m_gameObjects;
 			}
 
+			std::span<const Bounds> GetBounds() override
+			{
+				RefreshAfterDeletes();
+				return m_bounds;
+			}
+
+			std::span<const Bounds> GetInstanceBounds(uint32_t index) override
+			{
+				RefreshAfterDeletes();
+				return std::span(m_instanceBounds).subspan(m_firstInstanceBounds[index], m_firstInstanceBounds[index + 1] - m_firstInstanceBounds[index]);
+			}
+
 			void FindInFrustum(const Frustum& frustum, std::vector<uint32_t>& indices) override
 			{
 				RefreshAfterDeletes();
@@ -223,6 +236,8 @@ namespace Spatial
 			void Refresh()
 			{
 				m_refreshedAtDeleteCount.reset();
+				m_instanceBounds.clear();
+				m_firstInstanceBounds.assign(1, 0);
 				uint32_t count = 0;
 				for (const std::unique_ptr<Scene::Level>& level : m_world.GetLevels())
 				{
@@ -233,6 +248,7 @@ namespace Spatial
 							continue;
 						}
 						const Bounds bounds = ComputeBounds(*gameObject);
+						m_firstInstanceBounds.push_back(static_cast<uint32_t>(m_instanceBounds.size()));
 						const uint32_t index = count++;
 						if (index < m_gameObjects.size())
 						{
@@ -267,13 +283,42 @@ namespace Spatial
 			Bounds ComputeBounds(const Scene::GameObject& gameObject)
 			{
 				const Math::Matrix4x4 world = gameObject.transform.GetWorldMatrix();
+				// Where the MeshRenderer and the colliders are: at the game object, or at each object of its MeshInstances.
+				const Scene::MeshInstances* const instances = gameObject.GetComponent<Scene::MeshInstances>();
+				m_places.clear();
+				if (instances != nullptr)
+				{
+					const uint32_t count = instances->GetCount();
+					for (uint32_t object = 0; object < count; object++)
+					{
+						m_places.push_back(instances->GetLocalMatrix(object) * world);
+					}
+				}
+				else
+				{
+					m_places.push_back(world);
+				}
+				const Scene::MeshRenderer* const firstRenderer = gameObject.GetComponent<Scene::MeshRenderer>();
 				std::optional<Bounds> bounds;
+				const auto growAtPlaces = [&](const Bounds& local, bool instanceBounds)
+				{
+					for (const Math::Matrix4x4& place : m_places)
+					{
+						const Bounds placed = Transform(local, place);
+						Grow(bounds, placed);
+						if (instanceBounds)
+						{
+							m_instanceBounds.push_back(placed);
+						}
+					}
+				};
+
 				for (const std::unique_ptr<Scene::Component>& component : gameObject.GetComponents())
 				{
 					const Scene::Component* const base = component.get();
 					if (const auto* const renderer = dynamic_cast<const Scene::MeshRenderer*>(base))
 					{
-						Grow(bounds, Transform(renderer->mesh.empty() ? c_unitCube : GetMesh(renderer->mesh).bounds, world));
+						growAtPlaces(renderer->mesh.empty() ? c_unitCube : GetMesh(renderer->mesh).bounds, instances != nullptr && renderer == firstRenderer);
 					}
 					else if (const auto* const skinned = dynamic_cast<const Scene::SkinnedMeshRenderer*>(base))
 					{
@@ -292,14 +337,17 @@ namespace Spatial
 					else if (const auto* const box = dynamic_cast<const Physics::BoxCollider*>(base))
 					{
 						const Math::Vector3 half = box->size * 0.5f;
-						Grow(bounds, Transform({ half * -1.0f, half }, world));
+						growAtPlaces({ half * -1.0f, half }, false);
 					}
 					else if (const auto* const sphere = dynamic_cast<const Physics::SphereCollider*>(base))
 					{
-						// Physics scales the radius by the largest scale factor.
-						const float scale = std::max({ Math::Length(Row(world, 0)), Math::Length(Row(world, 1)), Math::Length(Row(world, 2)) });
-						const float reach = std::abs(sphere->radius) * scale;
-						Grow(bounds, Around(Row(world, c_translationRow), { reach, reach, reach }));
+						for (const Math::Matrix4x4& place : m_places)
+						{
+							// Physics scales the radius by the largest scale factor.
+							const float scale = std::max({ Math::Length(Row(place, 0)), Math::Length(Row(place, 1)), Math::Length(Row(place, 2)) });
+							const float reach = std::abs(sphere->radius) * scale;
+							Grow(bounds, Around(Row(place, c_translationRow), { reach, reach, reach }));
+						}
 					}
 					else if (const auto* const controller = dynamic_cast<const Physics::CharacterController*>(base))
 					{
@@ -313,7 +361,7 @@ namespace Spatial
 						const Physics::CollisionMesh* const mesh = meshCollider->GetCollisionMesh();
 						if (mesh != nullptr && !mesh->triangles.nodes.empty())
 						{
-							Grow(bounds, Transform(mesh->triangles.nodes.front().bounds, world));
+							growAtPlaces(mesh->triangles.nodes.front().bounds, false);
 						}
 					}
 				}
@@ -435,6 +483,9 @@ namespace Spatial
 			std::vector<Scene::GameObject*> m_gameObjects;
 			std::vector<int32_t> m_handles;
 			std::vector<Bounds> m_bounds;
+			// GetInstanceBounds of the game object at each index: from m_firstInstanceBounds[index] to the next.
+			std::vector<Bounds> m_instanceBounds;
+			std::vector<uint32_t> m_firstInstanceBounds;
 			// The delete count of the world at the last refresh, or nothing before the first and after one that threw.
 			std::optional<uint64_t> m_refreshedAtDeleteCount;
 
@@ -444,6 +495,7 @@ namespace Spatial
 
 			// Kept so that their memory is reused.
 			std::vector<uint32_t> m_ids;
+			std::vector<Math::Matrix4x4> m_places;	// Of ComputeBounds.
 			std::vector<Meshes::JointPose> m_bindPoses;
 			std::vector<Math::Matrix4x4> m_jointMatrices;
 		};

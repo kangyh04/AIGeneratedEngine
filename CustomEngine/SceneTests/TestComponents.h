@@ -146,6 +146,23 @@ namespace Testing
 		PROPERTY() Parent* parent = nullptr;
 	};
 
+	// An array of every type that an array can hold.
+	CLASS()
+	class Arrays : public Scene::Component
+	{
+		GENERATED_BODY()
+	public:
+		PROPERTY() std::vector<bool> flags = { true };
+		PROPERTY() std::vector<int32_t> signedNumbers = { -5 };
+		PROPERTY() std::vector<uint32_t> unsignedNumbers = { 7 };
+		PROPERTY() std::vector<float> scalars = { 0.5f };
+		PROPERTY() std::vector<Math::Vector2> uvs = { { 1.0f, 2.0f } };
+		PROPERTY() std::vector<Math::Vector3> positions = { { 1.0f, 2.0f, 3.0f } };
+		PROPERTY() std::vector<Math::Vector4> colors = { { 0.1f, 0.2f, 0.3f, 0.4f } };
+		PROPERTY() std::vector<Math::Quaternion> rotations = { { 0.0f, 0.0f, 0.0f, 1.0f } };
+		PROPERTY() std::vector<std::string> labels = { "initial" };
+	};
+
 	class Named
 	{
 	public:

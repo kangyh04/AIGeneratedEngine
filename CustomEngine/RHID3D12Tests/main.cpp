@@ -16,18 +16,21 @@
 #include "..\Fonts\FontFile.h"
 #include "..\Meshes\MeshFile.h"
 #include "..\Modules\AppModule.h"
+#include "..\Renderer\InstanceCulling.h"
 #include "..\Renderer\MeshPass.h"
 #include "..\Renderer\SpritePass.h"
 #include "..\Renderer\WorldRenderer.h"
 #include "..\Scene\CameraComponent.h"
 #include "..\Scene\EnvironmentComponent.h"
 #include "..\Scene\LightComponents.h"
+#include "..\Scene\MeshInstances.h"
 #include "..\Scene\MeshRenderer.h"
 #include "..\Scene\PostProcessComponent.h"
 #include "..\Scene\SkinnedMeshRenderer.h"
 #include "..\Scene\World.h"
 #include "..\Scene\WorldSnapshot.h"
 #include "..\Spatial\SpatialModule.h"
+#include "..\Sprites\Billboard.h"
 #include "..\Sprites\Sprite.h"
 #include "..\Sprites\Png.h"
 #include "..\Sprites\Srgb.h"
@@ -43,6 +46,7 @@
 #include "BackgroundMeshShader.h"
 #include "BufferQuadMeshShader.h"
 #include "DepthReadPixelShader.h"
+#include "GroupGridMeshShader.h"
 #include "MultisampledDepthReadPixelShader.h"
 #include "ParticleMeshShader.h"
 #include "ParticlePixelShader.h"
@@ -60,6 +64,7 @@
 #include "SpriteMeshShader.h"
 #include "SpritePixelShader.h"
 #include "VertexColorPixelShader.h"
+#include "WriteArgumentsComputeShader.h"
 
 #include <algorithm>
 #include <array>
@@ -71,6 +76,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -1736,6 +1742,119 @@ namespace
 		}
 		Check(PixelsAre(ReadTexture(native, *target.Resource.Get()), expected),
 			"a mesh shader reads what a compute shader wrote, and the next write waits for the reads");
+	}
+
+	// Matches GroupGridConstants in GroupGridMeshShader.hlsl.
+	struct GroupGridConstants
+	{
+		uint32_t columns;
+		uint32_t rows;
+		uint32_t rowsPerLayer;
+	};
+
+	// Matches WriteArgumentsConstants in WriteArgumentsComputeShader.hlsl.
+	struct WriteArgumentsConstants
+	{
+		uint32_t source;
+		uint32_t destination;
+		uint32_t count;
+		uint32_t reversed;
+	};
+
+	// Draws whose group counts a compute shader writes, each into a square of its own, then once more with the group counts that it
+	// writes over them: every group draws once, in the cell of its place along the three dimensions, and a count of 0 draws nothing.
+	void TestDispatchMeshIndirect(RHI::Device& device)
+	{
+		constexpr uint32_t c_cells = 4;			// Along each side of a square.
+		constexpr uint32_t c_rowsPerLayer = 2;
+		constexpr uint32_t c_colorStep = 50;	// Matches c_colorStep in GroupGridMeshShader.hlsl.
+		constexpr std::array<RHI::DispatchMeshArguments, 7> c_draws = { { { 3, 2, 2 }, { 0, 3, 1 }, { 4, 1, 1 }, { 2, 0, 1 }, { 1, 4, 1 }, { 2, 2, 0 },
+			{ 4, 3, 1 } } };
+		constexpr uint32_t c_count = static_cast<uint32_t>(c_draws.size());
+		constexpr uint32_t c_passes = 2;
+		constexpr uint32_t c_width = c_count * c_cells;
+		constexpr uint32_t c_height = c_passes * c_cells;
+		const std::unique_ptr<RHI::WritableBuffer> source = device.CreateWritableBuffer(sizeof(RHI::DispatchMeshArguments), c_count,
+			std::as_bytes(std::span(c_draws)), "Test source arguments");
+		const std::unique_ptr<RHI::WritableBuffer> arguments = device.CreateWritableBuffer(sizeof(RHI::DispatchMeshArguments), c_count, {},
+			"Test arguments");
+		const std::unique_ptr<RHI::WritableBuffer> otherStride = device.CreateWritableBuffer(sizeof(uint32_t), c_count, {}, "Test writable buffer");
+		const std::unique_ptr<RHI::ComputePipeline> computePipeline = device.CreateComputePipeline(
+			std::as_bytes(std::span(g_WriteArgumentsComputeShader)), "Test write arguments pipeline");
+		const std::unique_ptr<RHI::GraphicsPipeline> drawPipeline = device.CreateGraphicsPipeline({
+			.MeshShader = std::as_bytes(std::span(g_GroupGridMeshShader)),
+			.PixelShader = std::as_bytes(std::span(g_VertexColorPixelShader)),
+			.RenderTargetFormat = c_testTargetFormat,
+			.DepthFormat = RHI::Format::D32Float,
+			.Blend = RHI::BlendMode::None,
+			.Depth = RHI::DepthMode::Off,
+			.Cull = RHI::CullMode::None }, "Test group grid pipeline");
+
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		const RHI::Color clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const TestRenderTarget target = CreateRenderTarget(native, c_width, c_height, clearColor);
+		const std::unique_ptr<RHI::DepthBuffer> depthBuffer = device.CreateDepthBuffer(c_width, c_height, RHI::Format::D32Float, 1, "Test depth buffer");
+
+		RHI::CommandList& commandList = device.BeginFrame();
+		CheckThrows<std::invalid_argument>([&] { commandList.DispatchMeshIndirect(*otherStride, 0); },
+			"an indirect draw from a buffer of other elements throws");
+		CheckThrows<std::invalid_argument>([&] { commandList.DispatchMeshIndirect(*arguments, c_count); },
+			"an indirect draw from an element past the end throws");
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+		commandList.TextureBarrier(*depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
+		std::vector<uint8_t> expected(size_t{ c_width } * c_height * c_bytesPerPixel);
+		for (uint32_t pass = 0; pass < c_passes; pass++)
+		{
+			const bool reversed = pass == 0;
+			if (pass > 0)
+			{
+				commandList.BufferBarrier(*arguments, RHI::BufferState::IndirectArgument, RHI::BufferState::ComputeReadWrite);
+				commandList.TextureBarrier(*depthBuffer, RHI::TextureState::DepthWrite, RHI::TextureState::DepthRead);
+			}
+			const WriteArgumentsConstants writeConstants = { source->GetBindlessIndex(), arguments->GetWritableIndex(), c_count, reversed ? 1u : 0u };
+			commandList.SetPipeline(*computePipeline);
+			commandList.SetComputeConstants(std::as_bytes(std::span(&writeConstants, 1)));
+			commandList.Dispatch(c_count, 1, 1);
+			commandList.BufferBarrier(*arguments, RHI::BufferState::ComputeReadWrite, RHI::BufferState::IndirectArgument);
+			if (pass == 0)
+			{
+				commandList.BeginRendering(*target.Texture, clearColor, *depthBuffer);
+			}
+			else
+			{
+				commandList.BeginRendering(*target.Texture, *depthBuffer);
+			}
+			commandList.SetScissorRect({ 0, 0, c_width, c_height });
+			commandList.SetPipeline(*drawPipeline);
+			const GroupGridConstants drawConstants = { c_cells, c_cells, c_rowsPerLayer };
+			commandList.SetDrawConstants(std::as_bytes(std::span(&drawConstants, 1)));
+			for (uint32_t index = 0; index < c_count; index++)
+			{
+				commandList.SetViewport({ static_cast<float>(index * c_cells), static_cast<float>(pass * c_cells), c_cells, c_cells });
+				commandList.DispatchMeshIndirect(*arguments, index);
+
+				const RHI::DispatchMeshArguments& draw = c_draws[reversed ? c_count - 1 - index : index];
+				for (uint32_t z = 0; z < draw.GroupCountZ; z++)
+				{
+					for (uint32_t y = 0; y < draw.GroupCountY; y++)
+					{
+						for (uint32_t x = 0; x < draw.GroupCountX; x++)
+						{
+							const size_t row = size_t{ pass } * c_cells + y + size_t{ z } * c_rowsPerLayer;
+							const size_t pixel = row * c_width + size_t{ index } * c_cells + x;
+							const std::array<uint8_t, c_bytesPerPixel> color = { static_cast<uint8_t>((x + 1) * c_colorStep),
+								static_cast<uint8_t>((y + 1) * c_colorStep), static_cast<uint8_t>((z + 1) * c_colorStep), 255 };
+							std::ranges::copy(color, expected.begin() + pixel * c_bytesPerPixel);
+						}
+					}
+				}
+			}
+			commandList.EndRendering();
+		}
+		commandList.TextureBarrier(*target.Texture, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+		device.SubmitFrame();
+		Check(PixelsAre(ReadTexture(native, *target.Resource.Get()), expected),
+			"each indirect draw launches the groups that the compute shader wrote for it, also after it writes them again");
 	}
 
 	// Matches DepthReadDrawConstants in DepthReadPixelShader.hlsl.
@@ -6243,6 +6362,1428 @@ namespace
 			std::format("{}: \"{}\"", expectation, message).c_str(), location);
 	}
 
+	// The least distance of the box from the planes of the frustum, in doubles, as a part of the sum of the sizes of what it adds up:
+	// 0 and above for a box that Spatial::OverlapFrustum keeps.
+	double DistanceInside(const Spatial::Bounds& bounds, const Spatial::Frustum& frustum)
+	{
+		double least = std::numeric_limits<double>::infinity();
+		for (const Math::Vector4& plane : frustum)
+		{
+			const double products[] = { double{ plane.x } * (plane.x >= 0.0f ? bounds.max.x : bounds.min.x),
+				double{ plane.y } * (plane.y >= 0.0f ? bounds.max.y : bounds.min.y), double{ plane.z } * (plane.z >= 0.0f ? bounds.max.z : bounds.min.z) };
+			const double size = std::abs(products[0]) + std::abs(products[1]) + std::abs(products[2]) + std::abs(double{ plane.w });
+			least = std::min(least, (products[0] + products[1] + products[2] + plane.w) / size);
+		}
+		return least;
+	}
+
+	bool IsFinite(const Spatial::Bounds& bounds)
+	{
+		const float values[] = { bounds.min.x, bounds.min.y, bounds.min.z, bounds.max.x, bounds.max.y, bounds.max.z };
+		return std::ranges::all_of(values, [](float value) { return std::isfinite(value); });
+	}
+
+	// The point where three planes meet, by Cramer's rule.
+	Math::Vector3 Corner(const Math::Vector4& a, const Math::Vector4& b, const Math::Vector4& c)
+	{
+		const auto determinant = [](const std::array<double, 3>& x, const std::array<double, 3>& y, const std::array<double, 3>& z)
+		{
+			return x[0] * (y[1] * z[2] - y[2] * z[1]) - y[0] * (x[1] * z[2] - x[2] * z[1]) + z[0] * (x[1] * y[2] - x[2] * y[1]);
+		};
+		const std::array<double, 3> x = { a.x, b.x, c.x };
+		const std::array<double, 3> y = { a.y, b.y, c.y };
+		const std::array<double, 3> z = { a.z, b.z, c.z };
+		const std::array<double, 3> w = { -double{ a.w }, -double{ b.w }, -double{ c.w } };
+		const double scale = determinant(x, y, z);
+		return { static_cast<float>(determinant(w, y, z) / scale), static_cast<float>(determinant(x, w, z) / scale),
+			static_cast<float>(determinant(x, y, w) / scale) };
+	}
+
+	// InstanceCulling finds for each view every instance whose box Spatial::OverlapFrustum keeps, and others only where rounding could
+	// matter, next to a plane. It gives each draw of a batch that many instances and lists each of them once, in the part of the batch
+	// and in their order.
+	void TestInstanceCulling(RHI::Device& device)
+	{
+		constexpr double c_allowed = 1.0 / (1 << 19);	// Twice c_roundingMargin of CullInstancesComputeShader.hlsl.
+		struct Model
+		{
+			std::vector<uint32_t> groupCounts;
+			std::vector<CustomEngine::Instance> instances;
+		};
+		CustomEngine::InstanceCulling culling(device);
+		size_t kept = 0;
+		size_t beside = 0;
+		size_t dropped = 0;
+		// Draws nothing, but culls the instances of the models for the views and checks what the buffers hold then. Returns the number
+		// of batches.
+		const auto cull = [&](std::span<const Model> models, std::span<const Math::Matrix4x4> views, const std::string& what)
+		{
+			std::vector<std::pair<CustomEngine::InstanceCulling::Batch, const Model*>> batches;
+			std::vector<CustomEngine::Instance> all;
+			RHI::CommandList& commandList = device.BeginFrame();
+			culling.Clear();
+			for (const Model& model : models)
+			{
+				for (const CustomEngine::InstanceCulling::Batch& batch : culling.Add(model.instances, model.groupCounts))
+				{
+					batches.push_back({ batch, &model });
+				}
+				all.insert(all.end(), model.instances.begin(), model.instances.end());
+			}
+			culling.Cull(commandList, views);
+			device.SubmitFrame();
+			if (batches.empty())
+			{
+				return batches.size();
+			}
+
+			const std::vector<std::byte> argumentBytes = device.ReadBuffer(culling.GetArguments());
+			const std::vector<std::byte> visibleBytes = device.ReadBuffer(culling.GetVisible());
+			const std::span arguments(reinterpret_cast<const RHI::DispatchMeshArguments*>(argumentBytes.data()),
+				argumentBytes.size() / sizeof(RHI::DispatchMeshArguments));
+			const std::span visible(reinterpret_cast<const uint32_t*>(visibleBytes.data()), visibleBytes.size() / sizeof(uint32_t));
+			const uint32_t drawsPerView = batches.back().first.firstDraw + batches.back().first.drawCount;
+			if (arguments.size() < views.size() * drawsPerView || visible.size() < views.size() * all.size())
+			{
+				Check(false, std::format("{}: the buffers hold all views", what).c_str());
+				return batches.size();
+			}
+			size_t wrongDraws = 0;
+			size_t wrongPlaces = 0;
+			size_t wrongOrders = 0;
+			size_t missing = 0;
+			size_t extra = 0;
+			std::vector<bool> covered(all.size());
+			for (uint32_t view = 0; view < views.size(); view++)
+			{
+				const Spatial::Frustum frustum = Spatial::ToFrustum(views[view]);
+				std::vector<bool> found(all.size());
+				for (const auto& [batch, model] : batches)
+				{
+					const uint32_t count = arguments[size_t{ view } * drawsPerView + batch.firstDraw].GroupCountY;
+					wrongDraws += batch.drawCount != model->groupCounts.size();
+					for (uint32_t draw = 0; draw < batch.drawCount; draw++)
+					{
+						const RHI::DispatchMeshArguments& argument = arguments[size_t{ view } * drawsPerView + batch.firstDraw + draw];
+						wrongDraws += argument.GroupCountX != model->groupCounts[draw] || argument.GroupCountY != count || argument.GroupCountZ != 1;
+					}
+					for (uint32_t place = 0; place < std::min(count, batch.instanceCount); place++)
+					{
+						const uint32_t instance = visible[view * all.size() + batch.firstInstance + place];
+						const bool ofBatch = instance >= batch.firstInstance && instance - batch.firstInstance < batch.instanceCount;
+						wrongPlaces += !ofBatch || found[instance];
+						wrongOrders += place > 0 && instance <= visible[view * all.size() + batch.firstInstance + place - 1];
+						if (ofBatch)
+						{
+							found[instance] = true;
+						}
+					}
+					wrongPlaces += count > batch.instanceCount;
+					std::fill_n(covered.begin() + batch.firstInstance, batch.instanceCount, true);
+				}
+				for (size_t i = 0; i < all.size(); i++)
+				{
+					const Spatial::Bounds bounds = { all[i].boundsMin, all[i].boundsMax };
+					const bool finite = IsFinite(bounds);
+					const bool needed = !finite || Spatial::OverlapFrustum(bounds, frustum);
+					missing += needed && !found[i];
+					extra += !needed && found[i] && DistanceInside(bounds, frustum) < -c_allowed;
+					kept += needed;
+					beside += !needed && found[i];
+					dropped += !found[i];
+				}
+			}
+			Check(wrongDraws == 0, std::format("{}: {} draws have other group counts than their mesh or another count of instances", what, wrongDraws).c_str());
+			Check(wrongPlaces == 0, std::format("{}: {} places of visible instances have none of the batch, or one twice", what, wrongPlaces).c_str());
+			Check(wrongOrders == 0, std::format("{}: {} visible instances do not come after those added before them", what, wrongOrders).c_str());
+			Check(std::ranges::all_of(covered, [](bool in) { return in; }), std::format("{}: the batches have all instances", what).c_str());
+			Check(missing == 0 && extra == 0, std::format("{}: of {} instances in {} views {} are missing and {} are too many", what, all.size(),
+				views.size(), missing, extra).c_str());
+			return batches.size();
+		};
+
+		// A camera, one far from the origin, a cascade and two faces of a point light.
+		constexpr Math::Vector3 c_far = { 100000.5f, -20000.25f, 300000.0f };
+		constexpr float c_quarterTurn = std::numbers::pi_v<float> / 2.0f;
+		const Math::Matrix4x4 perspective = Math::PerspectiveFovRH(70.0f * std::numbers::pi_v<float> / 180.0f, 1.5f, 0.01f, 100.0f);
+		const Math::Vector3 light = { 3.0f, 8.0f, -2.0f };
+		const Math::Matrix4x4 face = Math::PerspectiveFovRH(c_quarterTurn, 1.0f, 0.05f, 30.0f);
+		const std::array<Math::Matrix4x4, 5> views = {
+			Math::LookAtRH({ 1.0f, 2.0f, 3.0f }, { 4.0f, 0.0f, -6.0f }, { 0.0f, 1.0f, 0.0f }) * perspective,
+			Math::Translation(c_far * -1.0f) * Math::RotationY(0.7f) * Math::RotationX(-0.4f) * perspective,
+			Math::LookAtRH({ 10.0f, 20.0f, 5.0f }, { 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }) * Math::OrthographicOffCenterRH(-12.0f, 9.0f, -7.0f, 8.0f, 1.0f, 45.0f),
+			Math::LookAtRH(light, light + Math::Vector3{ 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }) * face,
+			Math::LookAtRH(light, light + Math::Vector3{ 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }) * face };
+
+		std::minstd_rand random(1);
+		const auto uniform = [&](float from, float to) { return std::uniform_real_distribution<float>(from, to)(random); };
+		std::vector<Model> models = { { { 1 } }, { { 3, 400, 12 } }, { { 7, 2 } } };
+		const auto add = [&](const Spatial::Bounds& bounds)
+		{
+			models[random() % models.size()].instances.push_back({ .boundsMin = bounds.min, .boundsMax = bounds.max });
+		};
+		const auto around = [&](const Math::Vector3& center, float half)
+		{
+			const Math::Vector3 halves = { uniform(0.0f, half), uniform(0.0f, half), uniform(0.0f, half) };
+			return Spatial::Bounds{ center - halves, center + halves };
+		};
+		for (const Math::Matrix4x4& view : views)
+		{
+			const Spatial::Frustum frustum = Spatial::ToFrustum(view);
+			const Math::Vector3 origin = &view == &views[1] ? c_far : Math::Vector3{ 0.0f, 0.0f, 0.0f };
+			for (int i = 0; i < 2000; i++)
+			{
+				add(around(origin + Math::Vector3{ uniform(-60.0f, 60.0f), uniform(-60.0f, 60.0f), uniform(-60.0f, 60.0f) }, i % 10 == 0 ? 80.0f : 3.0f));
+			}
+			// Boxes around the corners of the frustum: the planes of a side, of the bottom or the top and of the near or the far end meet,
+			// the first or the second of each by a bit of the number.
+			std::array<Math::Vector3, 8> corners;
+			for (int corner = 0; corner < 8; corner++)
+			{
+				corners[corner] = Corner(frustum[corner & 1], frustum[2 + (corner >> 1 & 1)], frustum[4 + (corner >> 2)]);
+				for (int i = 0; i < 50; i++)
+				{
+					add(around(corners[corner] + Math::Vector3{ uniform(-0.5f, 0.5f), uniform(-0.5f, 0.5f), uniform(-0.5f, 0.5f) }, 0.5f));
+				}
+			}
+			// Boxes whose corner furthest inside lies next to a side of the frustum: half of them as near as the rounding of the distance, the
+			// others up to three times what is allowed outside.
+			for (int side = 0; side < static_cast<int>(frustum.size()); side++)
+			{
+				const Math::Vector4& plane = frustum[side];
+				const double length = double{ plane.x } * plane.x + double{ plane.y } * plane.y + double{ plane.z } * plane.z;
+				for (int i = 0; i < 600; i++)
+				{
+					Math::Vector3 start = { 0.0f, 0.0f, 0.0f };
+					float left = 1.0f;
+					for (int corner = 0, rest = 4; corner < 8; corner++)
+					{
+						if ((corner >> (side / 2) & 1) == side % 2)
+						{
+							const float part = --rest == 0 ? left : uniform(0.0f, left);
+							start = start + corners[corner] * part;
+							left -= part;
+						}
+					}
+					const double size = std::abs(double{ plane.x } * start.x) + std::abs(double{ plane.y } * start.y) + std::abs(double{ plane.z } * start.z) +
+						std::abs(double{ plane.w });
+					const double inside = i % 2 == 0 ? uniform(-1.0f, 1.0f) * 1e-7 : uniform(-3.0f, 1.0f) * c_allowed;
+					const double move = (inside * size - (double{ plane.x } * start.x + double{ plane.y } * start.y + double{ plane.z } * start.z + plane.w)) / length;
+					const Math::Vector3 nearest = { static_cast<float>(start.x + move * plane.x), static_cast<float>(start.y + move * plane.y),
+						static_cast<float>(start.z + move * plane.z) };
+					// The box goes on from there against the normal.
+					const Math::Vector3 other = nearest - Math::Vector3{ std::copysign(uniform(0.0f, 2.0f), plane.x), std::copysign(uniform(0.0f, 2.0f), plane.y),
+						std::copysign(uniform(0.0f, 2.0f), plane.z) };
+					add(Spatial::Union({ nearest, nearest }, other));
+				}
+			}
+		}
+		constexpr float c_nan = std::numeric_limits<float>::quiet_NaN();
+		constexpr float c_infinity = std::numeric_limits<float>::infinity();
+		add({ { c_nan, c_nan, c_nan }, { c_nan, c_nan, c_nan } });
+		add({ { 500.0f, 500.0f, 500.0f }, { 501.0f, c_nan, 501.0f } });
+		add({ { 500.0f, 500.0f, c_infinity }, { 501.0f, 501.0f, c_infinity } });
+		add({ { -c_infinity, 500.0f, 500.0f }, { -500.0f, 501.0f, 501.0f } });
+
+		const std::vector<Model> few = { { { 2 }, { models[0].instances.begin(), models[0].instances.begin() + 3 } } };
+		cull(few, std::span(views).first(1), "a few instances in one view");
+		cull({}, views, "no instances");
+		Check(cull(models, views, "many instances in five views") == models.size(), "each mesh takes one batch");
+		Check(kept > 0 && beside > 0 && dropped > 0, std::format("the boxes try the planes: {} kept, {} next to a plane, {} dropped", kept, beside,
+			dropped).c_str());
+		cull(few, views, "a few instances after many");
+
+		// The shaders take the instances of a batch in parts of 32: batches that end next to the end of a part or of a group of them, all
+		// visible in the first view, and one with many parts in a row that have no visible instance between some that have one.
+		const CustomEngine::Instance inside = { .boundsMin = { 3.5f, -0.5f, -6.5f }, .boundsMax = { 4.5f, 0.5f, -5.5f } };
+		const CustomEngine::Instance outside = { .boundsMin = { 900.0f, 900.0f, 900.0f }, .boundsMax = { 901.0f, 901.0f, 901.0f } };
+		std::vector<Model> parts;
+		for (const size_t count : { 1, 31, 32, 33, 127, 128, 129, 1023, 1024, 1025, 5000 })
+		{
+			parts.push_back({ { 2, 1 }, std::vector<CustomEngine::Instance>(count, inside) });
+		}
+		for (size_t i = 0; i < parts.back().instances.size(); i++)
+		{
+			if (i % 1500 != 31)
+			{
+				parts.back().instances[i] = outside;
+			}
+		}
+		cull(parts, views, "batches that end next to the end of a part");
+
+		// More instances than a dispatch has groups along y, then more than fit with the groups of each.
+		Model split = { { 1 } };
+		for (uint32_t i = 0; i < RHI::c_maxMeshGroupCount + 2; i++)
+		{
+			const Spatial::Bounds bounds = around({ uniform(-60.0f, 60.0f), uniform(-60.0f, 60.0f), uniform(-60.0f, 60.0f) }, 1.0f);
+			split.instances.push_back({ .boundsMin = bounds.min, .boundsMax = bounds.max });
+		}
+		Check(cull(std::span(&split, 1), std::span(views).first(2), "65,537 instances") == 2, "65,537 instances of one group take two batches");
+		const std::vector<Model> large = { { { 5, RHI::c_maxMeshGroupCount }, { split.instances.begin(), split.instances.begin() + 65 } }, few[0] };
+		Check(cull(large, views, "65 instances of 65,535 groups") == 3, "65 instances of 65,535 groups take two batches, as 2^22 groups hold 64");
+
+		Check(CustomEngine::GrowCapacity(1, 4, 64, "Test") == 1 && CustomEngine::GrowCapacity(5, 4, 64, "Test") == 8 &&
+			CustomEngine::GrowCapacity(16, 4, 64, "Test") == 16 && CustomEngine::GrowCapacity(17, 4, 100, "Test") == 25,
+			"a buffer grows to the next power of two of elements, or to the limit");
+		CheckThrowsWithAll([] { CustomEngine::GrowCapacity(17, 4, 64, "Test elements"); }, { "17 elements", "\"Test elements\"", "at most 16" },
+			"a buffer beyond the limit throws");
+		split.instances.resize(RHI::c_maxPerFrameBufferSize / sizeof(CustomEngine::Instance) + 1);
+		RHI::CommandList& commandList = device.BeginFrame();
+		culling.Clear();
+		culling.Add(split.instances, split.groupCounts);
+		CheckThrowsWithAll([&] { culling.Cull(commandList, views); }, { "349526 elements", "\"Instances\"" }, "more instances than a frame holds throw");
+		device.SubmitFrame();
+		cull(few, views, "a few instances after a frame that threw");
+	}
+
+	// A rectangle that faces +z.
+	struct Tile
+	{
+		Math::Vector3 center;
+		Math::Vector2 half;
+	};
+
+	struct TileSubmesh
+	{
+		Meshes::Submesh material;
+		std::vector<Tile> tiles;
+	};
+
+	// A mesh of the tiles, one meshlet for each, without the submeshes that have none.
+	Meshes::MeshData TileMesh(std::span<const TileSubmesh> submeshes)
+	{
+		const Math::Vector3 normal = { 0.0f, 0.0f, 1.0f };
+		const Math::Vector4 tangent = { 1.0f, 0.0f, 0.0f, 1.0f };
+		Meshes::MeshData mesh;
+		for (const TileSubmesh& submesh : submeshes)
+		{
+			if (submesh.tiles.empty())
+			{
+				continue;
+			}
+			mesh.submeshes.push_back(submesh.material);
+			mesh.submeshes.back().firstMeshlet = static_cast<uint32_t>(mesh.meshlets.size());
+			mesh.submeshes.back().meshletCount = static_cast<uint32_t>(submesh.tiles.size());
+			for (const auto& [center, half] : submesh.tiles)
+			{
+				const uint32_t first = static_cast<uint32_t>(mesh.vertices.size());
+				mesh.meshlets.push_back({ first, 4, static_cast<uint32_t>(mesh.triangles.size()), 2 });
+				mesh.vertices.insert(mesh.vertices.end(), { { { center.x - half.x, center.y - half.y, center.z }, { 0.0f, 1.0f }, normal, tangent },
+					{ { center.x + half.x, center.y - half.y, center.z }, { 1.0f, 1.0f }, normal, tangent },
+					{ { center.x + half.x, center.y + half.y, center.z }, { 1.0f, 0.0f }, normal, tangent },
+					{ { center.x - half.x, center.y + half.y, center.z }, { 0.0f, 0.0f }, normal, tangent } });
+				mesh.meshletVertices.insert(mesh.meshletVertices.end(), { first, first + 1, first + 2, first + 3 });
+				mesh.triangles.insert(mesh.triangles.end(), { Meshes::PackTriangle(0, 2, 1), Meshes::PackTriangle(0, 3, 2) });
+			}
+		}
+		return mesh;
+	}
+
+	Meshes::Submesh TileMaterial(const Math::Vector3& color)
+	{
+		return { .baseColor = { color.x, color.y, color.z, 1.0f }, .roughness = 1.0f, .emissive = color * 0.125f };
+	}
+
+	// Draws a frame of the picture for each call of `change`, with the number of the frame, without waiting for the frames before.
+	std::vector<std::vector<std::byte>> DrawFrames(RHI::Device& device, CustomEngine::WorldRenderer& renderer, PictureWorld& picture, size_t count,
+		const std::function<void(size_t frame)>& change)
+	{
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		std::vector<TestRenderTarget> targets;
+		for (size_t frame = 0; frame < count; frame++)
+		{
+			change(frame);
+			picture.world.Update(c_frameSeconds);
+			targets.push_back(CreateRenderTarget(native, picture.width, picture.height, {}, c_pictureFormat));
+			RHI::CommandList& commandList = device.BeginFrame();
+			renderer.Render(commandList, *targets.back().Texture, picture.world);
+			device.SubmitFrame();
+		}
+		std::vector<std::vector<std::byte>> images;
+		for (const TestRenderTarget& target : targets)
+		{
+			images.push_back(ReadTexture(native, *target.Resource.Get()));
+		}
+		return images;
+	}
+
+	// Many game objects with four meshes, two static ones and skinned ones with one and three joints in different poses, in the order of
+	// the world one after the other, draw the same picture as one mesh that holds all their surfaces where they end up: with shadows
+	// of the three kinds of lights, also of game objects above the view, and with ambient occlusion, while their number grows and shrinks
+	// from frame to frame. Every position, scale and pose is a multiple of a power of two, so both come to the same floats.
+	void TestInstancedMeshes(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr uint32_t c_size = 256;
+		constexpr uint32_t c_columns = 9;
+		constexpr uint32_t c_rows = 7;
+		constexpr uint32_t c_inView = c_columns * c_rows;
+		constexpr uint32_t c_all = c_inView + 5;	// The last ones are above the view.
+		constexpr std::array<uint32_t, 6> c_counts = { 3, c_all, 8, c_inView, 0, 41 };
+		constexpr Meshes::JointPose c_bindPose = { { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f }, { 1.0f, 1.0f, 1.0f } };
+		constexpr Math::Matrix4x4 c_identity = { { { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f },
+			{ 0.0f, 0.0f, 0.0f, 1.0f } } };
+
+		// The tiles of the skinned meshes follow a joint each, the last ones of the skeleton.
+		struct Model
+		{
+			const char* name;
+			uint32_t jointCount;
+			std::vector<TileSubmesh> submeshes;
+		};
+		const std::vector<Model> models = {
+			{ "One.mesh", 0, { { TileMaterial({ 0.75f, 0.0f, 0.0f }), { { { 0.0f, 0.0f, 0.0f }, { 0.5f, 0.5f } } } } } },
+			{ "Bone.mesh", 1, { { TileMaterial({ 0.5f, 0.5f, 0.0f }), { { { 0.0f, 0.0f, 0.0f }, { 0.5f, 0.25f } } } } } },
+			{ "Two.mesh", 0, { { TileMaterial({ 0.0f, 0.75f, 0.0f }), { { { -0.25f, 0.0f, 0.0f }, { 0.25f, 0.5f } } } },
+				{ TileMaterial({ 0.0f, 0.0f, 0.75f }), { { { 0.25f, 0.0f, 0.125f }, { 0.25f, 0.5f } } } } } },
+			{ "Bones.mesh", 3, { { TileMaterial({ 0.5f, 0.0f, 0.5f }), { { { 0.0f, -0.25f, 0.0f }, { 0.5f, 0.25f } } } },
+				{ TileMaterial({ 0.0f, 0.5f, 0.5f }), { { { 0.0f, 0.25f, 0.0f }, { 0.5f, 0.25f } } } } } } };
+
+		const TemporaryAssets assets;
+		for (const Model& model : models)
+		{
+			Meshes::MeshData mesh = TileMesh(model.submeshes);
+			for (uint32_t joint = 0; joint < model.jointCount; joint++)
+			{
+				mesh.skeleton.joints.push_back({ std::format("Joint {}", joint), Meshes::c_noParent, c_bindPose, c_identity });
+			}
+			for (uint32_t vertex = 0; model.jointCount > 0 && vertex < mesh.vertices.size(); vertex++)
+			{
+				const uint32_t joint = model.jointCount - static_cast<uint32_t>(mesh.meshlets.size()) + vertex / 4;
+				mesh.skin.push_back({ Meshes::PackJoints(joint, 0, 0, 0), { 1.0f, 0.0f, 0.0f, 0.0f } });
+			}
+			assets.Write(model.name, Meshes::SaveMesh(mesh));
+		}
+
+		const auto addSurroundings = [&](PictureWorld& picture)
+		{
+			const TileSubmesh wallTile = { TileMaterial({ 0.75f, 0.75f, 0.75f }), { { { 0.0f, 0.0f, 0.0f }, { 16.0f, 16.0f } } } };
+			assets.Write("Wall.mesh", Meshes::SaveMesh(TileMesh(std::span(&wallTile, 1))));
+			Scene::GameObject& wall = *picture.level->CreateGameObject("Wall");
+			wall.transform.position = { 0.0f, 0.0f, -6.0f };
+			wall.AddComponent<Scene::MeshRenderer>()->mesh = "Wall.mesh";
+			AddWhiteEnvironment(picture).intensity = 0.25f;
+			picture.settings->ambientOcclusionIntensity = 1.0f;
+
+			Scene::GameObject& sun = *picture.level->CreateGameObject("Directional light");
+			sun.transform.rotation = Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 0.0f }, -std::numbers::pi_v<float> / 4.0f);
+			sun.AddComponent<Scene::DirectionalLightComponent>()->castShadows = true;
+			Scene::GameObject& spot = *picture.level->CreateGameObject("Spot light");
+			spot.transform.position = { -2.0f, 0.0f, 0.0f };
+			Scene::SpotLightComponent& spotLight = *spot.AddComponent<Scene::SpotLightComponent>();
+			spotLight.intensity = 10.0f;
+			spotLight.castShadows = true;
+			Scene::GameObject& point = *picture.level->CreateGameObject("Point light");
+			point.transform.position = { 2.5f, 1.0f, -1.5f };
+			Scene::PointLightComponent& pointLight = *point.AddComponent<Scene::PointLightComponent>();
+			pointLight.intensity = 10.0f;
+			pointLight.castShadows = true;
+		};
+
+		PictureWorld instanced(assets, c_size, c_size);
+		addSurroundings(instanced);
+		std::vector<Scene::GameObject*> objects;
+		std::vector<std::vector<TileSubmesh>> placed;	// The tiles of each object where they end up, by the submeshes of its model.
+		std::minstd_rand random(1);
+		const auto quarters = [&](int most) { return 0.25f * static_cast<float>(static_cast<int>(random() % (2 * most + 1)) - most); };
+		for (uint32_t i = 0; i < c_all; i++)
+		{
+			const Model& model = models[i % models.size()];
+			Scene::GameObject& object = *instanced.level->CreateGameObject("Object");
+			const uint32_t cell = i * 23 % c_inView;	// Each once, as 23 and the number of cells have no common divisor.
+			object.transform.position = i < c_inView ? Math::Vector3{ static_cast<float>(cell % c_columns) - c_columns / 2,
+				static_cast<float>(cell / c_columns) - c_rows / 2, -5.0f + 0.125f * static_cast<float>(i % 7) } :
+				Math::Vector3{ static_cast<float>(i - c_inView) - 2.0f, 5.25f, -4.0f };
+			const float scale = random() % 2 == 0 ? 1.0f : 0.5f;
+			object.transform.scale = { scale, scale, scale };
+			std::vector<Meshes::JointPose> poses(model.jointCount, c_bindPose);
+			for (Meshes::JointPose& pose : poses)
+			{
+				pose.translation = { quarters(1), quarters(1), 0.0f };
+			}
+			if (model.jointCount > 0)
+			{
+				Scene::SkinnedMeshRenderer& renderer = *object.AddComponent<Scene::SkinnedMeshRenderer>();
+				renderer.mesh = model.name;
+				renderer.poseMesh = model.name;
+				renderer.poses = poses;
+			}
+			else
+			{
+				object.AddComponent<Scene::MeshRenderer>()->mesh = model.name;
+			}
+			objects.push_back(&object);
+
+			std::vector<TileSubmesh>& submeshes = placed.emplace_back(model.submeshes);
+			for (size_t submesh = 0; submesh < submeshes.size(); submesh++)
+			{
+				Tile& tile = submeshes[submesh].tiles[0];
+				const Math::Vector3 moved = model.jointCount > 0 ? poses[model.jointCount - submeshes.size() + submesh].translation : Math::Vector3{ 0.0f, 0.0f, 0.0f };
+				tile = { (tile.center + moved) * scale + object.transform.position, tile.half * scale };
+			}
+		}
+
+		PictureWorld merged(assets, c_size, c_size);
+		addSurroundings(merged);
+		Scene::GameObject& mergedObject = *merged.level->CreateGameObject("All");
+		Scene::MeshRenderer& mergedRenderer = *mergedObject.AddComponent<Scene::MeshRenderer>();
+		for (const uint32_t count : c_counts)
+		{
+			std::vector<TileSubmesh> all;
+			for (uint32_t i = 0; i < count; i++)
+			{
+				all.insert(all.end(), placed[i].begin(), placed[i].end());
+			}
+			if (count > 0)
+			{
+				assets.Write(std::format("All{}.mesh", count), Meshes::SaveMesh(TileMesh(all)));
+			}
+		}
+
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, sampleCount, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		const std::vector<std::vector<std::byte>> actual = DrawFrames(device, renderer, instanced, c_counts.size(), [&](size_t frame)
+		{
+			for (uint32_t i = 0; i < c_all; i++)
+			{
+				objects[i]->active = i < c_counts[frame];
+			}
+		});
+		const std::vector<std::vector<std::byte>> expected = DrawFrames(device, renderer, merged, c_counts.size(), [&](size_t frame)
+		{
+			mergedObject.active = c_counts[frame] > 0;
+			mergedRenderer.mesh = std::format("All{}.mesh", c_counts[frame]);
+		});
+		for (size_t frame = 0; frame < c_counts.size(); frame++)
+		{
+			Check(actual[frame] == expected[frame], std::format("{} objects with four meshes draw the picture of one mesh with all their tiles, with {} samples",
+				c_counts[frame], sampleCount).c_str());
+		}
+		Check(actual[1] != actual[3], "the objects above the view cast shadows into it");
+	}
+
+	// Each of several cubes draws where it is when all draw together as when it draws alone.
+	void TestInstancedCubes(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 256;
+		const TemporaryAssets assets;
+		PictureWorld picture(assets, c_size, c_size);
+		AddWhiteEnvironment(picture);
+		std::vector<Scene::GameObject*> cubes;
+		for (int i = 0; i < 5; i++)
+		{
+			Scene::GameObject& cube = *picture.level->CreateGameObject("Cube");
+			cube.transform.position = { -2.5f + 1.25f * static_cast<float>(i), i % 2 == 0 ? 1.0f : -1.25f, -5.0f - 0.25f * static_cast<float>(i) };
+			cube.transform.rotation = Math::QuaternionFromAxisAngle(Math::Normalize(Math::Vector3{ 1.0f, 2.0f, 0.5f }), 0.5f * static_cast<float>(i + 1));
+			cube.transform.scale = { 0.5f + 0.1f * static_cast<float>(i), 0.75f, 1.0f };
+			cube.AddComponent<Scene::MeshRenderer>();
+			cubes.push_back(&cube);
+		}
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, 1, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		// Frame i has cube i, the next one none and the last one all.
+		const std::vector<std::vector<std::byte>> images = DrawFrames(device, renderer, picture, cubes.size() + 2, [&](size_t frame)
+		{
+			for (size_t i = 0; i < cubes.size(); i++)
+			{
+				cubes[i]->active = frame == i || frame > cubes.size();
+			}
+		});
+		const std::vector<std::byte>& background = images[cubes.size()];
+		std::vector<std::byte> expected = background;
+		bool all = true;
+		for (size_t i = 0; i < cubes.size(); i++)
+		{
+			all = all && images[i] != background;
+			for (size_t at = 0; at < expected.size(); at++)
+			{
+				expected[at] = images[i][at] != background[at] ? images[i][at] : expected[at];
+			}
+		}
+		Check(all && images.back() == expected, "cubes that draw together look as each of them alone");
+	}
+
+	// Cubes whose front faces lie in one plane, boxes set into a floor, draw in the order of the world: at the same depth the first one
+	// stays, so the floor shows the boxes before it and hides those after it, in every frame the same.
+	void TestInstancedCubeOrder(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 256;
+		constexpr int c_side = 50;
+		constexpr float c_spacing = 0.125f;
+		constexpr size_t c_frames = 30;
+		const TemporaryAssets assets;
+		PictureWorld picture(assets, c_size, c_size);
+		AddWhiteEnvironment(picture);
+		const auto add = [&](float x, float y, float side)
+		{
+			Scene::GameObject& cube = *picture.level->CreateGameObject("Cube");
+			cube.transform.position = { x, y, -5.0f };
+			cube.transform.scale = { side, side, 1.0f };
+			cube.AddComponent<Scene::MeshRenderer>();
+			return &cube;
+		};
+		std::vector<Scene::GameObject*> before;
+		std::vector<Scene::GameObject*> after;
+		for (int i = 0; i < c_side * c_side; i++)
+		{
+			if (i == c_side * c_side / 2)
+			{
+				add(0.0f, 0.0f, 16.0f);
+			}
+			(i < c_side * c_side / 2 ? before : after).push_back(add((static_cast<float>(i % c_side) - 24.5f) * c_spacing,
+				(static_cast<float>(i / c_side) - 24.5f) * c_spacing, c_spacing / 2.0f));
+		}
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, 1, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		// The first frame has only the floor, the second one the boxes before it too, and the others all.
+		const std::vector<std::vector<std::byte>> images = DrawFrames(device, renderer, picture, c_frames + 2, [&](size_t frame)
+		{
+			std::ranges::for_each(before, [&](Scene::GameObject* cube) { cube->active = frame > 0; });
+			std::ranges::for_each(after, [&](Scene::GameObject* cube) { cube->active = frame > 1; });
+		});
+		Check(images[1] != images[0], "the floor shows the boxes before it");
+		const size_t wrong = c_frames - std::ranges::count(images.begin() + 2, images.end(), images[1]);
+		Check(wrong == 0, std::format("{} of {} frames show boxes after the floor or not those before it", wrong, c_frames).c_str());
+	}
+
+	// Meshes with a submesh of more meshlets than one dispatch has groups, so many that their meshlets take more than one dispatch
+	// also in the other dimension: all draw the picture of a small mesh with the same surfaces.
+	void TestInstancedMeshlets(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 256;
+		constexpr uint32_t c_columns = 13;
+		constexpr uint32_t c_rows = 5;
+		constexpr uint32_t c_objects = c_columns * c_rows;
+		static_assert(c_objects > RHI::c_maxMeshGroupProduct / RHI::c_maxMeshGroupCount);
+		constexpr float c_scale = 0.5f;
+		const std::vector<TileSubmesh> tiles = { { TileMaterial({ 0.75f, 0.0f, 0.0f }), { { { -0.25f, 0.0f, 0.0f }, { 0.125f, 0.25f } },
+			{ { 0.0f, 0.0f, 0.0f }, { 0.125f, 0.25f } } } }, { TileMaterial({ 0.0f, 0.75f, 0.0f }), { { { 0.25f, 0.0f, 0.0f }, { 0.125f, 0.25f } } } } };
+
+		// Between the two tiles of the first submesh come meshlets without area, so that the second one is past the first dispatch.
+		const Meshes::MeshData few = TileMesh(tiles);
+		Meshes::MeshData large = few;
+		const uint32_t added = RHI::c_maxMeshGroupCount - 1;
+		const Meshes::Meshlet first = few.meshlets[0];
+		large.meshletVertices.assign(few.meshletVertices.begin(), few.meshletVertices.begin() + first.vertexCount);
+		large.triangles.assign(few.triangles.begin(), few.triangles.begin() + first.triangleCount);
+		large.meshlets.assign(1, first);
+		for (uint32_t i = 0; i < added; i++)
+		{
+			large.meshlets.push_back({ first.vertexCount + i, 1, first.triangleCount + i, 1 });
+			large.meshletVertices.push_back(0);
+			large.triangles.push_back(Meshes::PackTriangle(0, 0, 0));
+		}
+		for (size_t i = 1; i < few.meshlets.size(); i++)
+		{
+			Meshes::Meshlet meshlet = few.meshlets[i];
+			meshlet.firstVertex += added;
+			meshlet.firstTriangle += added;
+			large.meshlets.push_back(meshlet);
+		}
+		large.meshletVertices.insert(large.meshletVertices.end(), few.meshletVertices.begin() + first.vertexCount, few.meshletVertices.end());
+		large.triangles.insert(large.triangles.end(), few.triangles.begin() + first.triangleCount, few.triangles.end());
+		large.submeshes[0].meshletCount += added;
+		large.submeshes[1].firstMeshlet += added;
+
+		const TemporaryAssets assets;
+		assets.Write("Small.mesh", Meshes::SaveMesh(few));
+		assets.Write("Large.mesh", Meshes::SaveMesh(large));
+		PictureWorld picture(assets, c_size, c_size);
+		std::vector<Scene::MeshRenderer*> renderers;
+		for (uint32_t i = 0; i < c_objects; i++)
+		{
+			Scene::GameObject& object = *picture.level->CreateGameObject("Object");
+			object.transform.position = { c_scale * (static_cast<float>(i % c_columns) - c_columns / 2), static_cast<float>(i / c_columns) - c_rows / 2, -5.0f };
+			object.transform.scale = { c_scale, c_scale, c_scale };
+			renderers.push_back(object.AddComponent<Scene::MeshRenderer>());
+		}
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, 1, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		const std::vector<std::vector<std::byte>> images = DrawFrames(device, renderer, picture, 2, [&](size_t frame)
+		{
+			for (Scene::MeshRenderer* const each : renderers)
+			{
+				each->mesh = frame == 0 ? "Small.mesh" : "Large.mesh";
+			}
+		});
+		Check(images[0] == images[1], "65 meshes of 65,537 meshlets draw the picture of 65 meshes of 3");
+	}
+
+	// The objects of a MeshInstances of a mesh and of one of cubes draw the picture of child game objects of the same transforms, with
+	// shadows of the three kinds of lights, while the game object moves, turns and shrinks from frame to frame: also the objects partly
+	// in view, and those above the view, whose shadows fall into it. Without castShadows the objects draw but those above the view
+	// change nothing, and without objects the game object draws nothing.
+	void TestMeshInstancesPicture(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr uint32_t c_size = 128;
+		constexpr size_t c_frames = 4;
+		constexpr Math::Quaternion c_unturned = { 0.0f, 0.0f, 0.0f, 1.0f };
+		constexpr Math::Vector3 c_unscaled = { 1.0f, 1.0f, 1.0f };
+		struct Object
+		{
+			Math::Vector3 position;
+			Math::Quaternion rotation;
+			Math::Vector3 scale;
+		};
+		// In view, then partly in view at the sides and far outside, then above the view, 4 m before the camera.
+		std::vector<Object> objects;
+		for (int i = 0; i < 5; i++)
+		{
+			objects.push_back({ { static_cast<float>(i - 2), -1.0f, 0.125f * static_cast<float>(i % 3) },
+				Math::QuaternionFromAxisAngle(Math::Normalize(Math::Vector3{ 1.0f, 2.0f, 0.5f }), 0.125f * static_cast<float>(i + 1)),
+				{ 0.5f + 0.125f * static_cast<float>(i), 0.75f, 1.0f } });
+		}
+		constexpr size_t c_inView = 5;
+		objects.push_back({ { -3.0f, -1.0f, 0.0f }, c_unturned, c_unscaled });
+		objects.push_back({ { 3.0f, -1.0f, 0.0f }, c_unturned, c_unscaled });
+		constexpr size_t c_partlyInView = c_inView + 2;
+		objects.push_back({ { -12.0f, 0.0f, 0.0f }, c_unturned, c_unscaled });
+		objects.push_back({ { 12.0f, 0.0f, 0.0f }, c_unturned, c_unscaled });
+		constexpr size_t c_belowTop = c_partlyInView + 2;
+		objects.push_back({ { -1.0f, 4.5f, 0.0f }, c_unturned, c_unscaled });
+		objects.push_back({ { 1.0f, 4.5f, 0.0f }, c_unturned, c_unscaled });
+
+		struct Kind
+		{
+			const char* mesh;	// The cube without.
+			Math::Vector3 offset;
+			float scale;
+		};
+		constexpr std::array<Kind, 2> c_kinds = { { { "Tile.mesh", { 0.0f, 0.0f, 0.0f }, 1.0f }, { "", { 0.0f, 1.25f, 0.0f }, 0.5f } } };
+		const TemporaryAssets assets;
+		const TileSubmesh tile = { TileMaterial({ 0.75f, 0.0f, 0.0f }), { { { 0.0f, 0.0f, 0.0f }, { 0.5f, 0.5f } } } };
+		assets.Write("Tile.mesh", Meshes::SaveMesh(TileMesh(std::span(&tile, 1))));
+		const TileSubmesh wallTile = { TileMaterial({ 0.75f, 0.75f, 0.75f }), { { { 0.0f, 0.0f, 0.0f }, { 16.0f, 16.0f } } } };
+		assets.Write("Wall.mesh", Meshes::SaveMesh(TileMesh(std::span(&wallTile, 1))));
+
+		// The game objects of the kinds.
+		const auto build = [&](PictureWorld& picture, bool instanced)
+		{
+			Scene::GameObject& wall = *picture.level->CreateGameObject("Wall");
+			wall.transform.position = { 0.0f, 0.0f, -6.0f };
+			wall.AddComponent<Scene::MeshRenderer>()->mesh = "Wall.mesh";
+			AddWhiteEnvironment(picture).intensity = 0.25f;
+			Scene::GameObject& sun = *picture.level->CreateGameObject("Directional light");
+			sun.transform.rotation = Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 0.0f }, -std::numbers::pi_v<float> / 4.0f);
+			sun.AddComponent<Scene::DirectionalLightComponent>()->castShadows = true;
+			Scene::GameObject& spot = *picture.level->CreateGameObject("Spot light");
+			spot.transform.position = { -2.0f, 0.0f, 0.0f };
+			Scene::SpotLightComponent& spotLight = *spot.AddComponent<Scene::SpotLightComponent>();
+			spotLight.intensity = 10.0f;
+			spotLight.castShadows = true;
+			Scene::GameObject& point = *picture.level->CreateGameObject("Point light");
+			point.transform.position = { 2.5f, 1.0f, -1.5f };
+			Scene::PointLightComponent& pointLight = *point.AddComponent<Scene::PointLightComponent>();
+			pointLight.intensity = 10.0f;
+			pointLight.castShadows = true;
+
+			std::vector<Scene::GameObject*> parents;
+			for (const Kind& kind : c_kinds)
+			{
+				Scene::GameObject& parent = *picture.level->CreateGameObject("Objects");
+				Scene::MeshInstances* const instances = instanced ? parent.AddComponent<Scene::MeshInstances>() : nullptr;
+				if (instanced)
+				{
+					parent.AddComponent<Scene::MeshRenderer>()->mesh = kind.mesh;
+				}
+				for (const Object& object : objects)
+				{
+					const Math::Vector3 position = object.position + kind.offset;
+					const Math::Vector3 scale = object.scale * kind.scale;
+					if (instanced)
+					{
+						instances->positions.push_back(position);
+						instances->rotations.push_back(object.rotation);
+						instances->scales.push_back(scale);
+						continue;
+					}
+					Scene::GameObject& child = *picture.level->CreateGameObject("Object");
+					child.transform.position = position;
+					child.transform.rotation = object.rotation;
+					child.transform.scale = scale;
+					child.transform.SetParent(&parent.transform);
+					child.AddComponent<Scene::MeshRenderer>()->mesh = kind.mesh;
+				}
+				parents.push_back(&parent);
+			}
+			return parents;
+		};
+		const auto place = [](std::span<Scene::GameObject* const> parents, size_t frame)
+		{
+			const float step = static_cast<float>(frame);
+			for (Scene::GameObject* const parent : parents)
+			{
+				parent->transform.position = { 0.25f * step, 0.125f * step, -4.0f };
+				parent->transform.rotation = Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, 0.125f * step);
+				const float scale = frame == 2 ? 0.75f : 1.0f;
+				parent->transform.scale = { scale, scale, scale };
+			}
+		};
+
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, sampleCount, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		PictureWorld instancedPicture(assets, c_size, c_size);
+		const std::vector<Scene::GameObject*> instanced = build(instancedPicture, true);
+		PictureWorld childrenPicture(assets, c_size, c_size);
+		const std::vector<Scene::GameObject*> children = build(childrenPicture, false);
+		const std::vector<std::vector<std::byte>> actual = DrawFrames(device, renderer, instancedPicture, c_frames,
+			[&](size_t frame) { place(instanced, frame); });
+		const std::vector<std::vector<std::byte>> expected = DrawFrames(device, renderer, childrenPicture, c_frames,
+			[&](size_t frame) { place(children, frame); });
+		for (size_t frame = 0; frame < c_frames; frame++)
+		{
+			Check(actual[frame] == expected[frame], std::format("the objects of a MeshInstances draw the picture of child game objects in frame {}, "
+				"with {} samples", frame, sampleCount).c_str());
+		}
+		Check(actual[0] != actual[1] && actual[1] != actual[2] && actual[2] != actual[3], "the objects follow their game object");
+
+		// The first objects of each kind only, fewer from case to case, with or without shadows, or none of them.
+		struct Variant
+		{
+			size_t count;
+			bool castShadows;
+			bool active = true;
+		};
+		const std::array<Variant, 6> cases = { { { objects.size(), false }, { c_belowTop, false }, { c_belowTop, true },
+			{ c_inView, true }, { 0, true }, { 0, true, false } } };
+		place(instanced, 0);
+		const std::vector<std::vector<std::byte>> variants = DrawFrames(device, renderer, instancedPicture, cases.size(), [&](size_t frame)
+		{
+			const Variant& variant = cases[frame];
+			for (Scene::GameObject* const parent : instanced)
+			{
+				Scene::MeshInstances& instances = *parent->GetComponent<Scene::MeshInstances>();
+				instances.positions.resize(variant.count);
+				instances.rotations.resize(variant.count);
+				instances.scales.resize(variant.count);
+				instances.castShadows = variant.castShadows;
+				parent->active = variant.active;
+			}
+		});
+		Check(variants[2] != actual[0], "the objects above the view cast shadows into it");
+		Check(variants[0] == variants[1], "the objects above the view without castShadows change nothing");
+		Check(variants[1] != variants[2], "the objects in view without castShadows cast no shadows");
+		Check(variants[0] != variants[5], "the objects without castShadows draw");
+		Check(variants[3] != variants[2], "the objects partly in view draw");
+		Check(variants[4] == variants[5], "a MeshInstances without objects draws nothing");
+	}
+
+	// A MeshInstances whose arrays differ in length and one with a SkinnedMeshRenderer, whose objects it does not copy, are rejected.
+	void TestMeshInstancesErrors(RHI::Device& device)
+	{
+		const TemporaryAssets assets;
+		const TileSubmesh tile = { TileMaterial({ 0.75f, 0.0f, 0.0f }), { { { 0.0f, 0.0f, 0.0f }, { 0.5f, 0.5f } } } };
+		assets.Write("Tile.mesh", Meshes::SaveMesh(TileMesh(std::span(&tile, 1))));
+		CustomEngine::MeshPass pass(device, c_testTargetFormat, RHI::Format::D32Float, 1, RHI::Format::D32Float, {}, assets.root);
+		Scene::World world;
+		Scene::Level& level = world.AddLevel();
+		const auto rejects = [&](Scene::GameObject& gameObject, std::initializer_list<std::string_view> fragments, const char* expectation)
+		{
+			std::string message;
+			try
+			{
+				Scene::GameObject* const gameObjects[] = { &gameObject };
+				pass.Prepare(gameObjects);
+			}
+			catch (const std::logic_error& error)
+			{
+				message = error.what();
+			}
+			Check(std::ranges::all_of(fragments, [&](std::string_view fragment) { return message.find(fragment) != std::string::npos; }),
+				std::format("{}: \"{}\"", expectation, message).c_str());
+		};
+
+		Scene::GameObject& uneven = *level.CreateGameObject("Uneven");
+		uneven.AddComponent<Scene::MeshRenderer>()->mesh = "Tile.mesh";
+		Scene::MeshInstances& unevenObjects = *uneven.AddComponent<Scene::MeshInstances>();
+		unevenObjects.positions.resize(2);
+		unevenObjects.rotations.resize(2);
+		unevenObjects.scales.resize(1);
+		rejects(uneven, { "\"Uneven\"", "2 positions, 2 rotations and 1 scales" }, "arrays of other lengths are rejected");
+
+		Scene::GameObject& skinned = *level.CreateGameObject("Skinned");
+		skinned.AddComponent<Scene::SkinnedMeshRenderer>();
+		skinned.AddComponent<Scene::MeshInstances>();
+		rejects(skinned, { "\"Skinned\"", "a MeshInstances and a SkinnedMeshRenderer" }, "a MeshInstances with a SkinnedMeshRenderer is rejected");
+	}
+
+	constexpr size_t c_pictureBytesPerPixel = 4 * sizeof(uint16_t);	// RGBA of c_pictureFormat.
+	constexpr float c_degree = std::numbers::pi_v<float> / 180.0f;
+
+	// Writes Alpha.texture and Alpha.json, whose point-filtered frame "ramp" of 4 x 4 white texels has the alphas 1/8, 3/8, 5/8 and
+	// 7/8 from the left.
+	void WriteAlphaSheet(const TemporaryAssets& assets)
+	{
+		constexpr uint32_t c_side = 4;
+		constexpr std::array<uint8_t, c_side> c_alphas = { 32, 96, 160, 224 };
+		Sprites::Image image = { c_side, c_side, {} };
+		for (uint32_t y = 0; y < c_side; y++)
+		{
+			for (const uint8_t alpha : c_alphas)
+			{
+				// Premultiplied, as Textures::TextureUse::Color takes images with transparent pixels.
+				image.pixels.insert(image.pixels.end(), { std::byte{ alpha }, std::byte{ alpha }, std::byte{ alpha }, std::byte{ alpha } });
+			}
+		}
+		assets.Write("Alpha.texture", Textures::SaveTexture(Textures::BuildTexture(std::span(&image, 1), Textures::TextureUse::Color)));
+		assets.WriteText("Alpha.json", R"({ "format": "CustomEngine.SpriteSheet", "version": 1, "image": "Alpha.texture", "filter": "point",
+  "frames": [{ "name": "ramp", "x": 0, "y": 0, "width": 4, "height": 4, "pivot": [0, 0] }] })");
+	}
+
+	// What one image of things that images of one each show, none over another, shows: at each pixel what the only image that
+	// differs there from the image without any shows, or that image. Counts the pixels where more of them differ.
+	std::vector<std::byte> Composite(std::span<const std::vector<std::byte>> singles, const std::vector<std::byte>& empty, size_t pixelSize,
+		size_t& overlaps)
+	{
+		std::vector<std::byte> composite = empty;
+		overlaps = 0;
+		for (size_t pixel = 0; pixel < empty.size(); pixel += pixelSize)
+		{
+			size_t drawn = 0;
+			for (const std::vector<std::byte>& single : singles)
+			{
+				if (!std::equal(single.begin() + pixel, single.begin() + pixel + pixelSize, empty.begin() + pixel))
+				{
+					std::copy_n(single.begin() + pixel, pixelSize, composite.begin() + pixel);
+					drawn++;
+				}
+			}
+			overlaps += drawn > 1 ? 1 : 0;
+		}
+		return composite;
+	}
+
+	// The linear color of a pixel of an image of c_pictureFormat.
+	Color3 PictureColor(std::span<const std::byte> image, uint32_t width, uint32_t x, uint32_t y)
+	{
+		std::array<uint16_t, 3> halves = {};
+		std::memcpy(halves.data(), image.data() + (size_t{ y } * width + x) * c_pictureBytesPerPixel, sizeof(halves));
+		return { Environments::FromHalf(halves[0]), Environments::FromHalf(halves[1]), Environments::FromHalf(halves[2]) };
+	}
+
+	// Opaque and translucent world sprites of sheets with a slice for each frame and with all frames in one, of other frames, colors,
+	// filters and alpha cutoffs, side by side in the order of the world: drawn in one frame they show what each shows alone.
+	void TestWorldSpriteValues(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr uint32_t c_width = 160;
+		constexpr uint32_t c_height = 120;
+		// At 2 m the picture is 2.8 m high and 3.7 m wide, with cells of 0.9 m for sprites up to 0.5 m.
+		constexpr float c_distance = 2.0f;
+		constexpr float c_left = -1.75f;
+		constexpr float c_top = 1.3f;
+		constexpr float c_cell = 0.9f;
+		constexpr size_t c_columns = 4;
+		constexpr Math::Vector4 c_white = { 1.0f, 1.0f, 1.0f, 1.0f };
+		struct Kind
+		{
+			const char* sheet;
+			const char* frame;
+			float pixelsPerUnit;
+			Math::Vector4 color;
+			float alphaCutoff;
+			bool translucent;
+		};
+		constexpr std::array<Kind, 11> c_kinds = { {
+			{ "Sheet.json", "red", 32.0f, c_white, 0.5f, false },
+			{ "Sheet.json", "blue", 32.0f, { 1.0f, 1.0f, 1.0f, 0.5f }, 0.5f, true },
+			{ "Sheet.json", "split", 12.0f, { 1.0f, 0.5f, 0.5f, 1.0f }, 0.5f, false },
+			{ "White.json", "corner", 16.0f, { 1.0f, 0.0f, 1.0f, 0.6f }, 0.5f, true },
+			{ "Png.json", "blue", 32.0f, c_white, 0.5f, false },
+			{ "Alpha.json", "ramp", 8.0f, c_white, 0.5f, true },
+			{ "Png.json", "green", 12.0f, { 0.5f, 1.0f, 1.0f, 1.0f }, 0.5f, false },
+			{ "Png.json", "split", 12.0f, { 1.0f, 1.0f, 1.0f, 0.8f }, 0.5f, true },
+			{ "White.json", "corner", 16.0f, { 1.0f, 1.0f, 0.0f, 1.0f }, 0.5f, false },
+			{ "Alpha.json", "ramp", 8.0f, c_white, 0.5f, false },
+			{ "Alpha.json", "ramp", 8.0f, { 0.0f, 1.0f, 0.0f, 1.0f }, 0.25f, false } } };
+		constexpr size_t c_higherCutoff = 9;
+		constexpr size_t c_lowerCutoff = 10;
+
+		const TemporaryAssets assets;
+		WriteSheet(assets);
+		WriteAlphaSheet(assets);
+		PictureWorld picture(assets, c_width, c_height);
+		std::vector<Scene::GameObject*> gameObjects;
+		for (size_t i = 0; i < c_kinds.size(); i++)
+		{
+			const Kind& kind = c_kinds[i];
+			Scene::GameObject& gameObject = *picture.level->CreateGameObject("Sprite");
+			gameObject.transform.position = { c_left + c_cell * static_cast<float>(i % c_columns), c_top - c_cell * static_cast<float>(i / c_columns),
+				-c_distance };
+			Sprites::SpriteRenderer& sprite = *gameObject.AddComponent<Sprites::SpriteRenderer>();
+			sprite.sheet = kind.sheet;
+			sprite.frame = kind.frame;
+			sprite.pixelsPerUnit = kind.pixelsPerUnit;
+			sprite.color = kind.color;
+			sprite.alphaCutoff = kind.alphaCutoff;
+			sprite.translucent = kind.translucent;
+			gameObjects.push_back(&gameObject);
+		}
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, sampleCount, assets.root, {});
+		renderer.SetOutputSize(c_width, c_height, c_width, c_height);
+		// The first frame draws all of them, the next ones each alone, and the last one none.
+		const std::vector<std::vector<std::byte>> images = DrawFrames(device, renderer, picture, c_kinds.size() + 2, [&](size_t frame)
+		{
+			for (size_t i = 0; i < gameObjects.size(); i++)
+			{
+				gameObjects[i]->active = frame == 0 || frame == i + 1;
+			}
+		});
+		const std::span<const std::vector<std::byte>> singles(images.begin() + 1, c_kinds.size());
+		const auto pixelsOf = [&](size_t kind)
+		{
+			return CountDifferentPixels(singles[kind], images.back()).first;
+		};
+		const size_t shown = std::ranges::count_if(singles, [&](const std::vector<std::byte>& single) { return single != images.back(); });
+		size_t overlaps = 0;
+		const std::vector<std::byte> composite = Composite(singles, images.back(), c_pictureBytesPerPixel, overlaps);
+		Check(shown == c_kinds.size() && overlaps == 0, std::format("with {} samples each of {} sprites shows alone, {} of them, and none "
+			"covers a pixel of another: {} pixels", sampleCount, c_kinds.size(), shown, overlaps).c_str());
+		Check(pixelsOf(c_lowerCutoff) > pixelsOf(c_higherCutoff), std::format("with {} samples a lower alpha cutoff keeps more of the "
+			"frame: {} pixels, {} with the higher one", sampleCount, pixelsOf(c_lowerCutoff), pixelsOf(c_higherCutoff)).c_str());
+		Check(images[0] == composite, std::format("with {} samples {} sprites drawn at once show what each shows alone", sampleCount,
+			c_kinds.size()).c_str());
+	}
+
+	// Translucent sprites draw from the farthest to the nearest whatever their order in the world, in that order at the same
+	// distance, the same in each frame, and the same with many others out of view among them.
+	void TestTranslucentSpriteOrder(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 128;
+		constexpr uint32_t c_center = c_size / 2;
+		constexpr size_t c_frames = 4;
+		constexpr size_t c_hidden = 3000;
+		constexpr float c_alpha = 0.6f;
+		constexpr Math::Vector4 c_red = { 1.0f, 0.0f, 0.0f, c_alpha };
+		constexpr Math::Vector4 c_green = { 0.0f, 1.0f, 0.0f, c_alpha };
+		constexpr Math::Vector4 c_blue = { 0.0f, 0.0f, 1.0f, c_alpha };
+		constexpr PictureWorld::Rect c_square = { 32.0f, 32.0f, 96.0f, 96.0f };
+		constexpr PictureWorld::Rect c_left = { 16.0f, 32.0f, 80.0f, 96.0f };
+		constexpr PictureWorld::Rect c_right = { 48.0f, 32.0f, 112.0f, 96.0f };
+		// Left of the view, 1,000 pixels away.
+		constexpr PictureWorld::Rect c_hiddenRect = { -1000.0f, 32.0f, -936.0f, 96.0f };
+		constexpr float c_nearest = 0.5f;
+		constexpr float c_farthest = 4.0f;
+		constexpr size_t c_hiddenDistances = 64;
+		struct Square
+		{
+			PictureWorld::Rect rect;
+			float distance;
+			Math::Vector4 color;
+		};
+
+		const TemporaryAssets assets;
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, 1, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		// The squares in the order of the world, with or without hidden ones before each, at distances among theirs so that they sort
+		// between them.
+		const auto draw = [&](std::initializer_list<Square> squares, bool hidden, size_t frames)
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			size_t next = 0;
+			for (const Square& square : squares)
+			{
+				for (size_t i = 0; hidden && i < c_hidden / squares.size(); i++)
+				{
+					const float distance = c_nearest + (c_farthest - c_nearest) * static_cast<float>(next++ % c_hiddenDistances) / c_hiddenDistances;
+					picture.AddSprite(c_hiddenRect, { 1.0f, 1.0f, 1.0f, 0.5f }, distance);
+				}
+				picture.AddSprite(square.rect, square.color, square.distance);
+			}
+			return DrawFrames(device, renderer, picture, frames, [](size_t) {});
+		};
+		const auto center = [&](const std::vector<std::byte>& image) { return PictureColor(image, c_size, c_center, c_center); };
+
+		const std::vector<std::byte> sorted = draw({ { c_square, 3.0f, c_blue }, { c_square, 2.0f, c_green }, { c_square, 1.0f, c_red } }, false, 1)[0];
+		const std::vector<std::vector<std::byte>> shuffled = draw({ { c_square, 2.0f, c_green }, { c_square, 1.0f, c_red }, { c_square, 3.0f, c_blue } },
+			true, c_frames);
+		const Color3 color = center(sorted);
+		Check(color[0] > color[1] && color[1] > color[2], std::format("translucent sprites draw from the farthest to the nearest: "
+			"{:.3f}, {:.3f}, {:.3f} where red is nearest and blue farthest", color[0], color[1], color[2]).c_str());
+		const size_t wrong = std::ranges::count_if(shuffled, [&](const std::vector<std::byte>& image) { return image != sorted; });
+		Check(wrong == 0, std::format("translucent sprites in another order of the world, with {} out of view among them, draw the same "
+			"in each frame: {} of {} frames differ", c_hidden, wrong, c_frames).c_str());
+
+		const Color3 greenLast = center(draw({ { c_left, 2.0f, c_red }, { c_right, 2.0f, c_green } }, false, 1)[0]);
+		const Color3 redLast = center(draw({ { c_right, 2.0f, c_green }, { c_left, 2.0f, c_red } }, false, 1)[0]);
+		Check(greenLast[1] > greenLast[0] && redLast[0] > redLast[1], std::format("translucent sprites at the same distance draw in the "
+			"order of the world: red {:.3f} and green {:.3f} with green last, red {:.3f} and green {:.3f} with red last", greenLast[0],
+			greenLast[1], redLast[0], redLast[1]).c_str());
+	}
+
+	// The pixels where two pictures differ although the first has nearly its color at the pixels around: no side of anything, which
+	// rounding can move by a pixel, is near.
+	size_t DifferentInside(const ColorImage& reference, const ColorImage& image)
+	{
+		constexpr double c_nearly = 0.02;
+		size_t different = 0;
+		for (int y = 0; y < reference.height; y++)
+		{
+			for (int x = 0; x < reference.width; x++)
+			{
+				const Color3& expected = reference.At(x, y);
+				bool inside = true;
+				for (int row = y - 1; row <= y + 1; row++)
+				{
+					for (int column = x - 1; column <= x + 1; column++)
+					{
+						for (size_t channel = 0; channel < expected.size(); channel++)
+						{
+							inside = inside && std::abs(reference.At(column, row)[channel] - expected[channel]) <= c_nearly;
+						}
+					}
+				}
+				different += inside && image.At(x, y) != expected ? 1 : 0;
+			}
+		}
+		return different;
+	}
+
+	// The largest difference between the elements of two matrices.
+	float MatrixDifference(const Math::Matrix4x4& a, const Math::Matrix4x4& b)
+	{
+		float largest = 0.0f;
+		for (int row = 0; row < 4; row++)
+		{
+			for (int column = 0; column < 4; column++)
+			{
+				largest = std::max(largest, std::abs(a.m[row][column] - b.m[row][column]));
+			}
+		}
+		return largest;
+	}
+
+	// Billboards whose parent is turned and scaled, under a turned camera, opaque and translucent, draw as sprites that are not
+	// billboards with the world matrix that Sprites::Billboard gives them.
+	void TestBillboardSprites(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 128;
+		constexpr float c_matrixTolerance = 1e-5f;
+		constexpr Math::Vector3 c_cameraPosition = { 1.0f, 0.5f, 2.0f };
+		constexpr float c_distance = 4.0f;
+		struct Billboard
+		{
+			Math::Vector3 position;
+			Math::Quaternion rotation;
+			Math::Vector3 scale;
+			Math::Vector4 color;
+		};
+		const Math::Quaternion cameraRotation = Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 0.0f }, -15.0f * c_degree) *
+			Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, 25.0f * c_degree);
+		const Math::Quaternion parentRotation = Math::QuaternionFromAxisAngle({ 1.0f, 1.0f, 0.0f }, 40.0f * c_degree);
+		constexpr Math::Vector3 c_parentScale = { 1.5f, 0.5f, 2.0f };
+		const std::array<Billboard, 2> billboards = { {
+			{ { -0.4f, 0.2f, 0.3f }, Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, 30.0f * c_degree), { 0.5f, 1.5f, 1.0f },
+				{ 1.0f, 0.6f, 0.2f, 1.0f } },
+			{ { 0.5f, -0.3f, -0.2f }, { 0.0f, 0.0f, 0.0f, 1.0f }, { 1.0f, 1.0f, 1.0f }, { 0.2f, 0.6f, 1.0f, 0.6f } } } };
+		const Math::Vector3 forward = Math::TransformDirection({ 0.0f, 0.0f, -1.0f }, Math::ToMatrix(cameraRotation));
+
+		const TemporaryAssets assets;
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, 1, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		const auto draw = [&](bool reference, bool billboard)
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			picture.camera->transform.position = c_cameraPosition;
+			picture.camera->transform.rotation = cameraRotation;
+			Scene::GameObject& parent = *picture.level->CreateGameObject("Parent");
+			parent.transform.position = c_cameraPosition + forward * c_distance;
+			parent.transform.rotation = parentRotation;
+			parent.transform.scale = c_parentScale;
+			for (const Billboard& each : billboards)
+			{
+				Scene::GameObject& gameObject = *picture.level->CreateGameObject("Billboard");
+				gameObject.transform.position = each.position;
+				gameObject.transform.rotation = each.rotation;
+				gameObject.transform.scale = each.scale;
+				gameObject.transform.SetParent(&parent.transform);
+				if (reference)
+				{
+					const Math::Matrix4x4 world = gameObject.transform.GetWorldMatrix();
+					const auto row = [&](int index) { return Math::Vector3{ world.m[index][0], world.m[index][1], world.m[index][2] }; };
+					gameObject.transform.SetParent(nullptr);
+					gameObject.transform.position = row(3);
+					gameObject.transform.rotation = cameraRotation;
+					gameObject.transform.scale = { Math::Length(row(0)), Math::Length(row(1)), Math::Length(row(2)) };
+					const float difference = MatrixDifference(gameObject.transform.GetWorldMatrix(), Sprites::Billboard(world,
+						Math::ToMatrix(cameraRotation)));
+					Check(difference <= c_matrixTolerance, std::format("the sprite to compare with has the world matrix of Sprites::Billboard: "
+						"elements differ by {}", difference).c_str());
+				}
+				Sprites::SpriteRenderer& sprite = *gameObject.AddComponent<Sprites::SpriteRenderer>();
+				sprite.sheet = "White.json";
+				sprite.frame = "center";
+				sprite.pixelsPerUnit = 8.0f;	// 1 x 1 m.
+				sprite.color = each.color;
+				sprite.translucent = each.color.w < 1.0f;
+				sprite.billboard = billboard;
+			}
+			return DrawPicture(device, renderer, picture);
+		};
+		const ColorImage drawn = draw(false, true);
+		const ColorImage expected = draw(true, false);
+		const ColorImage turned = draw(false, false);
+		const size_t inside = DifferentInside(expected, drawn);
+		Check(inside == 0, std::format("billboards draw where Sprites::Billboard puts them: {} pixels away from the sides differ", inside).c_str());
+		Check(DifferentInside(expected, turned) > 0, "the parent turns sprites that are not billboards elsewhere");
+	}
+
+	// Billboards above the view of the camera cast their shadows into it turned toward a directional, a spot and a point light as
+	// Sprites::ShadowBillboardRotation turns them, and edge on to a light straight above. Sprites cast the shadow of the part of
+	// their frame that does not cut out, and translucent ones none.
+	void TestSpriteShadows(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 128;
+		constexpr float c_matrixTolerance = 1e-5f;
+		constexpr size_t c_minShadowPixels = 20;
+		constexpr Math::Vector3 c_cameraPosition = { 0.0f, 2.0f, 0.0f };
+		constexpr Math::Vector3 c_groundPosition = { 0.0f, -1.0f, -12.0f };
+		constexpr Math::Vector3 c_groundScale = { 30.0f, 0.2f, 30.0f };
+		// The top of the view 10.5 m away is 2 + 10.5 tan 35 degrees = 9.4 m high, below the sprite also when it is turned.
+		constexpr Math::Vector3 c_casterPosition = { 0.0f, 12.5f, -12.0f };
+		constexpr Math::Vector3 c_casterScale = { 1.5f, 1.0f, 1.0f };	// 3 x 2 m.
+		constexpr float c_lightRange = 40.0f;
+		constexpr float c_lightIntensity = 300.0f;
+		enum class LightKind
+		{
+			Directional,
+			Spot,
+			Point,
+		};
+		struct Light
+		{
+			const char* name;
+			LightKind kind;
+			Math::Vector3 position;
+		};
+		constexpr std::array<Light, 4> c_lights = { { { "a directional light", LightKind::Directional, {} },
+			{ "a spot light", LightKind::Spot, { 2.0f, 19.0f, -12.0f } }, { "a point light", LightKind::Point, { 2.0f, 19.0f, -12.0f } },
+			{ "a point light straight above", LightKind::Point, { 0.0f, 19.0f, -12.0f } } } };
+		// Down, toward the camera and from the side, so that the sprite turns and its shadow falls near the camera.
+		const Math::Quaternion sunRotation = Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 0.0f }, -65.0f * c_degree) *
+			Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, 150.0f * c_degree);
+		const Math::Quaternion downRotation = Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 0.0f }, -90.0f * c_degree);
+		constexpr Math::Vector4 c_white = { 1.0f, 1.0f, 1.0f, 1.0f };
+		struct Caster
+		{
+			const char* sheet = nullptr;	// None without.
+			const char* frame = "center";
+			float pixelsPerUnit = 4.0f;		// 2 x 2 m for White.json, which the scale makes 3 x 2 m.
+			Math::Vector4 color = c_white;
+			float alphaCutoff = 0.5f;
+			bool billboard = true;
+			std::optional<Math::Quaternion> rotation;
+		};
+
+		const TemporaryAssets assets;
+		WriteAlphaSheet(assets);
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, 1, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		const auto draw = [&](const Light& light, const Caster& caster)
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			picture.camera->transform.position = c_cameraPosition;
+			Scene::GameObject& ground = *picture.level->CreateGameObject("Ground");
+			ground.transform.position = c_groundPosition;
+			ground.transform.scale = c_groundScale;
+			ground.AddComponent<Scene::MeshRenderer>();
+			Scene::GameObject& lightObject = *picture.level->CreateGameObject("Light");
+			lightObject.transform.position = light.position;
+			if (light.kind == LightKind::Directional)
+			{
+				lightObject.transform.rotation = sunRotation;
+				lightObject.AddComponent<Scene::DirectionalLightComponent>()->castShadows = true;
+			}
+			else if (light.kind == LightKind::Spot)
+			{
+				lightObject.transform.rotation = downRotation;
+				Scene::SpotLightComponent& component = *lightObject.AddComponent<Scene::SpotLightComponent>();
+				component.range = c_lightRange;
+				component.intensity = c_lightIntensity;
+				component.castShadows = true;
+			}
+			else
+			{
+				Scene::PointLightComponent& component = *lightObject.AddComponent<Scene::PointLightComponent>();
+				component.range = c_lightRange;
+				component.intensity = c_lightIntensity;
+				component.castShadows = true;
+			}
+			if (caster.sheet != nullptr)
+			{
+				Scene::GameObject& gameObject = *picture.level->CreateGameObject("Caster");
+				gameObject.transform.position = c_casterPosition;
+				gameObject.transform.rotation = caster.rotation.value_or(Math::Quaternion{ 0.0f, 0.0f, 0.0f, 1.0f });
+				gameObject.transform.scale = c_casterScale;
+				Sprites::SpriteRenderer& sprite = *gameObject.AddComponent<Sprites::SpriteRenderer>();
+				sprite.sheet = caster.sheet;
+				sprite.frame = caster.frame;
+				sprite.pixelsPerUnit = caster.pixelsPerUnit;
+				sprite.color = caster.color;
+				sprite.alphaCutoff = caster.alphaCutoff;
+				sprite.translucent = caster.color.w < 1.0f;
+				sprite.billboard = caster.billboard;
+			}
+			return DrawPicture(device, renderer, picture);
+		};
+		// The pixels that differ from the picture without the sprite, and how many of them are darker.
+		const auto shadow = [](const ColorImage& image, const ColorImage& unshadowed)
+		{
+			std::pair<size_t, size_t> pixels = {};
+			for (size_t i = 0; i < image.colors.size(); i++)
+			{
+				const Color3& color = image.colors[i];
+				const Color3& without = unshadowed.colors[i];
+				pixels.first += color != without ? 1 : 0;
+				pixels.second += color[0] + color[1] + color[2] < without[0] + without[1] + without[2] ? 1 : 0;
+			}
+			return pixels;
+		};
+
+		for (const Light& light : c_lights)
+		{
+			// Toward the light with w 0, or its position with w 1, as the shadow views of the renderer have it.
+			const Math::Vector3 toward = light.kind == LightKind::Directional ?
+				Math::TransformDirection({ 0.0f, 0.0f, -1.0f }, Math::ToMatrix(sunRotation)) * -1.0f : light.position;
+			const Math::Vector4 lightVector = { toward.x, toward.y, toward.z, light.kind == LightKind::Directional ? 0.0f : 1.0f };
+			const float angle = std::atan2(lightVector.x - lightVector.w * c_casterPosition.x, lightVector.z - lightVector.w * c_casterPosition.z);
+			const Math::Quaternion turn = Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, angle);
+			const float difference = MatrixDifference(Math::ToMatrix(turn), Sprites::ShadowBillboardRotation(c_casterPosition, lightVector));
+			Check(difference <= c_matrixTolerance, std::format("with {} the sprite to compare with has the rotation of "
+				"Sprites::ShadowBillboardRotation: elements differ by {}", light.name, difference).c_str());
+
+			const ColorImage unshadowed = draw(light, {});
+			const ColorImage billboard = draw(light, { .sheet = "White.json" });
+			const ColorImage expected = draw(light, { .sheet = "White.json", .billboard = false, .rotation = turn });
+			const ColorImage unturned = draw(light, { .sheet = "White.json", .billboard = false });
+			const auto [different, darker] = shadow(billboard, unshadowed);
+			const size_t inside = DifferentInside(expected, billboard);
+			if (light.position.x == c_casterPosition.x && light.position.z == c_casterPosition.z && light.kind != LightKind::Directional)
+			{
+				Check(different == 0 && shadow(expected, unshadowed).first == 0, std::format("with {} a billboard is edge on and casts no "
+					"shadow: {} pixels differ", light.name, different).c_str());
+				continue;
+			}
+			Check(different >= c_minShadowPixels && darker == different, std::format("with {} a billboard above the view casts its shadow "
+				"into it: {} pixels differ, {} darker", light.name, different, darker).c_str());
+			Check(inside == 0, std::format("with {} a billboard casts the shadow of the sprite that Sprites::ShadowBillboardRotation turns: {} "
+				"pixels away from the sides differ", light.name, inside).c_str());
+			Check(DifferentInside(expected, unturned) > 0, std::format("with {} the shadow of the sprite that is not turned differs", light.name).c_str());
+		}
+
+		// The spot light casts shadows larger than the sprites.
+		const Light& spot = c_lights[1];
+		const ColorImage unshadowed = draw(spot, {});
+		// Frames of 2 x 2 m, which the scale makes 3 x 2 m.
+		const size_t threeColumns = shadow(draw(spot, { .sheet = "Alpha.json", .frame = "ramp", .pixelsPerUnit = 2.0f, .alphaCutoff = 0.25f }),
+			unshadowed).second;
+		const size_t oneColumn = shadow(draw(spot, { .sheet = "Alpha.json", .frame = "ramp", .pixelsPerUnit = 2.0f, .alphaCutoff = 0.75f }),
+			unshadowed).second;
+		Check(oneColumn > 0 && oneColumn < threeColumns, std::format("a sprite casts the shadow of the part of its frame that does not "
+			"cut out: {} darker pixels for 1 column of 4, {} for 3", oneColumn, threeColumns).c_str());
+		const size_t translucent = shadow(draw(spot, { .sheet = "White.json", .color = { 1.0f, 1.0f, 1.0f, 0.6f } }), unshadowed).first;
+		Check(translucent == 0, std::format("a translucent sprite casts no shadow: {} pixels differ", translucent).c_str());
+	}
+
+	// Frames with no world sprites, only opaque ones, only translucent ones, and more and fewer from frame to frame: each shows
+	// what another frame with the same sprites shows, also the first one of a renderer. Screen sprites draw over them, larger orders
+	// over smaller ones and equal orders in the order of the world.
+	void TestSpriteCounts(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 128;
+		constexpr uint32_t c_cell = 8;			// Pixels, for sprites of 6 x 6.
+		constexpr uint32_t c_columns = c_size / c_cell;
+		constexpr uint32_t c_each = 64;			// Opaque and translucent sprites, the ones after the others in the order of the world.
+		constexpr float c_distance = 0.5f;
+		constexpr float c_distanceStep = 0.125f;
+		constexpr uint32_t c_distanceSteps = 7;
+		struct Counts
+		{
+			uint32_t opaque;
+			uint32_t translucent;
+		};
+		constexpr std::array<Counts, 7> c_counts = { { { 0, 0 }, { c_each, 0 }, { 0, c_each }, { 3, 2 }, { c_each, c_each }, { 1, 0 }, { 0, 1 } } };
+		constexpr size_t c_all = 4;		// The index of the counts with all sprites.
+		// 32 x 32 pixels each: the second one over the first, the third one under both.
+		struct Screen
+		{
+			Math::Vector2 position;
+			Math::Vector4 color;
+			int32_t order;
+		};
+		constexpr std::array<Screen, 3> c_screen = { { { { 40.0f, 8.0f }, { 1.0f, 0.0f, 0.0f, 1.0f }, 1 },
+			{ { 56.0f, 24.0f }, { 0.0f, 1.0f, 0.0f, 1.0f }, 1 }, { { 48.0f, 16.0f }, { 0.0f, 0.0f, 1.0f, 1.0f }, 0 } } };
+		constexpr float c_screenScale = 4.0f;	// Of the frame of 8 x 8 pixels.
+		struct Probe
+		{
+			uint32_t x;
+			uint32_t y;
+			size_t channel;
+		};
+		// Where all three are, the first and the third, the second and the third, and only the third, with the channel of the color on top.
+		constexpr std::array<Probe, 4> c_probes = { { { 60, 28, 1 }, { 50, 20, 0 }, { 76, 44, 1 }, { 76, 20, 2 } } };
+
+		const TemporaryAssets assets;
+		PictureWorld picture(assets, c_size, c_size);
+		std::array<std::vector<Scene::GameObject*>, 2> sprites;		// Opaque, translucent.
+		for (uint32_t i = 0; i < 2 * c_each; i++)
+		{
+			const float left = static_cast<float>(i % c_columns * c_cell + 1);
+			const float top = static_cast<float>(i / c_columns * c_cell + 1);
+			const bool translucent = i >= c_each;
+			const Math::Vector4 color = { static_cast<float>(i % 3 == 0), static_cast<float>(i % 3 == 1), static_cast<float>(i % 3 == 2),
+				translucent ? 0.5f : 1.0f };
+			sprites[translucent].push_back(&picture.AddSprite({ left, top, left + c_cell - 2.0f, top + c_cell - 2.0f }, color,
+				c_distance + c_distanceStep * static_cast<float>(i % c_distanceSteps)));
+		}
+		for (const Screen& each : c_screen)
+		{
+			Sprites::ScreenSprite& sprite = *picture.level->CreateGameObject("Screen sprite")->AddComponent<Sprites::ScreenSprite>();
+			sprite.sheet = "White.json";
+			sprite.frame = "corner";
+			sprite.position = each.position;
+			sprite.scale = c_screenScale;
+			sprite.color = each.color;
+			sprite.order = each.order;
+		}
+		const auto activate = [&](const Counts& counts)
+		{
+			for (uint32_t i = 0; i < c_each; i++)
+			{
+				sprites[0][i]->active = i < counts.opaque;
+				sprites[1][i]->active = i < counts.translucent;
+			}
+		};
+
+		// The counts and then the same backward.
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, 1, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		const size_t frames = 2 * c_counts.size();
+		const std::vector<std::vector<std::byte>> images = DrawFrames(device, renderer, picture, frames, [&](size_t frame)
+		{
+			activate(c_counts[std::min(frame, frames - 1 - frame)]);
+		});
+		CustomEngine::WorldRenderer first(device, c_pictureFormat, 1, assets.root, {});
+		first.SetOutputSize(c_size, c_size, c_size, c_size);
+		const std::vector<std::byte> all = DrawFrames(device, first, picture, 1, [&](size_t) { activate(c_counts[c_all]); })[0];
+
+		size_t wrong = 0;
+		for (size_t i = 0; i < c_counts.size(); i++)
+		{
+			wrong += images[i] == images[frames - 1 - i] ? 0 : 1;
+		}
+		Check(wrong == 0 && images[c_all] == all, std::format("frames with as many sprites show the same, also the first frame of a renderer: "
+			"{} of {} differ", wrong, c_counts.size()).c_str());
+		Check(images[1] != images[0] && images[2] != images[0] && images[2] != images[1] && images[c_all] != images[1] &&
+			images[c_all] != images[2], "the frames show their opaque and translucent sprites");
+		size_t covered = 0;
+		for (const Probe& probe : c_probes)
+		{
+			const Color3 color = PictureColor(images[c_all], c_size, probe.x, probe.y);
+			covered += color[probe.channel] > color[(probe.channel + 1) % 3] && color[probe.channel] > color[(probe.channel + 2) % 3] ? 0 : 1;
+		}
+		Check(covered == 0, std::format("screen sprites draw over world sprites by their orders and then in the order of the world: {} of "
+			"{} pixels show another one", covered, c_probes.size()).c_str());
+	}
+
 	// Sheets whose frames are not the slices of their texture, loaded outside of a frame.
 	void TestSheetErrors(RHI::Device& device)
 	{
@@ -6578,6 +8119,7 @@ int main()
 		TestComputeWrite(*device);
 		TestDispatchBarriers(*device);
 		TestComputeToMesh(*device);
+		TestDispatchMeshIndirect(*device);
 		TestDepthRead(*device);
 		TestMultisampleArguments(*device);
 		TestRenderTexture(*device, 1);
@@ -6611,6 +8153,21 @@ int main()
 			TestRendererShadowCulling(*device, renderer);
 			TestAddedTexture(*device, renderer);
 		}
+		TestInstanceCulling(*device);
+		TestInstancedMeshes(*device, 1);
+		TestInstancedMeshes(*device, RHI::c_multisampleCount);
+		TestInstancedCubes(*device);
+		TestInstancedCubeOrder(*device);
+		TestInstancedMeshlets(*device);
+		TestMeshInstancesPicture(*device, 1);
+		TestMeshInstancesPicture(*device, RHI::c_multisampleCount);
+		TestMeshInstancesErrors(*device);
+		TestWorldSpriteValues(*device, 1);
+		TestWorldSpriteValues(*device, RHI::c_multisampleCount);
+		TestTranslucentSpriteOrder(*device);
+		TestBillboardSprites(*device);
+		TestSpriteShadows(*device);
+		TestSpriteCounts(*device);
 		TestMeshTextures(*device);
 		TestSheetSlices(*device);
 		TestSheetSprites(*device);

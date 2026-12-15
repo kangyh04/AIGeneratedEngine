@@ -35,7 +35,7 @@
 | ↳ 뒤의 프레임이 배리어 없이 읽는 것 | `ExecuteCommandLists`가 끝나면 전체 동기화와 캐시 비우기가 일어나고, 다음 호출에서 버퍼는 배리어 없이 쓸 수 있다 | 업로드 커맨드 끝에 복사에서 태스크·메시·프래그먼트 셰이더 읽기로 가는 배리어를 넣는다 **[추론]** | EB(Barrier-Free Access) |
 | ↳ `stride` | 필요하다. `StructureByteStride`가 셰이더 구조체의 크기와 같아야 한다 | 쓰지 않는다. 원소 간격은 SPIR-V의 `ArrayStride`에 들어 있다 | 위와 같음 |
 | `CreatePerFrameBuffer` | 업로드 힙 하나에 진행 중인 프레임 수만큼 사본(원소 `count`개씩)을 이어 두고 계속 매핑해 둔다. 사본마다 `FirstElement` = 프레임 × `count`, `NumElements` = `count`인 SRV가 있다 | host visible·coherent 메모리에 같은 구조로 둔다. 사본의 시작은 `minStorageBufferOffsetAlignment`(최대 256)에 맞추고, 사본마다 범위가 원소 크기 × `count`인 storage buffer 디스크립터를 둔다 | V/limits.html |
-| `CreateWritableBuffer` | 기본 힙 버퍼(`ALLOW_UNORDERED_ACCESS`), 구조체 SRV, 카운터 없는 구조체 UAV(`pCounterResource` null, `CounterOffsetInBytes` 0). 데이터가 없으면 0을 업로드한다(커밋된 자원의 0 초기화는 보장되지 않는다) | 디바이스 로컬 `VkBuffer`(storage buffer·transfer dst 용도). 두 번호 모두 storage buffer 디스크립터. 스테이징 버퍼에서 복사(`CreateBuffer`와 같다) | L/api/d3d12/nf-d3d12-id3d12device-createunorderedaccessview, L/api/d3d12/ne-d3d12-d3d12_heap_flags(`CREATE_NOT_ZEROED`) |
+| `CreateWritableBuffer` | 기본 힙 버퍼(`ALLOW_UNORDERED_ACCESS`), 구조체 SRV, 카운터 없는 구조체 UAV(`pCounterResource` null, `CounterOffsetInBytes` 0). 데이터가 없으면 0을 업로드한다(커밋된 자원의 0 초기화는 보장되지 않는다) | 디바이스 로컬 `VkBuffer`(storage buffer·transfer dst·indirect buffer 용도. indirect는 `DispatchMeshIndirect`가 읽기 위해). 두 번호 모두 storage buffer 디스크립터. 스테이징 버퍼에서 복사(`CreateBuffer`와 같다) | L/api/d3d12/nf-d3d12-id3d12device-createunorderedaccessview, L/api/d3d12/ne-d3d12-d3d12_heap_flags(`CREATE_NOT_ZEROED`), R/vkCmdDrawMeshTasksIndirectEXT.html(VUID 02709) |
 | ↳ 크기 | `c_maxWritableBufferSize` 2^27(리소스 하나 128MB 보장 안) | `maxStorageBufferRange` 최소 2^27 | V/limits.html |
 | `CreateComputePipeline` | `CreateComputePipelineState`(`NodeMask` 0, `CachedPSO` 없음). 루트 시그니처는 그래픽과 같은 것 | `vkCreateComputePipelines`. 파이프라인 레이아웃은 그래픽과 같은 것(푸시 상수 범위의 단계에 컴퓨트 추가) | L/api/d3d12/ns-d3d12-d3d12_compute_pipeline_state_desc, R/vkCmdPushConstants.html(VUID 01795, 01796) |
 | ↳ 그룹 한도 | RHI는 Vulkan 최소 보장을 따른다 | `maxComputeWorkGroupInvocations` 128, `maxComputeSharedMemorySize` 16384 | V/limits.html(Required Limits) |
@@ -115,6 +115,7 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 | `SetPipeline` | `SetPipelineState` | `vkCmdBindPipeline` | — |
 | `SetDrawConstants` | `SetGraphicsRoot32BitConstants`. 루트 파라미터의 가시성은 `D3D12_SHADER_VISIBILITY_ALL` | `vkCmdPushConstants`. 범위와 호출의 단계를 모두 태스크·메시·프래그먼트로 한다. 호출은 겹치는 범위의 단계를 빠짐없이 적어야 한다 | L/api/d3d12/ne-d3d12-d3d12_shader_visibility, R/vkCmdPushConstants.html(VUID 01795, 01796) |
 | `DispatchMesh(n)` | `DispatchMesh(n, 1, 1)` | `vkCmdDrawMeshTasksEXT(n, 1, 1)` | MS(DispatchMesh API), R/vkCmdDrawMeshTasksEXT.html |
+| `DispatchMeshIndirect(buffer, i)` | `ExecuteIndirect`, 명령 수 1, 오프셋 i × 12. 명령 서명은 `D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH` 하나, 간격 12바이트이고 루트 인자를 바꾸지 않으므로 루트 시그니처 없이 만든다 | `vkCmdDrawMeshTasksIndirectEXT(buffer, i × 12, 1, 12)`. 버퍼를 `VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT` 용도로 만든다. 그리기 수 1이라 `multiDrawIndirect`가 필요 없다 | MS(ExecuteIndirect), https://microsoft.github.io/DirectX-Specs/d3d/IndirectDrawing.html, R/vkCmdDrawMeshTasksIndirectEXT.html(VUID 02709, 02710, 02718) |
 | `SetPipeline(ComputePipeline)` | `SetPipelineState`(컴퓨트 PSO). 그래픽 PSO를 바꾸는지는 문서에 없어, 그리기와 디스패치를 오갈 때 다시 설정하는 규칙을 둔다 **[추론]** | `vkCmdBindPipeline`(`VK_PIPELINE_BIND_POINT_COMPUTE`) | L/api/d3d12/nf-d3d12-id3d12graphicscommandlist-setpipelinestate |
 | `SetComputeConstants` | `SetComputeRoot32BitConstants(0, …)`. 컴퓨트 루트 시그니처는 `BeginFrame`에서 `SetDescriptorHeaps` 뒤에 설정한다(그래픽·컴퓨트 루트 시그니처는 따로 설정된다) | `vkCmdPushConstants`. 범위 하나에 태스크·메시·프래그먼트·컴퓨트를 넣고, 그리기·컴퓨트 상수 모두 네 단계를 적는다. 값은 바인드 포인트별로 맞춰야 한다 | SM66(SetDescriptorHeaps and Set*RootSignature), L/direct3d12/using-a-root-signature, R/vkCmdPushConstants.html(VUID 01795, 01796), R/vkCmdDispatch.html(VUID-None-08601) |
 | `Dispatch(x, y, z)` | `Dispatch`. 차원마다 65535 이하 | `vkCmdDispatch`. `maxComputeWorkGroupCount`(최소 65535) 이하, 렌더 패스 밖 | L/api/d3d12/nf-d3d12-id3d12graphicscommandlist-dispatch, R/vkCmdDispatch.html(VUID 00386–00388, 10672), V/limits.html |
@@ -140,6 +141,7 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 |---|---|---|
 | `ComputeReadWrite` | `SYNC_COMPUTE_SHADING`, `UNORDERED_ACCESS` | `COMPUTE_SHADER`, `SHADER_STORAGE_READ`·`SHADER_STORAGE_WRITE` |
 | `ShaderRead` | `SYNC_ALL_SHADING`, `SHADER_RESOURCE` | `COMPUTE_SHADER`·`TASK_SHADER_EXT`·`MESH_SHADER_EXT`·`FRAGMENT_SHADER`, `SHADER_STORAGE_READ` |
+| `IndirectArgument` | `SYNC_EXECUTE_INDIRECT`, `INDIRECT_ARGUMENT` | `DRAW_INDIRECT`, `INDIRECT_COMMAND_READ` |
 
 근거: EB(`D3D12_BARRIER_SYNC_ALL_SHADING`은 모든 셰이더 실행을 덮는다, 접근·동기화 호환 표), V/synchronization.html(Access Types 표 2)
 
@@ -193,7 +195,7 @@ Vulkan의 획득 세마포어는 다시 쓰기 전에 신호와 대기가 모두
 | 텍스처 배열 슬라이스 수 | 2048(`D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION`) | `maxImageArrayLayers` 256 | `c_maxTextureSlices` |
 | 렌더 타깃·깊이의 표본 수(1 말고) | Feature Level 12_0의 쓰는 형식에서 4, 8 | 4 | `c_multisampleCount` |
 | 차원당 메시 그룹 수 | 64K 미만 | 65535 | `c_maxMeshGroupCount` |
-| 전체 메시 그룹 수 | 2^22 | 2^22 | 한 차원만 쓰므로 걸리지 않음 |
+| 전체 메시 그룹 수(세 차원의 곱) | 2^22 | `maxMeshWorkGroupTotalCount` 2^22 | `c_maxMeshGroupProduct` |
 | 메시 그룹당 출력 정점, 도형 | 256, 256 | 256, 256 | 셰이더가 지킨다 |
 | 그룹당 스레드 | 128 | 128 | 셰이더가 지킨다 |
 | 태스크에서 메시로 넘기는 페이로드 | 16KB | 16384바이트 | 셰이더가 지킨다 |

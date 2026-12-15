@@ -121,6 +121,9 @@
     <FxCompile Include="DepthReadPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
+    <FxCompile Include="GroupGridMeshShader.hlsl">
+      <ShaderType>Mesh</ShaderType>
+    </FxCompile>
     <FxCompile Include="MultisampledDepthReadPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
@@ -141,6 +144,9 @@
     </FxCompile>
     <FxCompile Include="VertexColorPixelShader.hlsl">
       <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="WriteArgumentsComputeShader.hlsl">
+      <ShaderType>Compute</ShaderType>
     </FxCompile>
   </ItemGroup>
   <ItemDefinitionGroup>

@@ -81,6 +81,7 @@
     <ClInclude Include="..\Scene\GameObject.h" />
     <ClInclude Include="..\Scene\Level.h" />
     <ClInclude Include="..\Scene\LevelFile.h" />
+    <ClInclude Include="..\Scene\MeshInstances.h" />
     <ClInclude Include="..\Scene\Module.h" />
     <ClInclude Include="..\Scene\Transform.h" />
     <ClInclude Include="..\Scene\World.h" />
@@ -107,6 +108,7 @@
     <ClCompile Include="..\Scene\GameObject.cpp" />
     <ClCompile Include="..\Scene\Level.cpp" />
     <ClCompile Include="..\Scene\LevelFile.cpp" />
+    <ClCompile Include="..\Scene\MeshInstances.cpp" />
     <ClCompile Include="..\Scene\Transform.cpp" />
     <ClCompile Include="..\Scene\World.cpp" />
     <ClCompile Include="..\Meshes\MeshFile.cpp" />

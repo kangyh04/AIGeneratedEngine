@@ -1,20 +1,21 @@
 #pragma once
 
 #include "DrawConstants.hlsli"
+#include "Instancing.hlsli"
 
 // Matches MeshDrawConstants in MeshPass.cpp.
 struct MeshDrawConstants
 {
-	float4x4 model;
+	InstanceDraw instances;
 	uint frameConstants;
 	uint vertices;
 	uint meshletVertices;
 	uint meshlets;
 	uint triangles;
-	uint firstMeshlet;		// The groups of a dispatch draw the meshlets from this one on.
+	uint firstMeshlet;		// The groups of an instance draw the meshlets from this one on.
 	uint materials;			// The materials of the submeshes of the mesh,
 	uint material;			// of which the one of this draw.
-	uint skin;				// Only SkinnedMeshShader reads the skin vertices and the joint matrices.
+	uint skin;				// Only SkinnedMeshShader reads the skin vertices and the joint matrices of the frame.
 	uint jointMatrices;
 };
 

@@ -10,7 +10,7 @@
 | 시트 | `Sprites\SpriteSheet.*` | JSON 시트 읽기(`JsonNode`), 프레임 검사, 그림 크기 검사(`CheckImageSize`) |
 | PNG | `Sprites\Png.*` | 시그니처·청크 CRC·IEND 검사 뒤 WIC 디코드. 스프라이트용 미리 곱한 알파, 메시 변환용 그대로. 세이브 썸네일용 24비트 인코딩 |
 | 계산 | `ScreenTransform.h`, `SpriteOrder.h`, `Billboard.h` | 화면 픽셀 변환, 그리기 순서, 빌보드·그림자 빌보드 회전. GPU 없이 시험한다 |
-| 렌더러 | `Renderer\SpritePass.*`, `ImageTexture.*`, `Sprite.hlsli`, `SpriteMeshShader.hlsl`, `SpritePixelShader.hlsl`, `SpriteCutoutPixelShader.hlsl`, `SpriteShadowPixelShader.hlsl` | 시트·텍스처 캐시, 스프라이트마다 메시 셰이더 그룹 하나 |
+| 렌더러 | `Renderer\SpritePass.*`, `ImageTexture.*`, `Sprite.hlsli`, 월드 스프라이트 `WorldSprite.hlsli`·`WorldSpriteMeshShader.hlsl`·`WorldSpritePixelShader.hlsl`·`SpriteCutoutPixelShader.hlsl`·`SpriteShadowPixelShader.hlsl`, 화면 스프라이트 `SpriteMeshShader.hlsl`·`SpritePixelShader.hlsl` | 시트·텍스처 캐시, 스프라이트마다 메시 셰이더 그룹 하나. 월드 스프라이트는 인스턴스로 묶어 그린다([internals/instancing.md](instancing.md)) |
 | 애니메이션 | `Plugins\Animation\SpriteTrack.*` | `sprite` 트랙. 그래픽스와 시트를 모르고 문자열(프레임 이름)만 쓴다 |
 
 ## 읽기
@@ -25,7 +25,7 @@
 ## 그리기
 
 - **컷아웃 월드 스프라이트:** 불투명 메시 뒤에 그린다. 깊이를 시험하고 쓴다. `SpriteCutoutPixelShader`가 `alphaCutoff` 아래를 버린다. 표본이 여럿이면 표본마다 실행되어 그림 안쪽 윤곽도 매끄럽다([internals/antialiasing.md](antialiasing.md)).
-- **반투명 월드 스프라이트:** 뷰 깊이가 먼 것부터 미리 곱한 알파로 섞는다. 깊이는 시험만 한다. 정렬은 `SpriteOrder.h`이고, 같으면 World 안의 순서(`sequence`)로 매 프레임 같게 그린다. 픽셀 셰이더(`SpritePixelShader`, 화면 스프라이트와 같은 것)는 픽셀 가운데의 UV가 프레임 밖이면 덮인 표본 자리의 UV를 쓴다.
+- **반투명 월드 스프라이트:** 뷰 깊이가 먼 것부터 미리 곱한 알파로 섞는다. 깊이는 시험만 한다. 정렬은 `SpriteOrder.h`이고, 같으면 World 안의 순서(`sequence`)로 매 프레임 같게 그린다. 픽셀 셰이더(`WorldSpritePixelShader`)는 화면 스프라이트의 `SpritePixelShader`와 같은 `InterpolatedSpriteColor`로, 픽셀 가운데의 UV가 프레임 밖이면 덮인 표본 자리의 UV를 쓴다.
 - **화면 스프라이트:** 마지막에 `order` 오름차순으로 그린다. 깊이 버퍼가 없고, 장면의 표본 수와 상관없이 표본 하나로 그린다. 렌더 타깃 크기와 상관없이 창 클라이언트 크기의 픽셀 좌표로 변환한다(`ScreenTransform.h`).
 - **그림자:** 그림자 맵 슬라이스마다 `DrawShadows`가 그 슬라이스 시야에 닿을 수 있는 컷아웃 스프라이트의 깊이를 메인 패스와 같은 자르기로 그린다. 빌보드는 그림자 맵에서만 세로축으로 돌아 조명을 본다(방향광은 빛이 오는 방향, 스포트·점은 조명 위치, `ShadowBillboardRotation`). 빌보드가 아닌 스프라이트는 조명에 뒷면을 보일 수 있으므로 그림자 패스는 컬링하지 않는다.
 - **오류:** 시트·그림을 읽을 수 없거나, 프레임이 없거나, `pixelsPerUnit`이 유한한 양수가 아니면 `std::runtime_error`다.

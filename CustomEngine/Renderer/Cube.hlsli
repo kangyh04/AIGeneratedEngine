@@ -1,11 +1,12 @@
 #pragma once
 
 #include "DrawConstants.hlsli"
+#include "Instancing.hlsli"
 
 // The structure matches the one in WorldRenderer.cpp.
 struct DrawConstants
 {
-	float4x4 model;
+	InstanceDraw instances;
 	uint frameConstants;
 	uint vertices;
 	uint meshlets;

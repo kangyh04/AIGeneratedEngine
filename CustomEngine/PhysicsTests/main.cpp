@@ -17,6 +17,7 @@
 #include "..\Physics\Rigidbody.h"
 #include "..\Meshes\MeshFile.h"
 #include "..\Scene\LevelFile.h"
+#include "..\Scene\MeshInstances.h"
 #include "..\Spatial\Octree.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -5067,6 +5068,300 @@ namespace
 		Check(State(scene.level) == start && MeshOf(body).GetCollisionMesh() == nullptr,
 			"the null physics module takes mesh colliders, reads no mesh and moves nothing");
 	}
+
+	// ------------------------------------------------------------------------------------------------------------- MeshInstances
+
+	// Gives the game object a MeshInstances of objects at the positions, without rotation and of scale 1 unless given.
+	Scene::MeshInstances& AddObjects(GameObject* gameObject, const std::vector<Vector3>& positions, const std::vector<Quaternion>& rotations = {},
+		const std::vector<Vector3>& scales = {})
+	{
+		Scene::MeshInstances* const instances = gameObject->AddComponent<Scene::MeshInstances>();
+		instances->positions = positions;
+		instances->rotations = rotations.empty() ? std::vector<Quaternion>(positions.size(), c_noRotation) : rotations;
+		instances->scales = scales.empty() ? std::vector<Vector3>(positions.size(), c_unitSize) : scales;
+		return *instances;
+	}
+
+	// A static box of the size at each of the positions from the game object at `position`.
+	GameObject* AddBoxes(Level& level, const char* name, const Vector3& position, const Vector3& size, const std::vector<Vector3>& positions)
+	{
+		GameObject* const gameObject = AddBox(level, name, position, size, false);
+		AddObjects(gameObject, positions);
+		return gameObject;
+	}
+
+	// The shapes of the objects are where the graphics draws them: the matrix of the object times that of the game object, as for
+	// a child game object.
+	void TestInstancedPlacements()
+	{
+		constexpr Vector3 c_size = { 1.0f, 0.5f, 2.0f };
+		World world;
+		GameObject* const gameObject = world.AddLevel().CreateGameObject("Objects");
+		gameObject->transform.position = { 1.0f, 2.0f, 3.0f };
+		gameObject->transform.rotation = Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, std::numbers::pi_v<float> / 2.0f);
+		gameObject->transform.scale = { 2.0f, 2.0f, 2.0f };
+		BoxCollider* const box = gameObject->AddComponent<BoxCollider>();
+		box->size = c_size;
+		const Scene::MeshInstances& instances = AddObjects(gameObject, { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, -2.0f } },
+			{ c_noRotation, Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, 0.7f) }, { c_unitSize, { 0.5f, 2.0f, 1.0f } });
+
+		std::vector<Physics::Placement> placements;
+		Physics::GetPlacements(*box, placements);
+		Check(placements.size() == 2, "a placement for each object");
+		const Math::Matrix4x4 gameObjectMatrix = gameObject->transform.GetWorldMatrix();
+		for (uint32_t i = 0; i < placements.size() && i < 2; i++)
+		{
+			const Physics::Shape shape = Physics::GetWorldShape(*box, placements[i]);
+			const Math::Matrix4x4 matrix = instances.GetLocalMatrix(i) * gameObjectMatrix;
+			const std::string name = std::format("the box of object {}", i);
+			CheckNear(name + ": the center", shape.center, Math::TransformPoint({ 0.0f, 0.0f, 0.0f }, matrix), 1e-5);
+			const std::array<float, 3> size = { c_size.x, c_size.y, c_size.z };
+			for (int axis = 0; axis < 3; axis++)
+			{
+				Vector3 local = {};
+				(axis == 0 ? local.x : axis == 1 ? local.y : local.z) = 0.5f * size[axis];
+				CheckNear(std::format("{}: the half extent along axis {}", name, axis), shape.axes[axis] * shape.halfExtents[axis],
+					Math::TransformDirection(local, matrix), 1e-5);
+			}
+		}
+
+		// The same shape as a root game object of the transform of the placement has, which is its one placement.
+		GameObject* const same = world.GetLevels()[0]->CreateGameObject("Same");
+		same->transform.position = placements[1].position;
+		same->transform.rotation = placements[1].rotation;
+		same->transform.scale = placements[1].scale;
+		BoxCollider* const sameBox = same->AddComponent<BoxCollider>();
+		sameBox->size = c_size;
+		const Physics::Shape placed = Physics::GetWorldShape(*box, placements[1]);
+		const Physics::Shape root = Physics::GetWorldShape(*sameBox);
+		Check(SameBits(placed.center, root.center) && SameBits(placed.axes[0], root.axes[0]) && SameBits(placed.axes[1], root.axes[1]) &&
+			SameBits(placed.axes[2], root.axes[2]) && placed.halfExtents == root.halfExtents,
+			"the box at a placement is the box of a game object of that transform");
+		std::vector<Physics::Placement> own;
+		Physics::GetPlacements(*sameBox, own);
+		Check(own.size() == 1 && SameBits(own[0].position, same->transform.position) && SameBits(own[0].scale, same->transform.scale) &&
+			own[0].rotation.w == same->transform.rotation.w, "a game object without a MeshInstances has its own transform as its one placement");
+		CheckThrows<std::logic_error>([&] { Physics::GetWorldShape(*box); }, "at the objects of its MeshInstances",
+			"GetWorldShape without a placement throws for a collider at objects");
+
+		// A sphere takes the largest scale of its object times that of the game object, as on a game object.
+		GameObject* const balls = world.GetLevels()[0]->CreateGameObject("Balls");
+		balls->transform.scale = { 2.0f, 2.0f, 2.0f };
+		SphereCollider* const sphere = balls->AddComponent<SphereCollider>();
+		sphere->radius = 0.5f;
+		AddObjects(balls, { {} }, {}, { { 1.0f, -3.0f, 2.0f } });
+		Physics::GetPlacements(*sphere, placements);
+		Check(placements.size() == 1 && Physics::GetWorldShape(*sphere, placements[0]).radius == 3.0f,
+			"a sphere at an object scales by the largest scale");
+	}
+
+	// Rays, sweeps and overlaps find the colliders at the objects and not at the game object, and name the game object.
+	void TestInstancedQueries()
+	{
+		constexpr Vector3 c_right = { 1.0f, 0.0f, 0.0f };
+		constexpr Vector3 c_down = { 0.0f, -1.0f, 0.0f };
+		constexpr Vector3 c_up = { 0.0f, 1.0f, 0.0f };
+		constexpr float c_far = 100.0f;
+		const std::string cube = WriteMesh("InstancedCube", BoxMesh({ 0.5f, 0.5f, 0.5f }));
+		const std::string ground = WriteMesh("InstancedGround", GridMesh(-1.0f, 1.0f, -1.0f, 1.0f, 2, Flat));
+
+		TestWorld scene;
+		const Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+		GameObject* const before = AddStaticBall(scene.level, "Before", { -10.0f, 0.0f, 0.0f }, 0.5f);
+		// Boxes of 1 m at x = 0, 3 and 6, from a game object at x = -3.
+		GameObject* const row = AddBoxes(scene.level, "Row", { -3.0f, 0.0f, 0.0f }, c_unitSize,
+			{ { 3.0f, 0.0f, 0.0f }, { 6.0f, 0.0f, 0.0f }, { 9.0f, 0.0f, 0.0f } });
+		GameObject* const after = AddStaticBall(scene.level, "After", { 12.0f, 0.0f, 0.0f }, 0.5f);
+		// Turned a quarter around y and twice as large: objects 2 m long at z = 18 and 16, the second half as high.
+		GameObject* const turned = AddBox(scene.level, "Turned", { 0.0f, 0.0f, 20.0f }, c_unitSize, false,
+			Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, std::numbers::pi_v<float> / 2.0f));
+		turned->transform.scale = { 2.0f, 2.0f, 2.0f };
+		AddObjects(turned, { { 1.0f, 0.0f, 0.0f }, { 2.0f, 0.0f, 0.0f } }, {}, { c_unitSize, { 1.0f, 0.5f, 1.0f } });
+		// Convex and triangle meshes at x = 0 and 3, z = -10 and -20.
+		GameObject* const hulls = AddMesh(scene.level, "Hulls", cube, true, { 0.0f, 0.0f, -10.0f }, false);
+		AddObjects(hulls, { { 0.0f, 0.0f, 0.0f }, { 3.0f, 0.0f, 0.0f } });
+		GameObject* const grounds = AddMesh(scene.level, "Grounds", ground, false, { 0.0f, 0.0f, -20.0f }, false);
+		AddObjects(grounds, { { 0.0f, 1.0f, 0.0f }, { 3.0f, 2.0f, 0.0f } });
+		scene.world.Update(c_step);
+
+		for (int i = 0; i < 3; i++)
+		{
+			const float x = 3.0f * static_cast<float>(i);
+			CheckHit(physics.Raycast({ x, 5.0f, 0.0f }, c_down, c_far, Physics::c_allLayers), row, { x, 0.5f, 0.0f }, c_up, 4.5f,
+				std::format("a ray down onto box {}", i));
+		}
+		for (int i = 0; i < 2; i++)
+		{
+			const float x = 3.0f * static_cast<float>(i);
+			CheckHit(physics.Raycast({ x, 5.0f, -10.0f }, c_down, c_far, Physics::c_allLayers), hulls, { x, 0.5f, -10.0f }, c_up, 4.5f,
+				std::format("a ray down onto hull {}", i));
+		}
+		CheckHit(physics.Raycast({ 3.0f, 5.0f, -20.0f }, c_down, c_far, Physics::c_allLayers), grounds, { 3.0f, 2.0f, -20.0f }, c_up, 3.0f,
+			"a ray down onto the second triangle mesh");
+		CheckHit(physics.Raycast({ 0.0f, 5.0f, 18.0f }, c_down, c_far, Physics::c_allLayers), turned, { 0.0f, 1.0f, 18.0f }, c_up, 4.0f,
+			"a ray down onto an object of a turned and scaled game object");
+		CheckHit(physics.Raycast({ 0.0f, 5.0f, 16.0f }, c_down, c_far, Physics::c_allLayers), turned, { 0.0f, 0.5f, 16.0f }, c_up, 4.5f,
+			"a ray down onto a scaled object of a turned and scaled game object");
+		Check(!physics.Raycast({ -3.0f, 5.0f, 0.0f }, c_down, c_far, Physics::c_allLayers) &&
+			!physics.Raycast({ 0.0f, 5.0f, 20.0f }, c_down, c_far, Physics::c_allLayers), "nothing collides at the game objects themselves");
+		Check(!physics.Raycast({ 1.5f, 5.0f, 0.0f }, c_down, c_far, Physics::c_allLayers), "a ray between the objects hits nothing");
+		CheckHit(physics.Raycast({ -5.0f, 0.0f, 0.0f }, c_right, c_far, Physics::c_allLayers), row, { -0.5f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f },
+			4.5f, "a ray along the row hits the nearest object");
+
+		const std::optional<Physics::SweepHit> swept = physics.SweepSphere({ 4.5f, 0.0f, 0.0f }, 0.25f, c_right, c_far, Physics::c_allLayers,
+			nullptr);
+		Check(swept && swept->collider == ColliderOf(row), "a sphere swept along the row hits it");
+		if (swept)
+		{
+			CheckNear("the distance of the sweep to the third box", swept->distance, 0.75, c_skinTolerance);
+		}
+
+		std::vector<Physics::Collider*> found;
+		physics.OverlapSphere({ 1.5f, 0.0f, 0.0f }, 1.1f, Physics::c_allLayers, found);
+		Check(found == std::vector<Physics::Collider*>{ ColliderOf(row) }, "a sphere that touches two objects finds their collider once");
+		physics.OverlapBox({ 1.0f, 0.0f, 0.0f }, { 11.6f, 0.2f, 0.2f }, c_noRotation, Physics::c_allLayers, found);
+		Check(found == std::vector<Physics::Collider*>{ ColliderOf(before), ColliderOf(row), ColliderOf(after) },
+			"a box along the row finds the balls and the collider of the objects once, in the order of their game objects");
+		physics.OverlapSphere({ 3.0f, 0.0f, -10.0f }, 0.6f, Physics::c_allLayers, found);
+		Check(found == std::vector<Physics::Collider*>{ ColliderOf(hulls) }, "a sphere finds the collider of a hull at an object");
+
+		// The objects go with their game object, also between steps.
+		row->transform.position = { -3.0f, 0.0f, 40.0f };
+		CheckHit(physics.Raycast({ 3.0f, 5.0f, 40.0f }, c_down, c_far, Physics::c_allLayers), row, { 3.0f, 0.5f, 40.0f }, c_up, 4.5f,
+			"a ray onto an object after its game object moved");
+		Check(!physics.Raycast({ 3.0f, 5.0f, 0.0f }, c_down, c_far, Physics::c_allLayers), "nothing stays where the objects were");
+		row->transform.rotation = Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, std::numbers::pi_v<float>);
+		CheckHit(physics.Raycast({ -9.0f, 5.0f, 40.0f }, c_down, c_far, Physics::c_allLayers), row, { -9.0f, 0.5f, 40.0f }, c_up, 4.5f,
+			"a ray onto an object after its game object turned");
+	}
+
+	// Bodies rest on the objects, controllers stand on them and are stopped by them, and each object touches on its own.
+	void TestInstancedBodies()
+	{
+		TestWorld scene;
+		AddFloor(scene.level);
+		// Steps 2 m wide whose tops are at 1 and 2 m, and a wall in front of the character.
+		AddBoxes(scene.level, "Steps", {}, { 2.0f, 1.0f, 2.0f }, { { 0.0f, 0.5f, 5.0f }, { 5.0f, 1.5f, 5.0f } });
+		GameObject* const walls = AddBoxes(scene.level, "Walls", { 0.0f, 1.0f, 0.0f }, { 1.0f, 2.0f, 4.0f }, { { 3.0f, 0.0f, -5.0f } });
+		GameObject* const box = AddBox(scene.level, "Box", { 5.5f, 4.0f, 5.0f }, { 0.5f, 0.5f, 0.5f }, true);
+		GameObject* const ball = AddBall(scene.level, "Ball", { 0.0f, 3.0f, 5.0f }, 0.25f);
+		scene.Run(2.0f);
+		CheckNear("the height of the box on the higher step", box->transform.position.y, 2.25, c_restingOverlap);
+		CheckNear("the height of the ball on the lower step", ball->transform.position.y, 1.25, c_restingOverlap);
+
+		GameObject* const character = AddController(scene.level, "Walker", { 0.0f, c_standingHeight, -5.0f });
+		EventLog* const log = Listen(character);
+		const Physics::ControllerCollisions blocked = Walk(scene, character, { 2.0f, 0.0f, 0.0f }, 2.0f);
+		CheckNear("a controller stops at the wall of an object", character->transform.position.x,
+			2.5 - ControllerOf(character).radius - c_defaultSkin, c_skinTolerance);
+		Check(blocked.sides && !HitsWith(*log, walls).empty(), "a controller hears the collider of the object that stops it");
+
+		GameObject* const climber = AddController(scene.level, "Climber", { 4.5f, 4.0f, 5.0f });
+		Walk(scene, climber, {}, 1.5f);
+		Check(ControllerOf(climber).IsGrounded(), "a controller lands on an object");
+		CheckNear("the bottom of a controller on the higher step", ControllerBottom(climber), 2.0 + c_defaultSkin, c_skinTolerance);
+
+		// A box that lies across two objects of one collider touches each of them.
+		TestWorld events;
+		g_events.clear();
+		AddBoxes(events.level, "Pair", {}, c_unitSize, { { -0.6f, 0.0f, 0.0f }, { 0.6f, 0.0f, 0.0f } });
+		GameObject* const across = AddBox(events.level, "Across", { 0.0f, 1.5f, 0.0f }, { 2.0f, 0.5f, 1.0f }, true);
+		Listen(across);
+		events.Run(1.0f);
+		Check(std::ranges::count(g_events, std::string("Across CollisionEnter Pair")) == 2, "a body hears the collider of each object it touches");
+		CheckNear("the height of the box across two objects", across->transform.position.y, 0.75, c_restingOverlap);
+	}
+
+	void TestInstancedErrors()
+	{
+		CheckThrows<std::logic_error>([] { RunSetUp([](TestWorld& scene)
+			{
+				AddObjects(AddBox(scene.level, "Box", { 0.0f, 2.0f, 0.0f }, c_unitSize, true), { { 1.0f, 0.0f, 0.0f } });
+			}); }, "has a MeshInstances and a Rigidbody", "a MeshInstances with a Rigidbody and a collider throws");
+		CheckThrows<std::logic_error>([] { RunSetUp([](TestWorld& scene)
+			{
+				GameObject* const body = scene.level.CreateGameObject("Body");
+				body->AddComponent<Rigidbody>();
+				AddObjects(body, { { 1.0f, 0.0f, 0.0f } });
+			}); }, "has a MeshInstances and a Rigidbody", "a MeshInstances with a Rigidbody throws");
+		CheckThrows<std::logic_error>([] { RunSetUp([](TestWorld& scene)
+			{
+				AddObjects(AddController(scene.level, "Character", { 0.0f, 2.0f, 0.0f }), { { 1.0f, 0.0f, 0.0f } });
+			}); }, "has a MeshInstances and a CharacterController", "a MeshInstances with a CharacterController throws");
+		CheckThrows<std::logic_error>([] { RunSetUp([](TestWorld& scene)
+			{
+				AddBoxes(scene.level, "Boxes", { 0.0f, 2.0f, 0.0f }, c_unitSize, { { 1.0f, 0.0f, 0.0f } })->AddComponent<SphereCollider>();
+			}); }, "second collider", "two colliders at objects throw");
+		CheckThrows<std::logic_error>([] { RunSetUp([](TestWorld& scene)
+			{
+				AddBoxes(scene.level, "Boxes", { 0.0f, 2.0f, 0.0f }, c_unitSize, { { 1.0f, 0.0f, 0.0f }, {} })->GetComponent<Scene::MeshInstances>()
+					->rotations.pop_back();
+			}); }, "has 2 positions, 1 rotations and 2 scales", "arrays of other lengths throw when the collider starts");
+		CheckThrows<std::logic_error>([] { RunSetUp([](TestWorld& scene)
+			{
+				AddBoxes(scene.level, "Boxes", { 0.0f, 2.0f, 0.0f }, c_unitSize, {});
+			}); }, "has no objects when its collider starts", "a collider that starts at no objects throws");
+		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
+			{
+				AddBoxes(scene.level, "Boxes", { 0.0f, 2.0f, 0.0f }, c_unitSize, { { 1.0f, 0.0f, 0.0f } })->transform.scale = { 1.0f, 2.0f, 1.0f };
+			}); }, "the scale (1, 2, 1), which is not the same along each axis", "a game object whose scale differs along its axes throws");
+		CheckThrows<std::invalid_argument>([] { RunSetUp([](TestWorld& scene)
+			{
+				AddBoxes(scene.level, "Boxes", { 0.0f, 2.0f, 0.0f }, c_unitSize, { { 1.0f, 0.0f, 0.0f } })->GetComponent<Scene::MeshInstances>()
+					->rotations[0] = { 0.0f, 0.0f, 0.0f, 2.0f };
+			}); }, "which is not of length 1", "an object turned by a rotation that is not of length 1 throws");
+
+		CheckThrows<std::logic_error>([]
+			{
+				TestWorld scene;
+				GameObject* const boxes = AddBoxes(scene.level, "Boxes", { 0.0f, 2.0f, 0.0f }, c_unitSize, { { 1.0f, 0.0f, 0.0f } });
+				scene.world.Update(c_step);
+				Scene::MeshInstances& instances = *boxes->GetComponent<Scene::MeshInstances>();
+				instances.positions.push_back({});
+				instances.rotations.push_back(c_noRotation);
+				instances.scales.push_back(c_unitSize);
+				scene.world.Update(c_step);
+			}, "has 2 objects instead of the 1 that physics took", "another number of objects after the start throws");
+		CheckThrows<std::logic_error>([]
+			{
+				TestWorld scene;
+				GameObject* const boxes = AddBoxes(scene.level, "Boxes", { 0.0f, 2.0f, 0.0f }, c_unitSize, { { 1.0f, 0.0f, 0.0f } });
+				scene.world.Update(c_step);
+				boxes->GetComponent<Scene::MeshInstances>()->Destroy();
+				scene.world.Update(c_step);
+				scene.world.GetModule<Physics::PhysicsModule>().Raycast({ 1.0f, 5.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 10.0f, Physics::c_allLayers);
+			}, "has no MeshInstances, whose objects physics took", "a removed MeshInstances throws at the next step");
+		CheckThrows<std::logic_error>([]
+			{
+				TestWorld scene;
+				GameObject* const boxes = AddBoxes(scene.level, "Boxes", { 0.0f, 2.0f, 0.0f }, c_unitSize, { { 1.0f, 0.0f, 0.0f } });
+				scene.world.Update(c_step);
+				boxes->AddComponent<Rigidbody>();
+				scene.world.Update(c_step);
+			}, "has a MeshInstances and a Rigidbody", "a Rigidbody added after the collider started throws");
+	}
+
+	// Removing a collider at objects leaves the other bodies.
+	void TestInstancedLifetime()
+	{
+		constexpr Vector3 c_down = { 0.0f, -1.0f, 0.0f };
+		TestWorld scene;
+		const Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+		GameObject* const before = AddStaticBall(scene.level, "Before", { -3.0f, 0.0f, 0.0f }, 0.5f);
+		GameObject* const row = AddBoxes(scene.level, "Row", {}, c_unitSize, { { 0.0f, 0.0f, 3.0f }, { 0.0f, 0.0f, 6.0f } });
+		GameObject* const after = AddStaticBall(scene.level, "After", { 3.0f, 0.0f, 0.0f }, 0.5f);
+		scene.world.Update(c_step);
+		Check(physics.Raycast({ 0.0f, 5.0f, 6.0f }, c_down, 10.0f, Physics::c_allLayers).has_value(), "the objects of the row collide");
+
+		ColliderOf(row)->Destroy();
+		scene.world.Update(c_step);
+		Check(!physics.Raycast({ 0.0f, 5.0f, 3.0f }, c_down, 10.0f, Physics::c_allLayers) &&
+			!physics.Raycast({ 0.0f, 5.0f, 6.0f }, c_down, 10.0f, Physics::c_allLayers), "a removed collider leaves none of its objects");
+		const std::optional<Physics::RaycastHit> first = physics.Raycast({ -3.0f, 5.0f, 0.0f }, c_down, 10.0f, Physics::c_allLayers);
+		const std::optional<Physics::RaycastHit> last = physics.Raycast({ 3.0f, 5.0f, 0.0f }, c_down, 10.0f, Physics::c_allLayers);
+		Check(first && first->collider == ColliderOf(before) && last && last->collider == ColliderOf(after),
+			"the colliders before and after it stay");
+	}
 }
 
 int main()
@@ -5129,6 +5424,8 @@ int main()
 			TestMeshLoading();
 			TestOverlaps();
 			TestQueriesMatchEachCollider();
+			TestInstancedQueries();
+			TestInstancedLifetime();
 			if (g_failures != failures)
 			{
 				std::printf("The failures above are with the broad phase \"%s\".\n", broadPhaseName);
@@ -5167,6 +5464,9 @@ int main()
 		TestConcaveGround();
 		TestNullModuleWithMeshes();
 		TestMeshSurfaceForOtherModules();
+		TestInstancedPlacements();
+		TestInstancedBodies();
+		TestInstancedErrors();
 		broadPhaseName = "of each test";
 		TestBroadPhases();
 		TestSameResultsWithEachBroadPhase();

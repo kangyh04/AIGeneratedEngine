@@ -24,7 +24,8 @@ namespace Physics
 	// the end of it. After the steps of a frame, Simulate of the physics module calls the listeners of both game objects with the
 	// collider of the other one, in the order of the steps and within a step in a fixed order.
 	// A pair whose collider is removed or whose game object becomes inactive ends without an exit event. A pair that changes
-	// between collision and trigger exits as one and enters as the other in the same step.
+	// between collision and trigger exits as one and enters as the other in the same step. Each object of a Scene::MeshInstances
+	// makes its own pairs: a body that touches two objects of one collider hears that collider twice.
 	// A listener hears an event only while World would update it and both colliders can tick (Scene::World::CanTick), checked
 	// at each call: a listener can destroy or deactivate either game object, move it or add components during an event.
 	// OnControllerColliderHit comes from CharacterController::Move instead, for each collider that the move touched, in the order

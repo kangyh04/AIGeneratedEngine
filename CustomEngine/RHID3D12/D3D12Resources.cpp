@@ -217,7 +217,9 @@ namespace RHI
 
 	D3D12WritableBuffer::D3D12WritableBuffer(D3D12Device& device, uint32_t stride, uint32_t count, std::span<const std::byte> data,
 		const char* name) :
-		m_device(device)
+		m_device(device),
+		m_stride(stride),
+		m_count(count)
 	{
 		RequireStride(stride);
 		const uint64_t size = uint64_t{ stride } * count;

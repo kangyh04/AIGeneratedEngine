@@ -39,6 +39,7 @@ namespace Particles
 
 	void CollectColliders(const Scene::World& world, std::vector<Collider>& colliders)
 	{
+		std::vector<Physics::Placement> placements;
 		for (const std::unique_ptr<Scene::Level>& level : world.GetLevels())
 		{
 			for (const std::unique_ptr<Scene::GameObject>& gameObject : level->GetGameObjects())
@@ -54,11 +55,15 @@ namespace Particles
 				{
 					continue;
 				}
-				const Physics::Shape shape = Physics::GetWorldShape(*collider);
-				// shortcut: the particle shader knows no capsules; give it them if particles should bounce off characters.
-				if (shape.type != Physics::ShapeType::Capsule)
+				Physics::GetPlacements(*collider, placements);
+				for (const Physics::Placement& placement : placements)
 				{
-					colliders.push_back({ shape, mesh });
+					const Physics::Shape shape = Physics::GetWorldShape(*collider, placement);
+					// shortcut: the particle shader knows no capsules; give it them if particles should bounce off characters.
+					if (shape.type != Physics::ShapeType::Capsule)
+					{
+						colliders.push_back({ shape, mesh });
+					}
 				}
 			}
 		}

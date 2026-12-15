@@ -20,10 +20,11 @@ struct Meshlet
 static const uint c_maxVertices = 64;
 static const uint c_maxTriangles = 126;
 
-// Each group draws one meshlet, each thread writes one vertex and one triangle of it.
+// Each group draws one meshlet of one instance, each thread writes one vertex and one triangle of it. Along x the groups go over the
+// meshlets, along y over the instances.
 [outputtopology("triangle")]
 [numthreads(c_maxTriangles, 1, 1)]
-void main(uint meshletIndex : SV_GroupID, uint thread : SV_GroupThreadID,
+void main(uint3 group : SV_GroupID, uint thread : SV_GroupThreadID,
 	out vertices VertexOutput outVertices[c_maxVertices], out indices uint3 outTriangles[c_maxTriangles])
 {
 	StructuredBuffer<FrameConstants> frameConstants = ResourceDescriptorHeap[g_draw.frameConstants];
@@ -31,18 +32,19 @@ void main(uint meshletIndex : SV_GroupID, uint thread : SV_GroupThreadID,
 	StructuredBuffer<Meshlet> meshlets = ResourceDescriptorHeap[g_draw.meshlets];
 	StructuredBuffer<uint> triangles = ResourceDescriptorHeap[g_draw.triangles];
 
-	const Meshlet meshlet = meshlets[meshletIndex];
+	const Meshlet meshlet = meshlets[group.x];
 	SetMeshOutputCounts(meshlet.vertexCount, meshlet.triangleCount);
 
 	if (thread < meshlet.vertexCount)
 	{
 		const Vertex vertex = vertexBuffer[meshlet.firstVertex + thread];
 		const FrameConstants constants = frameConstants[0];
+		const Instance instance = LoadInstance(g_draw.instances, group.y);
 
-		const float4 worldPosition = mul(float4(vertex.position, 1.0f), g_draw.model);
+		const float4 worldPosition = mul(float4(vertex.position, 1.0f), instance.model);
 		outVertices[thread].pos = mul(mul(worldPosition, constants.view), constants.projection);
 		outVertices[thread].worldPosition = worldPosition.xyz;
-		outVertices[thread].normal = mul(vertex.normal, NormalMatrix(g_draw.model));
+		outVertices[thread].normal = mul(vertex.normal, NormalMatrix(instance.model));
 		outVertices[thread].color = vertex.color;
 	}
 

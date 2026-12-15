@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace Physics
 {
@@ -13,6 +14,8 @@ namespace Physics
 
 	// The shape that the physics module collides, centered on its game object, which has to be a root and can have one collider.
 	// Without a Rigidbody the collider is static: it stays where its transform puts it. The scale of the transform scales the shape.
+	// With a Scene::MeshInstances on the game object, which physics reads when the collider starts and which has to have objects
+	// then, the collider is a static one at each object instead (GetPlacements).
 	// Two touching colliders use the square root of the product of their friction and the larger restitution. A trigger pushes
 	// nothing and is pushed by nothing: it only reports what overlaps it (ContactListener.h), and rays pass through it. Colliders on
 	// layers that do not collide (PhysicsModule::SetLayersCollide) pass through each other without events. A CharacterController
@@ -84,10 +87,28 @@ namespace Physics
 		std::shared_ptr<const CollisionMesh> m_collisionMesh;
 	};
 
-	// The shape that the physics module collides for the collider, where the transform of its game object, a root, puts it now.
-	// Throws std::invalid_argument naming the game object for a position that is not finite, a rotation that is not of length 1,
-	// a size that the scale does not leave above 0 or a capsule that physics cannot use, and std::logic_error for a collider that
-	// is not a box, a sphere, a mesh or a CharacterController, or a MeshCollider that has not started or whose path or kind changed
-	// since. Defined with the physics module (ImpulsePhysics.cpp).
+	// Where a collider is, like the transform of a root game object.
+	struct Placement
+	{
+		Math::Vector3 position;
+		Math::Quaternion rotation;
+		Math::Vector3 scale;
+	};
+
+	// Replaces `placements` with where the collider collides now, in order: the transform of its game object, a root, or with a
+	// Scene::MeshInstances on the game object, the transform of each of its objects after that of the game object, as for a child
+	// game object. Throws std::logic_error for a MeshInstances whose arrays differ in length, and std::invalid_argument naming the
+	// game object for a MeshInstances on a game object whose scale is not the same along each axis, which would slant turned objects
+	// in a way that the shapes of physics cannot. Defined with the physics module (ImpulsePhysics.cpp), like the functions below.
+	void GetPlacements(const Collider& collider, std::vector<Placement>& placements);
+
+	// The shape that the physics module collides for the collider at the placement. Throws std::invalid_argument naming the game
+	// object for a position that is not finite, a rotation that is not of length 1, a size that the scale does not leave above 0
+	// or a capsule that physics cannot use, and std::logic_error for a collider that is not a box, a sphere, a mesh or a
+	// CharacterController, or a MeshCollider that has not started or whose path or kind changed since.
+	Shape GetWorldShape(const Collider& collider, const Placement& placement);
+
+	// The shape at the transform of the game object of the collider, a root without a Scene::MeshInstances. Throws as the one above,
+	// and std::logic_error for a game object with a MeshInstances.
 	Shape GetWorldShape(const Collider& collider);
 }

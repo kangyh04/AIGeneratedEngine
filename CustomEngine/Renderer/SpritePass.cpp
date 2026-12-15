@@ -5,11 +5,9 @@
 
 #include "..\Common\Win32Helper.h"
 #include "..\Scene\AssetPath.h"
-#include "..\Sprites\Billboard.h"
 #include "..\Sprites\ScreenTransform.h"
 #include "..\Sprites\Sprite.h"
 #include "..\Sprites\SpriteOrder.h"
-#include "VisibleDraws.h"
 
 namespace CustomEngine
 {
@@ -29,8 +27,20 @@ namespace CustomEngine
 		};
 		static_assert(sizeof(SpriteDrawConstants) <= RHI::c_maxDrawConstantsSize);
 
+		// Matches WorldSpriteDrawConstants in WorldSprite.hlsli.
+		struct WorldSpriteDrawConstants
+		{
+			Math::Vector4 light;
+			InstanceDraw instances;
+			uint32_t frameConstants;
+			uint32_t sprites;
+			uint32_t towardLight;
+		};
+		static_assert(sizeof(WorldSpriteDrawConstants) <= RHI::c_maxDrawConstantsSize);
+
 		// The quad of a sprite has its two triangles in one group.
 		constexpr uint32_t c_groupsPerSprite = 1;
+		constexpr std::array<uint32_t, 1> c_instanceGroupCounts = { c_groupsPerSprite };
 
 		// World sprites are seen at an angle, unless they are billboards, and screen sprites never are.
 		constexpr uint32_t c_worldSampler = RHI::AnisotropicSampler(RHI::TextureWrap::Clamp, RHI::TextureWrap::Clamp);
@@ -62,16 +72,13 @@ namespace CustomEngine
 			}
 		}
 
-		// From a corner of the frame to units around its pivot, y up.
-		Math::Matrix4x4 QuadToLocal(const Sprites::SpriteFrame& frame, float pixelsPerUnit)
+		// The frame around its pivot in units, y up: its top left corner and its size, the height below 0, so that a corner of the
+		// frame, x to the right and y down from 0 to 1, is at xy + corner * zw.
+		Math::Vector4 LocalQuad(const Sprites::SpriteFrame& frame, float pixelsPerUnit)
 		{
 			const float width = static_cast<float>(frame.width) / pixelsPerUnit;
 			const float height = static_cast<float>(frame.height) / pixelsPerUnit;
-			return { {
-				{ width, 0.0f, 0.0f, 0.0f },
-				{ 0.0f, -height, 0.0f, 0.0f },
-				{ 0.0f, 0.0f, 1.0f, 0.0f },
-				{ -frame.pivot.x * width, frame.pivot.y * height, 0.0f, 1.0f } } };
+			return { -frame.pivot.x * width, frame.pivot.y * height, width, -height };
 		}
 
 		Math::Vector3 Row(const Math::Matrix4x4& matrix, int row)
@@ -93,6 +100,18 @@ namespace CustomEngine
 				.Cull = RHI::CullMode::None,
 				.SampleCount = sampleCount }, name);
 		}
+
+		// Draws the sprites of the batches that the view shows, with the pipeline set before.
+		void DrawBatches(RHI::CommandList& commandList, const InstanceCulling& instances, std::span<const InstanceCulling::Batch> batches,
+			uint32_t view, WorldSpriteDrawConstants constants)
+		{
+			for (const InstanceCulling::Batch& batch : batches)
+			{
+				constants.instances = instances.GetInstanceDraw(batch, view);
+				commandList.SetDrawConstants(std::as_bytes(std::span(&constants, 1)));
+				instances.Draw(commandList, batch, view, 0);
+			}
+		}
 	}
 
 	SpritePass::SpritePass(RHI::Device& device, RHI::Format sceneFormat, RHI::Format renderTargetFormat, RHI::Format depthFormat,
@@ -100,19 +119,18 @@ namespace CustomEngine
 		m_device(device),
 		m_assetRoot(std::move(assetRoot))
 	{
-		const std::vector<std::byte> meshShader = ReadData(L"SpriteMeshShader.cso");
-		const std::vector<std::byte> pixelShader = ReadData(L"SpritePixelShader.cso");
+		const std::vector<std::byte> worldMeshShader = ReadData(L"WorldSpriteMeshShader.cso");
 		const std::vector<std::byte> cutoutPixelShader = ReadData(L"SpriteCutoutPixelShader.cso");
-		m_opaquePipeline = CreatePipeline(device, meshShader, cutoutPixelShader, sceneFormat, depthFormat, RHI::BlendMode::None,
+		m_opaquePipeline = CreatePipeline(device, worldMeshShader, cutoutPixelShader, sceneFormat, depthFormat, RHI::BlendMode::None,
 			RHI::DepthMode::TestAndWrite, sampleCount, "Opaque sprite pipeline");
-		m_translucentPipeline = CreatePipeline(device, meshShader, pixelShader, sceneFormat, depthFormat,
+		m_translucentPipeline = CreatePipeline(device, worldMeshShader, ReadData(L"WorldSpritePixelShader.cso"), sceneFormat, depthFormat,
 			RHI::BlendMode::PremultipliedAlpha, RHI::DepthMode::TestOnly, sampleCount, "Translucent sprite pipeline");
-		m_screenPipeline = CreatePipeline(device, meshShader, pixelShader, renderTargetFormat, {}, RHI::BlendMode::PremultipliedAlpha,
-			RHI::DepthMode::Off, 1, "Screen sprite pipeline");
+		m_screenPipeline = CreatePipeline(device, ReadData(L"SpriteMeshShader.cso"), ReadData(L"SpritePixelShader.cso"), renderTargetFormat, {},
+			RHI::BlendMode::PremultipliedAlpha, RHI::DepthMode::Off, 1, "Screen sprite pipeline");
 		// No culling, as for the other sprites: a sprite that is not a billboard may show the light its back.
 		const std::vector<std::byte> shadowPixelShader = ReadData(L"SpriteShadowPixelShader.cso");
 		m_shadowPipeline = device.CreateGraphicsPipeline({
-			.MeshShader = meshShader,
+			.MeshShader = worldMeshShader,
 			.PixelShader = shadowPixelShader,
 			.DepthFormat = shadowFormat,
 			.Blend = RHI::BlendMode::None,
@@ -121,9 +139,12 @@ namespace CustomEngine
 			.Bias = shadowBias }, "Sprite shadow pipeline");
 	}
 
-	void SpritePass::Prepare(std::span<Scene::GameObject* const> gameObjects)
+	void SpritePass::AddInstances(InstanceCulling& instances, std::span<Scene::GameObject* const> gameObjects,
+		std::span<const Spatial::Bounds> bounds, const Math::Matrix4x4& view)
 	{
 		m_worldSprites.clear();
+		m_instances.clear();
+		m_translucent.clear();
 		for (uint32_t index = 0; index < gameObjects.size(); index++)
 		{
 			Scene::GameObject& gameObject = *gameObjects[index];
@@ -139,73 +160,61 @@ namespace CustomEngine
 					throw std::runtime_error(std::format("The SpriteRenderer of the game object \"{}\" has the pixelsPerUnit {}, which is not "
 						"finite and more than 0.", gameObject.name, sprite->pixelsPerUnit));
 				}
-				m_worldSprites.push_back({ index, sprite, gameObject.transform.GetWorldMatrix() });
+				const LoadedSheet& sheet = GetSheet(sprite->sheet);
+				const Sprites::SpriteFrame& frame = FindFrame(*sprite, sheet);
+				const Math::Matrix4x4 world = gameObject.transform.GetWorldMatrix();
+				const Spatial::Bounds& box = bounds[index];
+				const Instance instance = { Math::Transpose(world), box.min, static_cast<uint32_t>(m_worldSprites.size()), box.max };
+				m_worldSprites.push_back({
+					.quad = LocalQuad(frame, sprite->pixelsPerUnit),
+					.uvRect = sheet.GetUvRect(frame),
+					.color = sprite->color,
+					.texture = sheet.image->texture->GetBindlessIndex(),
+					.textureSampler = sheet.sheet.GetFilter() == Sprites::SpriteFilter::Point ? RHI::c_pointClampSampler : c_worldSampler,
+					.alphaCutoff = sprite->alphaCutoff,
+					.cutout = sprite->translucent ? 0u : 1u,
+					.slice = sheet.GetSlice(frame),
+					.billboard = sprite->billboard ? 1u : 0u,
+				});
+				if (sprite->translucent)
+				{
+					// The camera looks along -z of view space.
+					m_translucent.push_back({ instance, -Math::TransformPoint(Row(world, 3), view).z, static_cast<uint32_t>(m_translucent.size()) });
+				}
+				else
+				{
+					m_instances.push_back(instance);
+				}
 			}
+		}
+		m_opaqueBatches = instances.Add(m_instances, c_instanceGroupCounts);
+		Sprites::SortFarToNear(std::span(m_translucent));
+		m_instances.clear();
+		std::ranges::transform(m_translucent, std::back_inserter(m_instances), &TranslucentSprite::instance);
+		m_translucentBatches = instances.Add(m_instances, c_instanceGroupCounts);
+		if (!m_worldSprites.empty())
+		{
+			m_worldSpritesIndex = m_worldSpriteBuffer.Write(m_device, m_worldSprites);
 		}
 	}
 
-	// shortcut: draws each sprite with its own DispatchMesh and draw constants; draw the sprites of a frame from an instance buffer
-	// with one dispatch when scenes have many sprites in view.
-	void SpritePass::DrawWorld(RHI::CommandList& commandList, std::span<const uint32_t> visible, const Math::Matrix4x4& view,
-		const Math::Matrix4x4& viewProjection, const Math::Quaternion& cameraRotation)
+	void SpritePass::DrawWorld(RHI::CommandList& commandList, uint32_t frameConstants, const InstanceCulling& instances, uint32_t view)
 	{
-		m_opaque.clear();
-		m_translucent.clear();
-		uint32_t sequence = 0;
-		ForEachVisible(std::span<const WorldSprite>(m_worldSprites), visible, [&](const WorldSprite& worldSprite)
-		{
-			const Sprites::SpriteRenderer& sprite = *worldSprite.sprite;
-			Math::Matrix4x4 matrix = worldSprite.world;
-			const Math::Vector3 position = Row(matrix, 3);
-			if (sprite.billboard)
-			{
-				matrix = Sprites::Billboard(matrix, Math::ToMatrix(cameraRotation));
-			}
-			// The camera looks along -z of view space.
-			const WorldDraw draw = { &sprite, matrix, -Math::TransformPoint(position, view).z, sequence++ };
-			(sprite.translucent ? m_translucent : m_opaque).push_back(draw);
-		});
-		Sprites::SortFarToNear(std::span(m_translucent));
-
+		const WorldSpriteDrawConstants constants = { .frameConstants = frameConstants, .sprites = m_worldSpritesIndex, .towardLight = 0 };
 		commandList.BeginEvent("Draw world sprites");
-		const auto drawAll = [&](const std::vector<WorldDraw>& draws, bool cutout)
-		{
-			for (const WorldDraw& draw : draws)
-			{
-				const LoadedSheet& sheet = GetSheet(draw.sprite->sheet);
-				const Sprites::SpriteFrame& frame = FindFrame(*draw.sprite, sheet);
-				Draw(commandList, *draw.sprite, QuadToLocal(frame, draw.sprite->pixelsPerUnit) * draw.world * viewProjection, sheet, frame,
-					c_worldSampler, draw.sprite->alphaCutoff, cutout);
-			}
-		};
 		commandList.SetPipeline(*m_opaquePipeline);
-		drawAll(m_opaque, true);
+		DrawBatches(commandList, instances, m_opaqueBatches, view, constants);
 		commandList.SetPipeline(*m_translucentPipeline);
-		drawAll(m_translucent, false);
+		DrawBatches(commandList, instances, m_translucentBatches, view, constants);
 		commandList.EndEvent();
 	}
 
-	void SpritePass::DrawShadows(RHI::CommandList& commandList, std::span<const uint32_t> visible, const Math::Vector4& light,
-		const Math::Matrix4x4& viewProjection)
+	void SpritePass::DrawShadows(RHI::CommandList& commandList, uint32_t frameConstants, const InstanceCulling& instances, uint32_t view,
+		const Math::Vector4& light)
 	{
 		commandList.SetPipeline(*m_shadowPipeline);
-		ForEachVisible(std::span<const WorldSprite>(m_worldSprites), visible, [&](const WorldSprite& worldSprite)
-		{
-			const Sprites::SpriteRenderer& sprite = *worldSprite.sprite;
-			if (sprite.translucent)
-			{
-				return;
-			}
-			Math::Matrix4x4 matrix = worldSprite.world;
-			if (sprite.billboard)
-			{
-				matrix = Sprites::Billboard(matrix, Sprites::ShadowBillboardRotation(Row(matrix, 3), light));
-			}
-			const LoadedSheet& sheet = GetSheet(sprite.sheet);
-			const Sprites::SpriteFrame& frame = FindFrame(sprite, sheet);
-			Draw(commandList, sprite, QuadToLocal(frame, sprite.pixelsPerUnit) * matrix * viewProjection, sheet, frame, c_worldSampler,
-				sprite.alphaCutoff, true);
-		});
+		DrawBatches(commandList, instances, m_opaqueBatches, view,
+			{ .light = light, .frameConstants = frameConstants, .sprites = m_worldSpritesIndex, .towardLight = 1 });
 	}
 
 	void SpritePass::DrawScreen(RHI::CommandList& commandList, const Scene::World& world, uint32_t windowWidth, uint32_t windowHeight)

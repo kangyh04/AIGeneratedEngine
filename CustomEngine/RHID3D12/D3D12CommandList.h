@@ -29,6 +29,7 @@ namespace RHI
 		void SetPipeline(const GraphicsPipeline& pipeline) override;
 		void SetDrawConstants(std::span<const std::byte> data) override;
 		void DispatchMesh(uint32_t groupCount) override;
+		void DispatchMeshIndirect(WritableBuffer& arguments, uint32_t index) override;
 		void SetPipeline(const ComputePipeline& pipeline) override;
 		void SetComputeConstants(std::span<const std::byte> data) override;
 		void Dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) override;
@@ -40,6 +41,7 @@ namespace RHI
 		void RequireOutsideRendering() const;
 
 		ComPtr<ID3D12GraphicsCommandList7> m_list;
+		ComPtr<ID3D12CommandSignature> m_dispatchMeshSignature;	// Of DispatchMeshIndirect.
 		bool m_rendering = false;	// Between BeginRendering and EndRendering.
 	};
 }

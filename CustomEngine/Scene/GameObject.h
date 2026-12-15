@@ -66,6 +66,12 @@ namespace Scene
 			return nullptr;
 		}
 
+		template <typename T>
+		const T* GetComponent() const
+		{
+			return const_cast<GameObject*>(this)->GetComponent<T>();
+		}
+
 		// The components other than the transform, in the order they were added.
 		std::span<const std::unique_ptr<Component>> GetComponents() const { return m_components; }
 

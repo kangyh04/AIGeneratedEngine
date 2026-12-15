@@ -9,7 +9,7 @@
 | 상자 | `Spatial\Bounds.h` | 축 정렬 상자 `Bounds`, `Overlap`, `Union`. 물리(넓은 단계·삼각형 메시 BVH)와 공용 |
 | 옥트리 | `Spatial\Octree.*` | 느슨한 옥트리, 상자·이동 상자·절두체 판정(`OverlapAlong`·`OverlapFrustum`), 절두체 평면(`ToFrustum`) |
 | 공간 모듈 | `Spatial\SpatialModule.*` | 게임오브젝트 경계 계산, 옥트리 색인, 질의. 구현은 `SpatialIndex` 하나 |
-| 렌더 컬링 | `Renderer\WorldRenderer.*`, `MeshPass.*`, `SpritePass.*`, `VisibleDraws.h` | 패스마다 절두체 질의, 그리기 목록과 가시 목록의 병합 순회 |
+| 렌더 컬링 | `Renderer\InstanceCulling.*`, `WorldRenderer.*`, `MeshPass.*`, `SpritePass.*` | 경계를 인스턴스에 실어 GPU가 시점마다 거른다 |
 | 물리 넓은 단계 | `Physics\BroadPhase.*` | `BroadPhaseKind::Octree`가 `Spatial::Octree`를 감싼다. 네 방식 모두 상자 질의(`FindOverlapping`)·이동 상자 질의(`FindAlong`)를 가진다 |
 | 물리 질의 | `Physics\ImpulsePhysics.cpp` | 질의 전 경계 새로 고침(`UpdateQueryBounds`), 넓은 단계 후보로 레이캐스트·쓸기·겹침 |
 
@@ -49,15 +49,16 @@ Gribb·Hartmann 방식으로 view-projection 행렬의 열에서 평면을 뽑�
 - **스킨 메시:** 관절마다, 그 관절 가중치가 0보다 큰 정점의 바인드 공간 상자를 둔다. 자세의 관절 행렬(`Meshes::ComputeJointMatrices`)과 월드 행렬로 각 상자를 옮겨 합친다.
   - 셰이더는 정점을 Σwᵢ(p·Jᵢ)로 옮긴다(`Renderer\SkinnedMeshShader.hlsl`). 가중치 합이 1이라(메시 로더가 `c_weightSumTolerance`로 검사) 관절별 위치의 볼록 결합이므로, 관절 상자들의 합집합 안에 든다.
   - 자세 규칙은 `MeshPass::Prepare`와 같다. `poseMesh`가 `mesh`와 다르거나 자세 수가 관절 수와 다르면 바인드 자세다.
-- **스프라이트:** 프레임 사각형은 `SpritePass`의 `QuadToLocal`과 같은 규칙(피벗, y 위)이다. 빌보드는 회전과 무관하게, 위치에서 배율을 곱한 꼭짓점까지 거리를 반지름으로 한 상자다.
+- **스프라이트:** 프레임 사각형은 `SpritePass`의 `LocalQuad`와 같은 규칙(피벗, y 위)이다. 빌보드는 회전과 무관하게, 위치에서 배율을 곱한 꼭짓점까지 거리를 반지름으로 한 상자다.
+- **대량 배치:** `MeshInstances`가 있으면 `MeshRenderer`와 콜라이더 경계를 물체마다 구하고, 첫 `MeshRenderer`의 물체 경계를 `GetInstanceBounds`로 내준다. 게임오브젝트 경계는 모든 물체 경계의 합이다.
 - **콜라이더:** 물리의 `GetWorldShape`는 부모가 있는 게임오브젝트에서 던지므로 쓰지 않고, 속성과 월드 행렬로 직접 구한다. `MeshCollider`는 불러온 `CollisionMesh` BVH 루트 상자를 옮긴다.
 
 ## 렌더 컬링 (`WorldRenderer.cpp`)
 
-- `Render`가 공간 모듈의 `GetGameObjects()`로 프레임의 활성 게임오브젝트를 받는다. `WorldRenderer::Prepare`·`MeshPass::Prepare`·`SpritePass::Prepare`가 그리기 목록을 그 인덱스 오름차순으로 만든다. 카메라도 이 목록에서 찾는다.
-- 패스마다 `FindInFrustum(ToFrustum(viewProjection))`로 가시 인덱스를 받고, `ForEachVisible`이 그리기 목록과 병합 순회한다. 두 목록이 오름차순이라 그리기 순서는 컬링 전과 같다. 반투명 스프라이트는 모은 뒤 거리로 정렬하므로 순서 규칙이 그대로다.
-- 카메라 패스와 그림자 패스는 가시 목록을 따로 가진다.
-- **그림자 패스:** 각 캐스케이드·스포트·점광원 면의 view-projection으로 거른다.
+- `Render`가 공간 모듈의 `GetGameObjects()`로 프레임의 활성 게임오브젝트를 받는다. `WorldRenderer::Prepare`·`MeshPass::Prepare`·`MeshPass::AddInstances`·`SpritePass::AddInstances`가 그 순서대로 인스턴스를 만들고, 공간 모듈의 경계(`GetBounds`, 대량 배치는 `GetInstanceBounds`)를 인스턴스에 싣는다. 카메라도 이 목록에서 찾는다.
+- `InstanceCulling::Cull`이 카메라와 그림자 시점마다 GPU에서 인스턴스를 거른다. 보이는 목록이 인스턴스 순서를 지켜 그리기 순서는 컬링과 상관없다([internals/instancing.md](instancing.md)).
+- 카메라 통계(`DrawStats`)만 CPU에서 `FindInFrustum(ToFrustum(viewProjection))`으로 센다.
+- **그림자 시점:** 각 캐스케이드·스포트·점광원 면의 view-projection으로 거른다.
   - CSM 캐스케이드는 `Scene\ShadowCascades.h`의 `casterDistance`만큼 빛 쪽으로 늘어나 있어, 카메라 밖 투사체도 절두체 안에 든다.
   - RHI에 깊이 클램프가 없어 근평면 밖 물체는 그려도 그림자 맵에 남지 않는다. 그래서 같은 절두체로 걸러도 결과가 같다.
   - 점광원은 6면을 모두 그리고(`shortcut:`), 면마다 투사체만 거른다.
@@ -85,7 +86,7 @@ Gribb·Hartmann 방식으로 view-projection 행렬의 열에서 평면을 뽑�
 - `ImpulsePhysics.cpp`의 `UpdateQueryBounds`: 질의마다 대상 콜라이더를 모두 읽는다.
 - `BroadPhase.cpp`: SAP 질의는 모든 물체를 시험한다.
 - `WorldRenderer.cpp`의 `Render`: 매 프레임 활성 게임오브젝트를 훑어 컴포넌트를 캐스팅한다. 점광원 6면을 모두 그린다.
-- `MeshPass.cpp`: 보이지 않는 스킨 메시도 자세를 계산한다. `SpritePass.cpp`: 스프라이트마다 `DispatchMesh` 하나.
+- `MeshPass.cpp`: 보이지 않는 스킨 메시도 자세를 계산한다. 그림자를 드리우지 않는 묶음도 그림자 시점에서 컬링 시험을 한다.
 
 알려진 시험 빈틈: 반올림 여유를 0으로 바꿔도 CPU 시험은 실패하지 않는다. 여유는 GPU 반올림용이라 경계에 정확히 닿는 경우를 CPU에서 만들지 못한다.
 

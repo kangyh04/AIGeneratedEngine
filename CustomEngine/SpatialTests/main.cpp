@@ -22,6 +22,7 @@
 #include "..\Physics\Collider.h"
 #include "..\Physics\PhysicsModule.h"
 #include "..\Scene\Camera.h"
+#include "..\Scene\MeshInstances.h"
 #include "..\Scene\MeshRenderer.h"
 #include "..\Scene\SkinnedMeshRenderer.h"
 #include "..\Scene\World.h"
@@ -41,12 +42,14 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <random>
 #include <set>
 #include <source_location>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -1306,6 +1309,155 @@ namespace
 		Check(found == std::vector<GameObject*>{ broken }, "once the mesh is fixed a query refreshes and finds the game object");
 	}
 
+	// GetBounds has the box of each of GetGameObjects at its place, also after the world deleted some since the refresh.
+	void TestBoundsInOrder()
+	{
+		constexpr double c_slack = 2e-5;	// Twice the part of their distance from the origin by which bounds reach further.
+		constexpr int c_objects = 200;
+		SpatialWorld scene;
+		std::minstd_rand random(1);
+		std::vector<GameObject*> made;
+		Level* const levels[] = { &scene.level, &scene.world.AddLevel() };
+		AddRandomGameObjects(levels, random, c_objects, made);
+		Spatial::SpatialModule& spatial = scene.Index();
+		const auto check = [&](const char* when)
+		{
+			const std::span<const Bounds> bounds = spatial.GetBounds();
+			const std::vector<Expected> expected = ExpectedGameObjects(scene.world);
+			bool same = bounds.size() == expected.size() && spatial.GetGameObjects().size() == expected.size();
+			for (size_t i = 0; same && i < expected.size(); i++)
+			{
+				const auto fits = [&](float low, float high, float expectedLow, float expectedHigh)
+				{
+					const double slack = c_slack * std::max(std::abs(double{ expectedLow }), std::abs(double{ expectedHigh }));
+					return low <= expectedLow + slack && low >= expectedLow - slack && high >= expectedHigh - slack && high <= expectedHigh + slack;
+				};
+				const Bounds& wanted = expected[i].bounds;
+				same = fits(bounds[i].min.x, bounds[i].max.x, wanted.min.x, wanted.max.x) && fits(bounds[i].min.y, bounds[i].max.y, wanted.min.y, wanted.max.y) &&
+					fits(bounds[i].min.z, bounds[i].max.z, wanted.min.z, wanted.max.z);
+			}
+			Check(same, std::format("{}: the bounds are those of the game objects in order", when));
+		};
+		scene.world.Update(c_step);
+		check("after a refresh");
+
+		// The second pass of the deletes calls OnDestroy of `second` when the world no longer has `first`, before EndUpdate refreshes.
+		GameObject* const first = AddCube(scene.level, "First", {});
+		GameObject* const second = AddCube(scene.level, "Second", {});
+		Testing::DestroyAction* const firstAction = first->AddComponent<Testing::DestroyAction>();
+		Testing::DestroyAction* const secondAction = second->AddComponent<Testing::DestroyAction>();
+		scene.world.Update(c_step);
+		firstAction->onDestroy = [&] { second->Destroy(); };
+		secondAction->onDestroy = [&]
+		{
+			// Alone, so that nothing else of the module refreshes first.
+			const size_t count = spatial.GetBounds().size();
+			Check(count == ExpectedGameObjects(scene.world).size(), "after deletes and before the next refresh the bounds lose the deleted game object");
+			check("after deletes and before the next refresh");
+		};
+		first->Destroy();
+		scene.world.Update(c_step);
+		check("after the deletes");
+	}
+
+	// The index of the game object in GetGameObjects, or the count if it is not there.
+	uint32_t IndexOf(Spatial::SpatialModule& spatial, const GameObject* gameObject)
+	{
+		const std::span<GameObject* const> gameObjects = spatial.GetGameObjects();
+		return static_cast<uint32_t>(std::ranges::find(gameObjects, gameObject) - gameObjects.begin());
+	}
+
+	bool Near(const Bounds& actual, const Bounds& expected, float tolerance)
+	{
+		for (int axis = 0; axis < c_axes; axis++)
+		{
+			if (!(std::abs(Axis(actual.min, axis) - Axis(expected.min, axis)) <= tolerance &&
+				std::abs(Axis(actual.max, axis) - Axis(expected.max, axis)) <= tolerance))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// With a MeshInstances, the mesh and the collider are at each object: the bounds of the game object hold all of them, and
+	// GetInstanceBounds gives those of the mesh at each object.
+	void TestInstanceBounds()
+	{
+		constexpr float c_tolerance = 1e-3f;
+		const Math::Quaternion noTurn = { 0.0f, 0.0f, 0.0f, 1.0f };
+		SpatialWorld scene(Physics::CreateImpulsePhysicsModule);
+		Spatial::SpatialModule& spatial = scene.Index();
+		GameObject* const rocks = Place(scene.level, "Rocks", { 10.0f, 0.0f, 0.0f }, Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, 0.6f),
+			{ 2.0f, 2.0f, 2.0f });
+		rocks->AddComponent<Scene::MeshRenderer>()->mesh = c_rockMesh;
+		// The second MeshRenderer is at the objects too, but GetInstanceBounds gives those of the first.
+		rocks->AddComponent<Scene::MeshRenderer>();
+		Scene::MeshInstances* const rockObjects = rocks->AddComponent<Scene::MeshInstances>();
+		rockObjects->positions = { { 1.0f, 0.0f, 0.0f }, { -3.0f, 2.0f, 1.0f } };
+		rockObjects->rotations = { noTurn, Math::QuaternionFromAxisAngle({ -0.5f, 0.3f, 1.0f }, 1.9f) };
+		rockObjects->scales = { { 1.0f, 1.0f, 1.0f }, { 0.5f, 1.0f, -2.0f } };
+		// Cubes at y = 5 and -5 from the game object, in boxes of 3 m.
+		GameObject* const cubes = AddCube(scene.level, "Cubes", { -10.0f, 0.0f, 0.0f });
+		cubes->AddComponent<Physics::BoxCollider>()->size = { 3.0f, 3.0f, 3.0f };
+		Scene::MeshInstances* const cubeObjects = cubes->AddComponent<Scene::MeshInstances>();
+		cubeObjects->positions = { { 0.0f, 5.0f, 0.0f }, { 0.0f, -5.0f, 0.0f } };
+		cubeObjects->rotations = { noTurn, noTurn };
+		cubeObjects->scales = { { 1.0f, 1.0f, 1.0f }, { 1.0f, 1.0f, 1.0f } };
+		GameObject* const none = AddCube(scene.level, "None", { 0.0f, 0.0f, 20.0f });
+		none->AddComponent<Scene::MeshInstances>();
+		GameObject* const plain = AddCube(scene.level, "Plain", { 0.0f, 0.0f, -20.0f });
+		scene.world.Update(c_step);
+
+		const Math::Matrix4x4 rocksMatrix = rocks->transform.GetWorldMatrix();
+		const Bounds rockBounds = MeshBounds(c_rockMesh);
+		const uint32_t rocksIndex = IndexOf(spatial, rocks);
+		const std::span<const Bounds> perRock = spatial.GetInstanceBounds(rocksIndex);
+		std::optional<Bounds> all;
+		bool same = perRock.size() == 2;
+		for (uint32_t i = 0; same && i < 2; i++)
+		{
+			const Math::Matrix4x4 matrix = rockObjects->GetLocalMatrix(i) * rocksMatrix;
+			const Bounds expected = TransformedBox(rockBounds, matrix);
+			same = Near(perRock[i], expected, c_tolerance);
+			const Bounds both = Spatial::Union(expected, TransformedBox({ { -0.5f, -0.5f, -0.5f }, { 0.5f, 0.5f, 0.5f } }, matrix));
+			all = all ? Spatial::Union(*all, both) : both;
+		}
+		Check(same, "the bounds of the mesh at each object");
+		if (all)
+		{
+			CheckBounds(spatial, rocks, *all, c_tolerance, "a mesh and a cube at objects");
+			Check(Finds(spatial, Grown({ perRock[1].min, perRock[1].min }, c_tolerance), rocks), "a box at the second object finds the game object");
+		}
+
+		const std::span<const Bounds> perCube = spatial.GetInstanceBounds(IndexOf(spatial, cubes));
+		Check(perCube.size() == 2 && Near(perCube[0], { { -10.5f, 4.5f, -0.5f }, { -9.5f, 5.5f, 0.5f } }, c_tolerance) &&
+			Near(perCube[1], { { -10.5f, -5.5f, -0.5f }, { -9.5f, -4.5f, 0.5f } }, c_tolerance), "the bounds of the cube at each object");
+		CheckBounds(spatial, cubes, { { -11.5f, -6.5f, -1.5f }, { -8.5f, 6.5f, 1.5f } }, c_tolerance, "boxes at objects");
+		Check(spatial.GetInstanceBounds(IndexOf(spatial, none)).empty() && spatial.GetInstanceBounds(IndexOf(spatial, plain)).empty(),
+			"no bounds of objects without objects or without a MeshInstances");
+		CheckBounds(spatial, none, { { 0.0f, 0.0f, 20.0f }, { 0.0f, 0.0f, 20.0f } }, c_tolerance,
+			"a game object without objects is the point at its position");
+
+		cubes->transform.position = { -10.0f, 0.0f, 30.0f };
+		scene.world.Update(c_step);
+		CheckBounds(spatial, cubes, { { -11.5f, -6.5f, 28.5f }, { -8.5f, 6.5f, 31.5f } }, c_tolerance, "boxes at objects after a move");
+
+		SpatialWorld uneven;
+		Scene::MeshInstances* const unevenObjects = AddCube(uneven.level, "Uneven", {})->AddComponent<Scene::MeshInstances>();
+		unevenObjects->positions = { {} };
+		bool threw = false;
+		try
+		{
+			uneven.world.Update(c_step);
+		}
+		catch (const std::logic_error& error)
+		{
+			threw = std::string_view(error.what()).find("has 1 positions, 0 rotations and 0 scales") != std::string_view::npos;
+		}
+		Check(threw, "arrays of other lengths throw when the module computes the bounds");
+	}
+
 	// The same scene with the null graphics module finds the same game objects as without a graphics module.
 	void TestNullGraphics()
 	{
@@ -1496,6 +1648,8 @@ int main()
 		TestQueriesMatchTests();
 		TestNearest();
 		TestRefresh();
+		TestBoundsInOrder();
+		TestInstanceBounds();
 		TestNullGraphics();
 		TestArgumentChecks();
 		TestFrustums();

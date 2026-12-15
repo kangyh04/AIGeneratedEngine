@@ -44,6 +44,11 @@ namespace RHI
 		// Draws by launching task shader groups, or mesh shader groups if the pipeline has no task shader.
 		// The count is at most c_maxMeshGroupCount.
 		virtual void DispatchMesh(uint32_t groupCount) = 0;
+		// DispatchMesh with the group counts of one element of a buffer of DispatchMeshArguments, which is in
+		// BufferState::IndirectArgument. Shaders read the place of their group along the three dimensions from SV_GroupID.
+		// shortcut: one draw for each call; read several elements with one call, each with a number that the shaders see, when the calls
+		// take too much of the time to record a frame.
+		virtual void DispatchMeshIndirect(WritableBuffer& arguments, uint32_t index) = 0;
 
 		// Switching between draws and dispatches loses the pipeline and the constants of the other kind: set them again before the
 		// first draw after a dispatch and the first dispatch after a draw.

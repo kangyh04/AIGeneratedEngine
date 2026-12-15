@@ -111,10 +111,10 @@ namespace Animation
 			{
 				return std::format("{} declares no property {}", declaringClass, property);
 			}
-			if (found->type == PropertyType::String || found->type == PropertyType::Pointer)
+			if (found->type == PropertyType::String || found->type == PropertyType::Pointer || found->type == PropertyType::Array)
 			{
-				return std::format("{}::{} is a {}, which tracks do not animate", declaringClass, property,
-					found->type == PropertyType::String ? "string" : "pointer");
+				return std::format("{}::{} is {}, which tracks do not animate", declaringClass, property,
+					found->type == PropertyType::String ? "a string" : found->type == PropertyType::Pointer ? "a pointer" : "an array");
 			}
 			resolved.property = &*found;
 			return std::nullopt;

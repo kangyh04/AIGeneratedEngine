@@ -98,6 +98,7 @@
     <ClInclude Include="CharacterDemo.h" />
     <ClInclude Include="CullingDemo.h" />
     <ClInclude Include="HillDemo.h" />
+    <ClInclude Include="MeadowDemo.h" />
     <ClInclude Include="MeshDemo.h" />
     <ClInclude Include="ParticleDemo.h" />
     <ClInclude Include="PhysicsDemo.h" />
@@ -115,6 +116,7 @@
     <ClCompile Include="CharacterDemo.cpp" />
     <ClCompile Include="CullingDemo.cpp" />
     <ClCompile Include="HillDemo.cpp" />
+    <ClCompile Include="MeadowDemo.cpp" />
     <ClCompile Include="MeshDemo.cpp" />
     <ClCompile Include="ParticleDemo.cpp" />
     <ClCompile Include="PhysicsDemo.cpp" />
@@ -181,6 +183,7 @@
     <JsonSource Include="Assets\Animations\Sway.json" />
     <JsonSource Include="Assets\Animations\SwayWide.json" />
     <JsonSource Include="Assets\Levels\Campfire.json" />
+    <JsonSource Include="Assets\Levels\Meadow.json" />
     <JsonSource Include="Assets\Particles\Debris.json" />
     <JsonSource Include="Assets\Particles\Embers.json" />
     <JsonSource Include="Assets\Particles\Flame.json" />
@@ -228,6 +231,13 @@
     <MeshSource Include="Assets\Meshes\Hill\Ring.gltf" />
     <None Include="Assets\Meshes\Hill\Ring.bin" />
     <None Include="Assets\Meshes\Hill\README.md" />
+    <MeshSource Include="Assets\Meshes\Meadow\Ground.gltf" />
+    <None Include="Assets\Meshes\Meadow\Ground.bin" />
+    <MeshSource Include="Assets\Meshes\Meadow\Grass.gltf" />
+    <None Include="Assets\Meshes\Meadow\Grass.bin" />
+    <MeshSource Include="Assets\Meshes\Meadow\Pebble.gltf" />
+    <None Include="Assets\Meshes\Meadow\Pebble.bin" />
+    <None Include="Assets\Meshes\Meadow\README.md" />
   </ItemGroup>
   <!-- Radiance panoramas that the build converts into environment files in $(OutDir)Assets\ (..\Environments\EnvironmentConversion.props). -->
   <ItemGroup>

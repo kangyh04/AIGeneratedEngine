@@ -25,8 +25,10 @@ namespace Spatial
 	//   the world matrix of its game object: the mesh of a Scene::MeshRenderer or, without a mesh file, its cube of 1 unit; the
 	//   mesh of a Scene::SkinnedMeshRenderer in the pose that the graphics module draws (the bind pose while the poses are not of
 	//   its mesh); the frame of a Sprites::SpriteRenderer, for a billboard in any turn; and the shape of a Physics::BoxCollider,
-	//   SphereCollider, CharacterController, or MeshCollider once it has loaded its mesh. A game object with none of these is the
-	//   point at its position. Screen sprites and UI have no bounds in the world.
+	//   SphereCollider, CharacterController, or MeshCollider once it has loaded its mesh. With a Scene::MeshInstances the mesh or
+	//   cube and the collider are at each of its objects instead of at the game object, whose bounds hold all of them, and without
+	//   objects there are none of them. A game object with none of these is the point at its position. Screen sprites and UI have
+	//   no bounds in the world.
 	// - The module computes the bounds once per frame, in EndUpdate after the deletes and before Render, and every query sees that
 	//   refresh: a game object created, moved, changed, activated or deactivated since shows the change from the next refresh, and
 	//   one destroyed since is found until the world deletes it. A query after the world deleted something since the refresh
@@ -55,11 +57,17 @@ namespace Spatial
 		virtual Scene::GameObject* FindNearest(const Math::Vector3& point, float maxDistance,
 			const std::function<bool(const Scene::GameObject&)>& filter) = 0;
 
-		// For code that draws a frame, like the graphics module in Render: the span and the indices of FindInFrustum hold only until
+		// For code that draws a frame, like the graphics module in Render: the spans and the indices of FindInFrustum hold only until
 		// the next refresh, which the next EndUpdate makes and any query makes after the world deleted something.
 
 		// The active game objects of the refresh, in order. FindInFrustum returns indices into them.
 		virtual std::span<Scene::GameObject* const> GetGameObjects() = 0;
+
+		// The bounds of each of GetGameObjects, in their order.
+		virtual std::span<const Bounds> GetBounds() = 0;
+		// The bounds of the mesh or cube of the first Scene::MeshRenderer at each object of the Scene::MeshInstances of the game object
+		// at the index into GetGameObjects, in the order of the objects; empty for a game object without both.
+		virtual std::span<const Bounds> GetInstanceBounds(uint32_t index) = 0;
 
 		// Replaces `indices` with the indices into GetGameObjects, ascending, of the game objects whose bounds may meet the frustum:
 		// all those that meet it and some near its edges and corners (OverlapFrustum).

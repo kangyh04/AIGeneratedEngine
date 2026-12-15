@@ -8,6 +8,7 @@
 #include "..\Json\Json.h"
 
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +21,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -111,48 +113,91 @@ namespace Scene
 				}
 				return array;
 			};
+			// A value of a type before Pointer.
+			const auto write = [&]<typename T>(const T& value) -> Json::Value
+			{
+				if constexpr (std::is_same_v<T, float>) return number(value);
+				else if constexpr (std::is_same_v<T, Math::Vector2>) return numbers({ value.x, value.y });
+				else if constexpr (std::is_same_v<T, Math::Vector3>) return numbers({ value.x, value.y, value.z });
+				else if constexpr (std::is_same_v<T, Math::Vector4> || std::is_same_v<T, Math::Quaternion>) return numbers({ value.x, value.y, value.z, value.w });
+				else return value;
+			};
+			const auto writeArray = [&]<typename T>(const std::vector<T>& values) -> Json::Value
+			{
+				Json::Array array;
+				array.reserve(values.size());
+				for (const T& element : values)
+				{
+					array.push_back(write(element));
+				}
+				return array;
+			};
 
 			Json::Value value;
 			switch (property.type)
 			{
 			case PropertyType::Bool:
-				value = property.Value<bool>(part);
+				value = write(property.Value<bool>(part));
 				break;
 			case PropertyType::Int32:
-				value = property.Value<int32_t>(part);
+				value = write(property.Value<int32_t>(part));
 				break;
 			case PropertyType::UInt32:
-				value = property.Value<uint32_t>(part);
+				value = write(property.Value<uint32_t>(part));
 				break;
 			case PropertyType::Float:
-				value = number(property.Value<float>(part));
+				value = write(property.Value<float>(part));
 				break;
 			case PropertyType::Vector2:
-			{
-				const Math::Vector2& vector = property.Value<Math::Vector2>(part);
-				value = numbers({ vector.x, vector.y });
+				value = write(property.Value<Math::Vector2>(part));
 				break;
-			}
 			case PropertyType::Vector3:
-			{
-				const Math::Vector3& vector = property.Value<Math::Vector3>(part);
-				value = numbers({ vector.x, vector.y, vector.z });
+				value = write(property.Value<Math::Vector3>(part));
 				break;
-			}
 			case PropertyType::Vector4:
-			{
-				const Math::Vector4& vector = property.Value<Math::Vector4>(part);
-				value = numbers({ vector.x, vector.y, vector.z, vector.w });
+				value = write(property.Value<Math::Vector4>(part));
 				break;
-			}
 			case PropertyType::Quaternion:
-			{
-				const Math::Quaternion& quaternion = property.Value<Math::Quaternion>(part);
-				value = numbers({ quaternion.x, quaternion.y, quaternion.z, quaternion.w });
+				value = write(property.Value<Math::Quaternion>(part));
 				break;
-			}
 			case PropertyType::String:
-				value = property.Value<std::string>(part);
+				value = write(property.Value<std::string>(part));
+				break;
+			case PropertyType::Array:
+				switch (property.element)
+				{
+				case PropertyType::Bool:
+					value = writeArray(property.Value<std::vector<bool>>(part));
+					break;
+				case PropertyType::Int32:
+					value = writeArray(property.Value<std::vector<int32_t>>(part));
+					break;
+				case PropertyType::UInt32:
+					value = writeArray(property.Value<std::vector<uint32_t>>(part));
+					break;
+				case PropertyType::Float:
+					value = writeArray(property.Value<std::vector<float>>(part));
+					break;
+				case PropertyType::Vector2:
+					value = writeArray(property.Value<std::vector<Math::Vector2>>(part));
+					break;
+				case PropertyType::Vector3:
+					value = writeArray(property.Value<std::vector<Math::Vector3>>(part));
+					break;
+				case PropertyType::Vector4:
+					value = writeArray(property.Value<std::vector<Math::Vector4>>(part));
+					break;
+				case PropertyType::Quaternion:
+					value = writeArray(property.Value<std::vector<Math::Quaternion>>(part));
+					break;
+				case PropertyType::String:
+					value = writeArray(property.Value<std::vector<std::string>>(part));
+					break;
+				case PropertyType::Pointer:
+				case PropertyType::Array:
+					assert(false && "arrays hold the types before Pointer");
+					break;
+				}
 				break;
 			case PropertyType::Pointer:
 				if (const void* const pointee = property.readPointer(part))
@@ -387,12 +432,70 @@ namespace Scene
 		}
 
 		template <typename T>
-		void SetIfPresent(T& property, const std::optional<T>& value)
+		void SetIfPresent(T& property, std::optional<T> value)
 		{
 			if (value)
 			{
-				property = *value;
+				property = std::move(*value);
 			}
+		}
+
+		// The value of a type before Pointer that the JSON can be. Nothing for another value.
+		template <typename T>
+		std::optional<T> ReadElement(const Json::Value& value)
+		{
+			if constexpr (std::is_same_v<T, bool>)
+			{
+				const bool* const boolean = value.AsBool();
+				return boolean != nullptr ? std::optional<T>(*boolean) : std::nullopt;
+			}
+			else if constexpr (std::is_same_v<T, std::string>)
+			{
+				const std::string* const text = value.AsString();
+				return text != nullptr ? std::optional<T>(*text) : std::nullopt;
+			}
+			else if constexpr (std::is_same_v<T, Math::Vector2>)
+			{
+				const std::optional<std::array<float, 2>> floats = Floats<2>(value);
+				return floats ? std::optional<T>(T{ (*floats)[0], (*floats)[1] }) : std::nullopt;
+			}
+			else if constexpr (std::is_same_v<T, Math::Vector3>)
+			{
+				const std::optional<std::array<float, 3>> floats = Floats<3>(value);
+				return floats ? std::optional<T>(T{ (*floats)[0], (*floats)[1], (*floats)[2] }) : std::nullopt;
+			}
+			else if constexpr (std::is_same_v<T, Math::Vector4> || std::is_same_v<T, Math::Quaternion>)
+			{
+				const std::optional<std::array<float, 4>> floats = Floats<4>(value);
+				return floats ? std::optional<T>(T{ (*floats)[0], (*floats)[1], (*floats)[2], (*floats)[3] }) : std::nullopt;
+			}
+			else
+			{
+				return value.AsNumber<T>();
+			}
+		}
+
+		// The values if the JSON is an array of values that each can be a T. Nothing otherwise, also for one element that cannot.
+		template <typename T>
+		std::optional<std::vector<T>> ReadArray(const Json::Value& value)
+		{
+			const Json::Array* const array = value.AsArray();
+			if (array == nullptr)
+			{
+				return std::nullopt;
+			}
+			std::vector<T> values;
+			values.reserve(array->size());
+			for (const Json::Value& element : *array)
+			{
+				std::optional<T> read = ReadElement<T>(element);
+				if (!read)
+				{
+					return std::nullopt;
+				}
+				values.push_back(std::move(*read));
+			}
+			return values;
 		}
 
 #pragma warning(push)
@@ -402,51 +505,77 @@ namespace Scene
 		inline void ReadValue(const Json::Value& value, const PropertyInfo& property, void* part, std::vector<PendingPointer>& pointers,
 			std::string path)
 		{
+			const auto read = [&]<typename T>()
+			{
+				SetIfPresent(property.Value<T>(part), ReadElement<T>(value));
+			};
+			const auto readArray = [&]<typename T>()
+			{
+				SetIfPresent(property.Value<std::vector<T>>(part), ReadArray<T>(value));
+			};
 			switch (property.type)
 			{
 			case PropertyType::Bool:
-				if (const bool* const boolean = value.AsBool())
-				{
-					property.Value<bool>(part) = *boolean;
-				}
+				read.template operator()<bool>();
 				break;
 			case PropertyType::Int32:
-				SetIfPresent(property.Value<int32_t>(part), value.AsNumber<int32_t>());
+				read.template operator()<int32_t>();
 				break;
 			case PropertyType::UInt32:
-				SetIfPresent(property.Value<uint32_t>(part), value.AsNumber<uint32_t>());
+				read.template operator()<uint32_t>();
 				break;
 			case PropertyType::Float:
-				SetIfPresent(property.Value<float>(part), value.AsNumber<float>());
+				read.template operator()<float>();
 				break;
 			case PropertyType::Vector2:
-				if (const std::optional<std::array<float, 2>> floats = Floats<2>(value))
-				{
-					property.Value<Math::Vector2>(part) = { (*floats)[0], (*floats)[1] };
-				}
+				read.template operator()<Math::Vector2>();
 				break;
 			case PropertyType::Vector3:
-				if (const std::optional<std::array<float, 3>> floats = Floats<3>(value))
-				{
-					property.Value<Math::Vector3>(part) = { (*floats)[0], (*floats)[1], (*floats)[2] };
-				}
+				read.template operator()<Math::Vector3>();
 				break;
 			case PropertyType::Vector4:
-				if (const std::optional<std::array<float, 4>> floats = Floats<4>(value))
-				{
-					property.Value<Math::Vector4>(part) = { (*floats)[0], (*floats)[1], (*floats)[2], (*floats)[3] };
-				}
+				read.template operator()<Math::Vector4>();
 				break;
 			case PropertyType::Quaternion:
-				if (const std::optional<std::array<float, 4>> floats = Floats<4>(value))
-				{
-					property.Value<Math::Quaternion>(part) = { (*floats)[0], (*floats)[1], (*floats)[2], (*floats)[3] };
-				}
+				read.template operator()<Math::Quaternion>();
 				break;
 			case PropertyType::String:
-				if (const std::string* const text = value.AsString())
+				read.template operator()<std::string>();
+				break;
+			case PropertyType::Array:
+				switch (property.element)
 				{
-					property.Value<std::string>(part) = *text;
+				case PropertyType::Bool:
+					readArray.template operator()<bool>();
+					break;
+				case PropertyType::Int32:
+					readArray.template operator()<int32_t>();
+					break;
+				case PropertyType::UInt32:
+					readArray.template operator()<uint32_t>();
+					break;
+				case PropertyType::Float:
+					readArray.template operator()<float>();
+					break;
+				case PropertyType::Vector2:
+					readArray.template operator()<Math::Vector2>();
+					break;
+				case PropertyType::Vector3:
+					readArray.template operator()<Math::Vector3>();
+					break;
+				case PropertyType::Vector4:
+					readArray.template operator()<Math::Vector4>();
+					break;
+				case PropertyType::Quaternion:
+					readArray.template operator()<Math::Quaternion>();
+					break;
+				case PropertyType::String:
+					readArray.template operator()<std::string>();
+					break;
+				case PropertyType::Pointer:
+				case PropertyType::Array:
+					assert(false && "arrays hold the types before Pointer");
+					break;
 				}
 				break;
 			case PropertyType::Pointer:

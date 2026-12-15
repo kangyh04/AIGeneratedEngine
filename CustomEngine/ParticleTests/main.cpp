@@ -14,6 +14,7 @@
 #include "..\Physics\PhysicsModule.h"
 #include "..\Scene\AssetPath.h"
 #include "..\Scene\LevelFile.h"
+#include "..\Scene\MeshInstances.h"
 #include "..\Scene\World.h"
 
 #ifndef NOMINMAX
@@ -574,6 +575,55 @@ namespace
 			"a collider that physics cannot use throws as in physics, naming its game object");
 	}
 
+	Scene::MeshInstances& AddObjects(Physics::Collider& collider, const std::vector<Math::Vector3>& positions, const std::vector<Math::Vector3>& scales)
+	{
+		Scene::MeshInstances& instances = *collider.GetGameObject().AddComponent<Scene::MeshInstances>();
+		instances.positions = positions;
+		instances.rotations.assign(positions.size(), { 0.0f, 0.0f, 0.0f, 1.0f });
+		instances.scales = scales;
+		return instances;
+	}
+
+	// A collider at the objects of a MeshInstances gives a collider at each object, where physics collides it.
+	void TestCollidersAtObjects()
+	{
+		const std::filesystem::path built = BuiltAssets();
+		World world;
+		Level& level = world.AddLevel();
+		world.AddModule(Physics::CreateImpulsePhysicsModule(Physics::BroadPhaseKind::AabbTree, built));
+		Physics::SphereCollider& before = AddCollider<Physics::SphereCollider>(level, "Before", { 0.0f, 10.0f, 0.0f });
+		Physics::BoxCollider& boxes = AddCollider<Physics::BoxCollider>(level, "Boxes", { 1.0f, 2.0f, 3.0f });
+		boxes.GetGameObject().transform.rotation = Math::QuaternionFromAxisAngle({ 0.0f, 1.0f, 0.0f }, std::numbers::pi_v<float> / 2.0f);
+		boxes.GetGameObject().transform.scale = { 2.0f, 2.0f, 2.0f };
+		AddObjects(boxes, { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } }, { { 1.0f, 1.0f, 1.0f }, { 0.5f, 1.0f, 2.0f } });
+		Physics::SphereCollider& triggers = AddCollider<Physics::SphereCollider>(level, "Triggers", {});
+		triggers.trigger = true;
+		AddObjects(triggers, { {} }, { { 1.0f, 1.0f, 1.0f } });
+		Physics::MeshCollider& hulls = AddCollider<Physics::MeshCollider>(level, "Hulls", { 0.0f, 0.0f, -5.0f });
+		hulls.mesh = c_pedestalMesh;
+		hulls.convex = true;
+		AddObjects(hulls, { { -1.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } }, { { 1.0f, 1.0f, 1.0f }, { 1.0f, 1.0f, 1.0f } });
+		world.Update(Physics::c_fixedStepSeconds);
+
+		std::vector<Collider> colliders;
+		Particles::CollectColliders(world, colliders);
+		Check(colliders.size() == 5, std::format("the sphere, a box at each of two objects and a hull at each of two, without the triggers: {}",
+			colliders.size()));
+		if (colliders.size() != 5)
+		{
+			return;
+		}
+		Check(Near(colliders[0].shape.center, before.GetGameObject().transform.position), "in the order of the game objects");
+		Check(Near(colliders[1].shape.center, { 1.0f, 2.0f, 1.0f }) && Near(colliders[2].shape.center, { 1.0f, 4.0f, 3.0f }),
+			"each box at its object, turned and scaled with its game object");
+		Check(colliders[1].shape.halfExtents == std::array<float, 3>{ 1.0f, 1.0f, 1.0f } &&
+			colliders[2].shape.halfExtents == std::array<float, 3>{ 0.5f, 1.0f, 2.0f } && Near(colliders[2].shape.axes[0], { 0.0f, 0.0f, -1.0f }),
+			"each box scaled by its object and its game object, and turned with its game object");
+		Check(colliders[3].mesh == hulls.GetCollisionMesh() && colliders[4].mesh == hulls.GetCollisionMesh() &&
+			Near(colliders[3].shape.center, { -1.0f, 0.0f, -5.0f }) && Near(colliders[4].shape.center, { 1.0f, 0.0f, -5.0f }),
+			"a hull at each object, with the collision mesh of the collider");
+	}
+
 	// Mesh colliders that started give their shapes and collision meshes, whose triangles and tree the particle shader takes as
 	// physics built them: the triangles of the mesh, or of the faces of the hull of a convex one.
 	void TestMeshColliders()
@@ -1076,6 +1126,7 @@ int main()
 		TestLoop();
 		TestRing();
 		TestCollectColliders();
+		TestCollidersAtObjects();
 		TestMeshColliders();
 		TestSelectNearest();
 		TestSelectNearestMatchesSort();

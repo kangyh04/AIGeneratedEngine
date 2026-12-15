@@ -17,8 +17,9 @@ namespace RHI
 	// 2^27 bytes of one storage buffer view that Vulkan 1.3 guarantees (maxStorageBufferRange).
 	constexpr uint32_t c_maxPerFrameBufferSize = 1u << 25;
 
-	// Largest group count per dimension that both APIs accept.
+	// Largest group count per dimension, and largest product of the three, that both APIs accept.
 	constexpr uint32_t c_maxMeshGroupCount = 65535;
+	constexpr uint32_t c_maxMeshGroupProduct = 1u << 22;
 	// Of a dispatch: D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION, and maxComputeWorkGroupCount that Vulkan 1.3 guarantees.
 	constexpr uint32_t c_maxComputeGroupCount = 65535;
 
@@ -122,6 +123,17 @@ namespace RHI
 		ComputeReadWrite,
 		// Read by compute, task, mesh and pixel shaders through the bindless index.
 		ShaderRead,
+		// Read by CommandList::DispatchMeshIndirect as its arguments.
+		IndirectArgument,
+	};
+
+	// The group counts that CommandList::DispatchMeshIndirect reads from an element of a WritableBuffer, each at most
+	// c_maxMeshGroupCount and their product at most c_maxMeshGroupProduct. A count of 0 draws nothing.
+	struct DispatchMeshArguments
+	{
+		uint32_t GroupCountX;
+		uint32_t GroupCountY;
+		uint32_t GroupCountZ;
 	};
 
 	struct Color

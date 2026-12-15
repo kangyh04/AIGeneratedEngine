@@ -52,9 +52,13 @@ namespace RHI
 		uint32_t GetBindlessIndex() const override { return m_bindlessIndex; }
 		uint32_t GetWritableIndex() const override { return m_writableIndex; }
 		ID3D12Resource& GetResource() const { return *m_resource.Get(); }
+		uint32_t GetStride() const { return m_stride; }
+		uint32_t GetCount() const { return m_count; }
 
 	private:
 		D3D12Device& m_device;
+		uint32_t m_stride;
+		uint32_t m_count;
 		ComPtr<ID3D12Resource> m_resource;
 		uint32_t m_bindlessIndex;
 		uint32_t m_writableIndex;

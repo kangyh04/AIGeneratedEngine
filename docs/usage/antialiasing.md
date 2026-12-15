@@ -51,6 +51,6 @@ TechDemo.exe -msaa=1
 |---|---|---|
 | `App.cpp`(`c_msaaOption`, `c_sampleCounts`) | 실행 인자 | — |
 | `Renderer\WorldRenderer.*`, `ToneMapMultisampledPixelShader.hlsl` | 표본이 여럿인 텍스처, 평균 | `RHID3D12Tests`(`TestMultisampledWorld`) |
-| `Renderer\SpriteCutoutPixelShader.hlsl`, `SpritePixelShader.hlsl` | 표본마다 자르는 컷아웃, 프레임 밖을 읽지 않는 UV | `RHID3D12Tests`(`TestMultisampledWorld`) |
+| `Renderer\SpriteCutoutPixelShader.hlsl`, `WorldSpritePixelShader.hlsl`, `Sprite.hlsli` | 표본마다 자르는 컷아웃, 프레임 밖을 읽지 않는 UV | `RHID3D12Tests`(`TestMultisampledWorld`) |
 | `Plugins\Particles\ParticleMultisampledPixelShader.hlsl` | 표본이 여럿인 깊이로 페이드 | `RHID3D12Tests`(`TestMultisampledParticleFade`) |
 | `RHI\`, `RHID3D12\`, `RHID3D12Tests\ResolvePixelShader.hlsl` | 표본이 여럿인 색·깊이 텍스처와 파이프라인 | `RHID3D12Tests`(`TestMultisampleArguments`, `TestMultisampledEdges`, `TestMultisampledDepthRead`) |

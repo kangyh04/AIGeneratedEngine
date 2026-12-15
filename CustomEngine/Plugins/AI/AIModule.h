@@ -35,7 +35,8 @@ namespace AI
 
 	// The BoxCollider, SphereCollider and MeshCollider components of the level that World would update (Scene::World::CanTick), that
 	// are not triggers and whose game object has no Rigidbody: the colliders that physics keeps still. Each is where its game object
-	// is, with its size or radius scaled as physics scales it (Collider.h); a mesh collider gives the triangles of its collision mesh
+	// is, or at each object of a Scene::MeshInstances of it (Physics::GetPlacements), with its size or radius scaled as physics scales
+	// it (Collider.h); a mesh collider gives the triangles of its collision mesh
 	// where physics collides them (Physics::GetWorldTriangle), a convex one those of the faces of its hull. Throws std::logic_error
 	// for such a collider whose game object has a parent, which physics does not support, and for a MeshCollider that has not started.
 	// A started MeshCollider without a collision mesh, as the null physics module leaves it, gives nothing.

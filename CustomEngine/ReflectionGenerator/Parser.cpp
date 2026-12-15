@@ -50,6 +50,14 @@ namespace ReflectionGenerator
 				std::ranges::all_of(type.substr(0, type.size() - 1), [](char c) { return IsIdentifierCharacter(c) || c == ':'; });
 		}
 
+		// A std::vector of one of c_supportedTypes, which only PROPERTY() members can be.
+		bool IsSupportedArray(std::string_view type)
+		{
+			constexpr std::string_view c_prefix = "std::vector<";
+			return type.starts_with(c_prefix) && type.ends_with('>') &&
+				std::ranges::find(c_supportedTypes, type.substr(c_prefix.size(), type.size() - c_prefix.size() - 1)) != c_supportedTypes.end();
+		}
+
 		// Identifiers, numbers and punctuation with their lines. Comments, string and character literals and preprocessor
 		// directives are left out.
 		std::vector<Token> Tokenize(std::string_view source)
@@ -463,12 +471,14 @@ namespace ReflectionGenerator
 					type += Text(i);
 				}
 				const int typeLine = Line(start);
-				if (!IsSupported(type))
+				const bool property = marker == "PROPERTY";
+				if (!IsSupported(type) && !(property && IsSupportedArray(type)))
 				{
 					throw ParseError(typeLine, "the " + name + "() type '" + type + "' is not supported: use bool, int32_t, uint32_t, float, "
-						"Math::Vector2, Math::Vector3, Math::Vector4, Math::Quaternion, std::string or a pointer to a CLASS() class");
+						"Math::Vector2, Math::Vector3, Math::Vector4, Math::Quaternion, std::string or a pointer to a CLASS() class" +
+						(property ? ", or a std::vector of one of these but a pointer" : ""));
 				}
-				(marker == "STATE" ? m_classes.back().states : m_classes.back().properties).push_back({ std::string(Text(end - 1)), type, typeLine });
+				(property ? m_classes.back().properties : m_classes.back().states).push_back({ std::string(Text(end - 1)), type, typeLine });
 			}
 
 			const std::vector<Token> m_tokens;

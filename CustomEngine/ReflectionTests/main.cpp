@@ -1,6 +1,7 @@
 // Tests the parser of ReflectionGenerator on header text, the code it writes, and the type information that the build generated
 // from Shapes.h, Values.h and Interfaces.h. Prints every failed check and returns 1 if there is one.
 
+#include "Arrays.h"
 #include "Interfaces.h"
 #include "Values.h"
 
@@ -219,6 +220,30 @@ namespace
 		CheckText("the parsed class with states with CRLF", Describe(ReflectionGenerator::Parse(WithCrLf(source))), expected);
 	}
 
+	void TestParseArrays()
+	{
+		const std::string source = Lines({
+			"CLASS()",
+			"class A",
+			"{",
+			"\tGENERATED_BODY()",
+			"\tPROPERTY() std::vector<float> scalars;",
+			"\tPROPERTY() std :: vector < Math::Vector3 > positions = { { 1.0f, 2.0f, 3.0f } };",
+			"\tPROPERTY() std::vector<std::string> labels{ \"a;b\" };",
+			"\tPROPERTY()",
+			"\tstd::vector<bool> flags;",
+			"};",
+		});
+		const std::string expected =
+			"A :  @2\n"
+			"  std::vector<float> scalars @5\n"
+			"  std::vector<Math::Vector3> positions @6\n"
+			"  std::vector<std::string> labels @7\n"
+			"  std::vector<bool> flags @9\n";
+		CheckText("the parsed class with arrays", Describe(ReflectionGenerator::Parse(source)), expected);
+		CheckText("the parsed class with arrays with CRLF", Describe(ReflectionGenerator::Parse(WithCrLf(source))), expected);
+	}
+
 	void CheckParseError(const std::string& name, const std::string& source, int line, std::string_view message,
 		const std::source_location& location = std::source_location::current())
 	{
@@ -335,6 +360,32 @@ namespace
 			}
 		}
 		return headerLines;
+	}
+
+	void TestParseArrayErrors()
+	{
+		CheckParseError("array of pointers", ClassWith("\tPROPERTY() std::vector<A*> p;"), 5, "type 'std::vector<A*>' is not supported");
+		CheckParseError("array of arrays", ClassWith("\tPROPERTY() std::vector<std::vector<float>> v;"), 5,
+			"type 'std::vector<std::vector<float>>' is not supported");
+		CheckParseError("array of doubles", ClassWith("\tPROPERTY() std::vector<double> d;"), 5, "type 'std::vector<double>' is not supported");
+		CheckParseError("array of a class", ClassWith("\tPROPERTY() std::vector<A> a;"), 5, "type 'std::vector<A>' is not supported");
+		CheckParseError("array with an allocator", ClassWith("\tPROPERTY() std::vector<float, Allocator> v;"), 5,
+			"type 'std::vector<float,Allocator>' is not supported");
+		CheckParseError("array without std::", ClassWith("\tPROPERTY() vector<float> v;"), 5, "type 'vector<float>' is not supported");
+		CheckParseError("the types that a PROPERTY() can have", ClassWith("\tPROPERTY() double d;"), 5,
+			"or a std::vector of one of these but a pointer");
+		CheckParseError("STATE() array of Vector3", ClassWith("\tSTATE() std::vector<Math::Vector3> v;"), 5,
+			"the STATE() type 'std::vector<Math::Vector3>' is not supported");
+		try
+		{
+			ReflectionGenerator::Parse(ClassWith("\tSTATE() std::vector<float> v;"));
+			Check(false, "a STATE() array is an error");
+		}
+		catch (const ReflectionGenerator::ParseError& error)
+		{
+			Check(std::string_view(error.what()).find("std::vector of") == std::string_view::npos,
+				"the error of a STATE() does not offer arrays");
+		}
 	}
 
 	void TestWriter()
@@ -693,6 +744,46 @@ namespace
 		return *type;
 	}
 
+	void TestArrays()
+	{
+		using Reflection::PropertyType;
+		const TypeInfo& arrays = Game::Testing::Arrays::StaticType();
+		std::string described;
+		for (const PropertyInfo& property : arrays.properties)
+		{
+			const bool array = property.type == PropertyType::Array && property.element < PropertyType::Pointer;
+			described += std::format("{}{}:{}", described.empty() ? "" : " ", property.name,
+				array ? std::format("Array({})", c_propertyTypeNames[static_cast<size_t>(property.element)]) : "not an array");
+			Check(property.pointeeType == nullptr && property.readPointer == nullptr && property.writePointer == nullptr,
+				std::format("the array {} has no pointer functions", property.name));
+		}
+		CheckText("the properties of Arrays", described,
+			"flags:Array(Bool) signedNumbers:Array(Int32) unsignedNumbers:Array(UInt32) scalars:Array(Float) uvs:Array(Vector2) "
+			"positions:Array(Vector3) colors:Array(Vector4) rotations:Array(Quaternion) labels:Array(String)");
+		for (const PropertyInfo& property : Game::Testing::Values::StaticType().properties)
+		{
+			Check(property.element == property.type, std::format("the element type of {}, which is not an array, is its type", property.name));
+		}
+
+		Check(Reflection::Internal::TypeOf<std::vector<float>>() == PropertyType::Array, "a std::vector of floats is an array");
+		Check(!Reflection::Internal::TypeOf<std::vector<Game::Shape*>>().has_value(), "a std::vector of pointers is not a property type");
+		Check(!Reflection::Internal::TypeOf<std::vector<std::vector<float>>>().has_value(), "a std::vector of arrays is not a property type");
+		Check(!Reflection::Internal::TypeOf<std::vector<double>>().has_value(), "a std::vector of doubles is not a property type");
+
+		// Read and written through the type information.
+		Game::Testing::Arrays object;
+		void* part = Reflection::PartOf(object, arrays);
+		const auto property = [&](std::string_view name) -> const PropertyInfo& { return FindProperty(arrays, name); };
+		const std::vector<Math::Vector3>& positions = property("positions").Value<std::vector<Math::Vector3>>(part);
+		Check(positions.size() == 2 && positions[1].x == 4.0f && positions[1].y == 5.0f && positions[1].z == 6.0f, "reads positions");
+		Check(property("flags").Value<std::vector<bool>>(part) == std::vector<bool>{ true, false }, "reads flags");
+		Check(property("unsignedNumbers").Value<std::vector<uint32_t>>(part).empty(), "reads the empty unsignedNumbers");
+		property("labels").Value<std::vector<std::string>>(part).push_back("d");
+		property("signedNumbers").Value<std::vector<int32_t>>(part) = { 7 };
+		Check(object.labels == std::vector<std::string>{ "a", "b", "c", "d" }, "writes labels");
+		Check(object.signedNumbers == std::vector<int32_t>{ 7 }, "writes signedNumbers");
+	}
+
 	void TestCreate()
 	{
 		const TypeInfo& values = FindRegistered("Game::Testing::Values");
@@ -740,6 +831,17 @@ namespace
 			} },
 		{ "Create without a default constructor asserts", [] { NoDefault::StaticType().Create<Game::Shape>(); } },
 		{ "Create through a class that is not a parent asserts", [] { Game::Shape::StaticType().Create<Game::Circle>(); } },
+		{ "Value with an array of other elements asserts", []
+			{
+				Game::Testing::Arrays arrays;
+				FindProperty(Game::Testing::Arrays::StaticType(), "scalars").Value<std::vector<int32_t>>(
+					Reflection::PartOf(arrays, Game::Testing::Arrays::StaticType()));
+			} },
+		{ "Value with an array of a property that is not one asserts", []
+			{
+				Game::Circle circle;
+				FindProperty(Game::Circle::StaticType(), "radius").Value<std::vector<float>>(Reflection::PartOf(circle, Game::Circle::StaticType()));
+			} },
 	};
 
 	// A failed assert ends the process, so every input gets its own one.
@@ -778,7 +880,9 @@ int main(int argumentCount, char* arguments[])
 		TestParse();
 		TestParseInterfaces();
 		TestParseStates();
+		TestParseArrays();
 		TestParseErrors();
+		TestParseArrayErrors();
 		TestWriter();
 		TestWriterInterfaces();
 		TestWriterStates();
@@ -788,6 +892,7 @@ int main(int argumentCount, char* arguments[])
 		TestPointers();
 		TestInterfaces();
 		TestCreate();
+		TestArrays();
 	}
 	catch (const std::exception& exception)
 	{

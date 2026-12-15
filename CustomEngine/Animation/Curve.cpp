@@ -383,9 +383,10 @@ namespace Animation
 			return ReadTypedCurve<Math::Quaternion>(node);
 		case PropertyType::String:
 		case PropertyType::Pointer:
+		case PropertyType::Array:
 			break;
 		}
-		node.Fail("strings and pointers have no curves");
+		node.Fail("strings, pointers and arrays have no curves");
 	}
 
 	void WriteCurve(const AnyCurve& curve, Json::Object& members)

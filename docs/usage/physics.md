@@ -43,6 +43,7 @@ if (const std::optional<Physics::RaycastHit> hit = physics.Raycast(origin, direc
 | 콜라이더 공통(`Physics::Collider`) | `friction`, `restitution`(0~1), `trigger`, `layer`(0~`c_layerCount`−1) | 트리거는 밀지 않고 겹침만 알린다 |
 
 - 콜라이더만 있으면 정적 물체다. 강체만 있으면 떨어지기만 하고 부딪히지 않는다.
+- `Scene::MeshInstances`가 있는 게임오브젝트는 콜라이더가 물체마다 정적 콜라이더로 놓인다([usage/instancing.md](instancing.md)).
 - 모양 크기에는 `Transform::scale`을 곱한다. 데모는 단위 상자 메시와 단위 상자 콜라이더에 `scale`로 크기를 준다(`TechDemo\PhysicsDemo.cpp`의 `AddBox`).
 
 ```cpp

@@ -172,13 +172,16 @@
     <ClInclude Include="Environments\Half.h">
       <Filter>Environments</Filter>
     </ClInclude>
+    <ClInclude Include="Renderer\GrowingBuffers.h">
+      <Filter>Renderer</Filter>
+    </ClInclude>
+    <ClInclude Include="Renderer\InstanceCulling.h">
+      <Filter>Renderer</Filter>
+    </ClInclude>
     <ClInclude Include="Renderer\MeshPass.h">
       <Filter>Renderer</Filter>
     </ClInclude>
     <ClInclude Include="Renderer\GraphicsModule.h">
-      <Filter>Renderer</Filter>
-    </ClInclude>
-    <ClInclude Include="Renderer\VisibleDraws.h">
       <Filter>Renderer</Filter>
     </ClInclude>
     <ClInclude Include="Audio\AudioListener.h">
@@ -316,6 +319,9 @@
     <ClInclude Include="Scene\LightComponents.h">
       <Filter>Scene</Filter>
     </ClInclude>
+    <ClInclude Include="Scene\MeshInstances.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
     <ClInclude Include="Scene\MeshRenderer.h">
       <Filter>Scene</Filter>
     </ClInclude>
@@ -408,6 +414,9 @@
     </ClCompile>
     <ClCompile Include="Environments\EnvironmentFile.cpp">
       <Filter>Environments</Filter>
+    </ClCompile>
+    <ClCompile Include="Renderer\InstanceCulling.cpp">
+      <Filter>Renderer</Filter>
     </ClCompile>
     <ClCompile Include="Renderer\MeshPass.cpp">
       <Filter>Renderer</Filter>
@@ -523,6 +532,9 @@
     <ClCompile Include="Scene\LightComponents.cpp">
       <Filter>Scene</Filter>
     </ClCompile>
+    <ClCompile Include="Scene\MeshInstances.cpp">
+      <Filter>Scene</Filter>
+    </ClCompile>
     <ClCompile Include="Scene\Transform.cpp">
       <Filter>Scene</Filter>
     </ClCompile>
@@ -551,6 +563,9 @@
       <Filter>Renderer</Filter>
     </FxCompile>
     <FxCompile Include="Renderer\StaticMeshShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\PlaceInstancesComputeShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>
     <FxCompile Include="Renderer\SkinnedMeshShader.hlsl">
@@ -589,6 +604,9 @@
     <FxCompile Include="Renderer\DepthOfFieldFirstPixelShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>
+    <FxCompile Include="Renderer\CullInstancesComputeShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
     <FxCompile Include="Renderer\HistogramComputeShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>
@@ -607,6 +625,12 @@
     <FxCompile Include="Renderer\UIPixelShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>
+    <FxCompile Include="Renderer\WorldSpriteMeshShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
+    <FxCompile Include="Renderer\WorldSpritePixelShader.hlsl">
+      <Filter>Renderer</Filter>
+    </FxCompile>
     <FxCompile Include="Renderer\SpriteCutoutPixelShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>
@@ -616,6 +640,12 @@
     <FxCompile Include="Renderer\SpriteShadowPixelShader.hlsl">
       <Filter>Renderer</Filter>
     </FxCompile>
+    <None Include="Renderer\InstanceCulling.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
+    <None Include="Renderer\Instancing.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
     <None Include="Renderer\Cube.hlsli">
       <Filter>Renderer</Filter>
     </None>
@@ -629,6 +659,9 @@
       <Filter>Renderer</Filter>
     </None>
     <None Include="Renderer\UI.hlsli">
+      <Filter>Renderer</Filter>
+    </None>
+    <None Include="Renderer\WorldSprite.hlsli">
       <Filter>Renderer</Filter>
     </None>
     <None Include="Renderer\DrawConstants.hlsli">

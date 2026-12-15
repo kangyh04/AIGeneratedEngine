@@ -1,9 +1,10 @@
 #include "Sprite.hlsli"
 
+DRAW_CONSTANTS(SpriteDrawConstants, g_draw);
+
 float4 main(SpriteVertex input) : SV_Target
 {
-	// With several samples in a pixel, the center of a pixel at a side of the quad can lie outside it, where the coordinates reach
-	// into the next frame of the image. Those of a covered sample do not.
-	const bool inFrame = all(input.uv >= g_draw.uvRect.xy) && all(input.uv <= g_draw.uvRect.xy + g_draw.uvRect.zw);
-	return SpriteColor(inFrame ? input.uv : EvaluateAttributeCentroid(input.uv));
+	const SpriteValues sprite = { g_draw.uvRect, g_draw.color, g_draw.texture, g_draw.textureSampler, g_draw.alphaCutoff, g_draw.cutout,
+		g_draw.slice };
+	return InterpolatedSpriteColor(sprite, input.uv);
 }

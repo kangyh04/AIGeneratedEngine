@@ -1,14 +1,16 @@
 #pragma once
 
 #include "ImageTexture.h"
+#include "InstanceCulling.h"
 
 #include "Math\Matrix4x4.h"
-#include "Math\Quaternion.h"
 #include "RHI\Device.h"
 #include "Scene\World.h"
+#include "Spatial\Bounds.h"
 #include "Sprites\Png.h"
 #include "Sprites\SpriteSheet.h"
 
+#include <array>
 #include <map>
 #include <span>
 #include <vector>
@@ -22,10 +24,11 @@ namespace Sprites
 
 namespace CustomEngine
 {
-	// Draws the Sprites::SpriteRenderer components of game objects and the Sprites::ScreenSprite components of the active game
-	// objects of a world, each with one mesh shader group. Loads each sheet and each image once, on the first draw or GetSheet that
-	// needs it, so a new device needs a new pass. Throws std::runtime_error for a sheet or an image that cannot be loaded, a texture
-	// file made with another sheet, a frame that the sheet lacks, and a pixelsPerUnit that is not finite and more than 0.
+	// Draws the Sprites::SpriteRenderer components of game objects as instances of InstanceCulling and the Sprites::ScreenSprite
+	// components of the active game objects of a world, each with one mesh shader group. Loads each sheet and each image once, on the
+	// first AddInstances, draw or GetSheet that needs it, so a new device needs a new pass. Throws std::runtime_error for a sheet or an
+	// image that cannot be loaded, a texture file made with another sheet, a frame that the sheet lacks, and a pixelsPerUnit that is not
+	// finite and more than 0.
 	class SpritePass
 	{
 	public:
@@ -35,22 +38,24 @@ namespace CustomEngine
 		SpritePass(RHI::Device& device, RHI::Format sceneFormat, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount,
 			RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
 
-		// Finds the world sprites of the game objects, the active ones of the world in order (Spatial::SpatialModule::GetGameObjects).
-		// Once per frame, before DrawShadows and DrawWorld, which draw those of the visible game objects: indices into these,
-		// ascending.
-		void Prepare(std::span<Scene::GameObject* const> gameObjects);
+		// Once per frame, before InstanceCulling::Cull: adds the world sprites of the game objects, the active ones of the world in
+		// order (Spatial::SpatialModule::GetGameObjects), with the bounds of their game objects, to the instances: the opaque ones in
+		// that order, then the translucent ones from far to near in the view matrix of the camera, ties in that order.
+		void AddInstances(InstanceCulling& instances, std::span<Scene::GameObject* const> gameObjects, std::span<const Spatial::Bounds> bounds,
+			const Math::Matrix4x4& view);
 
-		// Between BeginRendering and EndRendering of a slice of a shadow map: only the depth of the opaque world sprites, cut out as
-		// DrawWorld cuts them out, through the view-projection matrix. Billboards turn toward the light, a direction toward it with
-		// w 0 or its position with w 1 (Sprites\Billboard.h).
-		void DrawShadows(RHI::CommandList& commandList, std::span<const uint32_t> visible, const Math::Vector4& light,
-			const Math::Matrix4x4& viewProjection);
+		// Between BeginRendering and EndRendering of a slice of a shadow map: only the depth of the opaque world sprites that the view
+		// of the instances shows, cut out as DrawWorld cuts them out, through the view and projection of the frame constants (the
+		// bindless index of a StructuredBuffer<FrameConstants>). Billboards turn toward the light, a direction toward it with w 0 or
+		// its position with w 1 (Sprites\Billboard.h).
+		void DrawShadows(RHI::CommandList& commandList, uint32_t frameConstants, const InstanceCulling& instances, uint32_t view,
+			const Math::Vector4& light);
 
-		// After the opaque meshes: the opaque world sprites, which test and write depth, then the translucent ones from far to
-		// near, which only test it. The opaque ones cut out each sample of a pixel on its own, so that the edges inside an image are as
-		// smooth as those of its quad. The camera looks along -z of its rotation in world space.
-		void DrawWorld(RHI::CommandList& commandList, std::span<const uint32_t> visible, const Math::Matrix4x4& view,
-			const Math::Matrix4x4& viewProjection, const Math::Quaternion& cameraRotation);
+		// After the opaque meshes, the world sprites that the view of the instances shows: the opaque ones, which test and write
+		// depth, then the translucent ones from far to near, which only test it. The opaque ones cut out each sample of a pixel on its
+		// own, so that the edges inside an image are as smooth as those of its quad. Billboards face the camera, whose rotation the view
+		// matrix of the frame constants has.
+		void DrawWorld(RHI::CommandList& commandList, uint32_t frameConstants, const InstanceCulling& instances, uint32_t view);
 
 		// The screen sprites by order, into a render target of one sample without a depth buffer, at pixels of a window of this client
 		// size, whatever the size of the render target.
@@ -78,18 +83,24 @@ namespace CustomEngine
 		void RemoveTexture(const std::string& name);
 
 	private:
-		// A world sprite of the frame: the index of its game object in Prepare and its world matrix.
+		// Matches WorldSprite in WorldSprite.hlsli: what a world sprite of the frame draws, which its instance names.
 		struct WorldSprite
 		{
-			uint32_t index;
-			const Sprites::SpriteRenderer* sprite;
-			Math::Matrix4x4 world;
+			Math::Vector4 quad;	// The frame around its pivot in units, y up: its top left corner and its size, the height below 0.
+			Math::Vector4 uvRect;
+			Math::Vector4 color;
+			uint32_t texture;
+			uint32_t textureSampler;
+			float alphaCutoff;
+			uint32_t cutout;
+			uint32_t slice;
+			uint32_t billboard;
+			std::array<uint32_t, 2> padding;
 		};
 
-		struct WorldDraw
+		struct TranslucentSprite
 		{
-			const Sprites::SpriteRenderer* sprite;
-			Math::Matrix4x4 world;	// Of the quad with the pivot at the origin.
+			Instance instance;
 			float viewDepth;
 			uint32_t sequence;
 		};
@@ -127,10 +138,15 @@ namespace CustomEngine
 		};
 		std::map<std::string, AddedTexture, std::less<>> m_textures;	// By name.
 
+		GrowingFrameBuffer<WorldSprite> m_worldSpriteBuffer{ "World sprites" };
+		uint32_t m_worldSpritesIndex = 0;	// The bindless index of m_worldSprites.
+		std::vector<InstanceCulling::Batch> m_opaqueBatches;
+		std::vector<InstanceCulling::Batch> m_translucentBatches;
+
 		// Of the frame being drawn, kept so that their memory is reused.
 		std::vector<WorldSprite> m_worldSprites;
-		std::vector<WorldDraw> m_opaque;
-		std::vector<WorldDraw> m_translucent;
+		std::vector<Instance> m_instances;	// Of one call of InstanceCulling::Add.
+		std::vector<TranslucentSprite> m_translucent;
 		std::vector<ScreenDraw> m_screen;
 	};
 }

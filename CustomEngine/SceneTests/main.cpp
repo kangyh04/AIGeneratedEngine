@@ -66,6 +66,7 @@ namespace
 	using Scene::Transform;
 	using Scene::World;
 	using Testing::AllTypes;
+	using Testing::Arrays;
 	using Testing::Base;
 	using Testing::Calls;
 	using Testing::Child;
@@ -1418,6 +1419,107 @@ namespace
 		Check(loaded->position.x == std::numeric_limits<float>::max() && loaded->position.y == -std::numeric_limits<float>::denorm_min() &&
 			loaded->position.z == 0.1f, "the largest float, a denormal and the nearest float to 0.1 load");
 		Check(loaded->other == loaded, "a pointer to the component itself");
+	}
+
+	// A game object with an Arrays component that has these properties, given as JSON members.
+	std::string ArraysWith(std::string_view properties)
+	{
+		return OneGameObject(std::format(R"({{"id": 2, "type": "Testing::Arrays", "properties": {{"Testing::Arrays": {{{}}}}}}})", properties));
+	}
+
+	// Arrays of each type save and load, as text and as binary JSON, also empty ones and one longer than 16 bits count.
+	void TestSaveAndLoadArrays()
+	{
+		constexpr size_t c_longCount = 70000;
+		World world;
+		Arrays* const arrays = world.AddLevel().CreateGameObject("Arrays")->AddComponent<Arrays>();
+		arrays->flags = { false, true, false };
+		arrays->signedNumbers = { std::numeric_limits<int32_t>::min(), 0, std::numeric_limits<int32_t>::max() };
+		arrays->unsignedNumbers = {};
+		arrays->scalars = { -0.0f, 0.1f, std::numeric_limits<float>::max() };
+		arrays->uvs = { { 3.0f, 4.0f }, { -1.0f, 1e-30f } };
+		arrays->positions.clear();
+		for (size_t i = 0; i < c_longCount; i++)
+		{
+			const float value = static_cast<float>(i);
+			arrays->positions.push_back({ value, value * 0.5f, -value });
+		}
+		arrays->colors = {};
+		arrays->rotations = { { 0.5f, 0.5f, 0.5f, 0.5f } };
+		arrays->labels = { "", "\xED\x95\x9C", "a \"quoted\" one" };
+		const std::vector<std::byte> data = LevelFile::Save(*world.GetLevels()[0]);
+
+		const auto check = [&](const Arrays* loaded, std::string_view from)
+		{
+			if (loaded == nullptr)
+			{
+				Check(false, std::format("the arrays load from {}", from));
+				return;
+			}
+			Check(loaded->flags == arrays->flags && loaded->signedNumbers == arrays->signedNumbers && loaded->unsignedNumbers.empty(),
+				std::format("the bools and integers from {}, and an empty array", from));
+			Check(loaded->scalars.size() == 3 && std::signbit(loaded->scalars[0]) && loaded->scalars[1] == 0.1f &&
+				loaded->scalars[2] == std::numeric_limits<float>::max(), std::format("the floats from {}", from));
+			Check(loaded->uvs.size() == 2 && loaded->uvs[1].x == -1.0f && loaded->uvs[1].y == 1e-30f && loaded->rotations.size() == 1 &&
+				loaded->rotations[0].x == 0.5f && loaded->rotations[0].w == 0.5f && loaded->colors.empty(),
+				std::format("the Vector2s, Quaternions and empty Vector4s from {}", from));
+			bool same = loaded->positions.size() == c_longCount;
+			for (size_t i = 0; same && i < c_longCount; i++)
+			{
+				const Math::Vector3& a = loaded->positions[i];
+				const Math::Vector3& b = arrays->positions[i];
+				same = a.x == b.x && a.y == b.y && a.z == b.z;
+			}
+			Check(same, std::format("the {} Vector3s from {}", c_longCount, from));
+			Check(loaded->labels == arrays->labels, std::format("the strings from {}", from));
+		};
+
+		World text;
+		Level& fromText = LevelFile::Load(text, data);
+		check(fromText.GetGameObjects()[0]->GetComponent<Arrays>(), "text");
+		Check(LevelFile::Save(fromText) == data, "saving the loaded arrays gives the same text");
+
+		const std::string binary = Json::WriteBinary(Json::Parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()),
+			"arrays"));
+		World fromBinary;
+		check(LevelFile::Load(fromBinary, Bytes(binary)).GetGameObjects()[0]->GetComponent<Arrays>(), "binary JSON");
+		Check(LevelFile::Save(*fromBinary.GetLevels()[0]) == data, "saving the arrays loaded from binary JSON gives the same text");
+	}
+
+	// An array property whose value is not an array, or that has one element that its type cannot hold, keeps its initial value
+	// as a whole, like a property of another type whose value does not fit.
+	void TestArrayCompatibility()
+	{
+		std::vector<std::byte> initial;
+		{
+			World created;
+			Level& createdLevel = created.AddLevel();
+			createdLevel.CreateGameObject("")->AddComponent<Arrays>();
+			initial = LevelFile::Save(createdLevel);
+		}
+		const std::string_view skipped[] =
+		{
+			R"("flags": true)", R"("flags": [true, 1])", R"("flags": null)", R"("flags": {})",
+			R"("signedNumbers": [1, 2147483648])", R"("signedNumbers": [1.5])", R"("signedNumbers": -5)",
+			R"("unsignedNumbers": [7, -1])", R"("unsignedNumbers": ["7"])",
+			R"("scalars": 0.5)", R"("scalars": [0.5, 1e39])", R"("scalars": [[0.5]])",
+			R"("uvs": [1, 2])", R"("uvs": [[1, 2], [1]])",
+			R"("positions": [[1, 2, 3], [1, 2, "3"]])", R"("positions": [1, 2, 3])",
+			R"("colors": [[0.1, 0.2, 0.3]])", R"("rotations": [[0, 0, 0, 1, 0]])",
+			R"("labels": "initial")", R"("labels": ["initial", 5])", R"("labels": [null])",
+		};
+		for (const std::string_view property : skipped)
+		{
+			World other;
+			Check(LevelFile::Save(LevelFile::Load(other, Bytes(ArraysWith(property)))) == initial,
+				std::format("the array property {} is skipped", property));
+		}
+
+		World emptied;
+		const Arrays* const loaded = LevelFile::Load(emptied, Bytes(ArraysWith(R"("positions": [], "labels": [], "scalars": [1, 2.5])")))
+			.GetGameObjects()[0]->GetComponent<Arrays>();
+		Check(loaded != nullptr && loaded->positions.empty() && loaded->labels.empty() && loaded->scalars == std::vector<float>{ 1.0f, 2.5f } &&
+			loaded->flags == std::vector<bool>{ true }, "empty arrays replace the initial ones, and integers load into floats");
 	}
 
 	// Written by hand: other indentation, the members in another order, ids that are not in order or numbered from 0.
@@ -3276,6 +3378,8 @@ int main(int argumentCount, char* arguments[])
 		TestSaveAndLoadInterfaces();
 		TestSavePointersToDestroyed();
 		TestPropertyCompatibility();
+		TestSaveAndLoadArrays();
+		TestArrayCompatibility();
 		TestHandWritten();
 		TestLoadErrors();
 		TestSaveErrors();

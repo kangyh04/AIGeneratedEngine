@@ -1,11 +1,10 @@
-#include "Sprite.hlsli"
+#include "WorldSprite.hlsli"
 
 // Only depth, of the pixels that the opaque sprite pipeline draws, with no render target to write a color to.
-void main(SpriteVertex input)
+void main(WorldSpriteVertex input)
 {
-	Texture2DArray<float4> image = ResourceDescriptorHeap[g_draw.texture];
-	SamplerState imageSampler = SamplerDescriptorHeap[g_draw.textureSampler];
-	if (IsCutOut(image.Sample(imageSampler, float3(input.uv, g_draw.slice)).a * g_draw.color.a))
+	const SpriteValues sprite = LoadSpriteValues(input.sprite);
+	if (IsCutOut(SampleSprite(sprite, input.uv).a * sprite.color.a, sprite.alphaCutoff))
 	{
 		discard;
 	}

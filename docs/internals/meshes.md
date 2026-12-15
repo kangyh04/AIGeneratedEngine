@@ -50,11 +50,11 @@ meshoptimizer와 mikktspace(`ThirdParty\`)는 변환 도구와 `MeshTests`만 �
 - **로드:** `MeshPass`가 경로마다 메시를, (경로, 색인지 여부)마다 텍스처를 한 번 읽는다. 디바이스를 다시 만들면 새 패스가 다시 읽는다.
 - **텍스처:** 기본색·방출은 sRGB 형식, 메탈릭-거칠기·노멀·오클루전은 선형 형식의 텍스처 파일이어야 하고, 아니면 오류다. 텍스처마다 반복 방식에 맞는 비등방 샘플러를 쓴다. 변환과 형식은 [internals/textures.md](textures.md).
 - **재질:** 서브메시 재질은 메시마다 `StructuredBuffer` 하나다(`Renderer\Mesh.hlsli`의 `Material`).
-- **그리는 순서:** 불투명 패스에서 큐브 다음에 메시렛마다 메시 셰이더 그룹 하나로 그린다. 정적 메시는 `StaticMeshShader.hlsl`, 스키닝 메시는 `SkinnedMeshShader.hlsl`이다. 픽셀 셰이더는 같고, 음영은 [internals/lighting.md](lighting.md).
+- **그리는 순서:** 불투명 패스에서 큐브 다음에 메시렛마다 메시 셰이더 그룹 하나로 그린다. 같은 메시는 서브메시 그리기마다 한 번의 간접 그리기로 모든 인스턴스를 그린다([internals/instancing.md](instancing.md)). 정적 메시는 `StaticMeshShader.hlsl`, 스키닝 메시는 `SkinnedMeshShader.hlsl`이다. 픽셀 셰이더는 같고, 음영은 [internals/lighting.md](lighting.md).
 - **스키닝:**
   - `MeshPass`가 렌더러마다 매 프레임 관절 행렬(inverseBind × 전역, 전치)을 `Meshes::ComputeJointMatrices`로 계산한다.
   - 행렬은 렌더러 순번별·프레임별 버퍼(`StructuredBuffer<float4x4>`, 원소 `c_maxJoints`개)에 쓰고, 셰이더가 관절 4개를 선형으로 섞는다.
   - 자세가 그 `mesh`의 것이 아니면(애니메이션 모듈이 아직 정하지 않았거나 경로가 바뀜) 바인드 자세를 그린다.
 - **그림자:** 같은 메시를 그림자 맵에 깊이만 그린다.
 - **오클루전:** 빨강 채널을 strength로 섞어 간접광(IBL)에만 곱한다(glTF 2.0 §3.9.3).
-- **컬링:** 게임오브젝트 단위로 패스마다 절두체 컬링을 한다([internals/spatial.md](spatial.md)). 그리는 메시는 모든 메시렛을 그린다(메시렛 컬링 없음).
+- **컬링:** GPU가 인스턴스(게임오브젝트, 대량 배치의 물체) 단위로 시점마다 절두체 컬링을 한다([internals/instancing.md](instancing.md)). 그리는 메시는 모든 메시렛을 그린다(메시렛 컬링 없음).

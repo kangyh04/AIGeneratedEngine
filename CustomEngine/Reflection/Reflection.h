@@ -15,6 +15,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <vector>
 
 // Marks a class for reflection. The class needs GENERATED_BODY() and can have one public parent, which is reflected too, followed
 // by public interfaces (Reflection::Interface): class Name : public Parent, public Interface1, public Interface2.
@@ -27,11 +28,12 @@ public: \
 	virtual const ::Reflection::TypeInfo& GetType() const; \
 private:
 
-// Marks a member variable of a CLASS() class for reflection.
+// Marks a member variable of a CLASS() class for reflection. Besides the types of PropertyType, it can be a std::vector of one of
+// them but a pointer (PropertyType::Array).
 #define PROPERTY()
 
 // Marks a member variable of a CLASS() class as run-time state: reflected like a PROPERTY() and saved with the game
-// (Scene/WorldSnapshot.h), but not in level and prefab files.
+// (Scene/WorldSnapshot.h), but not in level and prefab files. It cannot be an array.
 #define STATE()
 
 namespace Reflection
@@ -50,10 +52,24 @@ namespace Reflection
 		Quaternion,
 		String,
 		Pointer,	// to a CLASS() class
+		Array,		// std::vector of one of the types before Pointer
 	};
 
 	namespace Internal
 	{
+		// The elements of a std::vector, void for other types.
+		template <typename T>
+		struct ArrayOf
+		{
+			using Element = void;
+		};
+
+		template <typename T>
+		struct ArrayOf<std::vector<T>>
+		{
+			using Element = T;
+		};
+
 		// Nothing for a type that a property cannot have.
 		template <typename T>
 		constexpr std::optional<PropertyType> TypeOf()
@@ -68,6 +84,15 @@ namespace Reflection
 			else if constexpr (std::is_same_v<T, Math::Quaternion>) return PropertyType::Quaternion;
 			else if constexpr (std::is_same_v<T, std::string>) return PropertyType::String;
 			else if constexpr (std::is_pointer_v<T> && requires { std::remove_pointer_t<T>::StaticType(); }) return PropertyType::Pointer;
+			else if constexpr (!std::is_void_v<typename ArrayOf<T>::Element>)
+			{
+				constexpr std::optional<PropertyType> element = TypeOf<typename ArrayOf<T>::Element>();
+				if (element && *element != PropertyType::Pointer && *element != PropertyType::Array)
+				{
+					return PropertyType::Array;
+				}
+				return std::nullopt;
+			}
 			else return std::nullopt;
 		}
 	}
@@ -92,6 +117,7 @@ namespace Reflection
 	{
 		std::string_view name;
 		PropertyType type;
+		PropertyType element;	// Of the elements of an Array property; the same as type for the other types.
 		// The class that a Pointer property points to, nullptr for other types. A function, because a class can point to itself.
 		const TypeInfo& (*pointeeType)();
 		// Takes a pointer to the class that declares the property and returns the address of the property in it.
@@ -111,6 +137,10 @@ namespace Reflection
 			if constexpr (std::is_pointer_v<T>)
 			{
 				assert(&pointeeType() == &std::remove_pointer_t<T>::StaticType() && "T points to another class than the property");
+			}
+			else if constexpr (*Internal::TypeOf<T>() == PropertyType::Array)
+			{
+				assert(element == *Internal::TypeOf<typename Internal::ArrayOf<T>::Element>() && "T holds other elements than the property");
 			}
 			return *static_cast<T*>(address(object));
 		}
@@ -225,7 +255,13 @@ namespace Reflection
 	{
 		using Class = typename Internal::Member<decltype(member)>::Class;
 		using Value = typename Internal::Member<decltype(member)>::Value;
-		PropertyInfo property = { name, *Internal::TypeOf<Value>(), nullptr, &Internal::Address<member>, nullptr, nullptr };
+		constexpr PropertyType type = *Internal::TypeOf<Value>();
+		PropertyType element = type;
+		if constexpr (type == PropertyType::Array)
+		{
+			element = *Internal::TypeOf<typename Internal::ArrayOf<Value>::Element>();
+		}
+		PropertyInfo property = { name, type, element, nullptr, &Internal::Address<member>, nullptr, nullptr };
 		if constexpr (std::is_pointer_v<Value>)
 		{
 			using Pointee = std::remove_pointer_t<Value>;

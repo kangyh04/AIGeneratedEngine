@@ -31,7 +31,7 @@
 | 셰이더 | 처리 |
 |---|---|
 | 컷아웃 스프라이트(`SpriteCutoutPixelShader`) | UV를 `sample`로 받아 표본마다 실행한다. 표본마다 따로 자르므로 그림 안쪽 윤곽도 매끄럽다 |
-| 반투명 스프라이트(`SpritePixelShader`) | UV가 프레임 밖이면 `EvaluateAttributeCentroid`로 덮인 표본 자리의 UV를 쓴다. `point` PNG 시트에서 옆 프레임의 색이 들어오지 않는다. 프레임 안의 UV는 그대로여서 사각형 안쪽 픽셀은 바뀌지 않는다 |
+| 반투명 스프라이트(`WorldSpritePixelShader`, `Sprite.hlsli`의 `InterpolatedSpriteColor`) | UV가 프레임 밖이면 `EvaluateAttributeCentroid`로 덮인 표본 자리의 UV를 쓴다. `point` PNG 시트에서 옆 프레임의 색이 들어오지 않는다. 프레임 안의 UV는 그대로여서 사각형 안쪽 픽셀은 바뀌지 않는다 |
 | 큐브·메시 | 그대로 둔다. 윤곽 픽셀의 법선·UV가 조금 벗어날 수 있지만, 이웃보다 튀는 점은 표본이 하나일 때보다 적다 |
 | 파티클 | 여러 칸이 든 PNG 시트는 칸 가장자리에서 옆 칸을 읽을 수 있다. 선형 필터라 표본이 하나일 때도 그렇다. 칸마다 슬라이스인 `.texture`에는 없다 |
 

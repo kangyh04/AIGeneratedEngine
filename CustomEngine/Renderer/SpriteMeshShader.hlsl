@@ -1,5 +1,7 @@
 #include "Sprite.hlsli"
 
+DRAW_CONSTANTS(SpriteDrawConstants, g_draw);
+
 static const uint c_cornerCount = 4;
 static const uint c_triangleCount = 2;
 
