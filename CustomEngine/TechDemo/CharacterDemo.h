@@ -4,6 +4,7 @@
 #include "Scene\GameObject.h"
 #include "Scene\World.h"
 
+#include <cstdint>
 #include <numbers>
 
 namespace CustomEngine
@@ -13,7 +14,11 @@ namespace CustomEngine
 	// a trigger that logs when something enters it; and on its left a long floor of repeating tiles, to watch mips and anisotropic
 	// filtering on. A capsule character stands on the course. C switches the camera between the free camera and the character, which
 	// then walks relative to the camera with the camera controls, jumps with Space and has the camera orbit it with the look controls.
-	void CreateCharacterDemo(Scene::World& world, Scene::GameObject& camera);
+	// Returns the character, whose CharacterController is on c_characterLayer.
+	Scene::GameObject& CreateCharacterDemo(Scene::World& world, Scene::GameObject& camera);
+
+	// A layer of its own for the character, which the feet of the fox of the hill demo do not stand on (HillDemo.h).
+	constexpr int32_t c_characterLayer = 2;
 
 	// Moves the CharacterController of its game object with gravity and, while the character is controlled, with the input. C
 	// switches control: it replaces the FreeCameraController of `camera` with an OrbitCamera around the character, and back. A

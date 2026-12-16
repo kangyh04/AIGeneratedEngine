@@ -67,8 +67,7 @@ namespace
 		CreateAudioDemo(level);
 		CreatePostProcessDemo(*camera, CreateSaveDemo(level, *camera, CreateUIDemo(level)));
 		CreateParticleDemo(world, assetRoot);
-		CreateCharacterDemo(world, *camera);
-		CreateHillDemo(world);
+		CreateHillDemo(world, CreateCharacterDemo(world, *camera));
 		CreateCullingDemo(world, *camera);
 		CreateMeadowDemo(world, assetRoot, *camera);
 	}

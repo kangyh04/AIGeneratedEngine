@@ -22,8 +22,8 @@ namespace CustomEngine
 
 	// Shows the frames per second, the mean frame time and the mean physics time per frame over each half second in the UI::Text of
 	// its game object, of the game objects that draw how many the camera pass of the last frame drew, of the meshlets of the meshes
-	// how many a recent camera pass drew, and whether meshlet culling is on, which L turns on and off
-	// (GraphicsModule::SetMeshletCulling).
+	// how many a recent camera pass drew, whether meshlet culling is on, which L turns on and off (GraphicsModule::SetMeshletCulling),
+	// and whether IK is on, which K turns on and off (Animation::AnimationModule::SetInverseKinematics).
 	CLASS()
 	class FrameStats : public Scene::Component
 	{

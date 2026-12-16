@@ -114,6 +114,7 @@
     <ClInclude Include="..\Plugins\Animation\Controller.h" />
     <ClInclude Include="..\Animation\Curve.h" />
     <ClInclude Include="..\Plugins\Animation\Fade.h" />
+    <ClInclude Include="..\Plugins\Animation\InverseKinematics.h" />
     <ClInclude Include="..\Animation\JsonNode.h" />
     <ClInclude Include="..\Animation\Keys.h" />
     <ClInclude Include="..\Plugins\Animation\Pose.h" />
@@ -174,6 +175,7 @@
     <ClCompile Include="..\Plugins\Animation\Animator.cpp" />
     <ClCompile Include="..\Plugins\Animation\Clip.cpp" />
     <ClCompile Include="..\Plugins\Animation\Controller.cpp" />
+    <ClCompile Include="..\Plugins\Animation\InverseKinematics.cpp" />
     <ClCompile Include="..\Animation\Curve.cpp" />
     <ClCompile Include="..\Animation\JsonNode.cpp" />
     <ClCompile Include="..\Plugins\Animation\KeyframeAnimation.cpp" />

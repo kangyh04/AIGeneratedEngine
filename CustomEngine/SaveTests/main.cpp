@@ -3,8 +3,8 @@
 // snapshots that save to the same bytes after a load; Start that loads do not repeat; lenient reading of what this program lacks
 // or does not know and of assets that changed; assets in text and in binary data, which are the same to a save; rejected data that
 // leaves the world as it was; the playing position of sounds; floats that come back exactly; and slots: saving, listing, loading,
-// deleting, names, failures, slots in text, cut and damaged slots and the file that a failed write keeps. Prints every failed check
-// and returns 1 if there is one.
+// deleting, names, failures, slots in text, cut and damaged slots and the file that a failed write keeps; and what a FootPlacement
+// follows. Prints every failed check and returns 1 if there is one.
 
 #include "TestComponents.h"
 
@@ -13,6 +13,7 @@
 #include "..\Audio\MiniaudioOffline.h"
 #include "..\Common\Base64.h"
 #include "..\Common\Fingerprint.h"
+#include "..\Meshes\MeshFile.h"
 #include "..\Physics\Collider.h"
 #include "..\Physics\PhysicsModule.h"
 #include "..\Plugins\AI\AIModule.h"
@@ -20,12 +21,15 @@
 #include "..\Plugins\AI\NavAgent.h"
 #include "..\Plugins\AI\NavigationLeaves.h"
 #include "..\Plugins\Animation\AnimationModule.h"
+#include "..\Plugins\Animation\Animator.h"
+#include "..\Plugins\Animation\InverseKinematics.h"
 #include "..\Plugins\Particles\ParticleModule.h"
 #include "..\Plugins\Particles\ParticleSystem.h"
 #include "..\Scene\MeshInstances.h"
 #include "..\Scene\PrefabModule.h"
 #include "..\Scene\SaveCheck.h"
 #include "..\Scene\SaveModule.h"
+#include "..\Scene\SkinnedMeshRenderer.h"
 #include "..\Scene\World.h"
 #include "..\Scene\WorldSnapshot.h"
 
@@ -41,6 +45,7 @@
 #include <wrl/wrappers/corewrappers.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -1785,6 +1790,105 @@ namespace
 		CheckThrows<std::invalid_argument>([] { Scene::SaveCheck(0, 1); }, "a check without frames before the save is rejected");
 		CheckThrows<std::invalid_argument>([] { Scene::SaveCheck(1, 0); }, "a check without frames after the save is rejected");
 	}
+	// ------------------------------------------------------------------------------------------------------------- IK
+
+	// A quad skinned to a skeleton of Hips 1 m up, with Thigh, Knee and Foot below it, the foot at the origin.
+	Meshes::MeshData LegMesh()
+	{
+		Meshes::MeshData mesh;
+		const Vector3 normal = { 0.0f, 0.0f, 1.0f };
+		const Math::Vector4 tangent = { 1.0f, 0.0f, 0.0f, 1.0f };
+		mesh.vertices = { { { 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f }, normal, tangent }, { { 1.0f, 0.0f, 0.0f }, { 1.0f, 1.0f }, normal, tangent },
+			{ { 1.0f, 1.0f, 0.0f }, { 1.0f, 0.0f }, normal, tangent }, { { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f }, normal, tangent } };
+		mesh.meshletVertices = { 0, 1, 2, 3 };
+		mesh.triangles = { Meshes::PackTriangle(0, 2, 1), Meshes::PackTriangle(0, 3, 2) };
+		mesh.meshlets = { { 0, 4, 0, 2 } };
+		mesh.meshletBounds = { Meshes::EncloseMeshlet(mesh, mesh.meshlets[0]) };
+		mesh.submeshes = { { 0, 1, { 1.0f, 1.0f, 1.0f, 1.0f }, "" } };
+		const std::array<Vector3, 4> offsets = { Vector3{ 0.0f, 1.0f, 0.0f }, Vector3{ 0.0f, 0.0f, 0.0f }, Vector3{ 0.0f, -0.5f, 0.05f },
+			Vector3{ 0.0f, -0.5f, -0.05f } };
+		const std::array<std::string_view, 4> names = { "Hips", "Thigh", "Knee", "Foot" };
+		Vector3 position = { 0.0f, 0.0f, 0.0f };
+		for (uint32_t i = 0; i < offsets.size(); i++)
+		{
+			position = position + offsets[i];
+			mesh.skeleton.joints.push_back({ std::string(names[i]), i == 0 ? Meshes::c_noParent : i - 1,
+				{ offsets[i], { 0.0f, 0.0f, 0.0f, 1.0f }, { 1.0f, 1.0f, 1.0f } }, Math::Translation(position * -1.0f) });
+		}
+		mesh.skin.assign(mesh.vertices.size(), { Meshes::PackJoints(0, 0, 0, 0), { 1.0f, 0.0f, 0.0f, 0.0f } });
+		return mesh;
+	}
+
+	// A body whose foot follows a step up over a few frames.
+	void BuildLegScene(World& world)
+	{
+		Level& level = world.AddLevel();
+		AddBox(level, "Step", { 0.0f, 0.1f - c_boxSize, 0.0f }, { c_boxSize, 2.0f * c_boxSize, c_boxSize });
+		GameObject* const body = level.CreateGameObject("Body");
+		body->AddComponent<Scene::SkinnedMeshRenderer>()->mesh = "Leg.mesh";
+		body->AddComponent<Animation::Animator>();
+		Animation::FootPlacement* const feet = body->AddComponent<Animation::FootPlacement>();
+		feet->hips = "Hips";
+		feet->legRoots = { "Thigh" };
+		feet->feet = { "Foot" };
+		feet->smoothTime = 0.5f;
+	}
+
+	// What a FootPlacement follows goes into the snapshot, so that the foot goes on rising after a load as it would have.
+	void TestFootPlacementState()
+	{
+		TemporaryFolder assets;
+		const std::vector<std::byte> mesh = Meshes::SaveMesh(LegMesh());
+		WriteFile(assets.path / "Leg.mesh", std::string_view(reinterpret_cast<const char*>(mesh.data()), mesh.size()));
+		World world;
+		AddModules(world, assets.path);
+		BuildLegScene(world);
+		constexpr int c_framesBeforeStep = 3;
+		Run(world, c_framesBeforeStep);
+		const Bytes atSave = WorldSnapshot::Save(world);
+		const Json::Value saved = Parse(atSave);
+		const Json::Value& legs = Member(Member(FindComponentValue(saved, "Body", "Animation::FootPlacement"), "saveState"), "legs");
+		const float height = Number<float>(Member(Elements(legs).at(0), "height"));
+		Check(Elements(legs).size() == 1 && height > 0.0f && height < 0.1f, "the snapshot has the height of the foot on its way up the step");
+		const std::vector<Bytes> after = RunFrames(world);
+
+		World loaded;
+		AddModules(loaded, assets.path);
+		WorldSnapshot::Load(loaded, atSave);
+		Check(SameFrames(RunFrames(loaded), after, "IK"), "a foot of a loaded world goes on rising as it did after the save");
+
+		// Without the state the foot starts again from the height 0, as it does for a count of legs other than that of the feet.
+		for (const Json::Value& legsValue : { Json::Value(), Json::Value(Json::Array{}) })
+		{
+			const Json::Value edited = EditComponent(Parse(atSave), "Body", "Animation::FootPlacement", [&](const Json::Value& component)
+				{
+					return WithMember(component, "saveState", [&](const Json::Value& state)
+						{
+							return legsValue.IsNull() ? WithoutMember(state, "legs") : WithMember(state, "legs", Set(legsValue));
+						});
+				});
+			World restarted;
+			AddModules(restarted, assets.path);
+			WorldSnapshot::Load(restarted, ToBytes(edited));
+			restarted.Update(c_frameSeconds);
+			const float restartedHeight = Number<float>(Member(Elements(Member(Member(FindComponentValue(Parse(WorldSnapshot::Save(restarted)),
+				"Body", "Animation::FootPlacement"), "saveState"), "legs")).at(0), "height"));
+			Check(restartedHeight < height, std::format("a snapshot {} starts the foot again lower", legsValue.IsNull() ? "without legs" :
+				"with fewer legs than feet"));
+		}
+
+		const Json::Value broken = EditComponent(Parse(atSave), "Body", "Animation::FootPlacement", [](const Json::Value& component)
+			{
+				return WithMember(component, "saveState", [](const Json::Value& state)
+					{
+						return WithMember(state, "legs", Set(Json::Array{ Json::Object{ { "height", std::string("high") }, { "normal", Json::Array{ 0, 1, 0 } } } }));
+					});
+			});
+		World rejecting;
+		AddModules(rejecting, assets.path);
+		CheckThrows<std::runtime_error>([&] { WorldSnapshot::Load(rejecting, ToBytes(broken)); }, "a height that is not a number is rejected",
+			{ "height" });
+	}
 }
 
 int main()
@@ -1813,6 +1917,7 @@ int main()
 		TestSlotData();
 		TestSnapshotDifference();
 		TestSaveCheck();
+		TestFootPlacementState();
 	}
 	catch (const std::exception& exception)
 	{

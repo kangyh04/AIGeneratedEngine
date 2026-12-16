@@ -915,6 +915,117 @@ namespace
 		CheckSlerp("Slerp over half a turn", c_noRotation, { 0.0f, 1.0f, 0.0f, 0.0f }, 0.25f);
 	}
 
+	// The normalized directions, their cross product and dot product, and the normalization of the quaternion made of them each
+	// take a few roundings.
+	constexpr double c_turnRoundings = 16.0;
+
+	// The error of a quaternion from RotationBetween. The quaternion that it normalizes is 2 cos(angle / 2) long, which divides
+	// the error: the angle between the directions, or near opposite the one between -from and to.
+	double TurnTolerance(const Vector3& from, const Vector3& to)
+	{
+		const double cosine = Dot(Normalize(ToDouble(from)), Normalize(ToDouble(to)));
+		const double turned = cosine > Internal::c_nearOppositeCosine ? cosine : -cosine;
+		return c_turnRoundings * c_rounding / std::sqrt(2.0 * (1.0 + turned));
+	}
+
+	// Rotating a unit vector by a quaternion that is off by e moves it by up to 2 e, and takes 12 roundings (see TestQuaternions).
+	void CheckTurns(const char* name, const Vector3& from, const Vector3& to, const Quaternion& turn,
+		const std::source_location& location = std::source_location::current())
+	{
+		const DVector turned = ToDouble(Rotate(Normalize(from), turn));
+		const DVector expected = Normalize(ToDouble(to));
+		for (int i = 0; i < 3; i++)
+		{
+			CheckNear(name, turned[i], expected[i], 2.0 * TurnTolerance(from, to) + 12.0 * c_rounding, location);
+		}
+		CheckNear((std::string(name) + ": length").c_str(), Length(ToDouble(turn)), 1.0, 4.0 * c_rounding, location);
+	}
+
+	// from turned around the z axis by the angle and then reversed.
+	Vector3 NearOpposite(const Vector3& from, double angle)
+	{
+		const DVector turned = RotateAround(ToDouble(from), c_zAxis, angle);
+		return { static_cast<float>(-turned[0]), static_cast<float>(-turned[1]), static_cast<float>(-turned[2]) };
+	}
+
+	void TestRotationBetween(Random& random)
+	{
+		for (int sample = 0; sample < c_samples; sample++)
+		{
+			const Vector3 from = random.GetDirection() * random.Get(0.1f, 10.0f);
+			const Vector3 to = random.GetDirection() * random.Get(0.1f, 10.0f);
+			const Quaternion turn = RotationBetween(from, to);
+			CheckTurns("RotationBetween turns from into to", from, to, turn);
+
+			// The smallest rotation turns around the axis perpendicular to both, by the angle between them.
+			if (Dot(Normalize(from), Normalize(to)) > Internal::c_nearOppositeCosine)
+			{
+				const DVector a = Normalize(ToDouble(from));
+				const DVector b = Normalize(ToDouble(to));
+				const DVector axis = Cross(a, b);
+				const DVector expected = QuaternionAround(axis, std::atan2(Length(axis), Dot(a, b)));
+				for (int i = 0; i < 4; i++)
+				{
+					CheckNear("RotationBetween is the smallest rotation", ToDouble(turn)[i], expected[i], TurnTolerance(from, to));
+				}
+			}
+		}
+
+		// A vector and itself scaled normalize to the same direction, whose cross product is exactly 0.
+		const Quaternion same = RotationBetween({ 1.0f, 2.0f, 3.0f }, { 2.0f, 4.0f, 6.0f });
+		Check(same.x == 0.0f && same.y == 0.0f && same.z == 0.0f && same.w == 1.0f, "RotationBetween of one direction turns nothing");
+
+		// The x axis is the one least along z, so the half turn is around z cross x = y.
+		const Quaternion opposite = RotationBetween({ 0.0f, 0.0f, 2.0f }, { 0.0f, 0.0f, -1.0f });
+		Check(opposite.x == 0.0f && opposite.y == 1.0f && opposite.z == 0.0f && opposite.w == 0.0f,
+			"RotationBetween of opposite axes turns half a turn around the cross product with the axis least along them");
+		const Quaternion general = RotationBetween({ 1.0f, 2.0f, 3.0f }, { -1.0f, -2.0f, -3.0f });
+		CheckTurns("RotationBetween of opposite directions", { 1.0f, 2.0f, 3.0f }, { -1.0f, -2.0f, -3.0f }, general);
+		CheckNear("RotationBetween of opposite directions turns half a turn", general.w, 0.0, c_turnRoundings * c_rounding);
+
+		// On both sides of the angle from opposite, acos(-c_nearOppositeCosine) = 0.014142, below which the directions count as
+		// near opposite. The direction lies in the xy plane, so turning it around z moves it by the angle.
+		constexpr Vector3 c_flat = { 1.0f, 0.5f, 0.0f };
+		for (const double angle : { 0.0, 0.5e-3, 0.01, 0.014, 0.0143, 0.02, 0.1 })
+		{
+			const Vector3 to = NearOpposite(c_flat, angle);
+			CheckTurns("RotationBetween of directions near opposite", c_flat, to, RotationBetween(c_flat, to));
+		}
+	}
+
+	void TestToQuaternion(Random& random)
+	{
+		// The rotation matrix takes 12 roundings (see TestQuaternions) and the scale 1. Normalizing the rows takes 3.5 each, and the
+		// formula a square root, a division and sums of two elements, divided by at least 2.
+		constexpr double c_roundings = 24.0;
+		for (int sample = 0; sample < c_samples; sample++)
+		{
+			const Quaternion rotation = random.GetRotation();
+			const Matrix4x4 matrix = Scaling({ random.Get(0.1f, 10.0f), random.Get(0.1f, 10.0f), random.Get(0.1f, 10.0f) }) * ToMatrix(rotation) *
+				Translation(random.GetVector3(100.0f));
+			const Quaternion result = ToQuaternion(matrix);
+
+			// q and -q are the same rotation.
+			const DVector expected = Scale(ToDouble(rotation), Dot(ToDouble(result), ToDouble(rotation)) < 0.0 ? -1.0 : 1.0);
+			DirectX::XMVECTOR directX = DirectX::XMQuaternionRotationMatrix(Load(ToMatrix(rotation)));
+			if (DirectX::XMVectorGetX(DirectX::XMVector4Dot(directX, Load(expected))) < 0.0f)
+			{
+				directX = DirectX::XMVectorNegate(directX);
+			}
+			CheckVector("ToQuaternion", ToDouble(result), expected, directX, c_roundings, c_roundings, c_ones);
+		}
+
+		// Half turns around each axis and no turn take each of the four ways of the formula, exactly.
+		for (const Quaternion& rotation : { c_noRotation, Quaternion{ 1.0f, 0.0f, 0.0f, 0.0f }, Quaternion{ 0.0f, 1.0f, 0.0f, 0.0f },
+			Quaternion{ 0.0f, 0.0f, 1.0f, 0.0f } })
+		{
+			const Quaternion result = ToQuaternion(Scaling({ 2.0f, 3.0f, 4.0f }) * ToMatrix(rotation));
+			const float sign = Dot(ToDouble(result), ToDouble(rotation)) < 0.0 ? -1.0f : 1.0f;
+			Check(result.x == sign * rotation.x && result.y == sign * rotation.y && result.z == sign * rotation.z && result.w == sign * rotation.w,
+				"ToQuaternion of a half turn around an axis or of no turn is exact");
+		}
+	}
+
 	// ---------------------------------------------------------------------------------------- Camera
 
 	void TestCamera(Random& random)
@@ -1216,6 +1327,9 @@ namespace
 		{ "Slerp from a quaternion of length 2 asserts", [] { Slerp({ 0.0f, 0.0f, 0.0f, 2.0f }, c_noRotation, 0.5f); } },
 		{ "Slerp to a quaternion of length 2 asserts", [] { Slerp(c_noRotation, { 0.0f, 0.0f, 0.0f, 2.0f }, 0.5f); } },
 		{ "Slerp past the end asserts", [] { Slerp(c_noRotation, { 1.0f, 0.0f, 0.0f, 0.0f }, 1.5f); } },
+		{ "RotationBetween from a vector without length asserts", [] { RotationBetween({ 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }); } },
+		{ "RotationBetween to a vector without length asserts", [] { RotationBetween({ 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }); } },
+		{ "ToQuaternion of a matrix with a row of zeros asserts", [] { ToQuaternion(Scaling({ 1.0f, 0.0f, 1.0f })); } },
 		{ "ViewMatrix with a rotation of length 2 asserts", []
 			{
 				Scene::ViewMatrix({ { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 2.0f }, 1.0f, 0.1f, 10.0f });
@@ -1342,6 +1456,8 @@ int main([[maybe_unused]] int argumentCount, [[maybe_unused]] char** arguments)
 	TestOrthographic(random);
 	TestQuaternions(random);
 	TestSlerp(random);
+	TestRotationBetween(random);
+	TestToQuaternion(random);
 	TestCamera(random);
 	TestShadowCascades(random);
 	TestSpotPointShadows(random);

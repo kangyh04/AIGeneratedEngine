@@ -4,6 +4,7 @@
 #include "Animator.h"
 #include "Clip.h"
 #include "Controller.h"
+#include "InverseKinematics.h"
 #include "Pose.h"
 
 #include "..\..\Meshes\MeshFile.h"
@@ -202,17 +203,15 @@ namespace Animation
 		void AnimateOne(Animator& animator, float deltaSeconds)
 		{
 			const bool hasController = animator.m_controllerPlayback.controller != nullptr;
-			if (!hasController && animator.m_clips.entries.empty())
-			{
-				return;
-			}
+			const bool playing = hasController || !animator.m_clips.entries.empty();
 			const float delta = deltaSeconds * animator.speed;
-			if (!std::isfinite(delta))
+			if (playing && !std::isfinite(delta))
 			{
 				throw std::invalid_argument(std::format("The Animator of the game object \"{}\" cannot move its clips by the frame time {} s times "
 					"its speed {}, which is not finite.", animator.GetGameObject().name, deltaSeconds, animator.speed));
 			}
 
+			// Also without clips, so that the IK constraints start from the bind pose and not from what they solved the frame before.
 			SetSkeletons(animator.GetGameObject());
 
 			// Cleared first, so that nothing is left of a frame that threw.
@@ -223,11 +222,51 @@ namespace Animation
 			{
 				AnimateController(animator, delta);
 			}
-			else
+			else if (playing)
 			{
 				AnimateClips(animator, delta);
 			}
+			if (GetInverseKinematics())
+			{
+				SolveConstraints(animator.GetGameObject(), deltaSeconds);
+			}
 			SendEvents(animator);
+		}
+
+		// The FootPlacement first, so that the others take the hips that it lowered, like a LookAtIK on the neck.
+		static void SolveConstraints(Scene::GameObject& gameObject, float deltaSeconds)
+		{
+			FootPlacement* placement = nullptr;
+			for (const std::unique_ptr<Scene::Component>& component : gameObject.GetComponents())
+			{
+				FootPlacement* const found = dynamic_cast<FootPlacement*>(component.get());
+				if (found != nullptr && Solves(*found))
+				{
+					if (placement != nullptr)
+					{
+						throw std::logic_error(std::format("The game object \"{}\" has more than one FootPlacement, which would place its feet "
+							"twice.", gameObject.name));
+					}
+					placement = found;
+				}
+			}
+			if (placement != nullptr)
+			{
+				placement->Solve(deltaSeconds);
+			}
+			for (const std::unique_ptr<Scene::Component>& component : gameObject.GetComponents())
+			{
+				IKConstraint* const constraint = dynamic_cast<IKConstraint*>(component.get());
+				if (constraint != nullptr && component.get() != placement && Solves(*component))
+				{
+					constraint->Solve(deltaSeconds);
+				}
+			}
+		}
+
+		static bool Solves(const Scene::Component& component)
+		{
+			return component.HasStarted() && Scene::World::CanTick(component);
 		}
 
 		// Sets the joints of each SkinnedMeshRenderer to the bind pose, so that a joint that no track animates in the frame has it,

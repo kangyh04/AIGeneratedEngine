@@ -6,6 +6,7 @@
 #include "..\Audio\AudioModule.h"
 #include "..\Input\InputModule.h"
 #include "..\Physics\PhysicsModule.h"
+#include "..\Plugins\Animation\AnimationModule.h"
 #include "..\Renderer\GraphicsModule.h"
 #include "..\Scene\World.h"
 #include "..\UI\ScreenRect.h"
@@ -72,10 +73,12 @@ namespace CustomEngine
 			"F5: 새 슬롯에 저장한다. F9: 마지막에 저장한 슬롯을 불러온다. F6: 슬롯 목록을 켜고 끈다\n"
 			"P: 후처리를 바꾼다. 기본, 기본 + 피사계 심도, 기본 + 자동 노출, 모두 끔\n"
 			"L: 메시렛 컬링을 켜고 끈다. 그린 메시렛 수는 FPS 줄에 나온다\n"
+			"K: IK(언덕 여우의 발 맞추기와 캐릭터 쪽으로 머리 돌리기)를 켜고 끈다\n"
 			"여우: 순찰하다가 앞쪽 1.5 m 안의 카메라를 보면 쫓아오고, 놓치면 마지막에 본 곳에 간다";
 
 		constexpr char c_statsStart[] = "FPS --";
 		constexpr int c_meshletCullingKey = 'L';
+		constexpr int c_inverseKinematicsKey = 'K';
 		constexpr float c_statsPeriodSeconds = 0.5f;
 		constexpr float c_millisecondsPerSecond = 1000.0f;
 	}
@@ -140,9 +143,15 @@ namespace CustomEngine
 	{
 		Scene::World& world = GetGameObject().GetLevel().GetWorld();
 		GraphicsModule& graphics = world.GetModule<GraphicsModule>();
-		if (world.GetModule<Input::InputModule>().WasKeyPressed(c_meshletCullingKey))
+		Animation::AnimationModule& animation = world.GetModule<Animation::AnimationModule>();
+		const Input::InputModule& input = world.GetModule<Input::InputModule>();
+		if (input.WasKeyPressed(c_meshletCullingKey))
 		{
 			graphics.SetMeshletCulling(!graphics.GetMeshletCulling());
+		}
+		if (input.WasKeyPressed(c_inverseKinematicsKey))
+		{
+			animation.SetInverseKinematics(!animation.GetInverseKinematics());
 		}
 		m_seconds += deltaSeconds;
 		m_frames++;
@@ -152,8 +161,9 @@ namespace CustomEngine
 			const float frames = static_cast<float>(m_frames);
 			const DrawStats draws = graphics.GetDrawStats();
 			GetGameObject().GetComponent<UI::Text>()->text = std::format("FPS {:.0f}  {:.2f} ms  그린 물체 {}/{}  물리 {:.2f} ms  "
-				"메시렛 {}/{}  컬링 {}", frames / m_seconds, c_millisecondsPerSecond * m_seconds / frames, draws.drawnGameObjects, draws.gameObjects,
-				m_physicsMilliseconds / frames, draws.drawnMeshlets, draws.meshlets, graphics.GetMeshletCulling() ? "켬" : "끔");
+				"메시렛 {}/{}  컬링 {}  IK {}", frames / m_seconds, c_millisecondsPerSecond * m_seconds / frames, draws.drawnGameObjects,
+				draws.gameObjects, m_physicsMilliseconds / frames, draws.drawnMeshlets, draws.meshlets, graphics.GetMeshletCulling() ? "켬" : "끔",
+				animation.GetInverseKinematics() ? "켬" : "끔");
 			m_seconds = 0.0f;
 			m_frames = 0;
 			m_physicsMilliseconds = 0.0f;

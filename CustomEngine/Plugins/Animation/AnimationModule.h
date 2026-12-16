@@ -32,12 +32,16 @@ namespace Animation
 	// The animation of a world, as its components see it: World::GetModule<Animation::AnimationModule>(). In Animate, after the
 	// updates of the DuringPhysics group, it plays each Animator that World would update (Scene::World::CanTick), in the order
 	// they started: it sets the skeletons of the Scene::SkinnedMeshRenderer components of its game object and the ones below it
-	// and their poses to the bind pose (SkinnedMeshRenderer.h), takes the transitions of its controller, moves the time of its clips,
-	// writes the pose they give and then sends their events (AnimationEventListener.h). The same world with the same frame times
-	// gives the same results.
+	// and their poses to the bind pose (SkinnedMeshRenderer.h), takes the transitions of its controller, moves the time of its clips
+	// and writes the pose they give, solves the IK constraints of its game object (InverseKinematics.h) and then sends the events of
+	// the clips (AnimationEventListener.h). The same world with the same frame times gives the same results.
 	class AnimationModule : public Scene::Module
 	{
 	public:
+		// Whether Animate solves the IK constraints, true at first. A snapshot of the world does not keep it.
+		void SetInverseKinematics(bool enabled) { m_inverseKinematics = enabled; }
+		bool GetInverseKinematics() const { return m_inverseKinematics; }
+
 		// The clip at the asset path (Scene::AssetFilePath) below the asset root of the module, loaded once and then shared.
 		// Throws std::runtime_error for a path that Scene::AssetFilePath rejects, a file that cannot be read, or data that
 		// Clip::Load rejects.
@@ -57,6 +61,8 @@ namespace Animation
 		// From Start and OnDestroy of the animators.
 		virtual void AddAnimator(Animator& animator) = 0;
 		virtual void RemoveAnimator(Animator& animator) = 0;
+
+		bool m_inverseKinematics = true;
 	};
 
 	// Plays clips of keyframes and events (Clip.h) whose files are below the folder assetRoot.

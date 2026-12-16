@@ -94,6 +94,7 @@
     <ClInclude Include="..\Plugins\Animation\Controller.h" />
     <ClInclude Include="..\Animation\Curve.h" />
     <ClInclude Include="..\Plugins\Animation\Fade.h" />
+    <ClInclude Include="..\Plugins\Animation\InverseKinematics.h" />
     <ClInclude Include="..\Animation\JsonNode.h" />
     <ClInclude Include="..\Animation\Keys.h" />
     <ClInclude Include="..\Plugins\Animation\Pose.h" />
@@ -101,6 +102,18 @@
     <ClInclude Include="..\Plugins\Animation\Tracks.h" />
     <ClInclude Include="..\Sprites\Sprite.h" />
     <ClInclude Include="..\Plugins\Animation\SpriteTrack.h" />
+    <ClInclude Include="..\Physics\BroadPhase.h" />
+    <ClInclude Include="..\Spatial\Bounds.h" />
+    <ClInclude Include="..\Spatial\Octree.h" />
+    <ClInclude Include="..\Physics\CharacterController.h" />
+    <ClInclude Include="..\Physics\Collider.h" />
+    <ClInclude Include="..\Physics\Collision.h" />
+    <ClInclude Include="..\Physics\ConvexHull.h" />
+    <ClInclude Include="..\Physics\TriangleMesh.h" />
+    <ClInclude Include="..\Physics\ContactListener.h" />
+    <ClInclude Include="..\Physics\PhysicsModule.h" />
+    <ClInclude Include="..\Physics\Rigidbody.h" />
+    <ClInclude Include="..\Scene\MeshInstances.h" />
     <ClInclude Include="TestComponents.h" />
   </ItemGroup>
   <ItemGroup>
@@ -115,9 +128,20 @@
     <ClCompile Include="..\Scene\LevelFile.cpp" />
     <ClCompile Include="..\Scene\Transform.cpp" />
     <ClCompile Include="..\Scene\World.cpp" />
+    <ClCompile Include="..\Scene\MeshInstances.cpp" />
+    <ClCompile Include="..\Physics\BroadPhase.cpp" />
+    <ClCompile Include="..\Physics\CharacterController.cpp" />
+    <ClCompile Include="..\Physics\Collider.cpp" />
+    <ClCompile Include="..\Physics\Collision.cpp" />
+    <ClCompile Include="..\Physics\ConvexHull.cpp" />
+    <ClCompile Include="..\Physics\TriangleMesh.cpp" />
+    <ClCompile Include="..\Spatial\Octree.cpp" />
+    <ClCompile Include="..\Physics\ImpulsePhysics.cpp" />
+    <ClCompile Include="..\Physics\Rigidbody.cpp" />
     <ClCompile Include="..\Plugins\Animation\Animator.cpp" />
     <ClCompile Include="..\Plugins\Animation\Clip.cpp" />
     <ClCompile Include="..\Plugins\Animation\Controller.cpp" />
+    <ClCompile Include="..\Plugins\Animation\InverseKinematics.cpp" />
     <ClCompile Include="..\Animation\Curve.cpp" />
     <ClCompile Include="..\Animation\JsonNode.cpp" />
     <ClCompile Include="..\Plugins\Animation\KeyframeAnimation.cpp" />

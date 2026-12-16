@@ -47,7 +47,7 @@ const CustomEngine::DrawStats stats = graphics.GetDrawStats();	// stats.drawnMes
 
 ## 데모
 
-`TechDemo`의 **L** 키가 메시렛 컬링을 켜고 끈다. FPS 줄 끝에 `메시렛 그린 수/전체  컬링 켬|끔`이 나온다(`TechDemo\UIDemo.cpp`의 `FrameStats`).
+`TechDemo`의 **L** 키가 메시렛 컬링을 켜고 끈다. FPS 줄에 `메시렛 그린 수/전체  컬링 켬|끔`이 나온다(`TechDemo\UIDemo.cpp`의 `FrameStats`).
 
 ## 관련 소스와 시험
 

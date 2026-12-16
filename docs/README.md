@@ -26,6 +26,7 @@
 | GPU 인스턴싱과 대량 배치 | [usage/instancing.md](usage/instancing.md) | [internals/instancing.md](internals/instancing.md) |
 | 메시렛 컬링 | [usage/meshlet-culling.md](usage/meshlet-culling.md) | [internals/meshlet-culling.md](internals/meshlet-culling.md) |
 | 애니메이션 | [usage/animation.md](usage/animation.md) | [internals/animation.md](internals/animation.md) |
+| IK(두 뼈·사슬·바라보기·발 맞추기) | [usage/ik.md](usage/ik.md) | [internals/ik.md](internals/ik.md) |
 | 스프라이트 | [usage/sprites.md](usage/sprites.md) | [internals/sprites.md](internals/sprites.md) |
 | 메시와 스켈레탈 | [usage/meshes.md](usage/meshes.md) | [internals/meshes.md](internals/meshes.md) |
 | 텍스처와 밉맵 | [usage/textures.md](usage/textures.md) | [internals/textures.md](internals/textures.md) |

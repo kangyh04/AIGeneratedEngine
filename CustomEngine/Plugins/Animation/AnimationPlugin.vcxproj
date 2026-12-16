@@ -78,6 +78,7 @@
     <ClInclude Include="Clip.h" />
     <ClInclude Include="Controller.h" />
     <ClInclude Include="Fade.h" />
+    <ClInclude Include="InverseKinematics.h" />
     <ClInclude Include="Pose.h" />
     <ClInclude Include="SpriteTrack.h" />
     <ClInclude Include="Tracks.h" />
@@ -86,6 +87,7 @@
     <ClCompile Include="Animator.cpp" />
     <ClCompile Include="Clip.cpp" />
     <ClCompile Include="Controller.cpp" />
+    <ClCompile Include="InverseKinematics.cpp" />
     <ClCompile Include="KeyframeAnimation.cpp" />
     <ClCompile Include="Pose.cpp" />
     <ClCompile Include="SpriteTrack.cpp" />

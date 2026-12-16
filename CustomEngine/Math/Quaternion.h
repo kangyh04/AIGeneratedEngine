@@ -130,4 +130,72 @@ namespace Math
 		_mm_store_ps(result.m[3], _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f));
 		return result;
 	}
+
+	namespace Internal
+	{
+		// Closer to opposite than this cosine (about 0.8 degrees), 1 + cos(angle) and the cross product are too small to give the
+		// axis of the smallest rotation precisely, and for opposite directions there is no such axis.
+		constexpr float c_nearOppositeCosine = -0.9999f;
+
+		// The smallest rotation from the unit vector a to the unit vector b, which are not near opposite.
+		inline Quaternion Turn(const Vector3& a, const Vector3& b)
+		{
+			const Vector3 axis = Cross(a, b);
+			return Normalize(Quaternion{ axis.x, axis.y, axis.z, 1.0f + Dot(a, b) });
+		}
+	}
+
+	// The smallest rotation that turns the direction `from` into the direction `to`. Neither can have the length 0. Directions
+	// near opposite (Internal::c_nearOppositeCosine) first turn half a turn to -from, around the axis perpendicular to `from` in the
+	// plane of `from` and the coordinate axis least along it, and then by the smallest rotation to `to`; opposite directions turn
+	// only that half turn.
+	inline Quaternion RotationBetween(const Vector3& from, const Vector3& to)
+	{
+		const Vector3 a = Normalize(from);
+		const Vector3 b = Normalize(to);
+		if (Dot(a, b) > Internal::c_nearOppositeCosine)
+		{
+			return Internal::Turn(a, b);
+		}
+		const Vector3 absolute = { std::abs(a.x), std::abs(a.y), std::abs(a.z) };
+		const Vector3 least = absolute.x <= absolute.y && absolute.x <= absolute.z ? Vector3{ 1.0f, 0.0f, 0.0f } :
+			absolute.y <= absolute.z ? Vector3{ 0.0f, 1.0f, 0.0f } : Vector3{ 0.0f, 0.0f, 1.0f };
+		const Vector3 axis = Normalize(Cross(a, least));
+		return Quaternion{ axis.x, axis.y, axis.z, 0.0f } * Internal::Turn(a * -1.0f, b);
+	}
+
+	// The rotation of a matrix that scales by an amount more than 0 along each axis, then rotates and then moves, like
+	// Scaling(s) * ToMatrix(q) * Translation(t): q or -q, of the length 1. Its first three rows cannot have the length 0. For other
+	// matrices it is the rotation of the rows made of length 1.
+	inline Quaternion ToQuaternion(const Matrix4x4& matrix)
+	{
+		// The rows of a rotation matrix are the rotated axes (ToMatrix), so m[i][j] is the element (j, i) of the matrix that rotates
+		// column vectors, in which the formulas below are usually written. The largest of the four terms divides the others.
+		const Vector3 x = Normalize(Vector3{ matrix.m[0][0], matrix.m[0][1], matrix.m[0][2] });
+		const Vector3 y = Normalize(Vector3{ matrix.m[1][0], matrix.m[1][1], matrix.m[1][2] });
+		const Vector3 z = Normalize(Vector3{ matrix.m[2][0], matrix.m[2][1], matrix.m[2][2] });
+		const float trace = x.x + y.y + z.z;
+		Quaternion result;
+		if (trace >= x.x && trace >= y.y && trace >= z.z)
+		{
+			const float s = 2.0f * std::sqrt(1.0f + trace);
+			result = { (y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s, 0.25f * s };
+		}
+		else if (x.x >= y.y && x.x >= z.z)
+		{
+			const float s = 2.0f * std::sqrt(1.0f + x.x - y.y - z.z);
+			result = { 0.25f * s, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s };
+		}
+		else if (y.y >= z.z)
+		{
+			const float s = 2.0f * std::sqrt(1.0f + y.y - x.x - z.z);
+			result = { (y.x + x.y) / s, 0.25f * s, (z.y + y.z) / s, (z.x - x.z) / s };
+		}
+		else
+		{
+			const float s = 2.0f * std::sqrt(1.0f + z.z - x.x - y.y);
+			result = { (z.x + x.z) / s, (z.y + y.z) / s, 0.25f * s, (x.y - y.x) / s };
+		}
+		return Normalize(result);
+	}
 }

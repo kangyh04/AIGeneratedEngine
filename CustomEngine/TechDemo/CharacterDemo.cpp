@@ -119,7 +119,7 @@ namespace CustomEngine
 		}
 	}
 
-	void CreateCharacterDemo(Scene::World& world, Scene::GameObject& camera)
+	Scene::GameObject& CreateCharacterDemo(Scene::World& world, Scene::GameObject& camera)
 	{
 		Scene::Level& level = world.AddLevel();
 		AddBox(level, "Course floor", c_floorCenter, c_floorSize);
@@ -151,9 +151,10 @@ namespace CustomEngine
 
 		Scene::GameObject* const character = level.CreateGameObject("Character");
 		character->transform.position = c_characterStart;
-		character->AddComponent<Physics::CharacterController>();
+		character->AddComponent<Physics::CharacterController>()->layer = c_characterLayer;
 		character->AddComponent<Scene::MeshRenderer>()->mesh = c_capsuleMesh;
 		character->AddComponent<CharacterDriver>()->camera = &camera;
+		return *character;
 	}
 
 	void CharacterDriver::Start()

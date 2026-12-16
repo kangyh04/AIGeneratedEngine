@@ -1,7 +1,7 @@
 // Tests the animation layer: curves, clip data and files, asset paths, targets, playback and crossfades through Animator and the
 // keyframe animation module, events, track kinds that code adds, levels with an Animator, animator controllers: their data and
-// files, transitions, blend trees, layers, masks and events, the sprite track, and skeleton clip files and skeleton tracks on
-// skinned mesh renderers. Prints every failed check and returns 1 if there is one.
+// files, transitions, blend trees, layers, masks and events, the sprite track, skeleton clip files and skeleton tracks on skinned
+// mesh renderers, and the IK constraints. Prints every failed check and returns 1 if there is one.
 
 #include "TestComponents.h"
 
@@ -9,11 +9,14 @@
 #include "..\Plugins\Animation\Animator.h"
 #include "..\Plugins\Animation\Clip.h"
 #include "..\Plugins\Animation\Controller.h"
+#include "..\Plugins\Animation\InverseKinematics.h"
 #include "..\Animation\Curve.h"
 #include "..\Plugins\Animation\Pose.h"
 #include "..\Animation\SkeletonClipFile.h"
 #include "..\Plugins\Animation\Tracks.h"
 #include "..\Meshes\MeshFile.h"
+#include "..\Physics\Collider.h"
+#include "..\Physics\PhysicsModule.h"
 #include "..\Scene\AssetPath.h"
 #include "..\Scene\Level.h"
 #include "..\Scene\LevelFile.h"
@@ -24,6 +27,7 @@
 
 #include <process.h>
 
+#include <algorithm>
 #include <array>
 #include <cfloat>
 #include <cmath>
@@ -37,6 +41,7 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <random>
 #include <source_location>
@@ -44,6 +49,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -3156,6 +3162,1013 @@ namespace
 			CheckVector("a cubic spline without tangents halfway", renderer->poses[1].scale, { 2.0f, 2.0f, 2.0f }, c_tolerance);
 		}
 	}
+
+	// ---------------------------------------------------------------------------------------------------------------- IK
+
+	// Positions in meters after float math over a few joints and passes.
+	constexpr double c_ikTolerance = 2e-5;
+	constexpr double c_angleTolerance = 1e-4;	// Radians.
+	// A chain stops within its tolerance of the target, 0.0001 m by default.
+	constexpr double c_chainTolerance = 0.0001 + c_ikTolerance;
+	// Two solves of nearly the same goal.
+	constexpr double c_sameTolerance = 2e-6;
+	constexpr Vector3 c_noOffset = { 0.0f, 0.0f, 0.0f };
+	constexpr Vector3 c_up = { 0.0f, 1.0f, 0.0f };
+
+	struct TestJoint
+	{
+		std::string name;
+		uint32_t parent;
+		Vector3 offset;	// From the parent, in the bind pose, which turns no joint.
+	};
+
+	// The quad of SkinnedQuad with the joints.
+	Meshes::MeshData JointMesh(const std::vector<TestJoint>& joints)
+	{
+		Meshes::MeshData mesh = SkinnedQuad(0);
+		std::vector<Vector3> positions;
+		for (const TestJoint& joint : joints)
+		{
+			positions.push_back(joint.parent == Meshes::c_noParent ? joint.offset : positions[joint.parent] + joint.offset);
+			mesh.skeleton.joints.push_back({ joint.name, joint.parent, { joint.offset, c_identity, { 1.0f, 1.0f, 1.0f } },
+				Math::Translation(positions.back() * -1.0f) });
+		}
+		mesh.skin.assign(mesh.vertices.size(), { Meshes::PackJoints(0, 0, 0, 0), { 1.0f, 0.0f, 0.0f, 0.0f } });
+		return mesh;
+	}
+
+	// Hip at the origin, Knee bent toward +z below it, Foot below Knee and Toe in front of Foot: an upper bone of sqrt(1.04) and a
+	// lower one of sqrt(2.29).
+	std::vector<TestJoint> LegJoints()
+	{
+		return { { "Hip", Meshes::c_noParent, c_noOffset }, { "Knee", 0, { 0.0f, -1.0f, 0.2f } }, { "Foot", 1, { 0.0f, -1.5f, -0.2f } },
+			{ "Toe", 2, { 0.0f, 0.0f, 0.3f } } };
+	}
+
+	const double c_upperLength = std::sqrt(1.04);
+	const double c_lowerLength = std::sqrt(2.29);
+
+	// A stage whose root has the SkinnedMeshRenderer of "Limb.mesh" with the joints and an Animator that plays nothing, with the
+	// root game object Target.
+	struct IKStage : Stage
+	{
+		explicit IKStage(const std::vector<TestJoint>& joints)
+		{
+			Write("Limb.mesh", Text(Meshes::SaveMesh(JointMesh(joints))));
+			renderer = root->AddComponent<Scene::SkinnedMeshRenderer>();
+			renderer->mesh = "Limb.mesh";
+			animator = root->AddComponent<Animator>();
+			target = level.CreateGameObject("Target");
+		}
+
+		void AddPhysics()
+		{
+			world.AddModule(Physics::CreateImpulsePhysicsModule(Physics::BroadPhaseKind::AabbTree, folder.path));
+		}
+
+		// A static box, which turns by the rotation around its center.
+		Physics::BoxCollider* AddBox(const Vector3& center, const Vector3& size, const Quaternion& rotation = c_identity)
+		{
+			GameObject* const box = level.CreateGameObject("Box");
+			box->transform.position = center;
+			box->transform.rotation = rotation;
+			Physics::BoxCollider* const collider = box->AddComponent<Physics::BoxCollider>();
+			collider->size = size;
+			return collider;
+		}
+
+		// Of the skeleton that the animation module set in a frame.
+		uint32_t Index(std::string_view name) const
+		{
+			return Meshes::FindJoint(*renderer->skeleton, name).value();
+		}
+
+		const Meshes::JointPose& Local(std::string_view name) const
+		{
+			return renderer->poses.at(Index(name));
+		}
+
+		Math::Matrix4x4 JointMatrix(std::string_view name) const
+		{
+			const std::vector<Meshes::Joint>& joints = renderer->skeleton->joints;
+			uint32_t joint = Index(name);
+			Math::Matrix4x4 matrix = Meshes::PoseMatrix(renderer->poses.at(joint));
+			for (joint = joints[joint].parent; joint != Meshes::c_noParent; joint = joints[joint].parent)
+			{
+				matrix = matrix * Meshes::PoseMatrix(renderer->poses.at(joint));
+			}
+			return matrix * renderer->skeleton->rootParent * root->transform.GetWorldMatrix();
+		}
+
+		// In the world.
+		Vector3 Position(std::string_view name) const
+		{
+			return Math::TransformPoint(c_noOffset, JointMatrix(name));
+		}
+
+		Quaternion Rotation(std::string_view name) const
+		{
+			return Math::ToQuaternion(JointMatrix(name));
+		}
+
+		Vector3 Axis(std::string_view name, const Vector3& axis) const
+		{
+			return Math::Normalize(Math::TransformDirection(axis, JointMatrix(name)));
+		}
+
+		bool Finite() const
+		{
+			for (const Meshes::JointPose& pose : renderer->poses)
+			{
+				for (const float value : { pose.translation.x, pose.translation.y, pose.translation.z, pose.rotation.x, pose.rotation.y,
+					pose.rotation.z, pose.rotation.w, pose.scale.x, pose.scale.y, pose.scale.z })
+				{
+					if (!std::isfinite(value))
+					{
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		bool IsBind() const
+		{
+			for (size_t i = 0; i < renderer->poses.size(); i++)
+			{
+				if (!IsBindPose(renderer->poses[i], renderer->skeleton->joints[i]))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
+		Scene::SkinnedMeshRenderer* renderer = nullptr;
+		Animator* animator = nullptr;
+		GameObject* target = nullptr;
+	};
+
+	double Distance(const Vector3& a, const Vector3& b)
+	{
+		return Math::Length(a - b);
+	}
+
+	// The angle in radians between the vectors.
+	double AngleBetween(const Vector3& a, const Vector3& b)
+	{
+		return std::atan2(Math::Length(Math::Cross(a, b)), Math::Dot(a, b));
+	}
+
+	// The part of the vector perpendicular to the unit axis.
+	Vector3 Across(const Vector3& vector, const Vector3& axis)
+	{
+		return vector - axis * Math::Dot(vector, axis);
+	}
+
+	// The same rotation as the expected one, which may have the other sign.
+	void CheckRotation(const std::string& name, Quaternion actual, const Quaternion& expected, double tolerance,
+		const std::source_location& location = std::source_location::current())
+	{
+		if (actual.x * expected.x + actual.y * expected.y + actual.z * expected.z + actual.w * expected.w < 0.0f)
+		{
+			actual = { -actual.x, -actual.y, -actual.z, -actual.w };
+		}
+		CheckQuaternion(name, actual, expected, tolerance, location);
+	}
+
+	Animation::TwoBoneIK* AddLegIK(IKStage& stage)
+	{
+		Animation::TwoBoneIK* const ik = stage.root->AddComponent<Animation::TwoBoneIK>();
+		ik->root = "Hip";
+		ik->mid = "Knee";
+		ik->tip = "Foot";
+		ik->target = stage.target;
+		return ik;
+	}
+
+	constexpr Vector3 c_legTarget = { 0.5f, -1.8f, 0.6f };
+
+	void CheckLegLengths(const IKStage& stage, const std::string& name, double scale = 1.0,
+		const std::source_location& location = std::source_location::current())
+	{
+		CheckNear(name + ": the upper bone keeps its length", Distance(stage.Position("Knee"), stage.Position("Hip")), c_upperLength * scale,
+			c_ikTolerance * scale, location);
+		CheckNear(name + ": the lower bone keeps its length", Distance(stage.Position("Foot"), stage.Position("Knee")), c_lowerLength * scale,
+			c_ikTolerance * scale, location);
+		CheckNear(name + ": a joint below the tip keeps its offset", Distance(stage.Position("Toe"), stage.Position("Foot")), 0.3 * scale,
+			c_ikTolerance * scale, location);
+	}
+
+	void TestTwoBoneIK()
+	{
+		{
+			IKStage stage(LegJoints());
+			AddLegIK(stage);
+			stage.target->transform.position = c_legTarget;
+			stage.Frame();
+			CheckVector("the tip of a two-bone IK reaches a target in reach", stage.Position("Foot"), c_legTarget, c_ikTolerance);
+			Check(stage.Position("Hip").x == 0.0f && stage.Position("Hip").y == 0.0f && stage.Position("Hip").z == 0.0f, "its root stays");
+			CheckLegLengths(stage, "two-bone IK");
+
+			// The pose bends the knee toward +z of the line from the hip to the foot; the limb turns that side with it.
+			const Vector3 line = Math::Normalize(c_legTarget);
+			const Vector3 side = Math::Rotate({ 0.0f, 0.0f, 1.0f }, Math::RotationBetween({ 0.0f, -1.0f, 0.0f }, line));
+			Check(Math::Dot(Across(stage.Position("Knee"), line), side) > 0.0f, "without a hint the limb bends to the side of the pose");
+
+			const std::vector<Meshes::JointPose> first = stage.renderer->poses;
+			stage.Frame();
+			Check(stage.renderer->poses.size() == first.size() && std::equal(first.begin(), first.end(), stage.renderer->poses.begin(),
+				[](const Meshes::JointPose& a, const Meshes::JointPose& b)
+				{
+					return a.translation.x == b.translation.x && a.translation.y == b.translation.y && a.translation.z == b.translation.z &&
+						a.rotation.x == b.rotation.x && a.rotation.y == b.rotation.y && a.rotation.z == b.rotation.z && a.rotation.w == b.rotation.w;
+				}), "the next frame gives the same pose: nothing of the frame before adds up");
+
+			stage.animation->SetInverseKinematics(false);
+			stage.Frame();
+			Check(!stage.animation->GetInverseKinematics() && stage.IsBind(), "with IK off the module leaves the pose of the clips");
+			stage.animation->SetInverseKinematics(true);
+			stage.Frame();
+			CheckVector("and turned on again it solves", stage.Position("Foot"), c_legTarget, c_ikTolerance);
+		}
+
+		// A hint on either side, then halfway toward one.
+		double freeAngle = 0.0;
+		const Vector3 line = Math::Normalize(c_legTarget);
+		const Vector3 hintPosition = { 2.0f, -1.0f, 0.0f };
+		for (const float hintWeight : { 0.0f, 1.0f, 0.5f })
+		{
+			for (const float side : { 1.0f, -1.0f })
+			{
+				IKStage stage(LegJoints());
+				Animation::TwoBoneIK* const ik = AddLegIK(stage);
+				stage.target->transform.position = c_legTarget;
+				ik->hint = stage.level.CreateGameObject("Hint");
+				ik->hint->transform.position = hintPosition * side;
+				ik->hintWeight = hintWeight;
+				stage.Frame();
+				CheckVector(std::format("the tip reaches the target with the hint weight {}", hintWeight), stage.Position("Foot"), c_legTarget,
+					c_ikTolerance);
+				CheckLegLengths(stage, "with a hint");
+				const double angle = std::atan2(Math::Dot(Math::Cross(Across(stage.Position("Knee"), line), Across(hintPosition * side, line)), line),
+					Math::Dot(Across(stage.Position("Knee"), line), Across(hintPosition * side, line)));
+				if (hintWeight == 0.0f && side == 1.0f)
+				{
+					freeAngle = angle;
+					Check(std::abs(angle) > 0.1, "the hint is off the plane of the pose");
+				}
+				else if (hintWeight == 1.0f)
+				{
+					CheckNear(std::format("the knee bends toward the hint on the side {}", side), angle, 0.0, c_angleTolerance);
+				}
+				else if (hintWeight == 0.5f && side == 1.0f)
+				{
+					CheckNear("the hint weight 0.5 turns the knee halfway toward the hint", angle, freeAngle / 2.0, c_angleTolerance);
+				}
+			}
+		}
+
+		// Out of reach, the limb stretches toward the target; nearer than the difference of the bones, it folds.
+		{
+			IKStage stage(LegJoints());
+			AddLegIK(stage);
+			stage.target->transform.position = { 0.0f, -5.0f, 1.0f };
+			stage.Frame();
+			const Vector3 toward = Math::Normalize(stage.target->transform.position);
+			CheckVector("a target out of reach stretches the limb toward it", stage.Position("Foot"), toward * static_cast<float>(c_upperLength +
+				c_lowerLength), c_ikTolerance);
+			CheckNear("with the knee on the line", Math::Length(Math::Cross(stage.Position("Knee"), toward)), 0.0, c_ikTolerance);
+
+			stage.target->transform.position = { 0.0f, -0.1f, 0.0f };
+			stage.Frame();
+			CheckVector("a target nearer than the difference of the bones folds the limb toward it", stage.Position("Foot"),
+				{ 0.0f, static_cast<float>(c_upperLength - c_lowerLength), 0.0f }, c_ikTolerance);
+			CheckLegLengths(stage, "folded");
+
+			stage.target->transform.position = c_noOffset;
+			stage.Frame();
+			CheckNear("a target at the root folds the limb", Math::Length(stage.Position("Foot")), c_lowerLength - c_upperLength, c_ikTolerance);
+			Check(stage.Finite(), "without values that are not finite");
+		}
+
+		// The weights.
+		IKStage solved(LegJoints());
+		AddLegIK(solved);
+		solved.target->transform.position = c_legTarget;
+		solved.Frame();
+		{
+			IKStage stage(LegJoints());
+			AddLegIK(stage)->weight = 0.0f;
+			stage.target->transform.position = c_legTarget;
+			stage.Frame();
+			Check(stage.IsBind(), "the weight 0 leaves the pose");
+			stage.root->GetComponent<Animation::TwoBoneIK>()->weight = 0.5f;
+			stage.Frame();
+			for (const std::string_view joint : { "Hip", "Knee" })
+			{
+				CheckQuaternion(std::format("the weight 0.5 turns {} halfway", joint), stage.Local(joint).rotation,
+					Math::Slerp(c_identity, solved.Local(joint).rotation, 0.5f), c_tolerance);
+			}
+		}
+		{
+			IKStage stage(LegJoints());
+			AddLegIK(stage)->targetPositionWeight = 0.5f;
+			stage.target->transform.position = c_legTarget;
+			stage.Frame();
+			CheckVector("the target position weight 0.5 moves the tip halfway", stage.Position("Foot"),
+				Math::Lerp({ 0.0f, -2.5f, 0.0f }, c_legTarget, 0.5f), c_ikTolerance);
+		}
+		{
+			const Quaternion turned = Math::QuaternionFromAxisAngle({ 1.0f, 2.0f, 3.0f }, 0.7f);
+			IKStage stage(LegJoints());
+			Animation::TwoBoneIK* const ik = AddLegIK(stage);
+			ik->targetRotationWeight = 1.0f;
+			stage.target->transform.position = c_legTarget;
+			stage.target->transform.rotation = turned;
+			stage.Frame();
+			CheckRotation("the target rotation weight 1 gives the tip the rotation of the target", stage.Rotation("Foot"), turned, 1e-5);
+			CheckVector("and the tip still reaches it", stage.Position("Foot"), c_legTarget, c_ikTolerance);
+			ik->targetRotationWeight = 0.5f;
+			stage.Frame();
+			CheckRotation("the weight 0.5 turns it halfway", stage.Rotation("Foot"), Math::Slerp(solved.Rotation("Foot"), turned, 0.5f), 1e-5);
+			const Quaternion free = solved.Rotation("Foot");
+			Check(std::abs(free.x * turned.x + free.y * turned.y + free.z * turned.z + free.w * turned.w) < 0.99f,
+				"the weight 0 turns the tip with the limb only");
+		}
+	}
+
+	// Inputs without a direction or a length.
+	void TestTwoBoneDegenerate()
+	{
+		{
+			std::vector<TestJoint> joints = LegJoints();
+			joints[1].offset = c_noOffset;
+			IKStage stage(joints);
+			AddLegIK(stage);
+			stage.target->transform.position = c_legTarget;
+			stage.Frame();
+			Check(stage.IsBind(), "a bone of the length 0 leaves the pose");
+		}
+
+		// A straight limb bends toward the hint, and without one in some direction.
+		std::vector<TestJoint> straight = LegJoints();
+		straight[1].offset = { 0.0f, -1.0f, 0.0f };
+		straight[2].offset = { 0.0f, -1.0f, 0.0f };
+		for (const float side : { 1.0f, -1.0f, 0.0f })
+		{
+			IKStage stage(straight);
+			Animation::TwoBoneIK* const ik = AddLegIK(stage);
+			stage.target->transform.position = { 0.0f, -1.5f, 0.0f };
+			if (side != 0.0f)
+			{
+				ik->hint = stage.level.CreateGameObject("Hint");
+				ik->hint->transform.position = { 0.0f, -1.0f, side };
+			}
+			stage.Frame();
+			CheckVector(std::format("a straight limb reaches the target with the hint side {}", side), stage.Position("Foot"),
+				{ 0.0f, -1.5f, 0.0f }, c_ikTolerance);
+			if (side != 0.0f)
+			{
+				CheckNear("and bends toward the hint", stage.Position("Knee").z, side * std::sqrt(1.0 - 0.75 * 0.75), c_ikTolerance);
+			}
+			Check(stage.Finite(), "without values that are not finite");
+		}
+
+		// A hint on the line from the root to the target says nothing.
+		{
+			IKStage stage(LegJoints());
+			Animation::TwoBoneIK* const ik = AddLegIK(stage);
+			stage.target->transform.position = c_legTarget;
+			ik->hint = stage.target;
+			stage.Frame();
+			CheckVector("a hint at the target counts as none", stage.Position("Foot"), c_legTarget, c_ikTolerance);
+			CheckVector("and bends as without one", stage.Position("Knee"), [] {
+				IKStage free(LegJoints());
+				AddLegIK(free);
+				free.target->transform.position = c_legTarget;
+				free.Frame();
+				return free.Position("Knee");
+			}(), c_ikTolerance);
+		}
+	}
+
+	// The game object turns, moves and scales by the same amount along each axis, like the fox at 0.0035.
+	void TestIKScale()
+	{
+		for (const float scale : { 2.0f, 0.0035f })
+		{
+			IKStage stage(LegJoints());
+			AddLegIK(stage);
+			stage.root->transform.position = { 1.0f, 2.0f, 3.0f };
+			stage.root->transform.rotation = Math::QuaternionFromAxisAngle({ 0.3f, 1.0f, -0.2f }, 0.8f);
+			stage.root->transform.scale = { scale, scale, scale };
+			const Vector3 goal = Math::TransformPoint(c_legTarget, stage.root->transform.GetWorldMatrix());
+			stage.target->transform.position = goal;
+			stage.Frame();
+			// Floats of the world positions round to about 2e-7 of 3 m.
+			const double tolerance = c_ikTolerance * scale + 1e-6;
+			CheckVector(std::format("with the scale {} the tip reaches the target", scale), stage.Position("Foot"), goal, tolerance);
+			CheckNear("the upper bone keeps its scaled length", Distance(stage.Position("Knee"), stage.Position("Hip")), c_upperLength * scale,
+				tolerance);
+			CheckNear("the lower bone keeps its scaled length", Distance(stage.Position("Foot"), stage.Position("Knee")), c_lowerLength * scale,
+				tolerance);
+		}
+	}
+
+	// J0 at the origin and four bones up from it, of the lengths 1, sqrt(1.01), sqrt(1.01) and 0.5.
+	std::vector<TestJoint> ChainJoints()
+	{
+		return { { "J0", Meshes::c_noParent, c_noOffset }, { "J1", 0, { 0.0f, 1.0f, 0.0f } }, { "J2", 1, { 0.1f, 1.0f, 0.0f } },
+			{ "J3", 2, { 0.0f, 1.0f, 0.1f } }, { "J4", 3, { 0.0f, 0.5f, 0.0f } } };
+	}
+
+	Animation::ChainIK* AddChainIK(IKStage& stage, std::string root, std::string tip)
+	{
+		Animation::ChainIK* const ik = stage.root->AddComponent<Animation::ChainIK>();
+		ik->root = std::move(root);
+		ik->tip = std::move(tip);
+		ik->target = stage.target;
+		return ik;
+	}
+
+	void CheckChainLengths(const IKStage& stage, const std::string& name, const std::source_location& location = std::source_location::current())
+	{
+		const std::array<double, 4> lengths = { 1.0, std::sqrt(1.01), std::sqrt(1.01), 0.5 };
+		for (size_t i = 0; i < lengths.size(); i++)
+		{
+			CheckNear(std::format("{}: the bone {} keeps its length", name, i), Distance(stage.Position(std::format("J{}", i + 1)),
+				stage.Position(std::format("J{}", i))), lengths[i], c_ikTolerance, location);
+		}
+	}
+
+	void TestChainIK()
+	{
+		constexpr Vector3 c_goal = { 1.5f, 2.0f, 0.5f };
+		double oneIteration = 0.0;
+		for (const int32_t iterations : { 15, 1 })
+		{
+			IKStage stage(ChainJoints());
+			AddChainIK(stage, "J0", "J4")->maxIterations = iterations;
+			stage.target->transform.position = c_goal;
+			stage.Frame();
+			CheckChainLengths(stage, std::format("a chain of {} passes", iterations));
+			Check(stage.Position("J0").x == 0.0f && stage.Position("J0").y == 0.0f && stage.Position("J0").z == 0.0f, "its root stays");
+			if (iterations == 15)
+			{
+				CheckNear("the tip of a chain of four bones reaches a target in reach", Distance(stage.Position("J4"), c_goal), 0.0,
+					c_chainTolerance);
+			}
+			else
+			{
+				oneIteration = Distance(stage.Position("J4"), c_goal);
+				Check(oneIteration > 0.001 && oneIteration < Distance({ 0.1f, 3.5f, 0.1f }, c_goal),
+					std::format("one pass moves the tip toward the target and stops short of it, at {}", oneIteration));
+			}
+		}
+
+		// Two and three joints.
+		{
+			IKStage stage(ChainJoints());
+			AddChainIK(stage, "J2", "J4");
+			stage.target->transform.position = { 0.8f, 2.5f, 0.3f };
+			stage.Frame();
+			CheckVector("a chain of two bones reaches a target in reach", stage.Position("J4"), { 0.8f, 2.5f, 0.3f }, c_chainTolerance);
+			CheckChainLengths(stage, "two bones");
+
+			stage.root->GetComponent<Animation::ChainIK>()->root = "J3";
+			stage.Frame();
+			const Vector3 j3 = stage.Position("J3");
+			CheckVector("a chain of one bone points at the target", stage.Position("J4"), j3 + Math::Normalize(Vector3{ 0.8f, 2.5f, 0.3f } - j3) * 0.5f,
+				c_ikTolerance);
+		}
+
+		// Out of reach, the chain stretches toward the target, also in one pass.
+		for (const int32_t iterations : { 15, 1 })
+		{
+			IKStage stage(ChainJoints());
+			AddChainIK(stage, "J0", "J4")->maxIterations = iterations;
+			stage.target->transform.position = { 3.0f, 4.0f, 0.0f };
+			stage.Frame();
+			CheckChainLengths(stage, std::format("stretched in {} passes", iterations));
+			for (const std::string_view joint : { "J1", "J2", "J3", "J4" })
+			{
+				CheckNear(std::format("a target out of reach puts {} on the line to it in {} passes", joint, iterations),
+					Math::Length(Math::Cross(stage.Position(joint), { 0.6f, 0.8f, 0.0f })), 0.0, c_ikTolerance);
+			}
+		}
+
+		// The tolerance is a distance in the world: the tip starts 0.25 m above the target, in reach, which is 0.125 bind lengths
+		// with the scale 2 and 0.5 with the scale 0.5.
+		for (const float scale : { 2.0f, 0.5f })
+		{
+			IKStage stage(ChainJoints());
+			Animation::ChainIK* const ik = AddChainIK(stage, "J0", "J4");
+			ik->tolerance = scale == 2.0f ? 0.2f : 0.3f;
+			stage.root->transform.scale = { scale, scale, scale };
+			stage.target->transform.position = Vector3{ 0.1f, 3.5f, 0.1f } * scale - Vector3{ 0.0f, 0.25f, 0.0f };
+			stage.Frame();
+			if (scale == 2.0f)
+			{
+				Check(!stage.IsBind(), "with the scale 2 a tip 0.25 m from the target and the tolerance 0.2 m moves");
+				Check(Distance(stage.Position("J4"), stage.target->transform.position) <= ik->tolerance, "to within the tolerance");
+			}
+			else
+			{
+				Check(stage.IsBind(), "with the scale 0.5 a tip 0.25 m from the target and the tolerance 0.3 m does not move");
+			}
+		}
+
+		// A tolerance from where the tip starts leaves the chain; the weights.
+		{
+			IKStage stage(ChainJoints());
+			Animation::ChainIK* const ik = AddChainIK(stage, "J0", "J4");
+			ik->tolerance = 10.0f;
+			stage.target->transform.position = c_goal;
+			stage.Frame();
+			Check(stage.IsBind(), "a tip within the tolerance of the target does not move");
+			ik->tolerance = 0.0001f;
+			ik->weight = 0.0f;
+			stage.Frame();
+			Check(stage.IsBind(), "nor does the weight 0");
+
+			const Quaternion turned = Math::QuaternionFromAxisAngle({ -1.0f, 0.5f, 2.0f }, 1.1f);
+			ik->weight = 1.0f;
+			ik->tipRotationWeight = 1.0f;
+			stage.target->transform.rotation = turned;
+			stage.Frame();
+			CheckRotation("the tip rotation weight 1 gives the tip the rotation of the target", stage.Rotation("J4"), turned, 1e-5);
+		}
+	}
+
+	// Neck at the origin and Head above it.
+	std::vector<TestJoint> HeadJoints()
+	{
+		return { { "Neck", Meshes::c_noParent, c_noOffset }, { "Head", 0, { 0.0f, 1.0f, 0.0f } } };
+	}
+
+	Animation::LookAtIK* AddLookAt(IKStage& stage, std::string bone)
+	{
+		Animation::LookAtIK* const ik = stage.root->AddComponent<Animation::LookAtIK>();
+		ik->bone = std::move(bone);
+		ik->target = stage.target;
+		return ik;
+	}
+
+	void TestLookAtIK()
+	{
+		constexpr Vector3 c_head = { 0.0f, 1.0f, 0.0f };
+		constexpr Vector3 c_aim = { 0.0f, 0.0f, 1.0f };
+		{
+			IKStage stage(HeadJoints());
+			AddLookAt(stage, "Head");
+			stage.target->transform.position = c_head + Vector3{ 1.0f, 0.5f, 2.0f };
+			stage.Frame();
+			const Vector3 aim = stage.Axis("Head", c_aim);
+			CheckVector("the aim axis points at the target", aim, Math::Normalize(Vector3{ 1.0f, 0.5f, 2.0f }), c_angleTolerance);
+			CheckVector("the up axis turns to the side of the world up axis", stage.Axis("Head", c_up), Math::Normalize(Across(c_up, aim)),
+				c_angleTolerance);
+			CheckVector("the joint stays", stage.Position("Head"), c_head, c_tolerance);
+
+			// The game object turned around z: the world up axis still sets the twist.
+			stage.root->transform.rotation = Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, 0.5f);
+			stage.Frame();
+			const Vector3 turnedAim = stage.Axis("Head", c_aim);
+			CheckVector("under a turned game object the aim axis points at the target", turnedAim,
+				Math::Normalize(stage.target->transform.position - stage.Position("Head")), c_angleTolerance);
+			CheckVector("and the up axis to the side of the world up axis", stage.Axis("Head", c_up), Math::Normalize(Across(c_up, turnedAim)),
+				c_angleTolerance);
+		}
+
+		// The largest angle, a target right behind, one right above, axes of other lengths.
+		{
+			IKStage stage(HeadJoints());
+			Animation::LookAtIK* const ik = AddLookAt(stage, "Head");
+			ik->maxAngle = std::numbers::pi_v<float> / 4.0f;
+			stage.target->transform.position = c_head + Vector3{ 1.0f, 0.0f, -1.0f };
+			stage.Frame();
+			CheckVector("a target past the largest angle turns the aim by that angle toward it", stage.Axis("Head", c_aim),
+				{ c_halfSqrt2, 0.0f, c_halfSqrt2 }, c_angleTolerance);
+
+			ik->maxAngle = std::numbers::pi_v<float>;
+			stage.target->transform.position = c_head + Vector3{ 0.0f, 0.0f, -2.0f };
+			stage.Frame();
+			CheckVector("a target right behind turns no aim", stage.Axis("Head", c_aim), c_aim, c_angleTolerance);
+			Check(stage.Finite(), "and gives finite values");
+
+			stage.target->transform.position = c_head + Vector3{ 0.0f, 3.0f, 0.0f };
+			stage.Frame();
+			CheckVector("a target right above turns the aim up", stage.Axis("Head", c_aim), c_up, c_angleTolerance);
+			Check(stage.Finite(), "without a twist and values that are not finite");
+
+			stage.target->transform.position = c_head;
+			stage.Frame();
+			Check(stage.IsBind(), "a target at the joint turns nothing");
+
+			ik->aimAxis = { 3.0f, 0.0f, 0.0f };
+			ik->upAxis = { 0.0f, 0.0f, 2.0f };
+			stage.target->transform.position = c_head + Vector3{ -1.0f, 1.0f, 1.0f };
+			stage.Frame();
+			const Vector3 aim = stage.Axis("Head", { 1.0f, 0.0f, 0.0f });
+			CheckVector("axes of any length", aim, Math::Normalize(Vector3{ -1.0f, 1.0f, 1.0f }), c_angleTolerance);
+			CheckVector("and the up axis that they give", stage.Axis("Head", { 0.0f, 0.0f, 1.0f }), Math::Normalize(Across(c_up, aim)),
+				c_angleTolerance);
+		}
+
+		// A neck at half the weight and a head: the head looks at the target.
+		{
+			IKStage stage(HeadJoints());
+			AddLookAt(stage, "Neck")->weight = 0.5f;
+			AddLookAt(stage, "Head");
+			stage.target->transform.position = { 2.0f, 2.0f, 1.0f };
+			stage.Frame();
+			Check(std::abs(stage.Local("Neck").rotation.w - 1.0f) > 1e-3f, "the neck turns");
+			CheckVector("and the head after it looks at the target", stage.Axis("Head", c_aim),
+				Math::Normalize(Vector3{ 2.0f, 2.0f, 1.0f } - stage.Position("Head")), c_angleTolerance);
+
+			IKStage full(HeadJoints());
+			AddLookAt(full, "Neck");
+			full.target->transform.position = { 2.0f, 2.0f, 1.0f };
+			full.Frame();
+			CheckQuaternion("the weight 0.5 turns the joint halfway", stage.Local("Neck").rotation,
+				Math::Slerp(c_identity, full.Local("Neck").rotation, 0.5f), c_tolerance);
+		}
+	}
+
+	// Hips 1 m above the origin with three legs: the left and right of three joints, at x = -0.3 and 0.3, and the back one of four, at
+	// z = -0.6, each with its foot at y = 0; Head above the hips in front.
+	std::vector<TestJoint> BodyJoints()
+	{
+		return { { "Hips", Meshes::c_noParent, { 0.0f, 1.0f, 0.0f } },
+			{ "LThigh", 0, { -0.3f, 0.0f, 0.0f } }, { "LKnee", 1, { 0.0f, -0.5f, 0.05f } }, { "LFoot", 2, { 0.0f, -0.5f, -0.05f } },
+			{ "RThigh", 0, { 0.3f, 0.0f, 0.0f } }, { "RKnee", 4, { 0.0f, -0.5f, 0.05f } }, { "RFoot", 5, { 0.0f, -0.5f, -0.05f } },
+			{ "BThigh", 0, { 0.0f, 0.0f, -0.6f } }, { "BKnee", 7, { 0.0f, -0.4f, 0.05f } }, { "BAnkle", 8, { 0.0f, -0.4f, -0.1f } },
+			{ "BFoot", 9, { 0.0f, -0.2f, 0.05f } }, { "Head", 0, { 0.0f, 0.3f, 0.5f } } };
+	}
+
+	constexpr Vector3 c_leftFoot = { -0.3f, 0.0f, 0.0f };
+	constexpr Vector3 c_rightFoot = { 0.3f, 0.0f, 0.0f };
+	constexpr Vector3 c_backFoot = { 0.0f, 0.0f, -0.6f };
+	constexpr Vector3 c_pillar = { 0.2f, 2.0f, 0.2f };	// Under one foot.
+	constexpr Vector3 c_floor = { 10.0f, 1.0f, 10.0f };
+
+	Animation::FootPlacement* AddFeet(IKStage& stage)
+	{
+		Animation::FootPlacement* const feet = stage.root->AddComponent<Animation::FootPlacement>();
+		feet->hips = "Hips";
+		feet->legRoots = { "LThigh", "RThigh", "BThigh" };
+		feet->feet = { "LFoot", "RFoot", "BFoot" };
+		feet->smoothTime = 0.0f;
+		return feet;
+	}
+
+	// A pillar of the top height under the foot.
+	Physics::BoxCollider* AddPillar(IKStage& stage, const Vector3& foot, float top)
+	{
+		return stage.AddBox({ foot.x, top - c_pillar.y / 2.0f, foot.z }, c_pillar);
+	}
+
+	struct Heights
+	{
+		float left;
+		float right;
+		float back;
+	};
+
+	void CheckFeet(const IKStage& stage, const std::string& name, const Heights& heights, double tolerance = c_ikTolerance,
+		const std::source_location& location = std::source_location::current())
+	{
+		CheckVector(name + ": the left foot", stage.Position("LFoot"), c_leftFoot + c_up * heights.left, tolerance, location);
+		CheckVector(name + ": the right foot", stage.Position("RFoot"), c_rightFoot + c_up * heights.right, tolerance, location);
+		CheckVector(name + ": the back foot, of a chain", stage.Position("BFoot"), c_backFoot + c_up * heights.back,
+			tolerance + c_chainTolerance - c_ikTolerance, location);
+		const float hips = 1.0f + std::min({ 0.0f, heights.left, heights.right, heights.back });
+		CheckVector(name + ": the hips", stage.Position("Hips"), c_up * hips, tolerance, location);
+	}
+
+	void TestFootPlacement()
+	{
+		{
+			IKStage stage(BodyJoints());
+			stage.AddPhysics();
+			AddFeet(stage);
+			stage.AddBox({ 0.0f, -0.5f, 0.0f }, c_floor);
+			stage.Frame();
+			CheckFeet(stage, "on flat ground at the height of the origin", { 0.0f, 0.0f, 0.0f });
+		}
+		{
+			IKStage stage(BodyJoints());
+			stage.AddPhysics();
+			AddFeet(stage);
+			stage.Frame();
+			CheckFeet(stage, "without ground", { 0.0f, 0.0f, 0.0f });
+		}
+
+		// Steps: the left foot up, the right one down and the back one of four joints up.
+		{
+			IKStage stage(BodyJoints());
+			stage.AddPhysics();
+			AddFeet(stage);
+			stage.AddBox({ 0.0f, -0.7f, 0.0f }, c_floor);
+			AddPillar(stage, c_leftFoot, 0.1f);
+			AddPillar(stage, c_backFoot, 0.15f);
+			stage.Frame();
+			CheckFeet(stage, "on steps", { 0.1f, -0.2f, 0.15f });
+			Check(stage.Finite(), "with finite values");
+			stage.Frame();
+			CheckFeet(stage, "in the next frame", { 0.1f, -0.2f, 0.15f });
+
+			Animation::FootPlacement* const feet = stage.root->GetComponent<Animation::FootPlacement>();
+			feet->maxRaise = 0.05f;
+			feet->maxDrop = 0.1f;
+			stage.Frame();
+			CheckFeet(stage, "with maxRaise 0.05 and maxDrop 0.1, under which the ray does not reach", { 0.05f, 0.0f, 0.05f });
+
+			feet->maxRaise = 0.5f;
+			feet->maxDrop = 0.5f;
+			feet->weight = 0.0f;
+			stage.Frame();
+			Check(stage.IsBind(), "the weight 0 leaves the pose");
+			feet->weight = 0.5f;
+			stage.Frame();
+			CheckNear("the weight 0.5 lowers the hips halfway", stage.Local("Hips").translation.y, 0.9, c_ikTolerance);
+		}
+
+		// What the rays skip: layers outside the mask and triggers.
+		{
+			IKStage stage(BodyJoints());
+			stage.AddPhysics();
+			Animation::FootPlacement* const feet = AddFeet(stage);
+			constexpr int32_t c_skippedLayer = 3;
+			feet->layerMask = Physics::c_allLayers & ~(1u << c_skippedLayer);
+			stage.AddBox({ 0.0f, -0.5f, 0.0f }, c_floor);
+			AddPillar(stage, c_leftFoot, 0.1f)->layer = c_skippedLayer;
+			AddPillar(stage, c_rightFoot, 0.1f)->trigger = true;
+			stage.Frame();
+			CheckFeet(stage, "over a collider of a layer outside the mask and a trigger", { 0.0f, 0.0f, 0.0f });
+			feet->layerMask = Physics::c_allLayers;
+			stage.Frame();
+			CheckFeet(stage, "with the layer in the mask", { 0.1f, 0.0f, 0.0f });
+		}
+
+		// A slope under the left foot, its top through the point above the foot.
+		const float slope = 0.35f;	// Radians, 20 degrees.
+		const Quaternion tilt = Math::QuaternionFromAxisAngle({ 0.0f, 0.0f, 1.0f }, slope);
+		const Vector3 normal = Math::Rotate(c_up, tilt);
+		for (const auto& [maxFootAngle, footRotationWeight, expected] : { std::tuple{ 0.785f, 1.0f, slope }, std::tuple{ 0.1f, 1.0f, 0.1f },
+			std::tuple{ 0.785f, 0.5f, slope / 2.0f }, std::tuple{ 0.785f, 0.0f, 0.0f } })
+		{
+			IKStage stage(BodyJoints());
+			stage.AddPhysics();
+			Animation::FootPlacement* const feet = AddFeet(stage);
+			feet->maxFootAngle = maxFootAngle;
+			feet->footRotationWeight = footRotationWeight;
+			stage.AddBox({ 0.0f, -0.5f, 0.0f }, c_floor);
+			stage.AddBox(c_leftFoot + c_up * 0.05f - normal * 0.5f, { 0.5f, 1.0f, 0.5f }, tilt);
+			stage.Frame();
+			const std::string name = std::format("on a slope with maxFootAngle {} and footRotationWeight {}", maxFootAngle, footRotationWeight);
+			CheckFeet(stage, name, { 0.05f, 0.0f, 0.0f });
+			const Vector3 up = stage.Axis("LFoot", c_up);
+			CheckNear(name + ": the foot tilts", AngleBetween(up, c_up), expected, c_angleTolerance);
+			CheckNear(name + ": toward the normal", AngleBetween(up, normal), slope - expected, c_angleTolerance);
+			CheckVector(name + ": the other feet stay level", stage.Axis("RFoot", c_up), c_up, c_angleTolerance);
+		}
+
+		// The FootPlacement goes first: a LookAtIK before it in the components looks from the lowered hips.
+		{
+			IKStage stage(BodyJoints());
+			stage.AddPhysics();
+			Animation::LookAtIK* const look = AddLookAt(stage, "Head");
+			AddFeet(stage);
+			stage.AddBox({ 0.0f, -0.7f, 0.0f }, c_floor);
+			stage.target->transform.position = { 1.0f, 2.0f, 3.0f };
+			stage.Frame();
+			CheckFeet(stage, "with a LookAtIK", { -0.2f, -0.2f, -0.2f });
+			CheckVector("the LookAtIK aims from the lowered hips", stage.Axis("Head", { 0.0f, 0.0f, 1.0f }),
+				Math::Normalize(stage.target->transform.position - stage.Position("Head")), c_angleTolerance);
+			Check(look->HasStarted(), "the LookAtIK started");
+		}
+
+		// The game object moves, turns around y and scales: heights are in meters of the world over its origin.
+		{
+			IKStage stage(BodyJoints());
+			stage.AddPhysics();
+			AddFeet(stage);
+			constexpr float c_scale = 0.5f;
+			stage.root->transform.position = { 2.0f, 1.0f, 3.0f };
+			stage.root->transform.rotation = Math::QuaternionFromAxisAngle(c_up, 0.5f);
+			stage.root->transform.scale = { c_scale, c_scale, c_scale };
+			const Math::Matrix4x4 world = stage.root->transform.GetWorldMatrix();
+			stage.AddBox({ 2.0f, 0.4f, 3.0f }, c_floor);
+			stage.AddBox(Math::TransformPoint(c_leftFoot, world) + Vector3{ 0.0f, 0.05f - c_pillar.y / 2.0f, 0.0f }, c_pillar);
+			stage.Frame();
+			CheckVector("a scaled game object puts the left foot on its pillar", stage.Position("LFoot"),
+				Math::TransformPoint(c_leftFoot, world) + c_up * 0.05f, c_ikTolerance);
+			CheckVector("and the right foot on the ground below the origin", stage.Position("RFoot"),
+				Math::TransformPoint(c_rightFoot, world) - c_up * 0.1f, c_ikTolerance);
+			CheckVector("and lowers the hips by meters of the world", stage.Position("Hips"), Math::TransformPoint(c_up, world) - c_up * 0.1f,
+				c_ikTolerance);
+		}
+	}
+
+	// Heights follow the ground with an exponential decay that splits frames freely.
+	void TestFootSmoothing()
+	{
+		constexpr float c_smoothTime = 0.1f;
+		constexpr float c_step = 0.1f;
+		std::vector<float> heights;
+		for (const int frames : { 1, 2, 4 })
+		{
+			IKStage stage(BodyJoints());
+			stage.AddPhysics();
+			AddFeet(stage)->smoothTime = c_smoothTime;
+			stage.AddBox({ 0.0f, -0.5f, 0.0f }, c_floor);
+			AddPillar(stage, c_leftFoot, c_step);
+			for (int frame = 0; frame < frames; frame++)
+			{
+				stage.Frame(0.05f / static_cast<float>(frames));
+			}
+			heights.push_back(stage.Position("LFoot").y);
+		}
+		const double expected = c_step * (1.0 - std::exp(-0.05 / c_smoothTime));
+		CheckNear("the foot follows a step by 1 - exp(-dt / smoothTime)", heights[0], expected, c_ikTolerance);
+		CheckNear("two frames of half the time give the same", heights[1], heights[0], c_sameTolerance);
+		CheckNear("as do four of a quarter", heights[2], heights[0], c_sameTolerance);
+	}
+
+	void TestIKErrors()
+	{
+		// Throws the exception with the name of the game object and the fragment in the message.
+		const auto expect = [](auto&& configure, std::string_view fragment, const std::string& expectation, bool physics = false,
+			const std::source_location& location = std::source_location::current())
+		{
+			IKStage stage(BodyJoints());
+			if (physics)
+			{
+				stage.AddPhysics();
+			}
+			const bool logic = configure(stage);
+			bool invalidArgument = false;
+			bool logicError = false;
+			std::string message = "(nothing thrown)";
+			try
+			{
+				stage.Frame();
+			}
+			catch (const std::invalid_argument& exception)
+			{
+				invalidArgument = true;
+				message = exception.what();
+			}
+			catch (const std::logic_error& exception)
+			{
+				logicError = true;
+				message = exception.what();
+			}
+			Check((logic ? logicError : invalidArgument) && message.find("\"Root\"") != std::string::npos &&
+				message.find(fragment) != std::string::npos, std::format("{} throws {} with the game object and \"{}\": \"{}\"", expectation,
+				logic ? "std::logic_error" : "std::invalid_argument", fragment, message), location);
+		};
+		const auto twoBone = [](IKStage& stage)
+		{
+			Animation::TwoBoneIK* const ik = stage.root->AddComponent<Animation::TwoBoneIK>();
+			ik->root = "LThigh";
+			ik->mid = "LKnee";
+			ik->tip = "LFoot";
+			return ik;
+		};
+		expect([&](IKStage& stage) { twoBone(stage)->weight = 1.5f; return false; }, "weight 1.5", "a weight over 1");
+		expect([&](IKStage& stage) { twoBone(stage)->hintWeight = std::numeric_limits<float>::quiet_NaN(); return false; }, "hintWeight",
+			"a weight that is NaN");
+		expect([&](IKStage& stage) { twoBone(stage)->targetRotationWeight = -0.5f; return false; }, "targetRotationWeight", "a weight under 0");
+		expect([&](IKStage& stage) { twoBone(stage)->mid = "Missing"; return false; }, "\"Missing\"", "a joint that the skeleton lacks");
+		expect([&](IKStage& stage) { twoBone(stage)->mid = "RKnee"; return false; }, "\"RKnee\"", "a mid joint not below the root");
+		expect([&](IKStage& stage) { twoBone(stage)->tip = "LKnee"; return false; }, "\"LKnee\"", "a tip that is the mid joint");
+
+		expect([](IKStage& stage) { AddChainIK(stage, "BThigh", "BFoot")->maxIterations = 0; return false; }, "maxIterations 0",
+			"no passes");
+		expect([](IKStage& stage) { AddChainIK(stage, "BThigh", "BFoot")->tolerance = -1.0f; return false; }, "tolerance", "a negative tolerance");
+		expect([](IKStage& stage) { AddChainIK(stage, "BFoot", "BThigh"); return false; }, "\"BThigh\"", "a tip above the root");
+		expect([](IKStage& stage) { AddChainIK(stage, "BThigh", "BThigh"); return false; }, "\"BThigh\"", "a tip that is the root");
+
+		expect([](IKStage& stage) { AddLookAt(stage, "Head")->aimAxis = c_noOffset; return false; }, "aimAxis", "an aim axis without length");
+		expect([](IKStage& stage) { AddLookAt(stage, "Head")->upAxis = { 0.0f, 0.0f, -2.0f }; return false; }, "upAxis",
+			"an up axis along the aim axis");
+		expect([](IKStage& stage) { AddLookAt(stage, "Head")->maxAngle = 4.0f; return false; }, "maxAngle", "an angle over pi");
+		expect([](IKStage& stage) { AddLookAt(stage, "Nose"); return false; }, "\"Nose\"", "a bone that the skeleton lacks");
+
+		expect([](IKStage& stage) { AddFeet(stage)->feet.pop_back(); return false; }, "3 legRoots and 2 feet", "legs without feet", true);
+		expect([](IKStage& stage) { AddFeet(stage)->legRoots[0] = "LKnee"; return false; }, "\"LFoot\"", "a leg of two joints", true);
+		expect([](IKStage& stage) { AddFeet(stage)->hips = "LThigh"; return false; }, "\"RThigh\"", "a leg not below the hips", true);
+		expect([](IKStage& stage) { AddFeet(stage)->rayHeight = -0.1f; return false; }, "rayHeight", "a negative ray height", true);
+		expect([](IKStage& stage) { AddFeet(stage)->smoothTime = std::numeric_limits<float>::infinity(); return false; }, "smoothTime",
+			"a smoothing time that is not finite", true);
+		expect([](IKStage& stage) { AddFeet(stage)->maxFootAngle = -0.1f; return false; }, "maxFootAngle", "a negative angle", true);
+		expect([](IKStage& stage) { AddFeet(stage); AddFeet(stage); return true; }, "", "two FootPlacements", true);
+		CheckThrowsWith<std::logic_error>([] { IKStage stage(BodyJoints()); AddFeet(stage); stage.Frame(); }, "Physics",
+			"a FootPlacement without a physics module");
+
+		// The game object has to have both an Animator and a SkinnedMeshRenderer.
+		{
+			Stage stage;
+			GameObject* const bare = stage.level.CreateGameObject("Bare");
+			bare->AddComponent<Animation::LookAtIK>();
+			CheckThrowsWith<std::logic_error>([&] { stage.Frame(); }, "\"Bare\"", "an IK constraint without an Animator and a renderer throws in Start");
+		}
+		{
+			SkinnedStage stage;
+			stage.root->AddComponent<Animator>();
+			stage.root->AddComponent<Animation::LookAtIK>();
+			CheckThrowsWith<std::logic_error>([&] { stage.Frame(); }, "\"Root\"", "as does one with the renderer on a child");
+		}
+		{
+			IKStage stage(BodyJoints());
+			AddLookAt(stage, "Head");
+			stage.Frame();
+			stage.renderer->Destroy();
+			stage.Frame();
+			CheckThrowsWith<std::logic_error>([&] { stage.Frame(); }, "\"Root\"", "an IK constraint whose renderer is gone throws while solving");
+		}
+	}
+
+	void TestIKLevelRoundTrip()
+	{
+		IKStage stage(BodyJoints());
+		stage.target->transform.position = { 1.0f, 2.0f, 3.0f };
+		Animation::TwoBoneIK* const twoBone = stage.root->AddComponent<Animation::TwoBoneIK>();
+		twoBone->root = "LThigh";
+		twoBone->mid = "LKnee";
+		twoBone->tip = "LFoot";
+		twoBone->target = stage.target;
+		twoBone->hint = stage.target;
+		twoBone->weight = 0.25f;
+		twoBone->targetPositionWeight = 0.5f;
+		twoBone->targetRotationWeight = 0.75f;
+		twoBone->hintWeight = 0.125f;
+		Animation::ChainIK* const chain = AddChainIK(stage, "BThigh", "BFoot");
+		chain->weight = 0.5f;
+		chain->tipRotationWeight = 0.25f;
+		chain->maxIterations = 7;
+		chain->tolerance = 0.002f;
+		Animation::LookAtIK* const look = AddLookAt(stage, "Head");
+		look->weight = 0.75f;
+		look->aimAxis = { 1.0f, 0.0f, 0.0f };
+		look->upAxis = { 0.0f, 0.0f, 1.0f };
+		look->maxAngle = 1.0f;
+		Animation::FootPlacement* const feet = AddFeet(stage);
+		feet->weight = 0.5f;
+		feet->layerMask = 6;
+		feet->rayHeight = 0.25f;
+		feet->maxRaise = 0.125f;
+		feet->maxDrop = 0.375f;
+		feet->smoothTime = 0.0625f;
+		feet->footRotationWeight = 0.5f;
+		feet->maxFootAngle = 0.5f;
+
+		const std::vector<std::byte> data = LevelFile::Save(stage.level);
+		const Level& loaded = LevelFile::Load(stage.world, data);
+		const GameObject* const root = loaded.GetGameObjects()[0].get();
+		const GameObject* const target = loaded.GetGameObjects()[1].get();
+		const Animation::TwoBoneIK* const loadedTwoBone = root->GetComponent<Animation::TwoBoneIK>();
+		Check(loadedTwoBone != nullptr && loadedTwoBone->root == "LThigh" && loadedTwoBone->mid == "LKnee" && loadedTwoBone->tip == "LFoot" &&
+			loadedTwoBone->target == target && loadedTwoBone->hint == target && loadedTwoBone->weight == 0.25f &&
+			loadedTwoBone->targetPositionWeight == 0.5f && loadedTwoBone->targetRotationWeight == 0.75f && loadedTwoBone->hintWeight == 0.125f,
+			"a TwoBoneIK loads with its properties and targets");
+		const Animation::ChainIK* const loadedChain = root->GetComponent<Animation::ChainIK>();
+		Check(loadedChain != nullptr && loadedChain->root == "BThigh" && loadedChain->tip == "BFoot" && loadedChain->target == target &&
+			loadedChain->weight == 0.5f && loadedChain->tipRotationWeight == 0.25f && loadedChain->maxIterations == 7 &&
+			loadedChain->tolerance == 0.002f, "a ChainIK loads with its properties");
+		const Animation::LookAtIK* const loadedLook = root->GetComponent<Animation::LookAtIK>();
+		Check(loadedLook != nullptr && loadedLook->bone == "Head" && loadedLook->target == target && loadedLook->weight == 0.75f &&
+			loadedLook->aimAxis.x == 1.0f && loadedLook->upAxis.z == 1.0f && loadedLook->maxAngle == 1.0f, "a LookAtIK loads with its properties");
+		const Animation::FootPlacement* const loadedFeet = root->GetComponent<Animation::FootPlacement>();
+		Check(loadedFeet != nullptr && loadedFeet->hips == "Hips" && loadedFeet->legRoots == feet->legRoots && loadedFeet->feet == feet->feet &&
+			loadedFeet->weight == 0.5f && loadedFeet->layerMask == 6 && loadedFeet->rayHeight == 0.25f && loadedFeet->maxRaise == 0.125f &&
+			loadedFeet->maxDrop == 0.375f && loadedFeet->smoothTime == 0.0625f && loadedFeet->footRotationWeight == 0.5f &&
+			loadedFeet->maxFootAngle == 0.5f, "a FootPlacement loads with its properties and its lists of joints");
+		Check(LevelFile::Save(loaded) == data, "a level with IK constraints saves and loads the same");
+	}
+
+	// The IK of the pose that a clip writes, which the next frame writes again.
+	void TestIKOverClip()
+	{
+		IKStage stage(LegJoints());
+		stage.Write("bend.json", ClipText(1.0f, true, SkeletonText("", "Knee", "rotation", "linear", "0, 1",
+			"[0, 0, 0, 1], [0.2588190, 0, 0, 0.9659258]")));
+		stage.animator->Play("bend.json");
+		AddLegIK(stage);
+		stage.target->transform.position = c_legTarget;
+		stage.Frame();
+		CheckVector("over a clip the tip reaches the target", stage.Position("Foot"), c_legTarget, c_ikTolerance);
+		CheckLegLengths(stage, "over a clip");
+		const Quaternion first = stage.Local("Hip").rotation;
+		stage.animation->SetInverseKinematics(false);
+		stage.Frame(0.0f);
+		Check(stage.Local("Hip").rotation.w == 1.0f, "IK off leaves the pose of the clip");
+		stage.animation->SetInverseKinematics(true);
+		stage.Frame(0.0f);
+		CheckQuaternion("the same time of the clip gives the same IK", stage.Local("Hip").rotation, first, c_tolerance);
+	}
 }
 
 int main()
@@ -3228,6 +4241,16 @@ int main()
 		TestSkeletonBlending();
 		TestSkeletonLayers();
 		TestSkeletonClipPlayback();
+		TestTwoBoneIK();
+		TestTwoBoneDegenerate();
+		TestIKScale();
+		TestChainIK();
+		TestLookAtIK();
+		TestFootPlacement();
+		TestFootSmoothing();
+		TestIKErrors();
+		TestIKLevelRoundTrip();
+		TestIKOverClip();
 	}
 	catch (const std::exception& exception)
 	{

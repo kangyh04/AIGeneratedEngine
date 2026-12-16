@@ -7,7 +7,9 @@
 #include "..\Plugins\AI\BehaviorTreeComponent.h"
 #include "..\Plugins\AI\NavAgent.h"
 #include "..\Plugins\Animation\Animator.h"
+#include "..\Plugins\Animation\InverseKinematics.h"
 #include "..\Physics\Collider.h"
+#include "..\Physics\PhysicsModule.h"
 #include "..\Physics\Rigidbody.h"
 #include "..\Scene\MeshRenderer.h"
 #include "..\Scene\PrefabModule.h"
@@ -56,6 +58,32 @@ namespace CustomEngine
 		constexpr float c_foxScale = 0.0035f;
 		constexpr float c_foxAcceleration = 1.5f;
 
+		// The joints of the fox (Assets\Meshes\Fox\Fox.gltf) whose feet go on the ground: the front legs of three joints and the
+		// back legs of four, all below the hips.
+		constexpr char c_foxHips[] = "b_Hip_01";
+		constexpr const char* c_foxLegRoots[] = { "b_LeftUpperArm_09", "b_RightUpperArm_06", "b_LeftLeg01_015", "b_RightLeg01_019" };
+		constexpr const char* c_foxFeet[] = { "b_LeftHand_011", "b_RightHand_08", "b_LeftFoot02_018", "b_RightFoot02_022" };
+		// Its legs are about 0.17 m long: the feet follow ground up to about half of that above or below the nav mesh under the fox,
+		// and tilt by at most 30 degrees on a hill whose slopes reach 25.
+		constexpr float c_footRayHeight = 0.1f;
+		constexpr float c_footReach = 0.08f;
+		constexpr float c_maxFootAngle = 30.0f * std::numbers::pi_v<float> / 180.0f;
+
+		// The neck and the head look at the character. The head points its +x axis forward and +y up in the bind pose; the neck
+		// takes the same directions in its own axes.
+		constexpr char c_foxNeck[] = "b_Neck_04";
+		constexpr char c_foxHead[] = "b_Head_05";
+		constexpr Math::Vector3 c_neckAim = { 0.6795f, -0.7336f, 0.0f };
+		constexpr Math::Vector3 c_neckUp = { 0.7336f, 0.6795f, 0.0f };
+		constexpr Math::Vector3 c_headAim = { 1.0f, 0.0f, 0.0f };
+		constexpr Math::Vector3 c_headUp = { 0.0f, 1.0f, 0.0f };
+		constexpr float c_maxLookAngle = 70.0f * std::numbers::pi_v<float> / 180.0f;
+
+		// The fox of the AI demo sees 1.5 m ahead (AIDemo.cpp); this one starts to look from as far and looks fully from nearer.
+		constexpr float c_lookDistance = 1.5f;
+		constexpr float c_fullLookDistance = 0.8f;
+		constexpr float c_neckShare = 0.5f;
+
 		Scene::GameObject& AddMeshObject(Scene::Level& level, std::string name, const char* mesh, const Math::Vector3& position)
 		{
 			Scene::GameObject& gameObject = *level.CreateGameObject(std::move(name));
@@ -72,7 +100,7 @@ namespace CustomEngine
 		}
 	}
 
-	void CreateHillDemo(Scene::World& world)
+	void CreateHillDemo(Scene::World& world, Scene::GameObject& character)
 	{
 		Scene::Level& level = world.AddLevel();
 		// Before the NavAgent, so that its collision mesh is loaded when the nav mesh of the level is built.
@@ -121,5 +149,55 @@ namespace CustomEngine
 		fox->AddComponent<AI::NavAgent>()->acceleration = c_foxAcceleration;
 		fox->AddComponent<AI::BehaviorTreeComponent>()->tree = c_foxTree;
 		fox->AddComponent<FoxDemoDriver>();
+
+		Animation::FootPlacement& feet = *fox->AddComponent<Animation::FootPlacement>();
+		feet.hips = c_foxHips;
+		feet.legRoots.assign(std::begin(c_foxLegRoots), std::end(c_foxLegRoots));
+		feet.feet.assign(std::begin(c_foxFeet), std::end(c_foxFeet));
+		feet.layerMask = Physics::c_allLayers & ~(1u << c_characterLayer);
+		feet.rayHeight = c_footRayHeight;
+		feet.maxRaise = c_footReach;
+		feet.maxDrop = c_footReach;
+		feet.maxFootAngle = c_maxFootAngle;
+
+		const auto addLook = [&](const char* bone, const Math::Vector3& aim, const Math::Vector3& up)
+		{
+			Animation::LookAtIK* const look = fox->AddComponent<Animation::LookAtIK>();
+			look->bone = bone;
+			look->target = &character;
+			look->weight = 0.0f;
+			look->aimAxis = aim;
+			look->upAxis = up;
+			look->maxAngle = c_maxLookAngle;
+			return look;
+		};
+		// The neck first, so that the head turns what is left.
+		FoxLookDriver& driver = *fox->AddComponent<FoxLookDriver>();
+		driver.neck = addLook(c_foxNeck, c_neckAim, c_neckUp);
+		driver.head = addLook(c_foxHead, c_headAim, c_headUp);
+	}
+
+	void FoxLookDriver::Start()
+	{
+		if (neck == nullptr || head == nullptr)
+		{
+			throw std::logic_error(std::format("The FoxLookDriver of the game object \"{}\" needs the LookAtIK of the neck and of the head.",
+				GetGameObject().name));
+		}
+	}
+
+	void FoxLookDriver::Update(float)
+	{
+		float weight = 0.0f;
+		if (head->target != nullptr)
+		{
+			// Along the ground, as the target, like the character, can be centered far above its feet.
+			const Math::Vector3 from = Math::TransformPoint({}, GetGameObject().transform.GetWorldMatrix());
+			const Math::Vector3 to = Math::TransformPoint({}, head->target->transform.GetWorldMatrix());
+			const float distance = Math::Length(Math::Vector2{ to.x - from.x, to.z - from.z });
+			weight = std::clamp((c_lookDistance - distance) / (c_lookDistance - c_fullLookDistance), 0.0f, 1.0f);
+		}
+		neck->weight = c_neckShare * weight;
+		head->weight = weight;
 	}
 }

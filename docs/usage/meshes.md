@@ -43,7 +43,7 @@ fox->AddComponent<Animation::Animator>()->controller = "Animations/FoxController
 - 클립 하나만 재생하려면 그 클립을 기본 상태로 둔 컨트롤러를 쓰거나, 컴포넌트에서 `Play`를 부른다([usage/animation.md](animation.md)).
 - 뼈는 게임오브젝트가 아니다. 메시의 뼈대에 이름으로 있다.
 - 뼈대 클립의 트랙은 대상이 `""`이므로 `SkinnedMeshRenderer`가 Animator와 같은 게임오브젝트에 있어야 한다.
-- 애니메이션 모듈이 매 프레임 자세를 바인드 자세로 되돌린 뒤 클립을 재생한다. 그래서 그 프레임에 트랙이 다루지 않는 뼈는 바인드 자세다.
+- 애니메이션 모듈이 매 프레임 자세를 바인드 자세로 되돌린 뒤 클립을 재생하고, IK 제약이 그 자세를 고친다([usage/ik.md](ik.md)). 그래서 그 프레임에 트랙과 제약이 다루지 않는 뼈는 바인드 자세다.
 - 런타임 값(`poseMesh`·`skeleton`·`poses`)은 Level에 저장하지 않는다.
 - 애니메이션 플러그인이 없으면 바인드 자세로 그린다.
 
