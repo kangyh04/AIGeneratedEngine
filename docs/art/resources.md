@@ -1,6 +1,6 @@
 # 리소스 (사용법)
 
-게임 리소스의 종류마다 형식, 제약, 빌드에서 하는 일, 출처·라이선스를 적는 법을 모았다. 형식의 세부는 각 기능 문서와 소스 주석(정본)에 있고, 여기서는 그 위치를 가리킨다. 3D 모델을 Blender로 만드는 절차는 [usage/blender-assets.md](blender-assets.md)에 있다.
+게임 리소스의 종류마다 형식, 제약, 빌드에서 하는 일, 출처·라이선스를 적는 법을 모았다. 형식의 세부는 각 기능 문서와 소스 주석(정본)에 있고, 여기서는 그 위치를 가리킨다. 3D 모델을 Blender로 만드는 절차는 [art/blender-assets.md](blender-assets.md)에 있다.
 
 ## 공통 규칙
 
@@ -19,16 +19,16 @@
 | 종류 | 원본 형식 | vcxproj 항목 | 빌드 결과 | 형식·제약의 정본 |
 |---|---|---|---|---|
 | Level | JSON(`CustomEngine.Level`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | `Scene\LevelFile.cpp` 머리 주석. Level을 코드로 만들어 `Scene::LevelFile`로 저장해도 되고 손으로 써도 된다 |
-| 프리팹 | JSON(`CustomEngine.Prefab`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [usage/prefabs.md](prefabs.md), `Scene\LevelFile.cpp` |
-| 3D 모델 | glTF 2.0(`.gltf` + `.bin` + PNG) | `MeshSource`(부속은 `None`) | `.mesh`, 이미지마다 `.texture`, 애니메이션마다 `.clip` | [usage/meshes.md](meshes.md), `MeshConverter\GltfConverter.cpp` 머리 주석 |
-| 애니메이션 클립 | JSON | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [usage/animation.md](animation.md) |
-| 애니메이터 컨트롤러 | JSON(`CustomEngine.AnimatorController`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [usage/animation.md](animation.md) |
-| 스프라이트 시트 | JSON(`CustomEngine.SpriteSheet`) + PNG | `JsonSource`(PNG는 `TextureSource`나 `CopyFileToFolders`) | Release는 바이너리, 다른 구성은 그대로(PNG는 `.texture`나 그대로) | [usage/sprites.md](sprites.md), `Sprites\SpriteSheet.h` |
-| 파티클 효과 | JSON(`CustomEngine.ParticleEffect`) + PNG | `JsonSource`(PNG는 `TextureSource`나 `CopyFileToFolders`) | Release는 바이너리, 다른 구성은 그대로(PNG는 `.texture`나 그대로) | [usage/particles.md](particles.md) |
-| 행동 트리 | JSON(`CustomEngine.BehaviorTree`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [usage/ai.md](ai.md), `Plugins\AI\BehaviorTree.cpp` 머리 주석 |
-| 환경 | Radiance HDR(`.hdr`, 2:1 등장방형) | `EnvironmentSource` | `.environment`(빌드 출력에 해 값) | [usage/environment.md](environment.md), `Environments\Hdr.h` |
-| 글꼴 | TrueType·OpenType(`.ttf`·`.otf`) | `FontSource` | `.font`(SDF 아틀라스) | [usage/ui.md](ui.md), `FontConverter\FontConversion.h`. 원본은 신뢰하는 파일이어야 한다(stb_truetype가 오프셋을 검사하지 않는다) |
-| 소리 | WAV, Ogg Vorbis | `CopyFileToFolders` | 그대로 | [usage/audio.md](audio.md). FLAC·MP3는 받지 않는다 |
+| 프리팹 | JSON(`CustomEngine.Prefab`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [dev/usage/prefabs.md](../dev/usage/prefabs.md), `Scene\LevelFile.cpp` |
+| 3D 모델 | glTF 2.0(`.gltf` + `.bin` + PNG) | `MeshSource`(부속은 `None`) | `.mesh`, 이미지마다 `.texture`, 애니메이션마다 `.clip` | [dev/usage/meshes.md](../dev/usage/meshes.md), `MeshConverter\GltfConverter.cpp` 머리 주석 |
+| 애니메이션 클립 | JSON | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [dev/usage/animation.md](../dev/usage/animation.md) |
+| 애니메이터 컨트롤러 | JSON(`CustomEngine.AnimatorController`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [dev/usage/animation.md](../dev/usage/animation.md) |
+| 스프라이트 시트 | JSON(`CustomEngine.SpriteSheet`) + PNG | `JsonSource`(PNG는 `TextureSource`나 `CopyFileToFolders`) | Release는 바이너리, 다른 구성은 그대로(PNG는 `.texture`나 그대로) | [dev/usage/sprites.md](../dev/usage/sprites.md), `Sprites\SpriteSheet.h` |
+| 파티클 효과 | JSON(`CustomEngine.ParticleEffect`) + PNG | `JsonSource`(PNG는 `TextureSource`나 `CopyFileToFolders`) | Release는 바이너리, 다른 구성은 그대로(PNG는 `.texture`나 그대로) | [dev/usage/particles.md](../dev/usage/particles.md) |
+| 행동 트리 | JSON(`CustomEngine.BehaviorTree`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [dev/usage/ai.md](../dev/usage/ai.md), `Plugins\AI\BehaviorTree.cpp` 머리 주석 |
+| 환경 | Radiance HDR(`.hdr`, 2:1 등장방형) | `EnvironmentSource` | `.environment`(빌드 출력에 해 값) | [dev/usage/environment.md](../dev/usage/environment.md), `Environments\Hdr.h` |
+| 글꼴 | TrueType·OpenType(`.ttf`·`.otf`) | `FontSource` | `.font`(SDF 아틀라스) | [dev/usage/ui.md](../dev/usage/ui.md), `FontConverter\FontConversion.h`. 원본은 신뢰하는 파일이어야 한다(stb_truetype가 오프셋을 검사하지 않는다) |
+| 소리 | WAV, Ogg Vorbis | `CopyFileToFolders` | 그대로 | [dev/usage/audio.md](../dev/usage/audio.md). FLAC·MP3는 받지 않는다 |
 
 ## JSON 에셋
 
@@ -43,7 +43,7 @@
 - **문법 오류:** Release 빌드는 파일·줄·칸을 담은 오류로 실패한다. Debug 빌드는 검사하지 않고 복사하므로 앱이 그 파일을 읽을 때 오류가 난다. 형식 이름이나 멤버가 틀린 것은 두 구성 모두 앱이 읽을 때 드러난다.
 - **게임 코드에서 읽기:** `Json::Parse(데이터, 출처)`가 텍스트와 바이너리를 모두 읽는다. 파일을 바이트 그대로 읽어 넘긴다. 크기 한도는 `Json\Json.h`의 `c_maxTextBytes`다.
 
-형식을 나누어 읽는 방법과 바이너리의 성질은 [internals/json.md](../internals/json.md)에 있다.
+형식을 나누어 읽는 방법과 바이너리의 성질은 [dev/internals/json.md](../dev/internals/json.md)에 있다.
 
 ## 이미지(PNG)
 
@@ -52,7 +52,7 @@
 - **디코드:** WIC로 디코드해 RGBA8로 바꾼다. 한 변은 1 이상 `RHI::c_maxTextureSize` 이하다. 정본은 `Sprites\Png.h`의 `DecodePng`다.
 - **거부:** 시그니처가 틀리거나, 잘렸거나, CRC가 틀린 청크, IEND 뒤의 데이터가 있으면 거부한다.
 - **함정:** CRC는 맞는데 압축 데이터가 깨진 이미지는 오류 없이 빈 픽셀로 읽힐 수 있다(`Png.h`의 `shortcut:`). 이미지를 만드는 도구가 그런 파일을 쓰면 엔진에서 화면으로 확인한다.
-- **밉맵과 압축:** glTF 이미지는 빌드가 밉맵이 든 `.texture`로 바꾼다. 스프라이트·파티클 PNG는 `TextureSource`로 적으면 바꾸고, `CopyFileToFolders`로 적으면 밉 없이 그대로 쓴다. 고르는 기준은 [usage/textures.md](textures.md)에 있다.
+- **밉맵과 압축:** glTF 이미지는 빌드가 밉맵이 든 `.texture`로 바꾼다. 스프라이트·파티클 PNG는 `TextureSource`로 적으면 바꾸고, `CopyFileToFolders`로 적으면 밉 없이 그대로 쓴다. 고르는 기준은 [dev/usage/textures.md](../dev/usage/textures.md)에 있다.
 - **크기:** 가로·세로(칸이 여럿이면 칸 크기)를 4의 배수로 만든다. 아니면 압축되지 않아 GPU 메모리를 더 쓴다.
 
 ## 출처와 라이선스

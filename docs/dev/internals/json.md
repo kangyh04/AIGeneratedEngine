@@ -1,6 +1,6 @@
 # JSON (엔진 내부)
 
-JSON 에셋을 넣는 법은 [usage/resources.md](../usage/resources.md) "JSON 에셋"에 있다.
+JSON 에셋을 넣는 법은 [art/resources.md](../../art/resources.md) "JSON 에셋"에 있다.
 
 ## 나뉜 곳
 

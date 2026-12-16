@@ -2,7 +2,7 @@
 
 3D 모델이다. glTF 2.0을 빌드 때 엔진 메시 파일(`.mesh`)로 바꾸고, 엔진은 glTF를 읽지 않는다. 정적 메시(PBR 재질, 노멀·오클루전·방출 텍스처)와 스키닝 메시(뼈대, glTF 애니메이션에서 바꾼 뼈대 클립)가 있다.
 
-엔진 내부 구조는 [internals/meshes.md](../internals/meshes.md)에 있다. 모델을 만드는 절차는 [usage/blender-assets.md](blender-assets.md), 리소스 형식 전체는 [usage/resources.md](resources.md)에 있다.
+엔진 내부 구조는 [internals/meshes.md](../internals/meshes.md)에 있다. 모델을 만드는 절차는 [art/blender-assets.md](../../art/blender-assets.md), 리소스 형식 전체는 [art/resources.md](../../art/resources.md)에 있다.
 
 ## 쓰는 법
 

@@ -69,7 +69,7 @@ AI 예: `TechDemo\AIDemo.cpp`의 `CreateFoxAIModule`(설정 `c_foxNavMeshSetting
 - **링커:** `/WHOLEARCHIVE:CustomEngine.lib`와 쓰는 플러그인 lib마다 `/WHOLEARCHIVE:<이름>.lib`를 준다. 없으면 Level·프리팹 JSON에서 이름으로만 만들어지는 컴포넌트(예: `Particles::ParticleSystem`)의 리플렉션 등록이 빠지고, 불러오기가 `there is no type ...`로 실패한다.
 - **확장 설정:** `..\Reflection\Reflection.props`(게임 컴포넌트에 `CLASS()`가 있으면)를 넣는다. 쓰는 변환에 따라 `..\Meshes\MeshConversion.props`, `..\Environments\EnvironmentConversion.props`, `..\Fonts\FontConversion.props`, `..\Json\JsonConversion.props`도 넣는다.
 - **매니페스트:** `<Manifest Include="..\CustomEngine.manifest" />`(Per-Monitor V2 DPI).
-- **에셋:** `<게임>\Assets\` 아래에 둔다. vcxproj에 파일마다 복사(`CopyFileToFolders`) 또는 변환(`JsonSource`·`MeshSource`·`EnvironmentSource`·`FontSource`) 항목을 적는다([usage/resources.md](resources.md)). 와일드카드는 쓰지 않는다. 출력은 `$(OutDir)Assets\`이고, 엔진은 실행 파일 옆 `Assets\`를 에셋 루트로 쓴다.
+- **에셋:** `<게임>\Assets\` 아래에 둔다. vcxproj에 파일마다 복사(`CopyFileToFolders`) 또는 변환(`JsonSource`·`MeshSource`·`EnvironmentSource`·`FontSource`) 항목을 적는다([art/resources.md](../../art/resources.md)). 와일드카드는 쓰지 않는다. 출력은 `$(OutDir)Assets\`이고, 엔진은 실행 파일 옆 `Assets\`를 에셋 루트로 쓴다.
 - **솔루션:** `CustomEngine.slnx`에 `<Project Path="<게임>/<게임>.vcxproj" />`를 더한다. VS에서 F5로 띄우려면 시작 프로젝트를 그 게임으로 정한다(솔루션 파일에 저장되지 않는 사용자 설정).
 - **출력 폴더:** OutDir를 정하지 않으면 `CustomEngine\x64\<구성>\`이다. 엔진·플러그인 셰이더 `.cso`와 `debug-layer.log`(Debug)가 실행 파일 옆에 생긴다.
 

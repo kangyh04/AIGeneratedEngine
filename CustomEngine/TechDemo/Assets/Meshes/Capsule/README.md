@@ -1,7 +1,7 @@
 # Capsule
 
 `Capsule.gltf` and `Capsule.bin` are a demo asset made in this repository with Blender 5.3.1 by the script below, following
-`docs/usage/blender-assets.md`. They have no outside source and no license of their own.
+`docs/art/blender-assets.md`. They have no outside source and no license of their own.
 
 The capsule matches a `Physics::CharacterController` with the default radius 0.4 m and height 1.8 m: a cylinder of 1 m between two
 half spheres of 0.4 m, 32 segments around the y axis and 8 rings from the equator to each pole, centered on the origin like the

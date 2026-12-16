@@ -2,7 +2,7 @@
 
 Blender에서 정적 메시(PBR 재질, 노멀 맵)와 스키닝 메시(뼈대, 애니메이션)를 만들어 glTF 2.0으로 내보내고, 엔진 빌드가 바꿔 화면에 띄우는 절차다. Claude가 Blender MCP로 Blender를 다루는 경우를 기준으로 적었다. 사람이 Blender를 직접 다룰 때도 장면 규칙과 내보내기 설정은 같다.
 
-엔진이 glTF에서 받는 것의 정본은 [usage/meshes.md](meshes.md)와 `MeshConverter\GltfConverter.cpp` 머리 주석이다. 리소스 공통 규칙은 [usage/resources.md](resources.md)에 있다.
+엔진이 glTF에서 받는 것의 정본은 [dev/usage/meshes.md](../dev/usage/meshes.md)와 `MeshConverter\GltfConverter.cpp` 머리 주석이다. 리소스 공통 규칙은 [art/resources.md](resources.md)에 있다.
 
 ## 역할
 
@@ -32,7 +32,7 @@ blender --background --factory-startup --python make_model.py -- <출력 폴더>
 - **단위와 축:** 미터다. Blender는 +Z가 위이고, 내보내기의 +Y Up 설정이 glTF·엔진의 +Y 위로 바꾼다.
 - **파일 단위:** glTF 하나가 모델 하나다. 내보낼 오브젝트만 선택하고 선택한 것만 내보낸다(카메라·조명 등은 빼고).
 - **변환:** 노드 변환은 변환이 구워 모델 공간 하나로 합친다. 모디파이어는 내보내기에서 적용한다.
-- **UV:** 텍스처를 쓰는 메시는 UV 맵 하나(`TEXCOORD_0`)를 둔다. 0~1 밖의 UV는 glTF 샘플러의 반복 방식대로 그린다. 타일링하는 모델은 내보낸 `.gltf`의 `samplers`에서 `wrapS`·`wrapT`를 확인한다([usage/textures.md](textures.md)).
+- **UV:** 텍스처를 쓰는 메시는 UV 맵 하나(`TEXCOORD_0`)를 둔다. 0~1 밖의 UV는 glTF 샘플러의 반복 방식대로 그린다. 타일링하는 모델은 내보낸 `.gltf`의 `samplers`에서 `wrapS`·`wrapT`를 확인한다([dev/usage/textures.md](../dev/usage/textures.md)).
 - **이미지:** PNG로 두고, 한 변은 `RHI::c_maxTextureSize` 이하다. 가로·세로를 4의 배수로 만들어야 압축된다. 밉맵은 빌드가 만든다.
 
 ### 재질
@@ -88,7 +88,7 @@ bpy.ops.export_scene.gltf(
 ## 엔진에 넣기
 
 1. **파일 놓기:** `.gltf`·`.bin`·PNG를 게임의 `Assets\Meshes\<모델>\`에 둔다.
-2. **vcxproj 항목:** `.gltf`는 `MeshSource`, 나머지는 `None`으로 더한다([usage/meshes.md](meshes.md)).
+2. **vcxproj 항목:** `.gltf`는 `MeshSource`, 나머지는 `None`으로 더한다([dev/usage/meshes.md](../dev/usage/meshes.md)).
 3. **빌드:** Debug로 빌드한다. 변환이 실패하면 빌드 출력의 오류가 `.gltf`와 이유를 가리킨다.
 4. **장면에 놓기:** 정적 메시는 `MeshRenderer::mesh`, 스키닝 메시는 `SkinnedMeshRenderer::mesh`에 `.mesh` 경로를 준다.
 5. **재생:** 클립 재생은 컨트롤러로 정한다. 장면 함수에서 `Animator::Play`를 부르면 애니메이션 모듈이 아직 없어 실패한다. 클립 하나를 반복하는 컨트롤러는 다음과 같다.

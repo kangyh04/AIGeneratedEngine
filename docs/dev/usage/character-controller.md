@@ -137,7 +137,7 @@ void PlayerSounds::OnControllerColliderHit(const Physics::ControllerColliderHit&
   - 밀 수 있는 상자
   - 들어가면 로그를 남기는 트리거(`TriggerLog`)
 - **떨어졌을 때:** 코스 밖으로 떨어지면 시작점으로 돌아온다.
-- **캡슐 메시:** `Assets\Meshes\Capsule`. [usage/blender-assets.md](blender-assets.md) 절차로 만들었고, 다시 만드는 스크립트는 그 폴더의 `README.md`에 있다.
+- **캡슐 메시:** `Assets\Meshes\Capsule`. [art/blender-assets.md](../../art/blender-assets.md) 절차로 만들었고, 다시 만드는 스크립트는 그 폴더의 `README.md`에 있다.
 
 ## 관련 소스와 시험
 

@@ -28,7 +28,7 @@ collider->convex = true;
 rock->AddComponent<Physics::Rigidbody>()->continuous = true;
 ```
 
-- **메시 파일:** 빌드가 glTF를 `.mesh`로 바꾼다. 모델을 만드는 법은 [usage/blender-assets.md](blender-assets.md)와 [usage/meshes.md](meshes.md)에 있다. 충돌용으로 단순한 모델이 필요하면 따로 만들어 `mesh`에 그 경로를 준다.
+- **메시 파일:** 빌드가 glTF를 `.mesh`로 바꾼다. 모델을 만드는 법은 [art/blender-assets.md](../../art/blender-assets.md)와 [usage/meshes.md](meshes.md)에 있다. 충돌용으로 단순한 모델이 필요하면 따로 만들어 `mesh`에 그 경로를 준다.
 - **크기:** `Transform::scale`을 정점에 곱한다. 축마다 달라도 되고, 음수면 거울상이 된다. 거울상이어도 삼각형의 앞면은 정점 법선 쪽 그대로다.
 - **공유:** 같은 경로·같은 방식의 콜라이더는 한 번 읽은 것을 함께 쓴다. 모듈이 있는 동안 남는다.
 

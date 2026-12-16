@@ -1,7 +1,7 @@
 # Meadow
 
 `Ground`, `Grass` and `Pebble` (each a `.gltf` with its `.bin`) are demo assets made in this repository with Blender 5.3.1 by the
-first script below, following `docs/usage/blender-assets.md`. `Assets/Levels/Meadow.json`, the level of the meadow demo, is made by
+first script below, following `docs/art/blender-assets.md`. `Assets/Levels/Meadow.json`, the level of the meadow demo, is made by
 the second script with Python 3. They have no outside source and no license of their own. The scripts make the same files each time.
 
 - `Ground`: a square around its origin, facing up.

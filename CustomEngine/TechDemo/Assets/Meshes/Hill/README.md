@@ -1,7 +1,7 @@
 # Hill
 
 `Hill`, `Rock`, `Ball` and `Ring` (each a `.gltf` with its `.bin`) are demo assets made in this repository with Blender 5.3.1 by the
-script below, following `docs/usage/blender-assets.md`. They have no outside source and no license of their own. The script makes the
+script below, following `docs/art/blender-assets.md`. They have no outside source and no license of their own. The script makes the
 same files each time.
 
 - `Hill`: ground of one mesh, 12 m square around its origin in cells of 0.25 m, its edge at -x at the height of the origin. A round
