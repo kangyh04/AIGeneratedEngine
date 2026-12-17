@@ -13,3 +13,10 @@ AppPackages/
 *.wpix
 *.dmp
 *.stackdump
+
+# AI 도구 작업 파일(사람마다 AI 사용법이 달라 저장소에 두지 않는다)
+/CLAUDE.md
+/CLAUDE.local.md
+/AGENTS.md
+/.claude/
+/handoff/
