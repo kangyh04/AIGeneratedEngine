@@ -23,6 +23,7 @@ namespace Physics
 		PROPERTY() float mass = 1.0f;	// Kilograms, more than 0. Unused while kinematic.
 		PROPERTY() bool kinematic = false;
 		PROPERTY() bool continuous = false;	// Costs time in each step for each collider near the path. Unused while kinematic.
+		PROPERTY() bool upright = false;	// Turns only around the world y axis, so that nothing tips it over. Unused while kinematic.
 
 		// In world space, in meters and radians per second. Each step of a dynamic body starts from them and writes them back.
 		STATE() Math::Vector3 linearVelocity = { 0.0f, 0.0f, 0.0f };

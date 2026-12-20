@@ -35,7 +35,7 @@ if (const std::optional<Physics::RaycastHit> hit = physics.Raycast(origin, direc
 
 | 컴포넌트 | 속성 | 뜻 |
 |---|---|---|
-| `Physics::Rigidbody` | `mass`(kg, > 0), `kinematic`, `continuous` | 있으면 움직인다. 동적 물체는 중력과 접촉으로, 키네마틱 물체는 코드가 옮긴 Transform을 따라가며 동적 물체를 민다(밀리지 않는다). `continuous`는 동적 물체의 CCD. 코드 전용 `linearVelocity`·`angularVelocity`(월드, m/s·rad/s) |
+| `Physics::Rigidbody` | `mass`(kg, > 0), `kinematic`, `continuous`, `upright` | 있으면 움직인다. 동적 물체는 중력과 접촉으로, 키네마틱 물체는 코드가 옮긴 Transform을 따라가며 동적 물체를 민다(밀리지 않는다). `continuous`는 동적 물체의 CCD. `upright`인 동적 물체는 월드 y축으로만 돌아 넘어지지 않는다(밀고 당기는 상자). 코드 전용 `linearVelocity`·`angularVelocity`(월드, m/s·rad/s) |
 | `Physics::BoxCollider` | `size`(변 길이, m) | 상자 |
 | `Physics::SphereCollider` | `radius`(m) | 구 |
 | `Physics::MeshCollider` | `mesh`(에셋 경로), `convex` | 메시 파일의 볼록 껍질 또는 삼각형([usage/mesh-collider.md](mesh-collider.md)) |

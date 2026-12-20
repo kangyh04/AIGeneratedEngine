@@ -531,6 +531,60 @@ namespace
 		CheckBelow("the height of a box whose floor became inactive", falling->transform.position.y, 0.0);
 	}
 
+	// A ball that hits a box beside its middle and near its top turns it around the y axis, and tips it only if it is not upright.
+	void TestUpright()
+	{
+		constexpr float c_ballSpeed = 10.0f;	// Meters per second.
+		constexpr float c_minTipped = 0.05f;	// Radians.
+		constexpr float c_minTurned = 0.05f;
+		const auto tipped = [](const GameObject* box) { return std::acos(std::min(Math::Rotate({ 0.0f, 1.0f, 0.0f }, box->transform.rotation).y, 1.0f)); };
+		for (const bool upright : { false, true })
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			GameObject* const box = AddBox(scene.level, "Box", { 0.0f, 0.5f, 0.0f }, c_unitSize, true);
+			RigidbodyOf(box).upright = upright;
+			RigidbodyOf(AddBall(scene.level, "Ball", { -1.0f, 0.9f, 0.4f }, 0.2f)).linearVelocity = { c_ballSpeed, 0.0f, 0.0f };
+			float mostTipped = 0.0f;
+			for (int frame = 0; frame < 60; frame++)
+			{
+				scene.world.Update(c_step);
+				mostTipped = std::max(mostTipped, tipped(box));
+			}
+			if (!upright)
+			{
+				CheckAbove("the angle by which a ball tipped a box", mostTipped, c_minTipped);
+				continue;
+			}
+			Check(mostTipped == 0.0f, "a ball does not tip an upright box");
+			CheckAbove("the angle by which a ball turned an upright box", Angle(box->transform.rotation), c_minTurned);
+			CheckAbove("how far a ball pushed an upright box", box->transform.position.x, 0.1);
+		}
+
+		// Friction stops it as it stops a box that can tip, and does not turn it.
+		const auto slide = [&](bool upright)
+		{
+			TestWorld scene;
+			AddFloor(scene.level);
+			GameObject* const box = AddBox(scene.level, "Box", { 0.0f, 0.5f, 0.0f }, c_unitSize, true);
+			RigidbodyOf(box).upright = upright;
+			RigidbodyOf(box).linearVelocity = { 2.0f, 0.0f, 1.0f };
+			scene.Run(2.0f);
+			CheckBelow(std::format("the angle by which friction turned a sliding box, upright {}", upright), Angle(box->transform.rotation), 0.02);
+			CheckBelow(std::format("the speed of a box that slid for 2 s, upright {}", upright), Math::Length(RigidbodyOf(box).linearVelocity), c_restSpeed);
+			return box->transform.position;
+		};
+		CheckNear("where an upright box stopped, as one that can tip", slide(true), slide(false), 0.05);
+
+		TestWorld scene;
+		GameObject* const spinning = AddBox(scene.level, "Spinning", { 0.0f, 0.0f, 0.0f }, { 1.0f, 2.0f, 3.0f }, true);
+		RigidbodyOf(spinning).upright = true;
+		RigidbodyOf(spinning).angularVelocity = { 3.0f, 1.0f, 2.0f };
+		scene.Run(1.0f);
+		Check(tipped(spinning) == 0.0f, "an upright box does not turn around other axes by the velocity that code gave it");
+		CheckNear("the angle that it turned around the y axis in a second", Angle(spinning->transform.rotation), 1.0, 1e-4);
+	}
+
 	void TestWithoutCollider()
 	{
 		TestWorld scene;
@@ -2471,6 +2525,7 @@ namespace
 		rigidbody->mass = 2.5f;
 		rigidbody->kinematic = true;
 		rigidbody->continuous = true;
+		rigidbody->upright = true;
 		rigidbody->linearVelocity = { 1.0f, 2.0f, 3.0f };
 		BoxCollider* const boxCollider = box->AddComponent<BoxCollider>();
 		boxCollider->size = { 1.0f, 2.0f, 3.0f };
@@ -2511,7 +2566,8 @@ namespace
 		{
 			return;
 		}
-		Check(loadedRigidbody->mass == 2.5f && loadedRigidbody->kinematic && loadedRigidbody->continuous, "the settings of the Rigidbody");
+		Check(loadedRigidbody->mass == 2.5f && loadedRigidbody->kinematic && loadedRigidbody->continuous && loadedRigidbody->upright,
+			"the settings of the Rigidbody");
 		Check(SameBits(loadedRigidbody->linearVelocity, { 0.0f, 0.0f, 0.0f }), "the velocity is not saved");
 		Check(SameBits(loadedBox->size, { 1.0f, 2.0f, 3.0f }) && loadedBox->friction == 0.25f && loadedBox->restitution == 0.75f,
 			"the settings of the BoxCollider");
@@ -5443,6 +5499,7 @@ int main()
 		TestRestitution();
 		TestFriction();
 		TestKinematic();
+		TestUpright();
 		TestWithoutCollider();
 		TestScale();
 		TestLifetime();

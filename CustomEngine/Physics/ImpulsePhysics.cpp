@@ -170,6 +170,7 @@ namespace Physics
 			bool collides;
 			bool trigger;
 			bool continuous;		// A dynamic body with a collider that is not a trigger and whose Rigidbody asks for impacts.
+			bool upright;			// A dynamic body that turns only around the world y axis.
 			int32_t layer;
 			float inverseMass;
 			std::array<float, 3> inverseInertia;	// Along the axes of the shape.
@@ -185,6 +186,12 @@ namespace Physics
 
 			Math::Vector3 InverseInertiaTimes(const Math::Vector3& vector) const
 			{
+				if (upright)
+				{
+					const float inertia = shape.axes[0].y * shape.axes[0].y / inverseInertia[0] + shape.axes[1].y * shape.axes[1].y / inverseInertia[1] +
+						shape.axes[2].y * shape.axes[2].y / inverseInertia[2];
+					return { 0.0f, vector.y / inertia, 0.0f };
+				}
 				return shape.axes[0] * (inverseInertia[0] * Math::Dot(shape.axes[0], vector)) +
 					shape.axes[1] * (inverseInertia[1] * Math::Dot(shape.axes[1], vector)) +
 					shape.axes[2] * (inverseInertia[2] * Math::Dot(shape.axes[2], vector));
@@ -2048,6 +2055,12 @@ namespace Physics
 				}
 				step.inverseMass = 1.0f / rigidbody.mass;
 				step.velocity = { rigidbody.linearVelocity, rigidbody.angularVelocity };
+				step.upright = rigidbody.upright;
+				if (step.upright)
+				{
+					step.velocity.angular.x = 0.0f;
+					step.velocity.angular.z = 0.0f;
+				}
 				if (!step.collides)
 				{
 					return;
@@ -2415,11 +2428,24 @@ namespace Physics
 			// One iteration over the points of a contact of the step bodies.
 			static void SolvePoints(float friction, std::span<Point> points, StepBody& a, StepBody& b)
 			{
+				// An upright body cannot lean onto some of the points, so the first one that is solved takes its whole weight. Its friction
+				// goes by the mean instead, or it would turn a body that slides.
+				// shortcut: the mean is of one contact; take it over all that carry the body when one slides across several colliders.
+				const bool even = a.upright || b.upright;
+				float mean = 0.0f;
+				if (even)
+				{
+					for (const Point& point : points)
+					{
+						mean += point.normal.impulse / static_cast<float>(points.size());
+					}
+				}
+
 				// Friction first, because not overlapping matters more (Box2D). Both tangents together, so that the friction can be
 				// limited to a circle.
 				for (Point& point : points)
 				{
-					const float limit = friction * point.normal.impulse;
+					const float limit = friction * (even ? mean : point.normal.impulse);
 					float impulse1 = point.tangent1.impulse - point.tangent1.mass * point.tangent1.Velocity(a.velocity, b.velocity);
 					float impulse2 = point.tangent2.impulse - point.tangent2.mass * point.tangent2.Velocity(a.velocity, b.velocity);
 					const float length = std::sqrt(impulse1 * impulse1 + impulse2 * impulse2);
