@@ -1817,6 +1817,112 @@ namespace
 			"once");
 	}
 
+	// Walks the agent to `from` and on to `to`, checks that it stood while it faced away from `to` by more than its turnInPlaceAngle,
+	// and returns the z of where it faced halfway through the turn.
+	float TurnBack(AIWorld& world, NavAgent& agent, const Vector3& from, const Vector3& to, const std::string& name)
+	{
+		GameObject& gameObject = agent.GetGameObject();
+		const uint64_t there = agent.SetDestination(from, c_walk);
+		RunUntilDone(world, agent, there, c_maxSeconds);
+		const Vector3 stood = gameObject.transform.position;
+		const Vector3 direction = to - stood;
+		Check(agent.GetStatus(there) == MoveStatus::Arrived && Angle(Forward(gameObject), direction) > c_pi - 0.02f, name + ": it arrives with "
+			"its back to where it goes next");
+
+		const uint64_t back = agent.SetDestination(to, c_walk);
+		float halfwayZ = 0.0f;
+		float worstTurn = 0.0f;
+		float turned = 0.0f;
+		bool stands = true;
+		for (int frame = 0; frame < FramesFor(c_maxSeconds) && agent.GetStatus(back) == MoveStatus::Moving; frame++)
+		{
+			const Vector3 before = Forward(gameObject);
+			const float angle = Angle(before, direction);
+			world.world.Update(c_step);
+			const Vector3 after = Forward(gameObject);
+			worstTurn = std::max(worstTurn, Angle(before, after));
+			turned += Angle(before, after);
+			if (angle > agent.turnInPlaceAngle + c_near)
+			{
+				stands = stands && Near(gameObject.transform.position, stood, 0.0f) && agent.GetSpeed() == 0.0f;
+			}
+			if (std::abs(after.z) > std::abs(halfwayZ))
+			{
+				halfwayZ = after.z;
+			}
+		}
+		Check(agent.GetStatus(back) == MoveStatus::Arrived && GroundDistance(gameObject.transform.position, to) <= c_near,
+			name + ": then it walks there");
+		Check(stands, name + ": it does not move before it faces where it goes");
+		Check(worstTurn <= agent.angularSpeed * c_step + c_near, std::format("{}: it turns by at most the angular speed: {} rad in a frame", name,
+			worstTurn));
+		Check(Near(turned, c_pi, 0.05f), std::format("{}: it turns half a turn and not to and fro: {} rad", name, turned));
+		return halfwayZ;
+	}
+
+	void TestTurningInPlace()
+	{
+		const Vector3 left = { -0.6f, 0.0f, 0.0f };
+		const Vector3 right = { 0.6f, 0.0f, 0.0f };
+		AIWorld world;
+		AddFloor(world.level, -1.0f, 1.0f, -0.5f, 0.5f);
+		NavAgent* const agent = AddAgent(world.level, right);
+		GameObject& gameObject = agent->GetGameObject();
+		agent->angularSpeed = 2.0f;
+		agent->turnInPlaceAngle = c_pi / 18.0f;
+		world.Run(1);
+
+		// Straight back is always toward the smaller yaw, at either end.
+		const float fromLeft = TurnBack(world, *agent, left, right, "from the left");
+		Check(fromLeft < -0.99f, std::format("from -x to +x it turns over -z: {}", fromLeft));
+		const float fromRight = TurnBack(world, *agent, right, left, "from the right");
+		Check(fromRight > 0.99f, std::format("from +x to -x it turns over +z: {}", fromRight));
+		// A degree off straight back, the shorter way is over +z.
+		const float offset = 1.2f * std::tan(c_pi / 180.0f);
+		RunUntilDone(world, *agent, agent->SetDestination({ right.x, 0.0f, -offset }, c_walk), c_maxSeconds);
+		const float shorter = TurnBack(world, *agent, left, right, "a degree off");
+		Check(shorter > 0.99f, std::format("a degree off it turns the shorter way: {}", shorter));
+
+		// Asked to go aside while it walks, it slows down to a stop before it goes on.
+		static_cast<void>(agent->SetDestination(left, c_walk));
+		RunUntilDone(world, *agent, agent->SetDestination({ 0.0f, 0.0f, 0.0f }, c_walk), 2.5f);
+		Check(agent->GetSpeed() == c_walk, std::format("it walks at full speed: {} m/s", agent->GetSpeed()));
+		const Vector3 asked = gameObject.transform.position;
+		const uint64_t aside = agent->SetDestination({ asked.x, 0.0f, 0.3f }, c_walk);
+		float worstSpeedChange = 0.0f;
+		float previousSpeed = agent->GetSpeed();
+		while (agent->GetSpeed() > 0.0f && worstSpeedChange <= c_walk)
+		{
+			world.world.Update(c_step);
+			worstSpeedChange = std::max(worstSpeedChange, std::abs(agent->GetSpeed() - previousSpeed));
+			previousSpeed = agent->GetSpeed();
+		}
+		const float braking = c_walk * c_walk / (2.0f * agent->acceleration);
+		const float slid = GroundDistance(asked, gameObject.transform.position);
+		Check(worstSpeedChange <= agent->acceleration * c_step + c_near && slid <= braking + c_near, std::format("it slows down to a stop with "
+			"its acceleration: {} m", slid));
+		Check(agent->GetStatus(aside) == MoveStatus::Moving, "it still follows the request while it stands and turns");
+		RunUntilDone(world, *agent, aside, c_maxSeconds);
+		Check(agent->GetStatus(aside) == MoveStatus::Arrived, "then it goes on and arrives");
+
+		// Canceled while it turns, it stops turning.
+		const uint64_t canceled = agent->SetDestination({ asked.x, 0.0f, -0.3f }, c_walk);
+		world.Run(FramesFor(0.5f));
+		agent->Stop(canceled);
+		world.Run(1);
+		const Vector3 facing = Forward(gameObject);
+		world.Run(FramesFor(0.5f));
+		Check(Near(Forward(gameObject), facing, 0.0f) && facing.z > -0.9f, "Stop ends the turn too");
+
+		// By default it walks as it turns.
+		NavAgent* const plain = AddAgent(world.level, { 0.0f, 0.0f, -0.3f }, "Plain");
+		world.Run(1);
+		static_cast<void>(plain->SetDestination({ 0.0f, 0.0f, -0.4f }, c_walk));
+		world.Run(1);
+		Check(plain->GetSpeed() > 0.0f && plain->GetGameObject().transform.position.z < -0.3f, "by default it walks in the first frame, even "
+			"straight back");
+	}
+
 	void TestPushingBox()
 	{
 		AIWorld world;
@@ -1876,6 +1982,12 @@ namespace
 			AddFloor(world.level, -1.0f, 1.0f, -0.5f, 0.5f);
 			AddAgent(world.level, { 0.0f, 0.0f, 0.0f })->angularSpeed = std::numeric_limits<float>::infinity();
 			CheckThrows<std::invalid_argument>([&] { world.Run(1); }, "the angular speed inf", "an angular speed that is not finite");
+		}
+		{
+			AIWorld world;
+			AddFloor(world.level, -1.0f, 1.0f, -0.5f, 0.5f);
+			AddAgent(world.level, { 0.0f, 0.0f, 0.0f })->turnInPlaceAngle = 0.0f;
+			CheckThrows<std::invalid_argument>([&] { world.Run(1); }, "the turn in place angle 0", "a turn in place angle of 0");
 		}
 		{
 			// Each level has its own nav mesh, built once when its first agent starts.
@@ -2347,6 +2459,7 @@ namespace
 		NavAgent* const agent = fox->AddComponent<NavAgent>();
 		agent->acceleration = 1.5f;
 		agent->angularSpeed = 3.0f;
+		agent->turnInPlaceAngle = 0.25f;
 		agent->destinationSearch = { 1.0f, 0.3f, 0.75f };
 		AI::Sight* const sight = fox->AddComponent<AI::Sight>();
 		sight->target = camera;
@@ -2381,7 +2494,7 @@ namespace
 		const AI::Sight* const loadedSight = loadedFox->GetComponent<AI::Sight>();
 		const AI::BehaviorTreeComponent* const loadedTree = loadedFox->GetComponent<AI::BehaviorTreeComponent>();
 		Check(loadedAgent != nullptr && loadedAgent->acceleration == 1.5f && loadedAgent->angularSpeed == 3.0f &&
-			Near(loadedAgent->destinationSearch, { 1.0f, 0.3f, 0.75f }, 0.0f), "the properties of a NavAgent load");
+			loadedAgent->turnInPlaceAngle == 0.25f && Near(loadedAgent->destinationSearch, { 1.0f, 0.3f, 0.75f }, 0.0f), "the properties of a NavAgent load");
 		Check(loadedSight != nullptr && loadedSight->target == find("Camera") && loadedSight->range == 1.25f && loadedSight->fieldOfView == 2.0f &&
 			loadedSight->eyeHeight == 0.2f && loadedSight->layerMask == c_withoutAgentLayer, "the properties of a Sight load, its target as the "
 			"loaded game object");
@@ -2417,6 +2530,7 @@ int main()
 		TestNoPath();
 		TestHeightContinuity();
 		TestRequests();
+		TestTurningInPlace();
 		TestPushingBox();
 		TestAgentRules();
 		TestSight();

@@ -45,6 +45,7 @@ constexpr Plugin c_plugins[] = { { .createModule = CreateMyAIModule }, /* ... */
 |---|---|
 | `acceleration` | 가속·감속(m/s²), 양수 |
 | `angularSpeed` | y축 회전 속도(rad/s), 양수 |
+| `turnInPlaceAngle` | 가는 쪽과 이 각도(rad)보다 많이 어긋나면 걷지 않고 제자리에서 돈다, 양수. 기본값 π면 늘 걸으면서 돈다 |
 | `destinationSearch` | 목적지 근처에서 메시 점을 찾는 상자의 반 크기(m), 각 0 이상 |
 
 ```cpp
@@ -56,6 +57,8 @@ agent->Stop(request);	// 이 요청을 따르고 있을 때만 멈춘다
 ```
 
 - **이동:** 땅을 따라 요청 속력까지 가속하고, 끝에서 멈추도록 감속한다. 가는 쪽으로 로컬 +z를 돌린다. 높이는 메시를 따르되 한 프레임에 `maxClimb` 단위로만 바뀐다.
+- **제자리에서 돌기:** `turnInPlaceAngle`을 π보다 작게 주면, 걷던 중에는 `acceleration`으로 감속해 멈춘 뒤 돌고, 각도 안에 들어오면 나머지를 돌면서 걷는다. 도는 동안 상태는 `Moving`, 속력은 0이다.
+- **도는 쪽:** 가까운 쪽으로 돈다. 정반대로 돌 때는 늘 yaw가 줄어드는 쪽이다(-x에서 +x로는 -z를, +x에서 -x로는 +z를 거친다). 반대쪽으로 돌게 하려면 들어오는 길을 1° 이상 비스듬하게 둔다.
 - **상태:** `MoveStatus`는 `Moving`·`Arrived`·`NoPath`·`Canceled`다. 새 요청은 이전 요청을 `Canceled`로 만들고, 이전 속력을 이어받는다.
 - **조건:** 게임오브젝트는 루트여야 한다. Rigidbody가 있으면 키네마틱이어야 물리가 이동을 따른다. 그래서 에이전트는 상자를 밀지만 상자에 밀리지 않는다.
 

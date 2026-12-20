@@ -21,7 +21,9 @@ namespace AI
 
 	// Moves its game object along paths of the nav mesh of its level (AIModule.h), which the AI module moves it on in Simulate: along
 	// the ground at up to the speed of the request, speeding up and slowing down to stop at the end with the acceleration, and turning
-	// about the y axis toward where it moves, its local +z axis forward. Its height follows the nav mesh but changes in a frame by at
+	// about the y axis toward where it moves, its local +z axis forward. While where it goes is more than turnInPlaceAngle off its
+	// forward axis it does not walk but stands and turns, after slowing down if it was walking. It turns the shorter way, and straight
+	// back always toward the smaller yaw: from -x to +x over -z. Its height follows the nav mesh but changes in a frame by at
 	// most maxClimb of the nav mesh for each cellSize that it moves along the ground, and never by more than maxClimb, so that the
 	// height of the mesh, which can jump near the edges of its polygons, does not throw it up or down. The game object has to be a
 	// root, and a Rigidbody on it kinematic, so that physics follows the moves (Rigidbody.h); the AI module throws std::logic_error
@@ -55,6 +57,7 @@ namespace AI
 
 		PROPERTY() float acceleration = 2.0f;	// Meters per second squared, more than 0.
 		PROPERTY() float angularSpeed = 2.0f * std::numbers::pi_v<float>;	// Radians per second, more than 0.
+		PROPERTY() float turnInPlaceAngle = std::numbers::pi_v<float>;	// Radians, more than 0; from pi on it always turns as it walks.
 		PROPERTY() Math::Vector3 destinationSearch = { 0.5f, 0.5f, 0.5f };	// Half extents in meters, each 0 or more.
 
 	private:

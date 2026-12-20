@@ -22,7 +22,10 @@ namespace AI
 	{
 		constexpr Math::Vector3 c_forward = { 0.0f, 0.0f, 1.0f };
 		constexpr Math::Vector3 c_up = { 0.0f, 1.0f, 0.0f };
-		constexpr float c_fullTurn = 2.0f * std::numbers::pi_v<float>;
+		constexpr float c_halfTurn = std::numbers::pi_v<float>;
+		constexpr float c_fullTurn = 2.0f * c_halfTurn;
+		// A turn this close to half a turn, in radians, is straight back, where rounding would pick the side.
+		constexpr float c_straightBackTolerance = 0.01f;
 
 		float DistanceAlongGround(const Math::Vector3& from, const Math::Vector3& to)
 		{
@@ -182,10 +185,22 @@ namespace AI
 		{
 			ThrowInvalid(gameObject, "angular speed", angularSpeed);
 		}
+		if (!IsPositive(turnInPlaceAngle))
+		{
+			ThrowInvalid(gameObject, "turn in place angle", turnInPlaceAngle);
+		}
 		if (m_path.empty())
 		{
 			return;
 		}
+
+		const Math::Vector3 forward = Math::Rotate(c_forward, transform.rotation);
+		const float yaw = std::atan2(forward.x, forward.z);
+		// The shorter turn toward a direction along the ground, from -pi to pi.
+		const auto getTurn = [yaw](float x, float z) { return std::remainder(std::atan2(x, z) - yaw, c_fullTurn); };
+		const float nextX = m_path[m_nextCorner].x - transform.position.x;
+		const float nextZ = m_path[m_nextCorner].z - transform.position.z;
+		const bool turnsInPlace = (nextX != 0.0f || nextZ != 0.0f) && std::abs(getTurn(nextX, nextZ)) > turnInPlaceAngle;
 
 		// Slows down to stop where the rest of the path ends, or as soon as it can while it follows no request.
 		float remaining = DistanceAlongGround(transform.position, m_path[m_nextCorner]);
@@ -198,7 +213,7 @@ namespace AI
 		const float speedChange = acceleration * deltaSeconds;
 		const float halfChange = 0.5f * speedChange;
 		const float stoppingSpeed = std::sqrt(halfChange * halfChange + 2.0f * acceleration * remaining) - halfChange;
-		const float targetSpeed = std::min(m_maxSpeed, stoppingSpeed);
+		const float targetSpeed = turnsInPlace ? 0.0f : std::min(m_maxSpeed, stoppingSpeed);
 		m_speed = m_speed < targetSpeed ? std::min(targetSpeed, m_speed + speedChange) : std::max(targetSpeed, m_speed - speedChange);
 		if (m_speed == 0.0f && m_maxSpeed == 0.0f)
 		{
@@ -248,13 +263,17 @@ namespace AI
 				const float limit = std::min(settings.maxClimb, moved * settings.maxClimb / settings.cellSize);
 				y = std::clamp(ground->y, y - limit, y + limit);
 			}
-
-			const Math::Vector3 forward = Math::Rotate(c_forward, transform.rotation);
-			const float yaw = std::atan2(forward.x, forward.z);
-			const float maxTurn = angularSpeed * deltaSeconds;
-			const float turn = std::clamp(std::remainder(std::atan2(headingX, headingZ) - yaw, c_fullTurn), -maxTurn, maxTurn);
-			transform.rotation = Math::QuaternionFromAxisAngle(c_up, yaw + turn);
 			transform.position = { x, y, z };
+		}
+		if (moved > 0.0f || turnsInPlace)
+		{
+			const float maxTurn = angularSpeed * deltaSeconds;
+			float turn = getTurn(headingX, headingZ);
+			if (turn > c_halfTurn - c_straightBackTolerance)
+			{
+				turn -= c_fullTurn;
+			}
+			transform.rotation = Math::QuaternionFromAxisAngle(c_up, yaw + std::clamp(turn, -maxTurn, maxTurn));
 		}
 
 		if (m_nextCorner == m_path.size())
