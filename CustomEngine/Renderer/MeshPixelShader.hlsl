@@ -24,7 +24,7 @@ float4 main(MeshVertexOutput input) : SV_Target
 	surface.baseColor = material.baseColor.rgb;
 	surface.metallic = material.metallic;
 	surface.roughness = material.roughness;
-	float3 emissive = material.emissive;
+	float3 emissive = material.emissive + input.emissive;
 	if (material.baseColorTexture != c_noTexture)
 	{
 		surface.baseColor *= Sample(material.baseColorTexture, material.baseColorSampler, input.uv).rgb;

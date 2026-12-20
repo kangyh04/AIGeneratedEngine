@@ -167,17 +167,19 @@ namespace CustomEngine
 			}
 			const LoadedMesh& mesh = GetMesh(renderer->mesh);
 			const Math::Matrix4x4 world = gameObject.transform.GetWorldMatrix();
+			const uint32_t emissive = PackEmissive(renderer->emissive);
 			if (const Scene::MeshInstances* const objects = gameObject.GetComponent<Scene::MeshInstances>())
 			{
 				const uint32_t count = objects->GetCount();
 				for (uint32_t object = 0; object < count; object++)
 				{
-					m_staticInstances.push_back({ index, object, &mesh, Math::Transpose(objects->GetLocalMatrix(object) * world), 0, objects->castShadows });
+					m_staticInstances.push_back({ index, object, &mesh, Math::Transpose(objects->GetLocalMatrix(object) * world), 0,
+						objects->castShadows, emissive });
 				}
 			}
 			else
 			{
-				m_staticInstances.push_back({ index, c_noObject, &mesh, Math::Transpose(world), 0, true });
+				m_staticInstances.push_back({ index, c_noObject, &mesh, Math::Transpose(world), 0, true, emissive });
 			}
 		}
 
@@ -296,7 +298,7 @@ namespace CustomEngine
 				objectBoundsIndex = instance.index;
 			}
 			const Spatial::Bounds& box = instance.object == c_noObject ? bounds[instance.index] : objectBounds[instance.object];
-			meshes[place->second].second.push_back({ instance.model, box.min, instance.firstJoint, box.max });
+			meshes[place->second].second.push_back({ instance.model, box.min, instance.firstJoint, box.max, instance.emissive });
 		}
 
 		batches.clear();

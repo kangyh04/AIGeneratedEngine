@@ -115,7 +115,7 @@ Level·프리팹의 `type`에 쓰는 이름이다. 속성 이름과 뜻은 "문�
 | `Scene::CameraComponent` | 화면을 그리는 카메라. 활성인 첫 카메라가 그린다 | [dev/engine-architecture.md](../dev/engine-architecture.md) §5 |
 | `Scene::PostProcessComponent` | 카메라의 노출, 블룸, 주변 차폐, 피사계 심도, 색 보정, 비네트 | [dev/usage/post-processing.md](../dev/usage/post-processing.md) |
 | `CustomEngine::FreeCameraController` | 입력으로 움직이는 자유 카메라 | [dev/usage/input.md](../dev/usage/input.md) |
-| `Scene::MeshRenderer` | 메시를 그린다. 메시가 비면 큐브 | [dev/usage/meshes.md](../dev/usage/meshes.md) |
+| `Scene::MeshRenderer` | 메시를 그린다. 메시가 비면 큐브. 게임오브젝트마다 방출 색(스스로 빛나는 색)을 더하고 실행 중 바꿀 수 있다 | [dev/usage/meshes.md](../dev/usage/meshes.md) |
 | `Scene::SkinnedMeshRenderer` | 스켈레탈 메시를 그린다 | [dev/usage/meshes.md](../dev/usage/meshes.md) |
 | `Scene::MeshInstances` | 게임오브젝트 하나의 메시·충돌체를 많은 물체에 복제한다(풀, 자갈) | [dev/usage/instancing.md](../dev/usage/instancing.md) |
 | `Scene::DirectionalLightComponent`, `PointLightComponent`, `SpotLightComponent` | 방향광·점광·스포트. 조명마다 그림자를 켤 수 있다 | [dev/usage/lighting.md](../dev/usage/lighting.md) |

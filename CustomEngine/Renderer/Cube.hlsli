@@ -21,4 +21,5 @@ struct VertexOutput
 	float3 worldPosition : POSITION0;
 	float3 normal : NORMAL0;	// In world space, not normalized.
 	float3 color : COLOR0;		// Linear.
+	nointerpolation float3 emissive : COLOR1;	// Of the instance.
 };

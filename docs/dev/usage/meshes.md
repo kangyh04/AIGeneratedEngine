@@ -26,11 +26,21 @@
 ```cpp
 Scene::MeshRenderer* renderer = gameObject.AddComponent<Scene::MeshRenderer>();
 renderer->mesh = "Meshes/Pedestal.mesh";	// Assets\Meshes\Pedestal.gltf에서 바꾼 것
+renderer->emissive = { 2.0f, 1.0f, 0.2f };	// 이 게임오브젝트만 빛난다. 실행 중 언제든 바꾼다
 ```
+
+| 속성 | 타입 | 뜻 |
+|---|---|---|
+| `mesh` | `std::string`, 기본 빈 문자열 | `.mesh`의 에셋 경로. 비면 내장 큐브 |
+| `emissive` | `Math::Vector3`, 기본 `{ 0, 0, 0 }` | 재질의 방출 색에 더하는 색(선형, 0 이상, 1보다 커도 된다) |
 
 - `mesh`가 비면 1 단위 내장 큐브를 그린다. 면마다 법선이 있고, 정점색이 기본색이며, 메탈릭 0·거칠기 0.5다.
 - 게임오브젝트의 월드 행렬로 그린다. 불투명이고 뒷면을 버린다. 재질 계수는 glTF처럼 선형이다.
-- 같은 메시 파일을 쓰는 게임오브젝트는 함께 그린다. 같은 메시를 아주 많이 놓을 때는 `Scene::MeshInstances`를 쓴다([usage/instancing.md](instancing.md)).
+- **방출 색(`emissive`):** 화면에 나오는 방출은 (재질의 방출 계수 + `emissive`) × 방출 텍스처다.
+  - 일부만 빛나게 하려면 빛날 곳만 밝은 방출 텍스처를 재질에 넣고 방출 계수를 0으로 둔다. 방출 텍스처가 없는 재질은 전체가 빛난다.
+  - 메시의 모든 재질에 같은 색을 더한다. 대량 배치(`MeshInstances`)의 물체는 모두 같은 색이다. 스키닝 메시에는 없다.
+  - 주변을 밝히지 않는다. 주변도 밝히려면 점광을 함께 둔다([usage/lighting.md](lighting.md)). 빛이 번져 보이는 것은 블룸이다([usage/post-processing.md](post-processing.md)).
+- 같은 메시 파일을 쓰는 게임오브젝트는 방출 색이 달라도 함께 그린다. 같은 메시를 아주 많이 놓을 때는 `Scene::MeshInstances`를 쓴다([usage/instancing.md](instancing.md)).
 
 ### 스키닝 메시와 뼈대 애니메이션
 
@@ -78,6 +88,7 @@ fox->AddComponent<Animation::Animator>()->controller = "Animations/FoxController
 
 - **메시 파일 한도:** 정점·삼각형·서브메시 수 등의 정본은 `Meshes\MeshFile.h`의 `c_max*`다.
 - **읽기 오류:** 런타임 읽기도 신뢰하지 않는 입력으로 다룬다. 읽을 수 없는 메시 파일이면 그래픽스 모듈이 `std::runtime_error`(출처 `Mesh file <경로>`)를 던진다.
+- **방출 색의 값:** 음수이거나 유한하지 않으면 그릴 때 게임오브젝트 이름과 함께 `std::runtime_error`다. 65408보다 큰 채널은 65408로 그린다.
 - **컬링·LOD:** 카메라·그림자 시야 밖의 게임오브젝트는 그리지 않는다([usage/spatial.md](spatial.md)). 정적 메시는 보이지 않는 메시렛도 거른다([usage/meshlet-culling.md](meshlet-culling.md)). LOD는 없다.
 - **뼈 마스크:** 뼈 단위 레이어 마스크는 없다. 마스크는 렌더러가 붙은 게임오브젝트 경로로 거른다.
 

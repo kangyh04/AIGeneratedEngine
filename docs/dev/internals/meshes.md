@@ -10,7 +10,7 @@
 | 빌드 규칙 | `Meshes\MeshConversion.props` | `MeshSource` 항목마다 변환 도구 실행, 증분 입력·출력, tlog |
 | 파일 | `Meshes\MeshFile.*` | 메시 파일(`CEMS`) 읽기·쓰기, 한도 |
 | 뼈대 | `Meshes\Skeleton.*` | 관절(부모 먼저), 관절 찾기, 관절 행렬 계산 |
-| 컴포넌트 | `Scene\MeshRenderer.h`, `Scene\SkinnedMeshRenderer.h` | 메시 경로와 스키닝 런타임 값(뼈대, 자세) |
+| 컴포넌트 | `Scene\MeshRenderer.h`, `Scene\SkinnedMeshRenderer.h` | 메시 경로, 정적 메시의 방출 색, 스키닝 런타임 값(뼈대, 자세) |
 | 렌더러 | `Renderer\MeshPass.*`, `MeshShader.hlsli`, `StaticMeshShader.hlsl`, `SkinnedMeshShader.hlsl`, `MeshPixelShader.hlsl`, `Mesh.hlsli` | 메시·텍스처 캐시, 관절 행렬 버퍼, 메시렛 그리기 |
 
 meshoptimizer와 mikktspace(`ThirdParty\`)는 변환 도구와 `MeshTests`만 링크한다. 앱은 glTF를 읽지 않는다.
@@ -51,6 +51,7 @@ meshoptimizer와 mikktspace(`ThirdParty\`)는 변환 도구와 `MeshTests`만 �
 - **로드:** `MeshPass`가 경로마다 메시를, (경로, 색인지 여부)마다 텍스처를 한 번 읽는다. 디바이스를 다시 만들면 새 패스가 다시 읽는다.
 - **텍스처:** 기본색·방출은 sRGB 형식, 메탈릭-거칠기·노멀·오클루전은 선형 형식의 텍스처 파일이어야 하고, 아니면 오류다. 텍스처마다 반복 방식에 맞는 비등방 샘플러를 쓴다. 변환과 형식은 [internals/textures.md](textures.md).
 - **재질:** 서브메시 재질은 메시마다 `StructuredBuffer` 하나다(`Renderer\Mesh.hlsli`의 `Material`).
+- **게임오브젝트의 방출 색:** `MeshRenderer::emissive`는 재질이 아니라 인스턴스에 담는다([internals/instancing.md](instancing.md)). 그래서 색이 달라도 같은 메시를 한 번에 그린다. 메시 셰이더가 풀어 `nointerpolation`으로 넘기고, 픽셀 셰이더가 재질의 방출 계수에 더한 뒤 방출 텍스처를 곱한다. 값은 `WorldRenderer::Prepare`가 큐브와 메시를 함께 검사한다.
 - **그리는 순서:** 불투명 패스에서 큐브 다음에 메시렛마다 메시 셰이더 그룹 하나로 그린다. 같은 메시는 서브메시 그리기마다 한 번의 간접 그리기로 모든 인스턴스를 그린다([internals/instancing.md](instancing.md)). 정적 메시는 `StaticMeshShader.hlsl`, 스키닝 메시는 `SkinnedMeshShader.hlsl`이다. 픽셀 셰이더는 같고, 음영은 [internals/lighting.md](lighting.md).
 - **스키닝:**
   - `MeshPass`가 렌더러마다 매 프레임 관절 행렬(inverseBind × 전역, 전치)을 `Meshes::ComputeJointMatrices`로 계산한다.

@@ -25,7 +25,7 @@
 
 ## 인스턴스와 묶음
 
-- `Instance`는 96바이트다: 전치한 모델 행렬, 월드 축 경계 상자(`boundsMin`·`boundsMax`), `data`. `data`는 스킨 메시면 프레임 관절 행렬에서 첫 행렬의 자리, 월드 스프라이트면 프레임 `WorldSprite` 값의 번호다.
+- `Instance`는 96바이트다: 전치한 모델 행렬, 월드 축 경계 상자(`boundsMin`·`boundsMax`), `data`, `emissive`. `data`는 스킨 메시면 프레임 관절 행렬에서 첫 행렬의 자리, 월드 스프라이트면 프레임 `WorldSprite` 값의 번호다. `emissive`는 정적 메시와 큐브의 방출 색을 R9G9B9E5(채널마다 9비트, 함께 쓰는 지수 5비트)로 묶은 4바이트다(`PackEmissive`, `UnpackEmissive`). 실수 셋으로 두면 인스턴스가 커져 한 프레임에 들어가는 물체 수가 줄어든다.
 - 프레임의 인스턴스는 모두 한 프레임 버퍼(`GrowingFrameBuffer<Instance>`)에 들어간다. 그리기 그룹 수, 시점 절두체도 프레임 버퍼다.
 - `Add`는 인스턴스와 "인스턴스 하나를 그리는 그룹 수" 목록(서브메시 그리기마다, 정적 메시는 증폭 셰이더 그룹 수, 스킨 메시는 메시렛 수)을 받아 `Batch`로 나눈다. 묶음 하나의 인스턴스 수는 `min(c_maxMeshGroupCount, c_maxMeshGroupProduct / 가장 큰 그룹 수)`까지다.
 - 그리기 하나는 `DispatchMeshIndirect`다. 인자는 (그룹 수, 보이는 인스턴스 수, 1)이다. 메시 셰이더(정적 메시는 증폭 셰이더)는 `SV_GroupID.x`를 인스턴스 안의 그룹, `y`를 보이는 목록의 자리로 읽어 `LoadInstance`로 인스턴스를 찾는다.

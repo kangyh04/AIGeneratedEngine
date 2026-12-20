@@ -7659,6 +7659,131 @@ namespace
 		rejects(skinned, { "\"Skinned\"", "a MeshInstances and a SkinnedMeshRenderer" }, "a MeshInstances with a SkinnedMeshRenderer is rejected");
 	}
 
+	// The emissive color of a MeshRenderer, in worlds without lights: that of each game object, also where they draw together, adds to
+	// that of the material, the emissive texture multiplies the sum, and cubes and the objects of a MeshInstances have it too. Colors
+	// that are not finite and at least 0 are rejected.
+	void TestEmissiveProperty(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr int c_tolerance = 1;
+		constexpr uint32_t c_middle = c_worldImageSize / 2;
+		// Where the linear filter reads only texels of the same half of a texture of 4 x 4 texels, also past its edge.
+		constexpr uint32_t c_left = c_worldImageSize / 4;
+		constexpr uint32_t c_right = c_worldImageSize - c_left;
+		const float viewHalf = std::tan(35.0f * std::numbers::pi_v<float> / 180.0f);	// Of the view 1 m before the camera.
+
+		const TemporaryAssets assets;
+		const Meshes::Submesh black = { .baseColor = { 0.0f, 0.0f, 0.0f, 1.0f }, .roughness = 1.0f };
+		Meshes::Submesh glowing = black;
+		glowing.emissive = { 0.1f, 0.0f, 0.2f };
+		assets.Write("Glowing.mesh", Meshes::SaveMesh(ViewQuad(glowing, 1.0f)));
+		// The left half of the texture black and the right half white.
+		Sprites::Image halves = { 4, 4, std::vector<std::byte>(4 * 4 * c_bytesPerPixel, std::byte{ 255 }) };
+		for (size_t i = 0; i < 16; i++)
+		{
+			if (i % 4 < 2)
+			{
+				std::fill_n(halves.pixels.begin() + i * c_bytesPerPixel, 3, std::byte{ 0 });
+			}
+		}
+		assets.Write("Halves.texture", Textures::SaveTexture(Textures::BuildTexture(std::span(&halves, 1), Textures::TextureUse::Color)));
+		Meshes::Submesh textured = black;
+		textured.emissiveTexture = "Halves.texture";
+		textured.emissive = { 0.1f, 0.1f, 0.1f };
+		assets.Write("Textured.mesh", Meshes::SaveMesh(ViewQuad(textured, 1.0f)));
+
+		CustomEngine::WorldRenderer renderer(device, c_testTargetFormat, sampleCount, assets.root, {});
+		renderer.SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
+		const auto makeWorld = [&](Scene::World& world) -> Scene::Level&
+		{
+			Scene::Level& level = world.AddLevel();
+			world.AddModule(Spatial::CreateSpatialModule(world, assets.root));
+			level.CreateGameObject("Camera")->AddComponent<Scene::CameraComponent>();
+			return level;
+		};
+		const auto add = [](Scene::Level& level, const char* mesh, const Math::Vector3& position, const Math::Vector3& scale)
+		{
+			Scene::GameObject& gameObject = *level.CreateGameObject("Object");
+			gameObject.transform.position = position;
+			gameObject.transform.scale = scale;
+			Scene::MeshRenderer* const component = gameObject.AddComponent<Scene::MeshRenderer>();
+			component->mesh = mesh;
+			return component;
+		};
+		// Draws what build adds to a world, and checks the linear colors in the middle of the height, left and right.
+		const auto check = [&](const char* name, auto build, const std::array<double, 3>& left, const std::array<double, 3>& right)
+		{
+			Scene::World world;
+			build(makeWorld(world));
+			const std::vector<std::byte> pixels = RenderWorld(device, renderer, world).pixels;
+			for (const auto& [x, linear] : { std::pair(c_left, left), std::pair(c_right, right) })
+			{
+				const std::array<double, 3> color = Grading{}.Apply(linear, true, x, c_middle);
+				const std::byte* const pixel = &pixels[(size_t{ c_middle } * c_worldImageSize + x) * c_bytesPerPixel];
+				bool same = true;
+				for (size_t i = 0; i < color.size(); i++)
+				{
+					same = same && std::abs(static_cast<int>(pixel[i]) - static_cast<int>(std::lround(color[i] * 255.0))) <= c_tolerance;
+				}
+				Check(same, std::format("with {} samples {} at x {} are ({:.1f}, {:.1f}, {:.1f}), not ({}, {}, {})", sampleCount, name, x, color[0] * 255.0,
+					color[1] * 255.0, color[2] * 255.0, static_cast<int>(pixel[0]), static_cast<int>(pixel[1]), static_cast<int>(pixel[2])).c_str());
+			}
+		};
+
+		const Math::Vector3 half = { 0.5f, 1.0f, 1.0f };
+		check("two game objects of a mesh", [&](Scene::Level& level)
+		{
+			add(level, "Glowing.mesh", { -0.5f * viewHalf, 0.0f, 0.0f }, half)->emissive = { 0.3f, 0.2f, 0.0f };
+			add(level, "Glowing.mesh", { 0.5f * viewHalf, 0.0f, 0.0f }, half)->emissive = { 0.0f, 0.4f, 0.1f };
+		}, { 0.4, 0.2, 0.2 }, { 0.1, 0.4, 0.3 });
+		check("a game object with the default and one that glows", [&](Scene::Level& level)
+		{
+			add(level, "Glowing.mesh", { -0.5f * viewHalf, 0.0f, 0.0f }, half);
+			add(level, "Glowing.mesh", { 0.5f * viewHalf, 0.0f, 0.0f }, half)->emissive = { 4.0f, 2.0f, 1.0f };
+		}, { 0.1, 0.0, 0.2 }, { 4.1, 2.0, 1.2 });
+		check("the halves of an emissive texture", [&](Scene::Level& level)
+		{
+			add(level, "Textured.mesh", {}, { 1.0f, 1.0f, 1.0f })->emissive = { 0.4f, 0.2f, 0.0f };
+		}, { 0.0, 0.0, 0.0 }, { 0.5, 0.3, 0.1 });
+		// Cubes whose front faces fill the halves of the view.
+		const Math::Vector3 cubeScale = { viewHalf, 2.0f * viewHalf, 1.0f };
+		check("two cubes", [&](Scene::Level& level)
+		{
+			add(level, "", { -0.5f * viewHalf, 0.0f, -1.5f }, cubeScale);
+			add(level, "", { 0.5f * viewHalf, 0.0f, -1.5f }, cubeScale)->emissive = { 0.3f, 0.2f, 0.1f };
+		}, { 0.0, 0.0, 0.0 }, { 0.3, 0.2, 0.1 });
+		check("a color that rounds up to a power of two and one above the largest", [&](Scene::Level& level)
+		{
+			add(level, "", { -0.5f * viewHalf, 0.0f, -1.5f }, cubeScale)->emissive = { 0.49999f, 0.25f, 0.0f };
+			add(level, "", { 0.5f * viewHalf, 0.0f, -1.5f }, cubeScale)->emissive = { 1e9f, 0.0f, 0.0f };
+		}, { 0.5, 0.25, 0.0 }, { 1e9, 0.0, 0.0 });
+		const auto addObjects = [&](Scene::Level& level, const char* mesh, float z, const Math::Vector3& scale)
+		{
+			Scene::MeshRenderer& objects = *add(level, mesh, {}, { 1.0f, 1.0f, 1.0f });
+			objects.emissive = { 0.3f, 0.2f, 0.1f };
+			Scene::MeshInstances& instances = *objects.GetGameObject().AddComponent<Scene::MeshInstances>();
+			instances.positions = { { -0.5f * viewHalf, 0.0f, z }, { 0.5f * viewHalf, 0.0f, z } };
+			instances.rotations.resize(2, { 0.0f, 0.0f, 0.0f, 1.0f });
+			instances.scales.resize(2, scale);
+		};
+		check("the meshes of a MeshInstances", [&](Scene::Level& level) { addObjects(level, "Glowing.mesh", 0.0f, half); }, { 0.4, 0.2, 0.3 },
+			{ 0.4, 0.2, 0.3 });
+		check("the cubes of a MeshInstances", [&](Scene::Level& level) { addObjects(level, "", -1.5f, cubeScale); }, { 0.3, 0.2, 0.1 }, { 0.3, 0.2, 0.1 });
+
+		constexpr float c_infinity = std::numeric_limits<float>::infinity();
+		for (const char* const mesh : { "Glowing.mesh", "" })
+		{
+			for (const Math::Vector3& emissive : { Math::Vector3{ -0.1f, 0.0f, 0.0f }, Math::Vector3{ 0.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f },
+				Math::Vector3{ 0.0f, 0.0f, c_infinity } })
+			{
+				Scene::World world;
+				add(makeWorld(world), mesh, { 0.0f, 0.0f, -2.0f }, { 1.0f, 1.0f, 1.0f })->emissive = emissive;
+				CheckThrowsWithAll([&] { RenderWorld(device, renderer, world); }, { "\"Object\"", "the emissive color" },
+					"an emissive color that is not finite and at least 0 is rejected");
+				device.SubmitFrame();	// The frame that the exception left open.
+			}
+		}
+	}
+
 	constexpr size_t c_pictureBytesPerPixel = 4 * sizeof(uint16_t);	// RGBA of c_pictureFormat.
 	constexpr float c_degree = std::numbers::pi_v<float> / 180.0f;
 
@@ -8622,6 +8747,8 @@ int main()
 		TestMeshInstancesPicture(*device, 1);
 		TestMeshInstancesPicture(*device, RHI::c_multisampleCount);
 		TestMeshInstancesErrors(*device);
+		TestEmissiveProperty(*device, 1);
+		TestEmissiveProperty(*device, RHI::c_multisampleCount);
 		TestWorldSpriteValues(*device, 1);
 		TestWorldSpriteValues(*device, RHI::c_multisampleCount);
 		TestTranslucentSpriteOrder(*device);

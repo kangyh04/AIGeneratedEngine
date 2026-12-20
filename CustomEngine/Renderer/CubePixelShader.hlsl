@@ -17,5 +17,5 @@ float4 main(VertexOutput input) : SV_Target
 	surface.metallic = c_cubeMetallic;
 	surface.roughness = c_cubeRoughness;
 	const FrameConstants frame = frameConstants[0];
-	return SceneLight(DirectLight(surface, frame) + EnvironmentLight(surface, frame, AmbientOcclusion(input.pos, frame)), frame);
+	return SceneLight(DirectLight(surface, frame) + EnvironmentLight(surface, frame, AmbientOcclusion(input.pos, frame)) + input.emissive, frame);
 }

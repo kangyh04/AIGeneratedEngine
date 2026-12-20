@@ -97,7 +97,8 @@ namespace CustomEngine
 
 		// A mesh of the frame, the index of its game object in Prepare, the index of the object of the MeshInstances of the game object
 		// or c_noObject for the game object itself, its world matrix transposed for shaders, for a skinned mesh the place of its first
-		// matrix in the joint matrices of the frame, and whether it is drawn into shadow maps.
+		// matrix in the joint matrices of the frame, whether it is drawn into shadow maps, and for a static mesh the emissive color of
+		// its MeshRenderer.
 		struct MeshInstance
 		{
 			uint32_t index;
@@ -106,6 +107,7 @@ namespace CustomEngine
 			Math::Matrix4x4 model;
 			uint32_t firstJoint;
 			bool castsShadows;
+			uint32_t emissive;	// PackEmissive.
 		};
 
 		struct MeshBatch

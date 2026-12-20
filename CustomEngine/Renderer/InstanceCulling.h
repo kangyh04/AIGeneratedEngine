@@ -17,9 +17,13 @@ namespace CustomEngine
 		Math::Vector3 boundsMin;
 		uint32_t data;
 		Math::Vector3 boundsMax;
-		uint32_t padding;
+		uint32_t emissive;	// PackEmissive, 0 for none.
 	};
 	static_assert(sizeof(Instance) == 96);
+
+	// The linear color, finite and at least 0, as an R9G9B9E5 value (Instancing.hlsli): 9 bits for each channel and 5 for the exponent
+	// that they share, so a channel is exact to 1/512 of the largest one. Channels above 65408, the largest value, become it.
+	uint32_t PackEmissive(const Math::Vector3& color);
 
 	// Matches InstanceDraw in Instancing.hlsli.
 	struct InstanceDraw

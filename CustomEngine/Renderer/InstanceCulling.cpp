@@ -4,6 +4,7 @@
 #include "..\Common\Win32Helper.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace CustomEngine
 {
@@ -41,6 +42,26 @@ namespace CustomEngine
 				capacity = grown;
 			}
 		}
+	}
+
+	uint32_t PackEmissive(const Math::Vector3& color)
+	{
+		// A channel is its mantissa * 2^(exponent - c_mantissaBits), and the exponent is stored plus c_exponentBias.
+		constexpr int c_mantissaBits = 9;
+		constexpr int c_exponentBias = 15;
+		constexpr float c_largest = 65408.0f;	// 511 * 2^(31 - 15 - 9).
+		const Math::Vector3 clamped = { std::min(color.x, c_largest), std::min(color.y, c_largest), std::min(color.z, c_largest) };
+		const float peak = std::max({ clamped.x, clamped.y, clamped.z });
+		int exponent = 0;
+		std::frexp(peak, &exponent);
+		exponent = std::max(exponent, -c_exponentBias);
+		if (std::lround(std::ldexp(peak, c_mantissaBits - exponent)) == 1 << c_mantissaBits)
+		{
+			exponent++;	// The peak rounds up to the next power of two.
+		}
+		const auto mantissa = [&](float channel) { return static_cast<uint32_t>(std::lround(std::ldexp(channel, c_mantissaBits - exponent))); };
+		return mantissa(clamped.x) | mantissa(clamped.y) << c_mantissaBits | mantissa(clamped.z) << (2 * c_mantissaBits) |
+			static_cast<uint32_t>(exponent + c_exponentBias) << (3 * c_mantissaBits);
 	}
 
 	InstanceCulling::InstanceCulling(RHI::Device& device) :

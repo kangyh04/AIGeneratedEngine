@@ -23,7 +23,7 @@
 
 | 만드는 것 | 원본 | 지킬 것 | 자세히 |
 |---|---|---|---|
-| 정적 3D 모델 | glTF 2.0(`.gltf` + `.bin` + PNG). GLB는 받지 않는다 | 오른손 좌표, +y 위, 미터. 재질은 metallic-roughness·노멀·오클루전·방출만 쓰고, 알파 모드와 양면은 무시해 불투명·뒷면 컬링으로 그린다. UV는 첫 번째 하나만 쓴다 | [blender-assets.md](blender-assets.md), [dev/usage/meshes.md](../dev/usage/meshes.md)의 "glTF가 받는 것" |
+| 정적 3D 모델 | glTF 2.0(`.gltf` + `.bin` + PNG). GLB는 받지 않는다 | 오른손 좌표, +y 위, 미터. 재질은 metallic-roughness·노멀·오클루전·방출만 쓰고, 알파 모드와 양면은 무시해 불투명·뒷면 컬링으로 그린다. UV는 첫 번째 하나만 쓴다. 게임이 실행 중에 방출 색을 더할 수 있으므로, 켜고 끄는 모델은 방출 계수를 0으로 두고 일부만 빛나면 빛날 곳만 밝은 방출 텍스처를 넣는다 | [blender-assets.md](blender-assets.md), [dev/usage/meshes.md](../dev/usage/meshes.md)의 "정적 메시", "glTF가 받는 것" |
 | 스켈레탈 모델과 애니메이션 | glTF 2.0(스킨 + 애니메이션) | 스킨 메시 노드는 하나. 관절 이름은 있어야 하고 서로 달라야 한다. 정점마다 관절 4개. 애니메이션은 관절의 이동·회전·크기 채널만 받고, 애니메이션 이름이 클립 파일 이름이 된다 | [blender-assets.md](blender-assets.md)의 "스키닝 메시와 애니메이션", [dev/usage/meshes.md](../dev/usage/meshes.md) |
 | 모델 텍스처 | PNG | 한 변의 상한이 있다. 가로·세로를 4의 배수로 만들어야 압축된다. 빌드가 밉맵을 만든다 | [resources.md](resources.md)의 "이미지(PNG)", [dev/usage/textures.md](../dev/usage/textures.md) |
 | 스프라이트 | PNG + 시트 JSON(`CustomEngine.SpriteSheet`) | 시트에 프레임마다 이름, 픽셀 사각형, 기준점(pivot)을 적는다. 도트 그림은 `point` 필터와 PNG로 그린다. PNG를 `linear`로 그리면 맞닿은 프레임 사이에 1픽셀 간격을 둔다 | [dev/usage/sprites.md](../dev/usage/sprites.md)의 "시트 파일", [dev/usage/textures.md](../dev/usage/textures.md) |

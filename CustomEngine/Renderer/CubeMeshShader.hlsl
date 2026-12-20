@@ -46,6 +46,7 @@ void main(uint3 group : SV_GroupID, uint thread : SV_GroupThreadID,
 		outVertices[thread].worldPosition = worldPosition.xyz;
 		outVertices[thread].normal = mul(vertex.normal, NormalMatrix(instance.model));
 		outVertices[thread].color = vertex.color;
+		outVertices[thread].emissive = UnpackEmissive(instance.emissive);
 	}
 
 	if (thread < meshlet.triangleCount)

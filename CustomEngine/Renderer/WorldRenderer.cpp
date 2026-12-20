@@ -231,6 +231,18 @@ namespace CustomEngine
 			return false;
 		}
 
+		void CheckEmissive(const Scene::GameObject& gameObject, const Math::Vector3& emissive)
+		{
+			for (const float channel : { emissive.x, emissive.y, emissive.z })
+			{
+				if (!(channel >= 0.0f) || !std::isfinite(channel))
+				{
+					throw std::runtime_error(std::format("The MeshRenderer of the game object \"{}\": the emissive color ({}, {}, {}) is not finite "
+						"and at least 0.", gameObject.name, emissive.x, emissive.y, emissive.z));
+				}
+			}
+		}
+
 		std::vector<std::unique_ptr<WorldPass>> CreatePasses(std::span<const CreateWorldPassFunction> passes, RHI::Device& device,
 			uint32_t sampleCount, const std::filesystem::path& assetRoot)
 		{
@@ -540,9 +552,14 @@ namespace CustomEngine
 		{
 			Scene::GameObject& gameObject = *gameObjects[index];
 			const Scene::MeshRenderer* const renderer = gameObject.GetComponent<Scene::MeshRenderer>();
+			if (renderer != nullptr)
+			{
+				CheckEmissive(gameObject, renderer->emissive);
+			}
 			if (renderer != nullptr && renderer->mesh.empty())
 			{
 				const Math::Matrix4x4 world = gameObject.transform.GetWorldMatrix();
+				const uint32_t emissive = PackEmissive(renderer->emissive);
 				if (const Scene::MeshInstances* const objects = gameObject.GetComponent<Scene::MeshInstances>())
 				{
 					const uint32_t count = objects->GetCount();
@@ -551,12 +568,13 @@ namespace CustomEngine
 					for (uint32_t object = 0; object < count; object++)
 					{
 						cubes.push_back({ .model = Math::Transpose(objects->GetLocalMatrix(object) * world), .boundsMin = objectBounds[object].min,
-							.boundsMax = objectBounds[object].max });
+							.boundsMax = objectBounds[object].max, .emissive = emissive });
 					}
 				}
 				else
 				{
-					m_cubes.push_back({ .model = Math::Transpose(world), .boundsMin = bounds[index].min, .boundsMax = bounds[index].max });
+					m_cubes.push_back({ .model = Math::Transpose(world), .boundsMin = bounds[index].min, .boundsMax = bounds[index].max,
+						.emissive = emissive });
 				}
 			}
 			if (Draws(gameObject))

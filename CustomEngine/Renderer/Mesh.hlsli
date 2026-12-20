@@ -62,4 +62,5 @@ struct MeshVertexOutput
 	float3 normal : NORMAL0;	// In world space, not normalized.
 	float4 tangent : TANGENT0;	// x, y, z in world space, not normalized, and the sign of the bitangent.
 	float2 uv : TEXCOORD0;
+	nointerpolation float3 emissive : COLOR0;	// Of the instance.
 };

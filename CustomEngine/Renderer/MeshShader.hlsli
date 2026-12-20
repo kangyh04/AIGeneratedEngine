@@ -68,6 +68,7 @@ void main(uint3 group : SV_GroupID, uint thread : SV_GroupThreadID,
 		outVertices[thread].normal = mul(vertex.normal, NormalMatrix(world));
 		outVertices[thread].tangent = float4(mul(vertex.tangent.xyz, (float3x3)world), vertex.tangent.w * MirrorSign(world));
 		outVertices[thread].uv = vertex.uv;
+		outVertices[thread].emissive = UnpackEmissive(instance.emissive);
 	}
 
 	if (thread < meshlet.triangleCount)
