@@ -24,7 +24,7 @@ namespace Input
 
 	InputSystem::~InputSystem()
 	{
-		UnlockCursor();
+		FreeCursor();
 	}
 
 	void InputSystem::HandleMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
@@ -71,14 +71,20 @@ namespace Input
 			break;
 
 		case WM_RBUTTONDOWN:
-			LockCursor(window);
+			HoldCursor(window);
 			break;
 
-		// The look ends when the button goes up, when another window gets the focus, and when something takes the capture away.
 		case WM_RBUTTONUP:
+			if (!m_cursorLocked)
+			{
+				FreeCursor();
+			}
+			break;
+
+		// The look of the button and the lock both end when another window gets the focus and when something takes the capture away.
 		case WM_KILLFOCUS:
 		case WM_CAPTURECHANGED:
-			UnlockCursor();
+			FreeCursor();
 			break;
 		}
 	}
@@ -117,12 +123,51 @@ namespace Input
 		return m_state.GetPointer(static_cast<uint32_t>(client.right), static_cast<uint32_t>(client.bottom));
 	}
 
+	void InputSystem::SetCursorLocked(HWND window, bool locked)
+	{
+		if (locked == m_cursorLocked)
+		{
+			return;
+		}
+		if (!locked)
+		{
+			FreeCursor();
+			return;
+		}
+		// The cursor belongs to the app in front, and only the window in front gets the WM_KILLFOCUS that ends the lock.
+		if (GetForegroundWindow() != window)
+		{
+			return;
+		}
+		// The cursor can be outside the window, as when the game locks it at its start.
+		if (m_cursorWindow == nullptr)
+		{
+			RECT client = {};
+			if (!GetClientRect(window, &client))
+			{
+				CustomEngine::ThrowLastError();
+			}
+			POINT middle = { client.right / 2, client.bottom / 2 };
+			if (!ClientToScreen(window, &middle) || !SetCursorPos(middle.x, middle.y))
+			{
+				CustomEngine::ThrowLastError();
+			}
+			HoldCursor(window);
+		}
+		m_cursorLocked = true;
+	}
+
+	bool InputSystem::IsCursorLocked() const
+	{
+		return m_cursorLocked;
+	}
+
 	void InputSystem::EndFrame()
 	{
 		m_state.EndFrame();
 	}
 
-	void InputSystem::LockCursor(HWND window)
+	void InputSystem::HoldCursor(HWND window)
 	{
 		if (m_cursorWindow != nullptr)
 		{
@@ -134,7 +179,7 @@ namespace Input
 		{
 			CustomEngine::ThrowLastError();
 		}
-		// A rectangle of one pixel keeps the cursor where the look started, and Raw Input still reports the movement.
+		// A rectangle of one pixel keeps the cursor where it is, and Raw Input still reports the movement.
 		const RECT clip = { position.x, position.y, position.x + 1, position.y + 1 };
 		if (!ClipCursor(&clip))
 		{
@@ -147,10 +192,11 @@ namespace Input
 		m_cursorWindow = window;
 	}
 
-	// Safe to call again, also from the WM_CAPTURECHANGED that ReleaseCapture sends. It runs on every path that ends the look,
+	// Safe to call again, also from the WM_CAPTURECHANGED that ReleaseCapture sends. It runs on every path that ends the hold,
 	// also while an exception unwinds, so it cannot throw.
-	void InputSystem::UnlockCursor() noexcept
+	void InputSystem::FreeCursor() noexcept
 	{
+		m_cursorLocked = false;
 		const HWND window = std::exchange(m_cursorWindow, nullptr);
 		if (window == nullptr)
 		{

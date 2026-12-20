@@ -40,6 +40,16 @@ namespace CustomEngine
 				return m_input.GetPointer(m_window);
 			}
 
+			void SetCursorLocked(bool locked) override
+			{
+				m_input.SetCursorLocked(m_window, locked);
+			}
+
+			bool IsCursorLocked() const override
+			{
+				return m_input.IsCursorLocked();
+			}
+
 			// The components have read the presses and the movement of this frame.
 			void EndUpdate() override
 			{

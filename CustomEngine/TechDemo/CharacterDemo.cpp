@@ -21,6 +21,7 @@ namespace CustomEngine
 
 		// Of Assets\Input\Actions.json.
 		constexpr char c_characterContext[] = "Character";
+		constexpr char c_mouseContext[] = "CharacterMouse";	// On while the cursor is locked.
 		constexpr int32_t c_characterPriority = 0;
 
 		constexpr Math::Vector3 c_up = { 0.0f, 1.0f, 0.0f };
@@ -178,6 +179,7 @@ namespace CustomEngine
 		{
 			SwitchControl();
 		}
+		UpdateCursor();
 
 		// Along the camera turned only around the world y axis. Both actions stay at rest while the character is not controlled.
 		const Input::InputActions& actions = input.GetActions();
@@ -215,14 +217,16 @@ namespace CustomEngine
 
 	void CharacterDriver::SwitchControl()
 	{
-		Input::InputActions& actions = GetGameObject().GetLevel().GetWorld().GetModule<Input::InputModule>().GetActions();
+		Input::InputModule& input = GetGameObject().GetLevel().GetWorld().GetModule<Input::InputModule>();
+		Input::InputActions& actions = input.GetActions();
 		m_controlled = !m_controlled;
 		if (m_controlled)
 		{
 			actions.AddContext(c_characterContext, c_characterPriority);
+			input.SetCursorLocked(true);
 			camera->GetComponent<FreeCameraController>()->Destroy();
 			camera->AddComponent<OrbitCamera>()->target = &GetGameObject();
-			Log("캐릭터 조작: WASD·왼쪽 스틱으로 걷고 Space·게임패드 A로 뛴다. C는 자유 카메라");
+			Log("캐릭터 조작: WASD·왼쪽 스틱으로 걷고 Space·게임패드 A로 뛴다. 마우스로 둘러보고 Esc로 커서를 푼다. C는 자유 카메라");
 		}
 		else
 		{
@@ -230,6 +234,31 @@ namespace CustomEngine
 			camera->GetComponent<OrbitCamera>()->Destroy();
 			camera->AddComponent<FreeCameraController>();
 			Log("자유 카메라");
+		}
+	}
+
+	// Every frame, because the cursor also goes free by itself, and a loaded save can change m_controlled.
+	void CharacterDriver::UpdateCursor()
+	{
+		Input::InputModule& input = GetGameObject().GetLevel().GetWorld().GetModule<Input::InputModule>();
+		const std::optional<Input::Pointer> pointer = input.GetPointer();
+		if (!m_controlled || input.WasKeyPressed(VK_ESCAPE))
+		{
+			input.SetCursorLocked(false);
+		}
+		// When the click ends: the UI module has sent it to the button under the cursor, and no part of it is left for the character.
+		else if (pointer && pointer->released)
+		{
+			input.SetCursorLocked(true);
+		}
+
+		if (input.IsCursorLocked())
+		{
+			input.GetActions().AddContext(c_mouseContext, c_characterPriority);
+		}
+		else
+		{
+			input.GetActions().RemoveContext(c_mouseContext);
 		}
 	}
 

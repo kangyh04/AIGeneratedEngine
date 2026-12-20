@@ -13,16 +13,17 @@ namespace CustomEngine
 	// to fall off, a step that the character climbs and a ledge that it does not, a platform that moves and turns, a box to push and
 	// a trigger that logs when something enters it; and on its left a long floor of repeating tiles, to watch mips and anisotropic
 	// filtering on. A capsule character stands on the course. C switches the camera between the free camera and the character, which
-	// then walks relative to the camera, jumps and has the camera orbit it with the actions of the context "Character" of
-	// Assets\Input\Actions.json. Returns the character, whose CharacterController is on c_characterLayer.
+	// then walks relative to the camera, jumps and has the camera orbit it with the actions of the contexts "Character" and
+	// "CharacterMouse" of Assets\Input\Actions.json. Returns the character, whose CharacterController is on c_characterLayer.
 	Scene::GameObject& CreateCharacterDemo(Scene::World& world, Scene::GameObject& camera);
 
 	// A layer of its own for the character, which the feet of the fox of the hill demo do not stand on (HillDemo.h).
 	constexpr int32_t c_characterLayer = 2;
 
 	// Moves the CharacterController of its game object with gravity and, while the character is controlled, with the input. C
-	// switches control: it replaces the FreeCameraController of `camera` with an OrbitCamera around the character, and back. A
-	// character that falls below the course comes back to where it started. Throws std::logic_error at the start without a camera
+	// switches control: it replaces the FreeCameraController of `camera` with an OrbitCamera around the character, and back. Control
+	// locks the cursor, so that the mouse looks around without a button; Escape frees it, and a click in the window locks it again.
+	// A character that falls below the course comes back to where it started. Throws std::logic_error at the start without a camera
 	// or without a CharacterController.
 	CLASS()
 	class CharacterDriver : public Scene::Component
@@ -38,6 +39,7 @@ namespace CustomEngine
 
 	private:
 		void SwitchControl();
+		void UpdateCursor();
 
 		STATE() Math::Vector3 m_start = {};
 		STATE() float m_verticalSpeed = 0.0f;

@@ -21,11 +21,12 @@ if (const std::optional<Input::Pointer> pointer = input.GetPointer()) { /* point
 | `WasKeyPressed(key)` | 이 프레임에 키(가상 키 코드, 예: `'M'`, `VK_SPACE`)가 눌렸는지. 뗀 뒤라도 true. 컨텍스트와 상관없이 읽으므로 디버그 키에 쓴다 |
 | `GetPointer()` | 커서 위치(클라이언트 영역 픽셀 중심, x 오른쪽·y 아래, `ScreenRect`와 같은 축), 그때의 클라이언트 크기, 왼쪽 버튼의 `down`·`pressed`·`released`. 아래 경우에는 없음 |
 | `GetCameraControls(elapsedSeconds)` | 자유 카메라 이동(`move`)·회전(`look`)·빠르게(`fast`) |
+| `SetCursorLocked(locked)`, `IsCursorLocked()` | 커서를 숨기고 창 가운데에 고정하거나 푼다. 지금 고정됐는지. 아래 "커서 고정" |
 
 `GetPointer()`가 없음을 돌려주는 경우:
 
 - 커서가 클라이언트 영역 밖에 있을 때
-- 오른쪽 버튼으로 카메라를 돌리는 동안
+- 커서가 고정된 동안, 오른쪽 버튼으로 카메라를 돌리는 동안
 - 앱이 비활성일 때
 - 클라이언트 영역이 비었을 때(최소화)
 
@@ -123,6 +124,20 @@ actions.RemoveContext("Menu");
 - 컨텍스트가 꺼져서 끝난 액션은 뗀 것이 아니다. `released`·`tap`은 `triggered`가 되지 않고 `canceled`다.
 - 켜진 컨텍스트와 우선순위는 저장 슬롯에 담긴다. 눌린 키와 `hold` 진행은 담기지 않는다([save-load.md](save-load.md)).
 
+### 커서 고정
+
+버튼을 누르지 않고 마우스로 둘러보는 게임이 쓴다. 엔진은 커서를 고정하고 풀기만 하고, 언제 고정할지는 게임이 정한다(데모: `TechDemo\CharacterDemo.cpp`의 `UpdateCursor`).
+
+1. 마우스 둘러보기 매핑(`MouseX`, `MouseY`, `while` 없이)을 별도 컨텍스트에 적는다.
+2. 조작을 시작할 때 `SetCursorLocked(true)`를 부르고, `Esc`를 누르면 `SetCursorLocked(false)`로 푼다.
+3. 풀려 있을 때 `GetPointer()`의 `released`로 다시 고정한다. `pressed`로 고정하면 커서 아래 UI 버튼의 클릭이 끊기고, 누르고 있는 왼쪽 버튼이 게임의 `MouseLeft` 액션에 들어온다.
+4. 매 프레임 `IsCursorLocked()`에 맞춰 1의 컨텍스트를 켜고 끈다. 다른 창으로 가면 커서가 저절로 풀리므로, 2와 3에서만 켜고 끄면 커서가 풀린 채로 카메라가 돈다.
+
+- 다른 창으로 갔다 돌아와도 다시 고정되지 않는다. 창이 맨 앞에 있지 않을 때 `SetCursorLocked(true)`는 아무 일도 하지 않는다.
+- 고정한 동안 오른쪽 버튼을 눌렀다 떼도 풀리지 않는다.
+- 고정한 동안에는 포인터가 없어서 UI 버튼을 누를 수 없다.
+- 고정 상태는 저장 슬롯에 담기지 않는다.
+
 ### 자유 카메라
 
 `CustomEngine::FreeCameraController`를 카메라 게임오브젝트에 붙이면 자유 카메라가 된다.
@@ -144,7 +159,7 @@ actions.RemoveContext("Menu");
 - **액션 파일 오류:** 모르는 멤버·키·액션 이름, 겹친 이름, 빠진 `seconds`는 시작할 때 파일과 위치를 담은 `std::runtime_error`다. 코드가 파일에 없는 이름을 부르면 `std::logic_error`다.
 - **없는 것:** 실행 중 키 재설정, 텍스트 입력(IME), 왼쪽·오른쪽 Shift 구분, 액션 하나에 트리거 여럿(액션을 둘로 나눈다), 알림 함수(매 프레임 `Get`으로 읽는다).
 - **UI와 겹치는 왼쪽 버튼:** UI 버튼을 누른 클릭도 `MouseLeft` 액션에 들어온다. 메뉴가 열린 동안 게임 컨텍스트를 끄거나 메뉴 컨텍스트가 `MouseLeft`를 가져가게 한다.
-- **커서:** 오른쪽 버튼을 누른 동안에만 커서를 숨기고 고정한다. 버튼 없이 `MouseX`로 둘러보면 커서가 창 밖으로 나갈 수 있다.
+- **커서:** 오른쪽 버튼을 누른 동안이나 `SetCursorLocked`로 고정한 동안에만 커서를 숨기고 고정한다. 고정하지 않고 `MouseX`로 둘러보면 커서가 창 밖으로 나갈 수 있다.
 - **짧은 프레임 안의 두 번 누름:** 한 프레임 안에서 떼었다 다시 누른 키는 계속 눌린 것으로 본다(`Input\Key.cpp`의 `shortcut:`).
 - **절대 좌표 마우스:** 펜이나 원격 데스크톱이 보내는 절대 좌표 Raw Input은 무시한다(카메라 회전에 쓰이지 않는다).
 - **창 밖에서 뗀 버튼:** 창 밖에서 뗀 마우스 버튼은 다음 `WM_MOUSEMOVE`의 플래그로 뗀 것으로 본다.
@@ -160,7 +175,7 @@ actions.RemoveContext("Menu");
 
 - TechDemo의 카메라가 `FreeCameraController`를 쓴다.
 - 배경음 음소거 키는 `TechDemo\AudioDemo.h`의 `c_musicMuteKey`다.
-- 캐릭터 데모의 걷기·둘러보기·점프는 액션이다(`Assets\Input\Actions.json`의 컨텍스트 `Character`). 조작 전환 키 `c_controlKey`(`TechDemo\CharacterDemo.cpp`)가 그 컨텍스트를 켜고 끈다([usage/character-controller.md](character-controller.md)).
+- 캐릭터 데모의 걷기·둘러보기·점프는 액션이다(`Assets\Input\Actions.json`의 컨텍스트 `Character`와 `CharacterMouse`). 조작 전환 키 `c_controlKey`(`TechDemo\CharacterDemo.cpp`)가 `Character`를 켜고 끄고, `CharacterMouse`는 커서가 고정된 동안만 켜진다([usage/character-controller.md](character-controller.md)).
 - UI 버튼은 `GetPointer`로 누른다([usage/ui.md](ui.md)).
 
 ## 관련 소스와 시험

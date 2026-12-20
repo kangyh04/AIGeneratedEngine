@@ -11,7 +11,7 @@
 | 키 | `Input\Key.*` | 매핑이 읽는 키·버튼·축 하나의 값을 상태와 게임패드에서 |
 | 상태 | `Input\InputState.*` | 창 메시지와 Raw Input으로 만든 키·마우스 상태, 앱 활성 여부, 프레임 경계 |
 | 게임패드 | `Input\Gamepad.*` | XInput 폴링(함수를 받아 시험에서 바꿔 끼운다), 스틱의 원형 데드 존과 트리거의 데드 존, 빈 슬롯 검사 간격 |
-| 시스템 | `Input\InputSystem.*` | 메시지 받기, 오른쪽 버튼 동안 커서 숨김·고정(캡처·`ClipCursor`), 포인터, 카메라 조작 매핑 |
+| 시스템 | `Input\InputSystem.*` | 메시지 받기, 커서 숨김·고정(캡처·`ClipCursor`), 포인터, 카메라 조작 매핑 |
 | 모듈 | `Modules\Win32Input.cpp` | `InputModule` + `AppModule`. 창 메시지를 받아 `InputSystem`에 넘긴다 |
 | Null 모듈 | `Modules\NullInput.cpp` | 아무 입력도 주지 않는다. `-savecheck`가 쓴다([save-load.md](save-load.md)) |
 | 카메라 | `Input\FreeCameraController.*`, `Scene\CameraController.h` | 조작 값으로 카메라 각도·위치 갱신 |
@@ -21,6 +21,8 @@
 - **메시지 전달:** 앱의 창 프로시저가 모든 메시지를 `AppModule::HandleWindowMessage`로 모듈에 넘기고, 그 뒤 `DefWindowProc`에도 넘긴다. `WM_INPUT`과 시스템 키에 `DefWindowProc`가 필요하기 때문이다.
 - **Raw Input:** 마우스 이동은 Raw Input(`RegisterRawMouse`)으로 받는다. 창에 포커스가 있을 때 `WM_INPUT`으로 온다. 절대 좌표 이벤트는 무시한다.
 - **커서:** 커서 위치는 `WM_MOUSEMOVE`로 받는다. `WM_MOUSELEAVE`(`TrackMouseEvent`)부터 다음 이동까지는 커서가 없다. 이동 메시지의 `MK_` 플래그가 뗀 것으로 알리는 버튼은 뗀 것으로 본다(창 밖에서 뗀 경우).
+- **커서 고정:** 오른쪽 버튼과 `SetCursorLocked`가 같은 `HoldCursor`·`FreeCursor`를 쓴다. 버튼은 커서가 있던 자리에, `SetCursorLocked`는 창 가운데에 고정한다(게임을 켤 때 커서가 창 밖에 있을 수 있다). `WM_KILLFOCUS`와 `WM_CAPTURECHANGED`는 둘 다 풀고, `WM_RBUTTONUP`은 `m_cursorLocked`가 아닐 때만 푼다.
+- **맨 앞 창만 고정:** `SetCursorLocked(true)`는 `GetForegroundWindow`가 이 창일 때만 고정한다. 아니면 다른 앱의 커서를 잡고, 고정을 푸는 `WM_KILLFOCUS`도 오지 않는다.
 - **활성 여부:** `WM_ACTIVATEAPP`로 정한다. 비활성 동안 포인터와 게임패드를 쓰지 않는다.
 - **프레임 시작:** 모듈의 `BeginUpdate`가 게임패드를 한 번 폴링하고 액션을 평가한다. 프레임 시간을 읽은 뒤이고 `Start`·`Update` 전이라, 모든 컴포넌트가 그 프레임 내내 같은 값을 본다.
 - **프레임 경계:** 프레임은 `EndFrame`에서 다음 `EndFrame`까지다. 모듈의 `EndUpdate`가 부르므로, 모든 컴포넌트가 그 프레임의 눌림·이동을 읽은 뒤다.

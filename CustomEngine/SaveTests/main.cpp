@@ -1901,6 +1901,8 @@ namespace
 		Input::CameraControls GetCameraControls(float) override { return {}; }
 		bool WasKeyPressed(int) const override { return false; }
 		std::optional<Input::Pointer> GetPointer() const override { return std::nullopt; }
+		void SetCursorLocked(bool) override {}
+		bool IsCursorLocked() const override { return false; }
 	};
 
 	// Which contexts are active, and with which priorities, goes into the snapshot.

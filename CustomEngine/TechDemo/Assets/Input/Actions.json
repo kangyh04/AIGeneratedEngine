@@ -16,12 +16,17 @@
         { "action": "Move", "key": "S", "axis": "y", "scale": -1 },
         { "action": "Move", "key": "GamepadLeftX" },
         { "action": "Move", "key": "GamepadLeftY", "axis": "y" },
-        { "action": "Look", "key": "MouseX", "scale": 0.002, "while": "MouseRight" },
-        { "action": "Look", "key": "MouseY", "axis": "y", "scale": 0.002, "while": "MouseRight" },
         { "action": "Look", "key": "GamepadRightX", "scale": 2, "perSecond": true },
         { "action": "Look", "key": "GamepadRightY", "axis": "y", "scale": 2, "perSecond": true },
         { "action": "Jump", "key": "Space" },
         { "action": "Jump", "key": "GamepadA" }
+      ]
+    },
+    {
+      "name": "CharacterMouse",
+      "mappings": [
+        { "action": "Look", "key": "MouseX", "scale": 0.002 },
+        { "action": "Look", "key": "MouseY", "axis": "y", "scale": 0.002 }
       ]
     }
   ]

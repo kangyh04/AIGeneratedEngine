@@ -29,6 +29,13 @@ namespace CustomEngine
 			{
 				return {};
 			}
+
+			void SetCursorLocked(bool) override {}
+
+			bool IsCursorLocked() const override
+			{
+				return false;
+			}
 		};
 	}
 
