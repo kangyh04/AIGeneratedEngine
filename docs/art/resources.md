@@ -26,6 +26,7 @@
 | 스프라이트 시트 | JSON(`CustomEngine.SpriteSheet`) + PNG | `JsonSource`(PNG는 `TextureSource`나 `CopyFileToFolders`) | Release는 바이너리, 다른 구성은 그대로(PNG는 `.texture`나 그대로) | [dev/usage/sprites.md](../dev/usage/sprites.md), `Sprites\SpriteSheet.h` |
 | 파티클 효과 | JSON(`CustomEngine.ParticleEffect`) + PNG | `JsonSource`(PNG는 `TextureSource`나 `CopyFileToFolders`) | Release는 바이너리, 다른 구성은 그대로(PNG는 `.texture`나 그대로) | [dev/usage/particles.md](../dev/usage/particles.md) |
 | 행동 트리 | JSON(`CustomEngine.BehaviorTree`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [dev/usage/ai.md](../dev/usage/ai.md), `Plugins\AI\BehaviorTree.cpp` 머리 주석 |
+| 입력 액션 | JSON(`CustomEngine.InputActions`) | `JsonSource` | Release는 바이너리, 다른 구성은 그대로 | [dev/usage/input.md](../dev/usage/input.md), `Input\InputActions.cpp` 머리 주석 |
 | 환경 | Radiance HDR(`.hdr`, 2:1 등장방형) | `EnvironmentSource` | `.environment`(빌드 출력에 해 값) | [dev/usage/environment.md](../dev/usage/environment.md), `Environments\Hdr.h` |
 | 글꼴 | TrueType·OpenType(`.ttf`·`.otf`) | `FontSource` | `.font`(SDF 아틀라스) | [dev/usage/ui.md](../dev/usage/ui.md), `FontConverter\FontConversion.h`. 원본은 신뢰하는 파일이어야 한다(stb_truetype가 오프셋을 검사하지 않는다) |
 | 소리 | WAV, Ogg Vorbis | `CopyFileToFolders` | 그대로 | [dev/usage/audio.md](../dev/usage/audio.md). FLAC·MP3는 받지 않는다 |

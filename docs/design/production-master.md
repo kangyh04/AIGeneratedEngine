@@ -33,6 +33,7 @@
 | 소리 | `Audio::AudioSource`의 클립·볼륨·반복·3D 여부. `playOnStart`를 켜면 시작할 때 재생한다 | 재생 시점(`Play`·`Stop`) |
 | UI | `UI::ScreenRect`·`UI::Text`·`UI::Button`의 위치·글자·색 | 버튼을 눌렀을 때(`OnButtonClicked`) |
 | 게임 규칙(점수, 문, 승패 등) | 규칙 컴포넌트의 속성 값 | 규칙 컴포넌트. 충돌·트리거(`OnCollisionEnter`·`OnTriggerEnter`), 입력, 애니메이션 이벤트를 받아 동작한다 |
+| 조작 | 액션 파일: 액션(이동, 점프 등), 키·게임패드 매핑, 상황별 컨텍스트 | 어떤 컨텍스트를 언제 켤지(`AddContext`·`RemoveContext`), 액션을 받아 하는 일 |
 | 저장 | — | 저장·불러오기 시점과 슬롯 이름(`Scene::SaveModule`) |
 
 데모 게임의 규칙 컴포넌트(`CustomEngine\TechDemo\`의 `HitSound`, `DebrisBurst` 등)가 이 나눔의 예다. `Assets\Prefabs\FallingBox.json`은 메시·충돌체·강체·소리·파티클과 함께 이 두 컴포넌트를 붙인 프리팹이다.
@@ -65,6 +66,7 @@
 | 애니메이션 클립 | `CustomEngine.AnimationClip` | 위치·회전·크기, 컴포넌트 속성, 스프라이트 프레임의 키프레임과 이벤트 | `Assets\Animations\Hop.json`, `Assets\Sprites\Walk.json` | [dev/usage/animation.md](../dev/usage/animation.md)의 "클립 파일" |
 | 파티클 효과 | `CustomEngine.ParticleEffect` | 방출 모양, 수명, 색·크기 곡선, 섞기, 충돌·깊이 페이드·그림자 | `Assets\Particles\Flame.json` 등 | [dev/usage/particles.md](../dev/usage/particles.md)의 "효과 파일" |
 | 스프라이트 시트 | `CustomEngine.SpriteSheet` | 그림과 프레임(사각형·기준점) | `Assets\Sprites\WorldSprites.json` 등 | [dev/usage/sprites.md](../dev/usage/sprites.md)의 "시트 파일" |
+| 입력 액션 | `CustomEngine.InputActions` | 액션과 트리거, 키 매핑, 매핑 컨텍스트. 게임마다 하나 | `Assets\Input\Actions.json` | [dev/usage/input.md](../dev/usage/input.md)의 "액션" |
 
 스켈레탈 애니메이션 클립(`.clip`)은 빌드가 glTF에서 만들므로 손으로 쓰지 않는다. 컨트롤러는 그 클립도 경로로 가리킨다.
 
@@ -163,7 +165,7 @@ Level·프리팹의 `type`에 쓰는 이름이다. 속성 이름과 뜻은 "문�
 | 안티앨리어싱 | MSAA(컷아웃 스프라이트 윤곽 포함) | 화면 스프라이트·UI에는 걸리지 않는다 | [dev/usage/antialiasing.md](../dev/usage/antialiasing.md) |
 | 오디오 | 3D 소리(거리 감쇠·패닝·도플러), 효과음·배경음 그룹 볼륨·음소거, 긴 소리 스트리밍 | WAV·Ogg Vorbis만. 활성 리스너는 하나 | [dev/usage/audio.md](../dev/usage/audio.md) |
 | UI | 글자(한글), 버튼, 창 모서리 기준 배치 | 9-slice, 잘라내기, 키보드·게임패드 포커스 이동, 텍스트 입력 칸, 레이아웃 컨테이너가 없다 | [dev/usage/ui.md](../dev/usage/ui.md) |
-| 입력 | 키보드, 마우스, 게임패드 하나 | 액션 매핑, 키 재설정, 텍스트 입력이 없다 | [dev/usage/input.md](../dev/usage/input.md) |
+| 입력 | 키보드, 마우스, 게임패드 하나. 액션 매핑, 누르고 있기·짧게 누르기, 상황별 컨텍스트와 우선순위 | 실행 중 키 재설정, 텍스트 입력이 없다. 커서는 마우스 오른쪽 버튼을 누른 동안에만 숨기고 고정한다 | [dev/usage/input.md](../dev/usage/input.md) |
 | 프리팹 | Level에 경로로 배치, 실행 중 복사, 파일을 고치면 배치한 모든 Level에 반영 | 배치마다 루트의 Transform·부모·이름·활성만 바꿀 수 있다. 중첩 프리팹·프리팹 변형이 없다 | [dev/usage/prefabs.md](../dev/usage/prefabs.md) |
 | 저장 | World 전체를 슬롯에 저장하고 그 순간부터 이어서 불러오기 | 저장·불러오기 프레임은 잠깐 멈춘다. 프리팹을 고쳐도 전에 저장한 슬롯의 인스턴스는 그대로다 | [dev/usage/save-load.md](../dev/usage/save-load.md) |
 | 네트워크 | 없음(아무것에도 연결하지 않는 모듈만 있다) | — | [dev/usage/network.md](../dev/usage/network.md) |
@@ -185,7 +187,7 @@ Level·프리팹의 `type`에 쓰는 이름이다. 속성 이름과 뜻은 "문�
 | 입력 | 동작 |
 |---|---|
 | W A S D, E/Q, 마우스 오른쪽 버튼 + 움직이기, Shift | 카메라 이동, 위·아래, 둘러보기, 빠르게(게임패드도 된다) |
-| C, Space | 캐릭터 조작 켜고 끄기, 뛰기 |
+| C, Space(게임패드 A) | 캐릭터 조작 켜고 끄기, 뛰기 |
 | M, 오른쪽 위 버튼 | 배경음 끄기·켜기 |
 | G | 물체 많은 장면을 켜고 둘러본 뒤 돌아온다 |
 | I | 풀밭을 켜고 둘러본 뒤 돌아온다 |
@@ -202,6 +204,6 @@ Level·프리팹의 `type`에 쓰는 이름이다. 속성 이름과 뜻은 "문�
 - **스크립트:** 스크립트 언어가 없다. 규칙의 동작은 C++ 컴포넌트다.
 - **프리팹:** 배치별 속성 덮어쓰기(루트의 Transform·부모·이름·활성 말고), 중첩 프리팹, 프리팹 변형.
 - **AI:** 움직이는 장애물 피하기, 군중 시뮬레이션, 내비 메시 부분 갱신.
-- **UI·입력:** 9-slice, 스크롤·잘라내기, 포커스 이동, 텍스트 입력, 키 재설정.
+- **UI·입력:** 9-slice, 스크롤·잘라내기, 포커스 이동, 텍스트 입력, 실행 중 키 재설정.
 - **네트워크:** 연결하는 모듈.
 - **그래픽:** 그래픽 백엔드는 D3D12다. Vulkan 백엔드는 없다.

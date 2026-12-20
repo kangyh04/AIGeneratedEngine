@@ -16,7 +16,7 @@
 - **플러그인끼리 금지:** 플러그인은 서로 include하지 않는다.
 - **플러그인 → 엔진:** 플러그인은 엔진 헤더를 include한다.
 - **이어 주는 곳:** 엔진과 플러그인을 잇는 것은 `Plugin`과 `WorldPass` 두 확장점뿐이다.
-- **엔진에 남은 `Animation\`:** 키·곡선(`Keys.h`, `Curve.h`), 뼈대 클립 파일(`SkeletonClipFile`), JSON 읽기 보조(`JsonNode`)만 있다. 엔진의 스프라이트 시트·메시 변환과 플러그인의 클립·파티클 효과가 같이 쓰기 때문이다.
+- **엔진에 남은 `Animation\`:** 키·곡선(`Keys.h`, `Curve.h`), 뼈대 클립 파일(`SkeletonClipFile`), JSON 읽기 보조(`JsonNode`)만 있다. 엔진의 스프라이트 시트·메시 변환·입력 액션과 플러그인의 클립·파티클 효과가 같이 쓰기 때문이다.
 - **정적 lib 참조의 전이:** 정적 lib가 `ProjectReference`로 가리키는 lib는, 그 lib를 참조한 실행 파일의 링크 줄로 함께 넘어간다(`Microsoft.CppBuild.targets`의 `ResolvedLinkLib`·`GetResolvedLinkLibs`). 그래서 게임은 엔진만 참조해도 RHID3D12·miniaudio가 링크된다. 헤더만 있는 프로젝트를 lib처럼 참조하면 없는 `.lib`를 찾아 `LNK1104`로 실패한다.
 - **`/WHOLEARCHIVE`:** 링커는 정적 lib에서 참조되는 오브젝트만 가져온다. `CLASS()`의 리플렉션 등록은 정적 초기화이므로, 코드에서 타입을 직접 쓰지 않고 JSON의 타입 이름으로만 만드는 컴포넌트는 빠진다. 게임이 엔진·플러그인 lib마다 `/WHOLEARCHIVE:<이름>.lib`를 주어 모든 오브젝트를 넣는다. 경로 없는 이름으로도 MSBuild가 전체 경로로 넘긴 lib에 걸린다.
 
@@ -39,11 +39,12 @@
    - 예외는 여기서만 잡는다. `Error:` 로그 줄과 메시지 박스를 보이고 `EXIT_FAILURE`를 돌려준다.
 2. **`App` 생성자:**
    1. 명령줄로 모듈을 고른다(창보다 먼저라 잘못된 명령줄은 아무것도 띄우지 않고 끝난다).
-   2. 프리팹 모듈을 넣는다.
-   3. `createScene`을 부른다.
-   4. 창을 만든다.
-   5. 모듈을 다음 순서로 넣는다. 입력 → UI → 그래픽스 → 플러그인(`Game::plugins` 순서) → 물리 → 오디오.
-   - 그래픽스 모듈에는 플러그인의 `createWorldPass` 목록을 넘긴다.
+   2. 액션 파일(`Game::inputActions`)을 읽는다(창보다 먼저라 틀린 파일은 아무것도 띄우지 않고 끝난다).
+   3. 프리팹 모듈을 넣는다.
+   4. `createScene`을 부른다.
+   5. 창을 만든다.
+   6. 모듈을 다음 순서로 넣는다. 입력 → UI → 그래픽스 → 플러그인(`Game::plugins` 순서) → 물리 → 오디오.
+   - 입력 모듈에는 읽은 액션을, 그래픽스 모듈에는 플러그인의 `createWorldPass` 목록을 넘긴다.
 3. **모듈 콜백:** 같은 프레임 지점에서는 넣은 순서로 불린다. 예를 들어 TechDemo에서는 다음 순서다.
    - `Simulate`: UI → AI → 물리
    - `Animate`: 애니메이션 → 파티클 → 오디오

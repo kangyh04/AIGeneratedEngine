@@ -13,8 +13,8 @@ namespace CustomEngine
 	// to fall off, a step that the character climbs and a ledge that it does not, a platform that moves and turns, a box to push and
 	// a trigger that logs when something enters it; and on its left a long floor of repeating tiles, to watch mips and anisotropic
 	// filtering on. A capsule character stands on the course. C switches the camera between the free camera and the character, which
-	// then walks relative to the camera with the camera controls, jumps with Space and has the camera orbit it with the look controls.
-	// Returns the character, whose CharacterController is on c_characterLayer.
+	// then walks relative to the camera, jumps and has the camera orbit it with the actions of the context "Character" of
+	// Assets\Input\Actions.json. Returns the character, whose CharacterController is on c_characterLayer.
 	Scene::GameObject& CreateCharacterDemo(Scene::World& world, Scene::GameObject& camera);
 
 	// A layer of its own for the character, which the feet of the fox of the hill demo do not stand on (HillDemo.h).
@@ -44,8 +44,8 @@ namespace CustomEngine
 		STATE() bool m_controlled = false;
 	};
 
-	// Turns its game object around `target` with the look controls of the input module, looking at a point pivotHeight above the
-	// target from `distance` away. After physics, so that it sees where the target moved in this frame.
+	// Turns its game object around `target` with the input action "Look", looking at a point pivotHeight above the target from
+	// `distance` away. After physics, so that it sees where the target moved in this frame.
 	CLASS()
 	class OrbitCamera : public Scene::Component
 	{

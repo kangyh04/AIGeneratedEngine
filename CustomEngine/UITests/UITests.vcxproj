@@ -78,6 +78,7 @@
     <ClInclude Include="..\..\ThirdParty\stb_truetype\stb_truetype.h" />
     <ClInclude Include="..\FontConverter\FontConversion.h" />
     <ClInclude Include="..\Fonts\FontFile.h" />
+    <ClInclude Include="..\Input\InputActions.h" />
     <ClInclude Include="..\Input\InputModule.h" />
     <ClInclude Include="..\Input\Pointer.h" />
     <ClInclude Include="..\Json\Json.h" />
@@ -98,9 +99,12 @@
     <ClInclude Include="TestListener.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\Animation\JsonNode.cpp" />
     <ClCompile Include="..\FontConverter\FontConversion.cpp" />
     <ClCompile Include="..\Fonts\FontFile.cpp" />
     <ClCompile Include="..\Common\Log.cpp" />
+    <ClCompile Include="..\Input\InputActions.cpp" />
+    <ClCompile Include="..\Input\InputModule.cpp" />
     <ClCompile Include="..\Json\Json.cpp" />
     <ClCompile Include="..\Scene\AssetPath.cpp" />
     <ClCompile Include="..\Scene\Component.cpp" />

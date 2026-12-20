@@ -13,12 +13,14 @@ namespace Input
 		Math::Vector2 leftStick;	// x to the right and y up, with a length from 0 to 1 after the dead zone.
 		Math::Vector2 rightStick;
 		WORD buttons;				// XINPUT_GAMEPAD_* bits of the buttons that are down.
+		float leftTrigger;			// From 0 to 1 after the dead zone.
+		float rightTrigger;
 	};
 
 	// Circular dead zone: a stick closer to the center than deadZone reads as 0, and the rest of the way is stretched to 0 to 1.
 	Math::Vector2 ApplyDeadZone(SHORT x, SHORT y, SHORT deadZone);
 
-	// Applies the dead zones that Xinput.h recommends. The triggers are not read.
+	// Applies the dead zones that Xinput.h recommends.
 	GamepadState ReadGamepad(const XINPUT_STATE& state);
 
 	// Reads the first connected gamepad and keeps it until it is disconnected.

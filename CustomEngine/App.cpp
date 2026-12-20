@@ -1,11 +1,13 @@
 #include "pch.h"
 #include "App.h"
 
+#include "Animation\JsonNode.h"
 #include "Audio\AudioModule.h"
 #include "Common\Log.h"
 #include "Common\Win32Helper.h"
 #include "Modules\AppModule.h"
 #include "Physics\PhysicsModule.h"
+#include "Scene\AssetPath.h"
 #include "Scene\PrefabModule.h"
 #include "Scene\SaveModule.h"
 #include "Spatial\SpatialModule.h"
@@ -380,6 +382,12 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 		WideToUtf8(sampleCount.name), WideToUtf8(physics.name), WideToUtf8(broadPhase.name), WideToUtf8(audio.name));
 	const std::filesystem::path assetRoot = GetExecutableDirectory() / "Assets";
 	Log("Asset root {}", WideToUtf8(assetRoot.native()));
+	Input::ActionMap actions;
+	if (game.inputActions != nullptr)
+	{
+		actions = Input::LoadActionMap(Animation::ReadJsonFile(Scene::AssetFilePath(assetRoot, game.inputActions), "input action"),
+			std::format("Input action file {}", game.inputActions));
+	}
 	// Before the scene, which can copy game objects from prefabs.
 	m_world.AddModule(Scene::CreatePrefabModule(assetRoot));
 	game.createScene(m_world, assetRoot);
@@ -411,7 +419,7 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 		ThrowLastError();
 	}
 
-	m_world.AddModule(m_saveCheck ? CreateNullInputModule() : CreateWin32InputModule(m_window.get()));
+	m_world.AddModule(m_saveCheck ? CreateNullInputModule(std::move(actions)) : CreateWin32InputModule(m_window.get(), std::move(actions)));
 	// Before the physics module, so that what a click moves takes part in the steps of the same frame.
 	m_world.AddModule(UI::CreateUIModule(m_world));
 	std::vector<CreateWorldPassFunction> worldPasses;

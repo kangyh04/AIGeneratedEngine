@@ -3,6 +3,7 @@
 #include "CameraControls.h"
 #include "Gamepad.h"
 #include "InputState.h"
+#include "Key.h"
 
 namespace Input
 {
@@ -22,10 +23,16 @@ namespace Input
 		// need.
 		void HandleMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
 
-		// Polls the gamepad and maps the input of this frame to the camera.
-		CameraControls GetCameraControls(float elapsedSeconds);
+		// Polls the gamepad for this frame, with the seconds since the one before.
+		void PollGamepad(float elapsedSeconds);
+
+		// Maps the input of this frame to the camera.
+		CameraControls GetCameraControls(float elapsedSeconds) const;
 
 		bool WasKeyPressed(int key) const;
+
+		// What the mappings of the input actions read (Key.h).
+		float ReadKey(Key key) const;
 
 		// The cursor over the client area of the window that takes the messages, and the left button; nothing while the right
 		// button holds the cursor and when InputState::GetPointer gives nothing. Reads the size of the client area now: no window
@@ -40,7 +47,8 @@ namespace Input
 		void UnlockCursor() noexcept;
 
 		InputState m_state;
-		GamepadPoller m_gamepad{ XInputGetState };
+		GamepadPoller m_gamepadPoller{ XInputGetState };
+		GamepadState m_gamepad = {};	// In this frame.
 		HWND m_cursorWindow = nullptr;	// The window that holds the cursor, or nullptr if the cursor is free.
 		bool m_trackingLeave = false;	// Whether TrackMouseEvent will send WM_MOUSELEAVE.
 	};

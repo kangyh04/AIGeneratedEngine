@@ -8,7 +8,7 @@
 |---|---|---|
 | 키·곡선 | 엔진 `Animation\Keys.h`, `Curve.*` | step·linear·cubicspline 곡선 값 계산, 곡선 JSON 읽기·쓰기. 파티클 효과도 쓴다 |
 | 뼈대 클립 파일 | 엔진 `Animation\SkeletonClipFile.*` | 변환 도구가 쓰는 이진 뼈대 클립(`CECL`) 읽기·쓰기. 변환 도구와 플러그인이 함께 쓴다 |
-| JSON 보조 | 엔진 `Animation\JsonNode.*` | 위치를 담은 오류를 내는 JSON 읽기. 스프라이트 시트·플러그인 파일 형식이 함께 쓴다 |
+| JSON 보조 | 엔진 `Animation\JsonNode.*` | 위치를 담은 오류를 내는 JSON 읽기. 스프라이트 시트·입력 액션·플러그인 파일 형식이 함께 쓴다 |
 | 트랙 | `Plugins\Animation\Tracks.*`, `SpriteTrack.*` | 트랙 인터페이스(`Track`)와 종류 `transform`·`property`·`event`·`skeleton`·`sprite` |
 | 클립 | `Clip.*` | 트랙 묶음, 종류 이름 → 읽기 함수 등록표, JSON·이진 읽기와 JSON 쓰기 |
 | 컨트롤러 | `Controller.*` | 매개변수·레이어·상태·블렌드 트리·전이. 불러올 때 이름 참조를 모두 풀어 둔다 |

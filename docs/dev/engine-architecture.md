@@ -59,7 +59,7 @@ private:
 - Level 저장·불러오기는 `Scene::LevelFile`이 한다(UTF-8 JSON 텍스트를 담은 바이트 배열과 파일). JSON 읽기·쓰기는 `Json\`의 자체 구현이다(RFC 8259, 주석·중복 키 거부, 맨 앞 BOM 무시, 크기·중첩 깊이 상한은 `Json.h`가 정본). 같은 값을 담은 바이너리도 같은 함수로 읽으며, Release 빌드가 JSON 에셋을 그렇게 바꾼다([internals/json.md](internals/json.md)). 불러온 Level은 World에 새로 올라가고, 그 게임오브젝트는 다음 프레임부터 `Start`·`Update`를 받는다. 불러오다 실패하면 World는 그대로다. Level은 프리팹을 경로로 배치할 수 있다([usage/prefabs.md](usage/prefabs.md)).
 - 게임 세이브는 Level 파일이 아니다. 실행 중 상태까지 담은 World 전체를 `Scene::SaveModule`이 슬롯에 저장하고 불러온다([usage/save-load.md](usage/save-load.md)).
 - 그래픽스 모듈이 그래픽 디바이스를 다시 만들어도 World는 그대로다. 컴포넌트는 그래픽 자원을 갖지 않고, 메시의 GPU 자원은 렌더러가 갖는다.
-- 한 프레임에 World는 모듈의 `BeginFrame`, 기다리는 `Start`, 틱 그룹 순서의 `Update`(`PrePhysics`와 `DuringPhysics` 사이에 모듈의 `Simulate`, `DuringPhysics`와 `PostPhysics` 사이에 모듈의 `Animate`), 프레임 끝의 삭제, 모듈의 `EndUpdate`, `Render`, `EndFrame`을 차례로 부른다.
+- 한 프레임에 World는 모듈의 `BeginFrame`과 `BeginUpdate`, 기다리는 `Start`, 틱 그룹 순서의 `Update`(`PrePhysics`와 `DuringPhysics` 사이에 모듈의 `Simulate`, `DuringPhysics`와 `PostPhysics` 사이에 모듈의 `Animate`), 프레임 끝의 삭제, 모듈의 `EndUpdate`, `Render`, `EndFrame`을 차례로 부른다.
 
 **틱 그룹.** Unreal의 틱 그룹처럼, 컴포넌트마다 속한 그룹이 있고 World는 그룹 순서대로 `Update`를 부른다.
 
@@ -80,7 +80,7 @@ private:
 
 - World가 모듈을 소유한다. 앱이 `AddModule`로 넣고, `Update` 중에는 넣을 수 없다. 모듈은 넣은 반대 순서로, Level보다 나중에 없어진다. 그래서 World가 없어질 때 컴포넌트의 `OnDestroy`도 모듈을 쓸 수 있다.
 - 컴포넌트는 `GetGameObject().GetLevel().GetWorld().GetModule<T>()`로 모듈을 찾고, 구현이 아니라 추상 클래스(`Input::InputModule` 등)로 쓴다. World에 없는 모듈을 찾으면 예외를 던진다.
-- 프레임 지점: `BeginFrame`은 프레임 시간을 읽기 전이라 GPU를 기다릴 수 있다. `EndUpdate`는 갱신과 삭제 뒤다(입력이 이번 프레임의 누름을 지운다). `Render`는 삭제 뒤라서 삭제된 객체를 그리지 않는다. `EndFrame`은 프레임이 끝난 뒤라 World를 통째로 바꿀 수 있다(저장 모듈이 저장하고 불러온다). `Simulate`는 `PrePhysics` 그룹 뒤에 프레임 시간을 받는다(UI 모듈이 클릭을 처리하고, AI 모듈이 행동 트리를 돌리고 에이전트를 옮기며, 물리 모듈이 고정 간격 스텝을 돈다). 같은 지점의 모듈은 넣은 순서로 불린다. `Animate`는 `DuringPhysics` 그룹 뒤에 프레임 시간을 받는다(애니메이션 모듈이 클립 시간을 옮기고 자세를 쓴 뒤 이벤트를 보낸다). 쓰는 모듈이 없는 지점은 만들지 않는다.
+- 프레임 지점: `BeginFrame`은 프레임 시간을 읽기 전이라 GPU를 기다릴 수 있다. `BeginUpdate`는 프레임 시간을 읽은 뒤, `Start`와 `Update` 전이다(입력 모듈이 게임패드를 읽고 그 프레임의 액션을 정한다). `EndUpdate`는 갱신과 삭제 뒤다(입력이 이번 프레임의 누름을 지운다). `Render`는 삭제 뒤라서 삭제된 객체를 그리지 않는다. `EndFrame`은 프레임이 끝난 뒤라 World를 통째로 바꿀 수 있다(저장 모듈이 저장하고 불러온다). `Simulate`는 `PrePhysics` 그룹 뒤에 프레임 시간을 받는다(UI 모듈이 클릭을 처리하고, AI 모듈이 행동 트리를 돌리고 에이전트를 옮기며, 물리 모듈이 고정 간격 스텝을 돈다). 같은 지점의 모듈은 넣은 순서로 불린다. `Animate`는 `DuringPhysics` 그룹 뒤에 프레임 시간을 받는다(애니메이션 모듈이 클립 시간을 옮기고 자세를 쓴 뒤 이벤트를 보낸다). 쓰는 모듈이 없는 지점은 만들지 않는다.
 - 모듈은 자기 자원을 직접 가진다. 그래픽스 모듈이 디바이스·스왑체인·렌더러와 디바이스 재생성을, 입력 모듈이 입력 시스템을 가진다. 두 번째 World가 그릴 때 디바이스를 공유하는 방법과 입력 포커스는 그때 정한다.
 - 플랫폼에 기대는 구현은 앱에(`Modules\`), 플랫폼과 무관한 구현은 자기 폴더(`Physics\`)에 두고 시험 프로젝트가 같은 소스를 컴파일한다. 구현마다 이름으로 고르는 생성 함수가 하나 있다. 창이 필요한 모듈은 앱 쪽 인터페이스 `AppModule`도 상속해 창 메시지와 정상 종료 때의 `Shutdown`을 받는다. `Scene\` 코어는 Win32를 모른다.
 - 그래픽스 모듈은 명령줄 `-graphics=<이름>`, 물리 모듈은 `-physics=<이름>`, 물리의 넓은 단계는 `-broadphase=<이름>`, 오디오 모듈은 `-audio=<이름>`으로 고른다. 이름과 기본값은 `App.cpp`의 `c_graphicsModules`·`c_physicsModules`·`c_broadPhases`·`c_audioModules`가 정본이다. 모르는 이름이거나 같은 옵션이 두 번이면 오류를 보이고 끝내며, 다른 모듈로 바꿔 실행하지 않는다.

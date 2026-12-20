@@ -79,7 +79,8 @@ namespace
 		Particles::c_plugin,
 		Network::c_plugin,
 	};
-	constexpr Game c_game = { .windowTitle = c_windowTitle, .createScene = CreateScene, .plugins = c_plugins };
+	constexpr Game c_game = { .windowTitle = c_windowTitle, .createScene = CreateScene, .plugins = c_plugins,
+		.inputActions = "Input/Actions.json" };
 }
 
 int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ LPWSTR, _In_ int showCommand)

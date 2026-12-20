@@ -83,14 +83,24 @@ namespace Input
 		}
 	}
 
-	CameraControls InputSystem::GetCameraControls(float elapsedSeconds)
+	void InputSystem::PollGamepad(float elapsedSeconds)
 	{
-		return ReadCameraControls(m_state, m_gamepad.Poll(elapsedSeconds), elapsedSeconds);
+		m_gamepad = m_gamepadPoller.Poll(elapsedSeconds);
+	}
+
+	CameraControls InputSystem::GetCameraControls(float elapsedSeconds) const
+	{
+		return ReadCameraControls(m_state, m_gamepad, elapsedSeconds);
 	}
 
 	bool InputSystem::WasKeyPressed(int key) const
 	{
 		return m_state.WasPressed(key);
+	}
+
+	float InputSystem::ReadKey(Key key) const
+	{
+		return Input::ReadKey(key, m_state, m_gamepad);
 	}
 
 	std::optional<Pointer> InputSystem::GetPointer(HWND window) const

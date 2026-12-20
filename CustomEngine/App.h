@@ -22,6 +22,7 @@ namespace CustomEngine
 		const wchar_t* windowTitle;
 		CreateSceneFunction createScene;
 		std::span<const Plugin> plugins;	// In the order of their modules and passes.
+		const char* inputActions;	// The asset path of the action file (Input\InputActions.h), or nullptr for a game without actions.
 	};
 
 	// All of the wWinMain of a game: checks that the CPU and the operating system support AVX2 and FMA before any code compiled for

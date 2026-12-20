@@ -128,7 +128,7 @@ void PlayerSounds::OnControllerColliderHit(const Physics::ControllerColliderHit&
 `TechDemo\CharacterDemo.cpp`가 시작 카메라 뒤쪽 별도 Level에 코스를 만든다.
 
 - **시작과 전환:** 자유 카메라로 시작한다. `C`로 캐릭터 조작과 자유 카메라를 바꾼다. 바꿀 때 `FreeCameraController`와 `OrbitCamera`를 서로 바꿔 붙인다.
-- **조작:** 카메라 조작(WASD·왼쪽 스틱)으로 카메라 기준 수평 이동을 하고, Space로 뛴다. 둘러보기 조작은 캐릭터 주위로 카메라를 돌린다.
+- **조작:** 입력 액션(`Assets\Input\Actions.json`의 컨텍스트 `Character`)을 읽는다([usage/input.md](input.md)). `Move`(WASD·왼쪽 스틱)는 카메라 기준 수평 이동, `Jump`(Space·게임패드 A)는 점프, `Look`(오른쪽 버튼을 누른 채 마우스·오른쪽 스틱)은 캐릭터 주위로 카메라 돌리기다.
 - **코스**(크기·각도는 `CharacterDemo.cpp` 앞부분 상수):
   - 오를 수 있는 경사와 경사 한도보다 가파른 경사
   - 계단 높이 이하의 계단과 그보다 높은 턱

@@ -54,10 +54,10 @@ namespace Scene
 		// Until then its game objects stay valid but their components get no Start or Update.
 		void RemoveLevel(Level& level);
 
-		// One frame: BeginFrame of the modules, Start of the components that wait for it, Update by tick group with Simulate of the
-		// modules between the PrePhysics and the DuringPhysics group and Animate between the DuringPhysics and the PostPhysics
-		// group, the deletes of what was destroyed, then EndUpdate and Render of the modules, and once the frame is over EndFrame of
-		// the modules. Not reentrant: a component or a module cannot call it.
+		// One frame: BeginFrame and BeginUpdate of the modules, Start of the components that wait for it, Update by tick group with
+		// Simulate of the modules between the PrePhysics and the DuringPhysics group and Animate between the DuringPhysics and the
+		// PostPhysics group, the deletes of what was destroyed, then EndUpdate and Render of the modules, and once the frame is over
+		// EndFrame of the modules. Not reentrant: a component or a module cannot call it.
 		void Update(float deltaSeconds)
 		{
 			Update([deltaSeconds] { return deltaSeconds; });

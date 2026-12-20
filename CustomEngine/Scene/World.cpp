@@ -83,6 +83,11 @@ namespace Scene
 
 	void World::FinishFrame(float deltaSeconds)
 	{
+		for (const std::unique_ptr<Module>& module : m_modules)
+		{
+			module->BeginUpdate(deltaSeconds);
+		}
+
 		// Checked at each call, because the components that ran before can deactivate or destroy the next ones.
 		for (Component* component : m_starting)
 		{

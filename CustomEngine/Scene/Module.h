@@ -23,6 +23,9 @@ namespace Scene
 		// First in a frame, before the time of the frame is read, so it can wait (for the GPU, for instance).
 		virtual void BeginFrame() {}
 
+		// Before the starts and the updates of the frame, with its time.
+		virtual void BeginUpdate([[maybe_unused]] float deltaSeconds) {}
+
 		// After the updates of the PrePhysics group and before those of DuringPhysics, with the time of the frame.
 		virtual void Simulate([[maybe_unused]] float deltaSeconds) {}
 

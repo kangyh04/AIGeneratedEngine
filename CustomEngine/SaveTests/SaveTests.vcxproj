@@ -81,6 +81,8 @@
     <ClInclude Include="..\Plugins\AI\NavAgent.h" />
     <ClInclude Include="..\Plugins\AI\NavigationLeaves.h" />
     <ClInclude Include="..\Plugins\AI\Sight.h" />
+    <ClInclude Include="..\Input\InputActions.h" />
+    <ClInclude Include="..\Input\InputModule.h" />
     <ClInclude Include="..\Json\Json.h" />
     <ClInclude Include="..\Math\Vector.h" />
     <ClInclude Include="..\Plugins\AI\NavMesh.h" />
@@ -149,6 +151,8 @@
     <ClCompile Include="..\Plugins\AI\NavigationLeaves.cpp" />
     <ClCompile Include="..\Plugins\AI\Sight.cpp" />
     <ClCompile Include="..\Common\Log.cpp" />
+    <ClCompile Include="..\Input\InputActions.cpp" />
+    <ClCompile Include="..\Input\InputModule.cpp" />
     <ClCompile Include="..\Json\Json.cpp" />
     <ClCompile Include="..\Plugins\AI\NavMesh.cpp" />
     <ClCompile Include="..\Plugins\AI\NavMeshQuery.cpp" />

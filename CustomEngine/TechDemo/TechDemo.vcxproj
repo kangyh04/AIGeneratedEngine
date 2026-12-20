@@ -182,6 +182,7 @@
     <JsonSource Include="Assets\Animations\Shake.json" />
     <JsonSource Include="Assets\Animations\Sway.json" />
     <JsonSource Include="Assets\Animations\SwayWide.json" />
+    <JsonSource Include="Assets\Input\Actions.json" />
     <JsonSource Include="Assets\Levels\Campfire.json" />
     <JsonSource Include="Assets\Levels\Meadow.json" />
     <JsonSource Include="Assets\Particles\Debris.json" />

@@ -12,10 +12,17 @@ namespace CustomEngine
 		{
 		public:
 			// The window must outlive the module.
-			explicit Win32Input(HWND window) :
+			Win32Input(HWND window, Input::ActionMap actions) :
+				InputModule(std::move(actions)),
 				m_window(window)
 			{
 				Input::RegisterRawMouse(window);
+			}
+
+			void BeginUpdate(float deltaSeconds) override
+			{
+				m_input.PollGamepad(deltaSeconds);
+				GetActions().Update(deltaSeconds, [this](Input::Key key) { return m_input.ReadKey(key); });
 			}
 
 			Input::CameraControls GetCameraControls(float elapsedSeconds) override
@@ -52,8 +59,8 @@ namespace CustomEngine
 		};
 	}
 
-	std::unique_ptr<Scene::Module> CreateWin32InputModule(HWND window)
+	std::unique_ptr<Scene::Module> CreateWin32InputModule(HWND window, Input::ActionMap actions)
 	{
-		return std::make_unique<Win32Input>(window);
+		return std::make_unique<Win32Input>(window, std::move(actions));
 	}
 }

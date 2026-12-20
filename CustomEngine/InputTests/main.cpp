@@ -1,10 +1,12 @@
-// Tests the keyboard and mouse state, the pointer for UI, the gamepad dead zone and polling, how input maps to camera controls,
-// and how the camera turns and moves and finds its angles from a rotation. Prints every failed check and returns 1 if there is one.
+// Tests the keyboard and mouse state, the pointer for UI, the gamepad dead zones and polling, how input maps to camera controls and
+// to the actions of an action file, and how the camera turns and moves and finds its angles from a rotation. Prints every failed
+// check and returns 1 if there is one.
 
 #include "pch.h"
 
 #include "Input\CameraControls.h"
 #include "Input\Gamepad.h"
+#include "Input\InputActions.h"
 #include "Input\InputState.h"
 #include "Scene\CameraController.h"
 
@@ -15,6 +17,9 @@
 #include <initializer_list>
 #include <optional>
 #include <random>
+#include <span>
+#include <string_view>
+#include <utility>
 
 namespace
 {
@@ -404,6 +409,19 @@ namespace
 		CheckVector("the right stick all the way right", pushed.rightStick, { 1.0f, 0.0f }, c_tolerance);
 	}
 
+	void TestTriggers()
+	{
+		XINPUT_STATE state = {};
+		Input::GamepadState gamepad = Input::ReadGamepad(state);
+		Check(gamepad.leftTrigger == 0.0f && gamepad.rightTrigger == 0.0f, "triggers that are let go read 0");
+		state.Gamepad.bLeftTrigger = XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
+		state.Gamepad.bRightTrigger = 255;
+		gamepad = Input::ReadGamepad(state);
+		Check(gamepad.leftTrigger == 0.0f && gamepad.rightTrigger == 1.0f, "a trigger reads 0 at the edge of its dead zone and 1 all the way");
+		state.Gamepad.bLeftTrigger = XINPUT_GAMEPAD_TRIGGER_THRESHOLD + 45;
+		CheckNear("a trigger a fifth past its dead zone", Input::ReadGamepad(state).leftTrigger, 0.2, c_tolerance);
+	}
+
 	// What the replacement of XInputGetState returns for each slot, and how often each slot was asked.
 	std::array<DWORD, XUSER_MAX_COUNT> g_slotResults;
 	std::array<int, XUSER_MAX_COUNT> g_slotCalls;
@@ -573,6 +591,360 @@ namespace
 		inactive.OnMessage(WM_ACTIVATEAPP, TRUE);
 		const Input::CameraControls activeAgain = Input::ReadCameraControls(inactive, gamepad, c_seconds);
 		Check(activeAgain.look.x > 0.0f && activeAgain.fast, "the gamepad counts again when the app is active again");
+	}
+
+	// ---------------------------------------------------------------------------------------- Input actions
+
+	using Input::Key;
+
+	constexpr Key c_w = static_cast<Key>('W');
+	constexpr Key c_s = static_cast<Key>('S');
+	constexpr Key c_space = static_cast<Key>(VK_SPACE);
+
+	constexpr float c_actionFrameSeconds = 0.25f;
+
+	Input::ActionMap LoadActions(std::string_view text)
+	{
+		return Input::LoadActionMap(std::as_bytes(std::span(text)), "the test file");
+	}
+
+	// The action file with these elements in its arrays.
+	std::string MakeActionFile(std::string_view actions, std::string_view contexts)
+	{
+		return std::format(R"({{ "format": "CustomEngine.InputActions", "version": 1, "actions": [{}], "contexts": [{}] }})", actions, contexts);
+	}
+
+	// One frame in which these keys read these values and the others read 0.
+	void RunFrame(Input::InputActions& actions, std::initializer_list<std::pair<Key, float>> keys = {}, float seconds = c_actionFrameSeconds)
+	{
+		actions.Update(seconds, [keys](Key key)
+			{
+				const auto found = std::ranges::find(keys, key, &std::pair<Key, float>::first);
+				return found != keys.end() ? found->second : 0.0f;
+			});
+	}
+
+	// The events of the action in this frame: S(tarted), T(riggered), C(ompleted) and (canceled) X, or - for none.
+	std::string Events(const Input::ActionState& state)
+	{
+		std::string events;
+		events += state.started ? "S" : "";
+		events += state.triggered ? "T" : "";
+		events += state.completed ? "C" : "";
+		events += state.canceled ? "X" : "";
+		return events.empty() ? "-" : events;
+	}
+
+	void TestActionTriggers()
+	{
+		// One character for each frame: whether the key is down.
+		struct Case
+		{
+			const char* name;
+			const char* trigger;
+			const char* frames;
+			const char* events;
+		};
+		const Case cases[] =
+		{
+			{ "down by default", "", "0110", "- ST T C" },
+			{ "down", R"(, "trigger": "down")", "0110", "- ST T C" },
+			{ "pressed", R"(, "trigger": "pressed")", "011010", "- ST - C ST C" },
+			{ "released", R"(, "trigger": "released")", "0110", "- S - TC" },
+			{ "hold", R"(, "trigger": "hold", "seconds": 0.5)", "1111101", "S - T - - C S" },
+			{ "hold let go early", R"(, "trigger": "hold", "seconds": 0.5)", "110", "S - X" },
+			{ "hold let go when its time is over", R"(, "trigger": "hold", "seconds": 0.5)", "1100", "S - X -" },
+			{ "tap", R"(, "trigger": "tap", "seconds": 0.25)", "100", "S TC -" },
+			{ "tap held too long", R"(, "trigger": "tap", "seconds": 0.25)", "110", "S - X" },
+		};
+		for (const Case& test : cases)
+		{
+			Input::InputActions actions(LoadActions(MakeActionFile(std::format(R"({{ "name": "Act"{} }})", test.trigger),
+				R"({ "name": "Play", "mappings": [{ "action": "Act", "key": "W" }] })")));
+			actions.AddContext("Play", 0);
+			std::string events;
+			for (const char down : std::string_view(test.frames))
+			{
+				RunFrame(actions, { { c_w, down == '1' ? 1.0f : 0.0f } });
+				events += (events.empty() ? "" : " ") + Events(actions.Get("Act"));
+			}
+			Check(events == test.events, std::format("{}: the events are \"{}\" instead of \"{}\"", test.name, events, test.events));
+		}
+	}
+
+	void TestActionOfTwoKeys()
+	{
+		Input::InputActions actions(LoadActions(MakeActionFile(
+			R"({ "name": "Held" }, { "name": "Pressed", "trigger": "pressed" }, { "name": "Released", "trigger": "released" })",
+			R"({ "name": "Play", "mappings": [
+				{ "action": "Held", "key": "W" }, { "action": "Held", "key": "S" },
+				{ "action": "Pressed", "key": "W" }, { "action": "Pressed", "key": "S" },
+				{ "action": "Released", "key": "W" }, { "action": "Released", "key": "S" }] })")));
+		actions.AddContext("Play", 0);
+
+		RunFrame(actions, { { c_w, 1.0f } });
+		Check(actions.Get("Held").started && actions.Get("Held").seconds == 0.0f, "the first key starts the action");
+		RunFrame(actions, { { c_w, 1.0f }, { c_s, 1.0f } });
+		Check(Events(actions.Get("Held")) == "T" && Events(actions.Get("Pressed")) == "T",
+			"the second key does not start the action again, but is pressed");
+		RunFrame(actions, { { c_s, 1.0f } });
+		Check(Events(actions.Get("Held")) == "T" && Events(actions.Get("Released")) == "-", "the action goes on while one of its keys is down");
+		Check(actions.Get("Held").seconds == 2.0f * c_actionFrameSeconds, "the seconds of an action count from its start");
+		RunFrame(actions);
+		Check(Events(actions.Get("Held")) == "C" && Events(actions.Get("Released")) == "TC", "the action ends when all of its keys are up");
+		Check(actions.Get("Held").seconds == 3.0f * c_actionFrameSeconds, "an action that ends still has its seconds");
+		RunFrame(actions);
+		Check(actions.Get("Held").seconds == 0.0f, "an action at rest has no seconds");
+	}
+
+	void TestActionValues()
+	{
+		Input::InputActions actions(LoadActions(MakeActionFile(
+			R"({ "name": "Move", "maxLength": 1 }, { "name": "Look" }, { "name": "Climb" })",
+			R"({ "name": "Play", "mappings": [
+				{ "action": "Move", "key": "D" }, { "action": "Move", "key": "A", "scale": -1 },
+				{ "action": "Move", "key": "W", "axis": "y" }, { "action": "Move", "key": "GamepadLeftX" },
+				{ "action": "Look", "key": "MouseX", "scale": 0.5, "while": "MouseRight" },
+				{ "action": "Look", "key": "GamepadRightY", "axis": "y", "scale": 2, "perSecond": true },
+				{ "action": "Climb", "key": "E", "axis": "z", "scale": 3 }] })")));
+		actions.AddContext("Play", 0);
+		constexpr Key c_a = static_cast<Key>('A');
+		constexpr Key c_d = static_cast<Key>('D');
+		constexpr Key c_e = static_cast<Key>('E');
+		constexpr Key c_right = static_cast<Key>(VK_RBUTTON);
+		const float diagonal = std::sqrt(0.5f);
+
+		RunFrame(actions, { { c_w, 1.0f } });
+		CheckVector("the value of a key on y", actions.Get("Move").value, { 0.0f, 1.0f, 0.0f }, 0.0);
+		RunFrame(actions, { { c_w, 1.0f }, { c_d, 1.0f } });
+		CheckVector("the value of two keys, cut to the length", actions.Get("Move").value, { diagonal, diagonal, 0.0f }, c_tolerance);
+		RunFrame(actions, { { Key::GamepadLeftX, 0.25f } });
+		CheckVector("the value of an axis below the length", actions.Get("Move").value, { 0.25f, 0.0f, 0.0f }, 0.0);
+		RunFrame(actions, { { c_a, 1.0f }, { c_d, 1.0f } });
+		CheckVector("the value of opposite keys", actions.Get("Move").value, {}, 0.0);
+		Check(actions.Get("Move").triggered, "an action goes on while opposite keys are down");
+		RunFrame(actions);
+		CheckVector("the value at rest", actions.Get("Move").value, {}, 0.0);
+
+		RunFrame(actions, { { c_e, 1.0f } });
+		CheckVector("the value of a scaled key on z without a length", actions.Get("Climb").value, { 0.0f, 0.0f, 3.0f }, 0.0);
+
+		RunFrame(actions, { { Key::MouseX, -8.0f } });
+		Check(Events(actions.Get("Look")) == "-", "a mapping does not count while the key of its \"while\" is up");
+		RunFrame(actions, { { Key::MouseX, -8.0f }, { c_right, 1.0f } });
+		CheckVector("the value while the key of \"while\" is down", actions.Get("Look").value, { -4.0f, 0.0f, 0.0f }, 0.0);
+		RunFrame(actions, { { Key::MouseX, -8.0f }, { c_right, 1.0f } }, 2.0f * c_actionFrameSeconds);
+		CheckVector("the value of the mouse in a longer frame", actions.Get("Look").value, { -4.0f, 0.0f, 0.0f }, 0.0);
+		RunFrame(actions, { { Key::GamepadRightY, 1.0f } });
+		CheckVector("the value per second", actions.Get("Look").value, { 0.0f, 2.0f * c_actionFrameSeconds, 0.0f }, 0.0);
+		RunFrame(actions, { { Key::GamepadRightY, 1.0f } }, 2.0f * c_actionFrameSeconds);
+		CheckVector("the value per second in a longer frame", actions.Get("Look").value, { 0.0f, 4.0f * c_actionFrameSeconds, 0.0f }, 0.0);
+	}
+
+	// Walking and driving share the keys of Move and differ in those of Space; the menu takes W from both.
+	Input::InputActions MakeContexts()
+	{
+		return Input::InputActions(LoadActions(MakeActionFile(
+			R"({ "name": "Move" }, { "name": "Jump", "trigger": "pressed" }, { "name": "Brake" }, { "name": "Charge", "trigger": "released" },
+				{ "name": "Select", "trigger": "pressed" })",
+			R"({ "name": "Walking", "mappings": [{ "action": "Move", "key": "W" }, { "action": "Jump", "key": "Space" },
+					{ "action": "Charge", "key": "S" }] },
+				{ "name": "Driving", "mappings": [{ "action": "Move", "key": "W", "scale": 5 }, { "action": "Brake", "key": "Space" }] },
+				{ "name": "Menu", "mappings": [{ "action": "Select", "key": "W" }] })")));
+	}
+
+	void TestContexts()
+	{
+		{
+			Input::InputActions actions = MakeContexts();
+			RunFrame(actions, { { c_w, 1.0f }, { c_space, 1.0f } });
+			Check(Events(actions.Get("Move")) == "-" && Events(actions.Get("Jump")) == "-", "no context is active at the start");
+			actions.AddContext("Walking", 0);
+			Check(Events(actions.Get("Move")) == "-", "a context does not change the actions of the frame in which it comes on");
+			RunFrame(actions, { { c_w, 1.0f }, { c_space, 1.0f } });
+			Check(Events(actions.Get("Move")) == "ST", "a key that is held when its context comes on counts as down");
+			Check(Events(actions.Get("Jump")) == "-", "a key that is held when its context comes on is not pressed");
+			RunFrame(actions, { { c_w, 1.0f } });
+			Check(Events(actions.Get("Jump")) == "-", "and it does not end anything when it goes up");
+			RunFrame(actions, { { c_w, 1.0f }, { c_space, 1.0f } });
+			Check(Events(actions.Get("Jump")) == "ST", "it is pressed the next time that it goes down");
+		}
+		{
+			Input::InputActions actions = MakeContexts();
+			actions.AddContext("Walking", 0);
+			RunFrame(actions, { { c_w, 1.0f }, { c_s, 1.0f } });
+			actions.RemoveContext("Walking");
+			Check(actions.Get("Move").triggered, "a context that goes off leaves the actions of the frame as they are");
+			RunFrame(actions, { { c_w, 1.0f }, { c_s, 1.0f } });
+			Check(Events(actions.Get("Move")) == "C" && actions.Get("Move").value.x == 0.0f, "an action ends when its context goes off");
+			Check(Events(actions.Get("Charge")) == "X", "an action for a release is canceled when its context goes off");
+			RunFrame(actions, { { c_w, 1.0f }, { c_s, 1.0f } });
+			Check(Events(actions.Get("Move")) == "-" && Events(actions.Get("Charge")) == "-", "it rests after that");
+
+			// Even if the key goes up in the frame in which the context is gone.
+			actions.AddContext("Walking", 0);
+			RunFrame(actions);
+			RunFrame(actions, { { c_s, 1.0f } });
+			actions.RemoveContext("Walking");
+			RunFrame(actions);
+			Check(Events(actions.Get("Charge")) == "X", "an action does not see a release without its context");
+		}
+		{
+			Input::InputActions actions = MakeContexts();
+			actions.AddContext("Walking", 0);
+			RunFrame(actions, { { c_w, 1.0f }, { c_space, 1.0f } });
+			actions.RemoveContext("Walking");
+			actions.AddContext("Driving", 0);
+			RunFrame(actions, { { c_w, 1.0f }, { c_space, 1.0f } });
+			Check(Events(actions.Get("Move")) == "T" && actions.Get("Move").value.x == 5.0f,
+				"an action goes on when another context maps its key in the next frame");
+			Check(Events(actions.Get("Jump")) == "C" && Events(actions.Get("Brake")) == "ST", "a key goes over to the action of the new context");
+		}
+		{
+			Input::InputActions actions = MakeContexts();
+			actions.AddContext("Walking", 0);
+			actions.AddContext("Menu", 1);
+			RunFrame(actions, { { c_w, 1.0f }, { c_space, 1.0f } });
+			Check(Events(actions.Get("Select")) == "ST" && Events(actions.Get("Move")) == "-",
+				"a key goes only to the context of the highest priority that maps it");
+			Check(Events(actions.Get("Jump")) == "ST", "a key that the higher context does not map goes to the lower one");
+			actions.AddContext("Menu", -1);
+			RunFrame(actions, { { c_w, 1.0f } });
+			Check(Events(actions.Get("Select")) == "C" && Events(actions.Get("Move")) == "ST", "adding an active context changes its priority");
+			actions.AddContext("Menu", 0);
+			RunFrame(actions);
+			RunFrame(actions, { { c_w, 1.0f } });
+			Check(Events(actions.Get("Select")) == "ST" && Events(actions.Get("Move")) == "ST", "contexts of the same priority share a key");
+		}
+
+		Input::InputActions actions = MakeContexts();
+		CheckThrows<std::logic_error>([&] { static_cast<void>(actions.Get("move")); }, "an action that the file does not have throws");
+		CheckThrows<std::logic_error>([&] { actions.AddContext("Swimming", 0); }, "adding a context that the file does not have throws");
+		CheckThrows<std::logic_error>([&] { actions.RemoveContext("Swimming"); }, "removing a context that the file does not have throws");
+		CheckThrows<std::logic_error>([] { static_cast<void>(Input::InputActions().Get("Move")); }, "a game without an action file has no action");
+	}
+
+	void TestReadKey()
+	{
+		constexpr Input::GamepadState c_noGamepad = {};
+		Input::InputState input = HoldKeys({ 'W' });
+		Check(Input::ReadKey(c_w, input, c_noGamepad) == 1.0f && Input::ReadKey(c_s, input, c_noGamepad) == 0.0f, "a key reads 1 while it is down");
+		input.OnMessage(WM_KEYDOWN, 'S');
+		input.OnMessage(WM_KEYUP, 'S');
+		Check(Input::ReadKey(c_s, input, c_noGamepad) == 1.0f, "a key that goes down and up within a frame reads 1 in it");
+		input.EndFrame();
+		Check(Input::ReadKey(c_s, input, c_noGamepad) == 0.0f, "and 0 in the next one");
+
+		RAWMOUSE mouse = {};
+		mouse.lLastX = 7;
+		mouse.lLastY = 3;
+		input.OnRawMouse(mouse);
+		input.OnMessage(WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(-2 * WHEEL_DELTA)));
+		Check(Input::ReadKey(Key::MouseX, input, c_noGamepad) == 7.0f && Input::ReadKey(Key::MouseY, input, c_noGamepad) == -3.0f,
+			"the mouse reads its counts, up as more");
+		Check(Input::ReadKey(Key::MouseWheel, input, c_noGamepad) == -2.0f, "the wheel reads its notches");
+
+		const Input::GamepadState gamepad = { { 0.1f, 0.2f }, { 0.3f, 0.4f }, XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_Y, 0.5f, 0.6f };
+		const std::pair<Key, float> axes[] = { { Key::GamepadLeftX, 0.1f }, { Key::GamepadLeftY, 0.2f }, { Key::GamepadRightX, 0.3f },
+			{ Key::GamepadRightY, 0.4f }, { Key::GamepadLT, 0.5f }, { Key::GamepadRT, 0.6f } };
+		for (const auto& [axis, value] : axes)
+		{
+			Check(Input::ReadKey(axis, input, gamepad) == value, std::format("the gamepad axis {} reads {}", static_cast<int>(axis), value));
+		}
+		input.OnMessage(WM_ACTIVATEAPP, FALSE);
+		for (const auto& [axis, value] : axes)
+		{
+			Check(Input::ReadKey(axis, input, gamepad) == 0.0f, std::format("the gamepad axis {} reads 0 while another app is active",
+				static_cast<int>(axis)));
+		}
+	}
+
+	// The key of each name of an action file reads what the player does, for one name of each kind and the ends of the ranges.
+	void TestKeyNames()
+	{
+		struct Case
+		{
+			const char* name;
+			int code;		// The virtual-key code, or 0 for a button of the gamepad.
+			WORD button;
+		};
+		const Case cases[] =
+		{
+			{ "A", 'A', 0 }, { "Z", 'Z', 0 }, { "0", '0', 0 }, { "9", '9', 0 }, { "Space", VK_SPACE, 0 }, { "Escape", VK_ESCAPE, 0 },
+			{ "Ctrl", VK_CONTROL, 0 }, { "PageDown", VK_NEXT, 0 }, { "F1", VK_F1, 0 }, { "F12", VK_F12, 0 }, { "MouseForward", VK_XBUTTON2, 0 },
+			{ "GamepadUp", 0, XINPUT_GAMEPAD_DPAD_UP }, { "GamepadLB", 0, XINPUT_GAMEPAD_LEFT_SHOULDER }, { "GamepadY", 0, XINPUT_GAMEPAD_Y },
+		};
+		for (const Case& test : cases)
+		{
+			Input::InputActions actions(LoadActions(MakeActionFile(R"({ "name": "Act" })",
+				std::format(R"({{ "name": "Play", "mappings": [{{ "action": "Act", "key": "{}" }}] }})", test.name))));
+			actions.AddContext("Play", 0);
+			const auto isDown = [&](const Input::InputState& input, const Input::GamepadState& gamepad)
+				{
+					actions.Update(c_actionFrameSeconds, [&](Key key) { return Input::ReadKey(key, input, gamepad); });
+					return actions.Get("Act").triggered;
+				};
+			Check(!isDown(HoldKeys({}), {}), std::string(test.name) + " is up while nothing is down");
+			Check(isDown(test.code != 0 ? HoldKeys({ static_cast<WPARAM>(test.code) }) : HoldKeys({}), { .buttons = test.button }),
+				std::string(test.name) + " is down with its key");
+			Check(!isDown(HoldKeys({ 'B' }), { .buttons = XINPUT_GAMEPAD_B }), std::string(test.name) + " is up while another key is down");
+		}
+	}
+
+	void TestActionFiles()
+	{
+		constexpr const char* c_act = R"({ "name": "Act" })";
+		const auto withMapping = [](const std::string& mapping)
+			{
+				return MakeActionFile(c_act, R"({ "name": "Play", "mappings": [)" + mapping + "] }");
+			};
+		struct Case
+		{
+			std::string text;
+			const char* part;	// Of the message.
+		};
+		const Case cases[] =
+		{
+			{ "{", "the test file" },
+			{ "[]", "not an object" },
+			{ R"({ "format": "CustomEngine.Level", "version": 1, "actions": [], "contexts": [] })", "the format is not" },
+			{ R"({ "format": "CustomEngine.InputActions", "version": 2, "actions": [], "contexts": [] })", "the version is 2" },
+			{ R"({ "format": "CustomEngine.InputActions", "version": 1, "actions": [] })", "\"contexts\" is missing" },
+			{ R"({ "format": "CustomEngine.InputActions", "version": 1, "actions": [], "contexts": [], "keys": [] })", "a member \"keys\"" },
+			{ MakeActionFile(R"({ "name": "Act", "maxlength": 1 })", ""), "a member \"maxlength\"" },
+			{ MakeActionFile(R"({ "name": "" })", ""), "actions[0]: the name is empty" },
+			{ MakeActionFile(R"({ "name": "Act" }, { "name": "Act" })", ""), "actions[1]: the name \"Act\"" },
+			{ MakeActionFile(R"({ "name": "Act", "trigger": "Hold" })", ""), "\"trigger\" is \"Hold\"" },
+			{ MakeActionFile(R"({ "name": "Act", "trigger": "hold" })", ""), "\"seconds\" is missing" },
+			{ MakeActionFile(R"({ "name": "Act", "trigger": "tap", "seconds": 0 })", ""), "\"seconds\" is 0" },
+			{ MakeActionFile(R"({ "name": "Act", "trigger": "pressed", "seconds": 1 })", ""), "\"seconds\" is only for" },
+			{ MakeActionFile(R"({ "name": "Act", "maxLength": -1 })", ""), "\"maxLength\" is -1" },
+			{ MakeActionFile("", R"({ "name": "Play", "mappings": [], "priority": 1 })"), "a member \"priority\"" },
+			{ MakeActionFile("", R"({ "name": "Play", "mappings": [] }, { "name": "Play", "mappings": [] })"), "contexts[1]: the name \"Play\"" },
+			{ MakeActionFile("", R"({ "name": "Play" })"), "\"mappings\" is missing" },
+			{ withMapping(R"({ "action": "Jump", "key": "W" })"), "contexts[0].mappings[0]: \"action\" is \"Jump\"" },
+			{ withMapping(R"({ "action": "Act" })"), "\"key\" is missing" },
+			{ withMapping(R"({ "action": "Act", "key": "w" })"), "\"key\" is \"w\"" },
+			{ withMapping(R"({ "action": "Act", "key": "MouseX", "while": "RightMouse" })"), "\"while\" is \"RightMouse\"" },
+			{ withMapping(R"({ "action": "Act", "key": "W", "axis": "w" })"), "\"axis\" is \"w\"" },
+			{ withMapping(R"({ "action": "Act", "key": "W", "scale": "1" })"), "\"scale\" is not a number" },
+			{ withMapping(R"({ "action": "Act", "key": "W", "perSecond": 1 })"), "\"perSecond\" is not a bool" },
+			{ withMapping(R"({ "action": "Act", "key": "W", "sclae": 2 })"), "a member \"sclae\"" },
+		};
+		for (const Case& test : cases)
+		{
+			std::string message = "nothing";
+			try
+			{
+				LoadActions(test.text);
+			}
+			catch (const std::runtime_error& error)
+			{
+				message = error.what();
+			}
+			Check(message.find("the test file") != std::string::npos && message.find(test.part) != std::string::npos,
+				std::format("{} throws an error with {}, not \"{}\"", test.text, test.part, message));
+		}
 	}
 
 	// ---------------------------------------------------------------------------------------- Camera
@@ -857,8 +1229,16 @@ int main([[maybe_unused]] int argumentCount, [[maybe_unused]] char** arguments)
 		TestMouseButtonsLostOutside();
 		TestDeadZone();
 		TestReadGamepad();
+		TestTriggers();
 		TestGamepadPoller();
 		TestCameraControls();
+		TestActionTriggers();
+		TestActionOfTwoKeys();
+		TestActionValues();
+		TestContexts();
+		TestReadKey();
+		TestKeyNames();
+		TestActionFiles();
 		TestStartView();
 		TestAnglesFromRotation();
 		TestTurning();

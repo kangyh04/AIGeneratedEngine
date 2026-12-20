@@ -3,12 +3,20 @@
 
 #include "..\Common\Win32Helper.h"
 
+#include <limits>
+
 namespace Input
 {
 	namespace
 	{
 		// The largest value of a stick axis. -32768 and the diagonals reach further and are clipped to it.
 		constexpr float c_maxStickMagnitude = 32767.0f;
+
+		float ReadTrigger(BYTE value)
+		{
+			constexpr int c_deadZone = XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
+			return static_cast<float>(std::max(value - c_deadZone, 0)) / static_cast<float>(std::numeric_limits<BYTE>::max() - c_deadZone);
+		}
 	}
 
 	Math::Vector2 ApplyDeadZone(SHORT x, SHORT y, SHORT deadZone)
@@ -28,7 +36,9 @@ namespace Input
 		return {
 			ApplyDeadZone(gamepad.sThumbLX, gamepad.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE),
 			ApplyDeadZone(gamepad.sThumbRX, gamepad.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE),
-			gamepad.wButtons };
+			gamepad.wButtons,
+			ReadTrigger(gamepad.bLeftTrigger),
+			ReadTrigger(gamepad.bRightTrigger) };
 	}
 
 	GamepadPoller::GamepadPoller(GetStateFunction getState) :

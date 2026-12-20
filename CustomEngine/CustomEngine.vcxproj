@@ -115,10 +115,12 @@
     <ClInclude Include="Input\CameraControls.h" />
     <ClInclude Include="Input\FreeCameraController.h" />
     <ClInclude Include="Input\Gamepad.h" />
+    <ClInclude Include="Input\InputActions.h" />
     <ClInclude Include="Input\InputModule.h" />
     <ClInclude Include="Input\Pointer.h" />
     <ClInclude Include="Input\InputState.h" />
     <ClInclude Include="Input\InputSystem.h" />
+    <ClInclude Include="Input\Key.h" />
     <ClInclude Include="Json\Json.h" />
     <ClInclude Include="Math\Matrix4x4.h" />
     <ClInclude Include="Math\Quaternion.h" />
@@ -203,6 +205,7 @@
     <ClCompile Include="Input\Gamepad.cpp" />
     <ClCompile Include="Input\InputState.cpp" />
     <ClCompile Include="Input\InputSystem.cpp" />
+    <ClCompile Include="Input\Key.cpp" />
     <ClCompile Include="Modules\NullGraphics.cpp" />
     <ClCompile Include="Modules\NullInput.cpp" />
     <ClCompile Include="Modules\RhiGraphics.cpp" />
@@ -234,6 +237,12 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Audio\NullAudio.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Input\InputActions.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Input\InputModule.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Json\Json.cpp">

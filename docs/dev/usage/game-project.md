@@ -40,6 +40,7 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ LPWSTR, _I
 - `Game::windowTitle`은 창 제목이자 오류 메시지 박스의 제목이고, 세이브 폴더 이름이다(`Saved Games\<windowTitle>`). 그래서 ASCII 글자·숫자·`_`·`-`만 쓸 수 있다([save-load.md](save-load.md)).
 - `Game::createScene`은 프리팹 모듈을 넣은 뒤, 창과 다른 모듈보다 먼저 한 번 불린다.
 - `Game::plugins`의 순서가 플러그인 모듈과 렌더 패스의 순서다.
+- `Game::inputActions`는 액션 파일의 에셋 경로다(예: `.inputActions = "Input/Actions.json"`). 적지 않으면 액션이 없는 게임이다([input.md](input.md)).
 
 ### 플러그인 서술자
 
@@ -100,12 +101,13 @@ AI 예: `TechDemo\AIDemo.cpp`의 `CreateFoxAIModule`(설정 `c_foxNavMeshSetting
 5. `App`을 만든다.
 6. `App` 생성자가 다음 순서로 진행한다.
    1. 모듈을 고른다.
-   2. 프리팹 모듈을 넣는다.
-   3. `createScene`을 부른다.
-   4. 창을 만든다.
-   5. 입력·UI·그래픽스(패스 목록 포함) 모듈을 넣는다.
-   6. 플러그인 모듈을 넣는다.
-   7. 물리·오디오·공간·저장 모듈을 넣는다.
+   2. 액션 파일을 읽는다.
+   3. 프리팹 모듈을 넣는다.
+   4. `createScene`을 부른다.
+   5. 창을 만든다.
+   6. 입력·UI·그래픽스(패스 목록 포함) 모듈을 넣는다.
+   7. 플러그인 모듈을 넣는다.
+   8. 물리·오디오·공간·저장 모듈을 넣는다.
 7. 렌더 패스는 렌더러를 만들 때마다(디바이스를 다시 만들 때도) 플러그인 순서로 새로 만든다.
 
 ## 관련 소스와 시험

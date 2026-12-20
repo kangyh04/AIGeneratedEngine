@@ -14,7 +14,7 @@
 | `RHIVulkan` | 정적 라이브러리 | RHI의 Vulkan 구현 | `vulkan/*.h` |
 | `RHID3D12Tests` | 콘솔 실행 파일 | 창 없이 도는 DirectX 12 백엔드 시험과, 엔진 라이브러리를 링크한 렌더러 시험(렌더 컬링·그림자 컬링 그림 비교 포함) | 없음 |
 | `MathTests` | 콘솔 실행 파일 | 수학 라이브러리([math-design.md](math-design.md))와 카메라 시험 | 없음 |
-| `InputTests` | 콘솔 실행 파일 | 입력 상태, 마우스 포인터, 게임패드 데드존, 카메라 조작 시험 | 없음 |
+| `InputTests` | 콘솔 실행 파일 | 입력 상태, 마우스 포인터, 게임패드 데드존, 카메라 조작, 입력 액션·컨텍스트 시험 | 없음 |
 | `ReflectionGenerator` | 콘솔 실행 파일 | 리플렉션 코드 생성기([engine-architecture.md](engine-architecture.md) §4) | 없음 |
 | `ReflectionTests` | 콘솔 실행 파일 | 생성기 파서와 생성된 리플렉션 코드 시험 | 없음 |
 | `AnimationTests` | 콘솔 실행 파일 | 애니메이션 곡선·클립·Animator·이벤트·뼈대 클립 파일·뼈대 트랙 시험([usage/animation.md](usage/animation.md)) | 없음 |

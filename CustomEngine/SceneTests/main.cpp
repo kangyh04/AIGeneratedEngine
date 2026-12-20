@@ -967,6 +967,30 @@ namespace
 		g_log.clear();
 	}
 
+	// BeginUpdate comes once the time of the frame is known and before anything uses what the module reads in it.
+	void TestModuleBeginUpdate()
+	{
+		class BeginUpdateProbe : public Scene::Module
+		{
+		public:
+			void BeginFrame() override { g_log.push_back("BeginFrame"); }
+			void BeginUpdate(float deltaSeconds) override { g_log.push_back(std::format("BeginUpdate {}", deltaSeconds)); }
+		};
+
+		Calls calls;
+		World world;
+		world.AddModule(std::make_unique<BeginUpdateProbe>());
+		world.AddModule(std::make_unique<BeginUpdateProbe>());
+		AddProbe(world.AddLevel().CreateGameObject("A"), calls, "Pre", TickGroup::PrePhysics);
+		g_log.clear();	// The calls of worlds that were destroyed before.
+		world.Update([]
+		{
+			g_log.push_back("time");
+			return c_deltaSeconds;
+		});
+		CheckLog({ "BeginFrame", "BeginFrame","time", "BeginUpdate 0.25", "BeginUpdate 0.25", "Pre.Start", "Pre.Update" });
+	}
+
 	void TestModulesPerWorld()
 	{
 		ModuleCalls firstCalls;
@@ -3371,6 +3395,7 @@ int main(int argumentCount, char* arguments[])
 		TestNoAllocationPerFrame();
 		TestWorldOfLevel();
 		TestModuleFramePoints();
+		TestModuleBeginUpdate();
 		TestModulesPerWorld();
 		TestFindModule();
 		TestModuleLifetime();

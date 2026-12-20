@@ -78,15 +78,21 @@
   <ItemGroup>
     <ClInclude Include="..\Input\CameraControls.h" />
     <ClInclude Include="..\Input\Gamepad.h" />
+    <ClInclude Include="..\Input\InputActions.h" />
     <ClInclude Include="..\Input\InputState.h" />
+    <ClInclude Include="..\Input\Key.h" />
     <ClInclude Include="..\Scene\Camera.h" />
     <ClInclude Include="..\Scene\CameraController.h" />
   </ItemGroup>
   <ItemGroup>
     <!-- The sources include the pch.h of the app as an ordinary header. -->
+    <ClCompile Include="..\Animation\JsonNode.cpp" />
     <ClCompile Include="..\Input\CameraControls.cpp" />
     <ClCompile Include="..\Input\Gamepad.cpp" />
+    <ClCompile Include="..\Input\InputActions.cpp" />
     <ClCompile Include="..\Input\InputState.cpp" />
+    <ClCompile Include="..\Input\Key.cpp" />
+    <ClCompile Include="..\Json\Json.cpp" />
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

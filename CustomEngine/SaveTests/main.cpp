@@ -3,8 +3,8 @@
 // snapshots that save to the same bytes after a load; Start that loads do not repeat; lenient reading of what this program lacks
 // or does not know and of assets that changed; assets in text and in binary data, which are the same to a save; rejected data that
 // leaves the world as it was; the playing position of sounds; floats that come back exactly; and slots: saving, listing, loading,
-// deleting, names, failures, slots in text, cut and damaged slots and the file that a failed write keeps; and what a FootPlacement
-// follows. Prints every failed check and returns 1 if there is one.
+// deleting, names, failures, slots in text, cut and damaged slots and the file that a failed write keeps; what a FootPlacement
+// follows; and the active contexts of the input actions. Prints every failed check and returns 1 if there is one.
 
 #include "TestComponents.h"
 
@@ -13,6 +13,7 @@
 #include "..\Audio\MiniaudioOffline.h"
 #include "..\Common\Base64.h"
 #include "..\Common\Fingerprint.h"
+#include "..\Input\InputModule.h"
 #include "..\Meshes\MeshFile.h"
 #include "..\Physics\Collider.h"
 #include "..\Physics\PhysicsModule.h"
@@ -1889,6 +1890,62 @@ namespace
 		CheckThrows<std::runtime_error>([&] { WorldSnapshot::Load(rejecting, ToBytes(broken)); }, "a height that is not a number is rejected",
 			{ "height" });
 	}
+
+	// ------------------------------------------------------------------------------------------------------------- Input
+
+	class ContextInput final : public Input::InputModule
+	{
+	public:
+		explicit ContextInput(Input::ActionMap actions) : InputModule(std::move(actions)) {}
+
+		Input::CameraControls GetCameraControls(float) override { return {}; }
+		bool WasKeyPressed(int) const override { return false; }
+		std::optional<Input::Pointer> GetPointer() const override { return std::nullopt; }
+	};
+
+	// Which contexts are active, and with which priorities, goes into the snapshot.
+	void TestInputContexts()
+	{
+		const auto addInput = [](World& world) -> Input::InputActions&
+			{
+				constexpr std::string_view c_actions = R"({ "format": "CustomEngine.InputActions", "version": 1, "actions": [], "contexts": [
+					{ "name": "Walking", "mappings": [] }, { "name": "Driving", "mappings": [] }, { "name": "Menu", "mappings": [] }] })";
+				world.AddModule(std::make_unique<ContextInput>(Input::LoadActionMap(std::as_bytes(std::span(c_actions)), "the test actions")));
+				return world.GetModule<Input::InputModule>().GetActions();
+			};
+		using Active = Input::InputActions::ActiveContexts;
+
+		World world;
+		Input::InputActions& actions = addInput(world);
+		const Bytes none = WorldSnapshot::Save(world);
+		Check(Member(Parse(none), "modules").Find("input") == nullptr, "input without an active context has no state");
+		actions.AddContext("Driving", -1);
+		actions.AddContext("Menu", 2);
+		const Bytes saved = WorldSnapshot::Save(world);
+
+		World loaded;
+		Input::InputActions& loadedActions = addInput(loaded);
+		loadedActions.AddContext("Walking", 0);
+		WorldSnapshot::Load(loaded, saved);
+		Check(loadedActions.GetActiveContexts() == Active{ std::nullopt, -1, 2 }, "a load turns the contexts on and off as they were at the save");
+		Check(Same(WorldSnapshot::Save(loaded), saved, "contexts after a load"), "loaded contexts save to the same bytes");
+
+		const auto withContext = [&](Json::Value context)
+			{
+				return ToBytes(WithMember(Parse(saved), "modules", [&](const Json::Value& modules)
+					{
+						return WithMember(modules, "input", Set(Json::Object{ { "contexts", Json::Array{ context } } }));
+					}));
+			};
+		CheckThrows<std::runtime_error>([&] { WorldSnapshot::Load(loaded, withContext(Json::Object{ { "name", "Flying" }, { "priority", 0 } })); },
+			"a context that the action file does not have is rejected", { "input", "\"Flying\"" });
+		CheckThrows<std::runtime_error>([&] { WorldSnapshot::Load(loaded, withContext(Json::Object{ { "name", "Menu" }, { "priority", 0.5f } })); },
+			"a priority that is not an integer is rejected", { "priority" });
+		Check(Same(WorldSnapshot::Save(loaded), saved, "contexts after rejected loads"), "rejected loads leave the contexts as they were");
+
+		WorldSnapshot::Load(loaded, none);
+		Check(loadedActions.GetActiveContexts() == Active(3), "a snapshot without contexts turns them all off");
+	}
 }
 
 int main()
@@ -1918,6 +1975,7 @@ int main()
 		TestSnapshotDifference();
 		TestSaveCheck();
 		TestFootPlacementState();
+		TestInputContexts();
 	}
 	catch (const std::exception& exception)
 	{

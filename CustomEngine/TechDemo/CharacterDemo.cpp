@@ -18,7 +18,10 @@ namespace CustomEngine
 	namespace
 	{
 		constexpr int c_controlKey = 'C';
-		constexpr int c_jumpKey = VK_SPACE;
+
+		// Of Assets\Input\Actions.json.
+		constexpr char c_characterContext[] = "Character";
+		constexpr int32_t c_characterPriority = 0;
 
 		constexpr Math::Vector3 c_up = { 0.0f, 1.0f, 0.0f };
 		constexpr Math::Vector3 c_xAxis = { 1.0f, 0.0f, 0.0f };
@@ -176,21 +179,18 @@ namespace CustomEngine
 			SwitchControl();
 		}
 
-		Physics::CharacterController& controller = *GetGameObject().GetComponent<Physics::CharacterController>();
-		Math::Vector3 walk = {};
-		if (m_controlled)
-		{
-			// Along the camera turned only around the world y axis: x to the right and z backward, as the controls give it.
-			const Input::CameraControls controls = input.GetCameraControls(deltaSeconds);
-			const float yaw = Scene::CameraAnglesFromRotation(camera->transform.rotation).yaw;
-			walk = Math::Rotate({ controls.move.x, 0.0f, controls.move.z }, Math::QuaternionFromAxisAngle(c_up, yaw)) * walkSpeed;
-		}
+		// Along the camera turned only around the world y axis. Both actions stay at rest while the character is not controlled.
+		const Input::InputActions& actions = input.GetActions();
+		const Math::Vector3 move = actions.Get("Move").value;
+		const float yaw = Scene::CameraAnglesFromRotation(camera->transform.rotation).yaw;
+		const Math::Vector3 walk = Math::Rotate({ move.x, 0.0f, -move.y }, Math::QuaternionFromAxisAngle(c_up, yaw)) * walkSpeed;
 
+		Physics::CharacterController& controller = *GetGameObject().GetComponent<Physics::CharacterController>();
 		if (controller.IsGrounded())
 		{
 			// Pressed down as fast as a slope at the limit falls away at the walking speed, so that it walks down such slopes.
 			m_verticalSpeed = -walkSpeed * std::tan(controller.slopeLimit * c_radiansPerDegree);
-			if (m_controlled && input.WasKeyPressed(c_jumpKey))
+			if (actions.Get("Jump").triggered)
 			{
 				m_verticalSpeed = jumpSpeed;
 			}
@@ -215,15 +215,18 @@ namespace CustomEngine
 
 	void CharacterDriver::SwitchControl()
 	{
+		Input::InputActions& actions = GetGameObject().GetLevel().GetWorld().GetModule<Input::InputModule>().GetActions();
 		m_controlled = !m_controlled;
 		if (m_controlled)
 		{
+			actions.AddContext(c_characterContext, c_characterPriority);
 			camera->GetComponent<FreeCameraController>()->Destroy();
 			camera->AddComponent<OrbitCamera>()->target = &GetGameObject();
-			Log("캐릭터 조작: WASD·왼쪽 스틱으로 걷고 Space로 뛴다. C는 자유 카메라");
+			Log("캐릭터 조작: WASD·왼쪽 스틱으로 걷고 Space·게임패드 A로 뛴다. C는 자유 카메라");
 		}
 		else
 		{
+			actions.RemoveContext(c_characterContext);
 			camera->GetComponent<OrbitCamera>()->Destroy();
 			camera->AddComponent<FreeCameraController>();
 			Log("자유 카메라");
@@ -241,12 +244,11 @@ namespace CustomEngine
 		m_pitch = std::clamp(angles.pitch, c_minOrbitPitch, c_maxOrbitPitch);
 	}
 
-	void OrbitCamera::Update(float deltaSeconds)
+	void OrbitCamera::Update(float)
 	{
-		const Input::CameraControls controls =
-			GetGameObject().GetLevel().GetWorld().GetModule<Input::InputModule>().GetCameraControls(deltaSeconds);
-		m_yaw = std::remainder(m_yaw - controls.look.x, c_fullTurn);
-		m_pitch = std::clamp(m_pitch + controls.look.y, c_minOrbitPitch, c_maxOrbitPitch);
+		const Math::Vector3 look = GetGameObject().GetLevel().GetWorld().GetModule<Input::InputModule>().GetActions().Get("Look").value;
+		m_yaw = std::remainder(m_yaw - look.x, c_fullTurn);
+		m_pitch = std::clamp(m_pitch + look.y, c_minOrbitPitch, c_maxOrbitPitch);
 
 		Scene::Transform& transform = GetGameObject().transform;
 		transform.rotation = Scene::CameraRotation({ m_yaw, m_pitch });

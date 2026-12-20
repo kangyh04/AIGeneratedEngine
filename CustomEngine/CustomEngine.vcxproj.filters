@@ -202,6 +202,9 @@
     <ClInclude Include="Input\Gamepad.h">
       <Filter>Input</Filter>
     </ClInclude>
+    <ClInclude Include="Input\InputActions.h">
+      <Filter>Input</Filter>
+    </ClInclude>
     <ClInclude Include="Input\InputModule.h">
       <Filter>Input</Filter>
     </ClInclude>
@@ -212,6 +215,9 @@
       <Filter>Input</Filter>
     </ClInclude>
     <ClInclude Include="Input\InputSystem.h">
+      <Filter>Input</Filter>
+    </ClInclude>
+    <ClInclude Include="Input\Key.h">
       <Filter>Input</Filter>
     </ClInclude>
     <ClInclude Include="Json\Json.h">
@@ -427,10 +433,19 @@
     <ClCompile Include="Input\Gamepad.cpp">
       <Filter>Input</Filter>
     </ClCompile>
+    <ClCompile Include="Input\InputActions.cpp">
+      <Filter>Input</Filter>
+    </ClCompile>
+    <ClCompile Include="Input\InputModule.cpp">
+      <Filter>Input</Filter>
+    </ClCompile>
     <ClCompile Include="Input\InputState.cpp">
       <Filter>Input</Filter>
     </ClCompile>
     <ClCompile Include="Input\InputSystem.cpp">
+      <Filter>Input</Filter>
+    </ClCompile>
+    <ClCompile Include="Input\Key.cpp">
       <Filter>Input</Filter>
     </ClCompile>
     <ClCompile Include="Json\Json.cpp">

@@ -1,0 +1,28 @@
+{
+  "format": "CustomEngine.InputActions",
+  "version": 1,
+  "actions": [
+    { "name": "Move", "maxLength": 1 },
+    { "name": "Look" },
+    { "name": "Jump", "trigger": "pressed" }
+  ],
+  "contexts": [
+    {
+      "name": "Character",
+      "mappings": [
+        { "action": "Move", "key": "D" },
+        { "action": "Move", "key": "A", "scale": -1 },
+        { "action": "Move", "key": "W", "axis": "y" },
+        { "action": "Move", "key": "S", "axis": "y", "scale": -1 },
+        { "action": "Move", "key": "GamepadLeftX" },
+        { "action": "Move", "key": "GamepadLeftY", "axis": "y" },
+        { "action": "Look", "key": "MouseX", "scale": 0.002, "while": "MouseRight" },
+        { "action": "Look", "key": "MouseY", "axis": "y", "scale": 0.002, "while": "MouseRight" },
+        { "action": "Look", "key": "GamepadRightX", "scale": 2, "perSecond": true },
+        { "action": "Look", "key": "GamepadRightY", "axis": "y", "scale": 2, "perSecond": true },
+        { "action": "Jump", "key": "Space" },
+        { "action": "Jump", "key": "GamepadA" }
+      ]
+    }
+  ]
+}
