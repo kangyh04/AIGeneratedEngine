@@ -8261,6 +8261,75 @@ namespace
 		Check(translucent == 0, std::format("a translucent sprite casts no shadow: {} pixels differ", translucent).c_str());
 	}
 
+	// As many spot lights in a row as can cast shadows, each over a cube of its own: with all their shadows the picture shows for each
+	// pixel what it shows with only the shadow that reaches it, so no light gets the map of another.
+	void TestSpotShadows(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 256;
+		constexpr size_t c_minShadowPixels = 20;
+		constexpr float c_spacing = 2.0f;	// Meters.
+		constexpr uint32_t c_all = (1u << Scene::c_maxShadowSpotLights) - 1;
+		const Math::Quaternion down = Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 0.0f }, -90.0f * c_degree);
+
+		const TemporaryAssets assets;
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, 1, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		// The lights whose bits are set cast shadows.
+		const auto draw = [&](uint32_t casting)
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			picture.camera->transform.position = { 0.0f, 13.0f, 0.0f };
+			picture.camera->transform.rotation = down;
+			Scene::GameObject& ground = *picture.level->CreateGameObject("Ground");
+			ground.transform.position = { 0.0f, -1.0f, 0.0f };
+			ground.transform.scale = { 30.0f, 0.2f, 30.0f };
+			ground.AddComponent<Scene::MeshRenderer>();
+			for (uint32_t i = 0; i < Scene::c_maxShadowSpotLights; i++)
+			{
+				const float x = (static_cast<float>(i) - 0.5f * static_cast<float>(Scene::c_maxShadowSpotLights - 1)) * c_spacing;
+				Scene::GameObject& cube = *picture.level->CreateGameObject("Cube");
+				cube.transform.position = { x, 1.0f, 0.0f };
+				cube.transform.scale = { 0.3f, 0.3f, 0.3f };
+				cube.AddComponent<Scene::MeshRenderer>();
+				Scene::GameObject& lightObject = *picture.level->CreateGameObject("Light");
+				lightObject.transform.position = { x, 4.0f, 0.0f };
+				lightObject.transform.rotation = down;
+				Scene::SpotLightComponent& light = *lightObject.AddComponent<Scene::SpotLightComponent>();
+				light.intensity = 30.0f;
+				light.outerConeAngle = 0.25f;
+				light.castShadows = (casting >> i & 1) != 0;
+			}
+			return DrawPicture(device, renderer, picture);
+		};
+		const ColorImage unshadowed = draw(0);
+		ColorImage expected = unshadowed;
+		for (uint32_t i = 0; i < Scene::c_maxShadowSpotLights; i++)
+		{
+			const ColorImage one = draw(1u << i);
+			size_t shadowed = 0;
+			size_t shared = 0;
+			for (size_t pixel = 0; pixel < one.colors.size(); pixel++)
+			{
+				if (one.colors[pixel] != unshadowed.colors[pixel])
+				{
+					shadowed++;
+					shared += expected.colors[pixel] != unshadowed.colors[pixel] ? 1 : 0;
+					expected.colors[pixel] = one.colors[pixel];
+				}
+			}
+			Check(shadowed >= c_minShadowPixels && shared == 0, std::format("spot light {} casts a shadow of its own: {} pixels, {} of them in the "
+				"shadow of another", i, shadowed, shared).c_str());
+		}
+		const ColorImage all = draw(c_all);
+		size_t different = 0;
+		for (size_t pixel = 0; pixel < all.colors.size(); pixel++)
+		{
+			different += all.colors[pixel] != expected.colors[pixel] ? 1 : 0;
+		}
+		Check(different == 0, std::format("{} spot lights cast their shadows at once: {} pixels differ from those of one at a time",
+			Scene::c_maxShadowSpotLights, different).c_str());
+	}
+
 	// Frames with no world sprites, only opaque ones, only translucent ones, and more and fewer from frame to frame: each shows
 	// what another frame with the same sprites shows, also the first one of a renderer. Screen sprites draw over them, larger orders
 	// over smaller ones and equal orders in the order of the world.
@@ -8754,6 +8823,7 @@ int main()
 		TestTranslucentSpriteOrder(*device);
 		TestBillboardSprites(*device);
 		TestSpriteShadows(*device);
+		TestSpotShadows(*device);
 		TestSpriteCounts(*device);
 		TestMeshTextures(*device);
 		TestSheetSlices(*device);

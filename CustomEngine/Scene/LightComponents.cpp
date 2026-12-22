@@ -65,15 +65,20 @@ namespace Scene
 			return { world.m[3][0], world.m[3][1], world.m[3][2] };
 		}
 
-		// Makes the light with the index the one of its kind that casts shadows, or an error if the kind has one already, as the limit
-		// of each kind is 1.
+		[[noreturn]] void FailShadowLimit(const GameObject& gameObject, std::string_view light, uint32_t limit)
+		{
+			Fail(gameObject, light, std::format("the world has more than the limit of {} such lights that cast shadows", limit));
+		}
+
+		// Makes the directional or point light with the index the one of its kind that casts shadows, or an error if the kind has one
+		// already, as the limit of both kinds is 1.
 		void SetShadowLight(uint32_t& shadowLight, uint32_t index, uint32_t limit, const GameObject& gameObject, std::string_view light)
 		{
-			static_assert(c_maxShadowDirectionalLights == 1 && c_maxShadowSpotLights == 1 && c_maxShadowPointLights == 1,
-				"Lights holds one light of each kind that casts shadows");
+			static_assert(c_maxShadowDirectionalLights == 1 && c_maxShadowPointLights == 1,
+				"Lights holds one directional and one point light that casts shadows");
 			if (shadowLight != c_noShadowLight)
 			{
-				Fail(gameObject, light, std::format("the world has more than the limit of {} such lights that cast shadows", limit));
+				FailShadowLimit(gameObject, light, limit);
 			}
 			shadowLight = index;
 		}
@@ -107,6 +112,7 @@ namespace Scene
 		lights.shadowLight = c_noShadowLight;
 		lights.spotShadowLight = c_noShadowLight;
 		lights.pointShadowLight = c_noShadowLight;
+		uint32_t spotShadowCount = 0;
 		for (const std::unique_ptr<Level>& level : world.GetLevels())
 		{
 			for (const std::unique_ptr<GameObject>& gameObject : level->GetGameObjects())
@@ -149,6 +155,7 @@ namespace Scene
 						Fail(*gameObject, c_name, std::format("the cone angles {} and {} are not 0 <= inner < outer <= pi / 2", light->innerConeAngle,
 							light->outerConeAngle));
 					}
+					uint32_t shadowMap = c_noShadowLight;
 					if (light->castShadows)
 					{
 						CheckShadowRange(*gameObject, c_name, light->range);
@@ -157,12 +164,20 @@ namespace Scene
 							Fail(*gameObject, c_name, std::format("the outer cone angle {} of a light that casts shadows is not below pi / 2",
 								light->outerConeAngle));
 						}
-						SetShadowLight(lights.spotShadowLight, lights.spotCount, c_maxShadowSpotLights, *gameObject, c_name);
+						if (spotShadowCount == c_maxShadowSpotLights)
+						{
+							FailShadowLimit(*gameObject, c_name, c_maxShadowSpotLights);
+						}
+						if (spotShadowCount == 0)
+						{
+							lights.spotShadowLight = lights.spotCount;
+						}
+						shadowMap = spotShadowCount++;
 					}
 					const Math::Matrix4x4 matrix = gameObject->transform.GetWorldMatrix();
 					const Math::Vector3 direction = Direction(*gameObject, c_name, matrix);
 					Next(lights.spot, lights.spotCount, *gameObject, c_name) = { light->color, light->intensity, Position(matrix), light->range, direction,
-						light->innerConeAngle, light->outerConeAngle, {} };
+						light->innerConeAngle, light->outerConeAngle, shadowMap, {} };
 				}
 			}
 		}

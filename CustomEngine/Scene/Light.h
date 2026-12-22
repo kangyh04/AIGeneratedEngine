@@ -3,6 +3,7 @@
 #include "..\Math\Vector.h"
 
 #include <cstddef>
+#include <cstdint>
 
 // Shaders read these as StructuredBuffer elements, which align every member to 4 bytes like C++ does. Every Vector3 shares 16
 // bytes with the float after it, so that no member crosses a multiple of 16 bytes.
@@ -38,7 +39,8 @@ namespace Scene
 		Math::Vector3 direction;	// Unit vector along the axis of the cone, in which the light travels.
 		float innerConeAngle;		// Radians between the direction and the edge of the cone that gets the full intensity.
 		float outerConeAngle;		// Radians between the direction and the edge of the cone outside of which there is no light.
-		float padding[3];			// Makes the size a multiple of 16 bytes.
+		uint32_t shadowMap;			// Which of the shadow maps for spot lights is its own, or c_noShadowLight (LightComponents.h).
+		float padding[2];			// Makes the size a multiple of 16 bytes.
 	};
 	static_assert(sizeof(SpotLight) == 64 && sizeof(SpotLight) % c_float4Size == 0);
 }

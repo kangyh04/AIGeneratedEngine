@@ -42,7 +42,7 @@ namespace CustomEngine
 	// rejects) and by its environment; sprites are not. Before all that the world passes update, and then, if a directional light
 	// casts shadows, the cubes, the meshes, the opaque world sprites and what the world passes draw into shadow maps are drawn
 	// into the cascades of its shadow map (Scene::ComputeShadowCascades), which then darkens the direct light of that light on the
-	// cubes and the meshes, and so for a spot light and a point light that cast shadows into the slice and the six faces of theirs
+	// cubes and the meshes, and so for the spot lights and a point light that cast shadows into a slice each and the six faces of theirs
 	// (Scene\SpotPointShadows.h). With ambient occlusion in the post-processing the depth of the cubes and the meshes that the camera
 	// sees is drawn once more before, into a texture from which AmbientOcclusionPass finds what darkens the light of the environment.
 	// The world passes test the depth of the scene without writing it, so they can read it. Without such a camera it draws only the
@@ -82,13 +82,13 @@ namespace CustomEngine
 		void RemoveTexture(const std::string& name) { m_sprites.RemoveTexture(name); }
 
 	private:
-		// Match the constants of Frame.hlsli. The map of the spot light and the point light has the slice of the spot light first, then
-		// the faces of the point light.
+		// Match the constants of Frame.hlsli. The map of the spot lights and the point light has a slice for each spot light first,
+		// SpotLight::shadowMap, then the faces of the point light.
 		static constexpr uint32_t c_shadowCascades = 4;
-		static constexpr uint32_t c_spotShadowSlice = 0;
-		static constexpr uint32_t c_pointShadowFirstSlice = 1;
+		static constexpr uint32_t c_pointShadowFirstSlice = Scene::c_maxShadowSpotLights;
+		static_assert(c_pointShadowFirstSlice == 8, "Change c_pointShadowFirstSlice of Frame.hlsli too");
 		static constexpr uint32_t c_spotPointShadowSlices = c_pointShadowFirstSlice + Scene::c_pointShadowFaces;
-		// The cascades, then a pass for each slice of the map of the spot light and the point light.
+		// The cascades, then a pass for each slice of the map of the spot lights and the point light.
 		static constexpr uint32_t c_shadowPasses = c_shadowCascades + c_spotPointShadowSlices;
 
 		// Matches FrameConstants in Frame.hlsli.
@@ -116,19 +116,26 @@ namespace CustomEngine
 			std::array<float, c_shadowCascades> shadowTexelSizes;
 			uint32_t shadowMap;
 			uint32_t shadowSampler;
-			uint32_t spotShadowLight;
+			uint32_t spotShadows;
 			uint32_t pointShadowLight;
-			Math::Matrix4x4 spotShadowMatrix;	// Transposed.
 			std::array<Math::Matrix4x4, Scene::c_pointShadowFaces> pointShadowMatrices;	// Transposed.
 			uint32_t spotPointShadowMap;
-			float spotShadowTexelScale;
 			float pointShadowTexelScale;
 			float exposure;
 			uint32_t autoExposure;
 			uint32_t ambientOcclusion;
-			std::array<uint32_t, 2> padding;
+			std::array<uint32_t, 3> padding;
 		};
-		static_assert(sizeof(FrameConstants) == 992);
+		static_assert(sizeof(FrameConstants) == 928);
+
+		// Matches SpotShadow in Lighting.hlsli.
+		struct SpotShadowConstants
+		{
+			Math::Matrix4x4 worldToMap;	// Transposed.
+			float texelScale;
+			std::array<float, 3> padding;
+		};
+		static_assert(sizeof(SpotShadowConstants) == 80);
 
 		// A slice of a shadow map that the frame draws. The light is a direction toward it with w 0 or its position with w 1, toward
 		// which billboards turn.
@@ -156,7 +163,7 @@ namespace CustomEngine
 		// and sets the cascade members of the frame constants.
 		void AddCascadeViews(const Scene::Camera& camera, float aspectRatio, const Math::Vector3& lightDirection, FrameConstants& frameConstants);
 
-		// Adds the slices of the spot light and the point light of m_lights that cast shadows to m_shadowViews, and sets their members
+		// Adds the slices of the spot lights and the point light of m_lights that cast shadows to m_shadowViews, and sets their members
 		// of the frame constants.
 		void AddSpotPointViews(FrameConstants& frameConstants);
 
@@ -179,12 +186,13 @@ namespace CustomEngine
 		std::unique_ptr<RHI::PerFrameBuffer> m_directionalLightBuffer;
 		std::unique_ptr<RHI::PerFrameBuffer> m_pointLightBuffer;
 		std::unique_ptr<RHI::PerFrameBuffer> m_spotLightBuffer;
+		std::unique_ptr<RHI::PerFrameBuffer> m_spotShadowBuffer;
 		Scene::Lights m_lights = {};
 		std::unique_ptr<RHI::GraphicsPipeline> m_pipeline;
 		std::unique_ptr<RHI::GraphicsPipeline> m_shadowPipeline;	// The cube into the shadow map.
 		std::unique_ptr<RHI::GraphicsPipeline> m_depthPipeline;	// The cube into m_opaqueDepth.
 		std::unique_ptr<RHI::DepthTexture> m_shadowMap;			// A slice for each cascade.
-		std::unique_ptr<RHI::DepthTexture> m_spotPointShadowMap;	// The slice of the spot light, then the faces of the point light.
+		std::unique_ptr<RHI::DepthTexture> m_spotPointShadowMap;	// The slices of the spot lights, then the faces of the point light.
 		// The frame constants that each shadow pass draws with: its view and projection, and nothing else.
 		std::array<std::unique_ptr<RHI::PerFrameBuffer>, c_shadowPasses> m_shadowPassConstantsBuffers;
 		std::unique_ptr<RHI::DepthBuffer> m_depthBuffer;

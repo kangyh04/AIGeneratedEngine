@@ -58,9 +58,10 @@ namespace Scene
 	constexpr uint32_t c_maxDirectionalLights = 4;
 	constexpr uint32_t c_maxPointLights = 16;
 	constexpr uint32_t c_maxSpotLights = 16;
-	// The renderer has one shadow map for directional light, one for spot light and one for point light.
+	// The renderer has one shadow map for directional light, one for point light and these for spot lights, each of which takes memory
+	// in every world and a pass over its casters in every frame with its light.
 	constexpr uint32_t c_maxShadowDirectionalLights = 1;
-	constexpr uint32_t c_maxShadowSpotLights = 1;
+	constexpr uint32_t c_maxShadowSpotLights = 8;
 	constexpr uint32_t c_maxShadowPointLights = 1;
 	constexpr uint32_t c_noShadowLight = UINT32_MAX;
 	// Meters from a point or spot light within which nothing casts its shadow, the near plane of its shadow map, beyond which the
@@ -77,7 +78,7 @@ namespace Scene
 		uint32_t pointCount;
 		uint32_t spotCount;
 		uint32_t shadowLight;		// The index in `directional` of the light that casts shadows, or c_noShadowLight,
-		uint32_t spotShadowLight;	// in `spot`,
+		uint32_t spotShadowLight;	// of the first such light in `spot`, each of which has its SpotLight::shadowMap,
 		uint32_t pointShadowLight;	// and in `point`.
 	};
 

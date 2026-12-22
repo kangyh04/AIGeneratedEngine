@@ -2874,13 +2874,6 @@ namespace
 		CheckCollectFails(points, std::format("The PointLightComponent of the game object \"Second lamp\": the world has more than the limit of {} "
 			"such lights that cast shadows", Scene::c_maxShadowPointLights), "more point lights that cast shadows than their limit");
 
-		World spots;
-		Level& spotLevel = spots.AddLevel();
-		spotLevel.CreateGameObject("Torch")->AddComponent<Scene::SpotLightComponent>()->castShadows = true;
-		spotLevel.CreateGameObject("Second torch")->AddComponent<Scene::SpotLightComponent>()->castShadows = true;
-		CheckCollectFails(spots, std::format("The SpotLightComponent of the game object \"Second torch\": the world has more than the limit of {} "
-			"such lights that cast shadows", Scene::c_maxShadowSpotLights), "more spot lights that cast shadows than their limit");
-
 		const auto shadowRange = std::format("the range {} of a light that casts shadows does not reach beyond the near plane of its shadow map, "
 			"{} meters from it", Scene::c_shadowNearZ, Scene::c_shadowNearZ);
 		CheckLightFails<Scene::PointLightComponent>([](GameObject&, Scene::PointLightComponent& light)
@@ -2913,6 +2906,35 @@ namespace
 		Check(lights.pointShadowLight == 0 && lights.spotShadowLight == 0 && lights.spotCount == 2,
 			"a range just beyond the near plane and an outer cone angle just below a quarter turn cast shadows, and a spot light of a "
 			"quarter turn that casts none is still a light");
+	}
+
+	// Up to the limit, the spot lights that cast shadows get the maps in their order, and one more fails.
+	void TestSpotShadowMaps()
+	{
+		World world;
+		Level& level = world.AddLevel();
+		// The lights at 0 and 2 cast no shadows.
+		constexpr uint32_t c_count = Scene::c_maxShadowSpotLights + 2;
+		const auto casts = [](uint32_t s) { return s != 0 && s != 2; };
+		for (uint32_t s = 0; s < c_count; s++)
+		{
+			level.CreateGameObject("Torch")->AddComponent<Scene::SpotLightComponent>()->castShadows = casts(s);
+		}
+		Scene::Lights lights;
+		Scene::CollectLights(world, lights);
+		Check(lights.spotCount == c_count && lights.spotShadowLight == 1,
+			"the spot shadow light is the first of as many that cast shadows as can");
+		bool inOrder = true;
+		uint32_t nextMap = 0;
+		for (uint32_t s = 0; s < c_count; s++)
+		{
+			inOrder = inOrder && lights.spot[s].shadowMap == (casts(s) ? nextMap++ : Scene::c_noShadowLight);
+		}
+		Check(inOrder, "the spot lights that cast shadows have the shadow maps in their order, and the others none");
+
+		level.CreateGameObject("Last torch")->AddComponent<Scene::SpotLightComponent>()->castShadows = true;
+		CheckCollectFails(world, std::format("The SpotLightComponent of the game object \"Last torch\": the world has more than the limit of {} "
+			"such lights that cast shadows", Scene::c_maxShadowSpotLights), "one more spot light that casts shadows than their limit");
 	}
 
 	void TestLoadSpotPointShadowLights()
@@ -3429,6 +3451,7 @@ int main(int argumentCount, char* arguments[])
 		TestShadowLight();
 		TestLoadShadowLight();
 		TestSpotPointShadowLights();
+		TestSpotShadowMaps();
 		TestLoadSpotPointShadowLights();
 		TestFindEnvironment();
 		TestLoadEnvironment();

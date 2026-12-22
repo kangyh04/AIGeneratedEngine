@@ -3,7 +3,7 @@
 // Direct light from the lights of KHR_lights_punctual on the metallic-roughness material of glTF 2.0, with the sample BRDF of its
 // appendix B, and light from the environment all around (image-based light, ibl-design.md), as the color of the scene texture.
 // Without an environment a surface that no light reaches is black, apart from its emissive color. The shadow maps of the frame
-// darken the direct light of the directional light, the spot light and the point light that cast shadows, and only that.
+// darken the direct light of the directional light, the spot lights and the point light that cast shadows, and only that.
 
 #include "Frame.hlsli"
 #include "SceneColor.hlsli"
@@ -34,6 +34,16 @@ struct SpotLight
 	float3 direction;
 	float innerConeAngle;
 	float outerConeAngle;
+	uint shadowMap;	// The index of its SpotShadow and of its slice, or c_noShadowLight.
+	float2 padding;
+};
+
+// The shadow map of a spot light, not in FrameConstants so that a pixel reads only those of the lights that reach it. Matches
+// SpotShadowConstants in WorldRenderer.h.
+struct SpotShadow
+{
+	float4x4 worldToMap;	// Scene\SpotPointShadows.h.
+	float texelScale;		// Meters across a texel per meter of depth from the light.
 	float3 padding;
 };
 
@@ -278,9 +288,11 @@ float3 DirectLight(Surface surface, FrameConstants frame)
 		const float attenuation = RangeAttenuation(distance, light.range) * SpotAttenuation(light, toLight);
 		float3 arriving = light.color * light.intensity * attenuation;
 		// Light only reaches the surface inside the cone, which the map covers.
-		if (s == frame.spotShadowLight && attenuation > 0.0f && dot(surface.normal, toLight) > 0.0f)
+		if (light.shadowMap != c_noShadowLight && attenuation > 0.0f && dot(surface.normal, toLight) > 0.0f)
 		{
-			arriving *= PerspectiveShadow(surface, toLight, frame, frame.spotShadowMatrix, c_spotShadowSlice, frame.spotShadowTexelScale);
+			StructuredBuffer<SpotShadow> spotShadows = ResourceDescriptorHeap[frame.spotShadows];
+			const SpotShadow shadow = spotShadows[light.shadowMap];
+			arriving *= PerspectiveShadow(surface, toLight, frame, shadow.worldToMap, light.shadowMap, shadow.texelScale);
 		}
 		color += Reflect(surface, toEye, toLight, arriving);
 	}
