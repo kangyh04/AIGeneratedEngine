@@ -1,6 +1,9 @@
 #pragma once
 
+#include "..\RHI\Types.h"
+#include "..\Scene\LightComponents.h"
 #include "..\Scene\Module.h"
+#include "..\Scene\SpotPointShadows.h"
 #include "..\Sprites\Png.h"
 
 #include <cstdint>
@@ -28,6 +31,23 @@ namespace CustomEngine
 		{
 			throw std::invalid_argument(std::format("The texture name \"{}\" does not start with \"{}\".", name, c_texturePrefix));
 		}
+	}
+
+	// Throws std::invalid_argument for limits that need a larger buffer than RHI::c_maxPerFrameBufferSize or, with the faces of the
+	// point light, more shadow maps than RHI::c_maxTextureSlices. More spot lights with shadows than spot lights are allowed.
+	inline void CheckLightLimits(const Scene::LightLimits& limits)
+	{
+		const auto check = [](std::string_view lights, uint32_t limit, size_t most)
+		{
+			if (limit > most)
+			{
+				throw std::invalid_argument(std::format("The limit of {} {} is above {}, the most that the renderer can have.", limit, lights, most));
+			}
+		};
+		check("directional lights", limits.directional, RHI::c_maxPerFrameBufferSize / sizeof(Scene::DirectionalLight));
+		check("point lights", limits.point, RHI::c_maxPerFrameBufferSize / sizeof(Scene::PointLight));
+		check("spot lights", limits.spot, RHI::c_maxPerFrameBufferSize / sizeof(Scene::SpotLight));
+		check("spot lights that cast shadows", limits.shadowSpot, RHI::c_maxTextureSlices - Scene::c_pointShadowFaces);
 	}
 
 	// The game objects that draw in the world, the active ones with a Scene::MeshRenderer, a Scene::SkinnedMeshRenderer with a
@@ -67,7 +87,18 @@ namespace CustomEngine
 		void SetMeshletCulling(bool on) { m_meshletCulling = on; }
 		bool GetMeshletCulling() const { return m_meshletCulling; }
 
+		// The most lights of each kind from the next frame that draws on: a world with more throws there (Scene::CollectLights). At first
+		// Game::lightLimits. Other limits than before create the shadow maps again, so not for every frame. Throws std::invalid_argument
+		// for limits that CheckLightLimits rejects, and keeps those before.
+		void SetLightLimits(const Scene::LightLimits& limits)
+		{
+			CheckLightLimits(limits);
+			m_lightLimits = limits;
+		}
+		const Scene::LightLimits& GetLightLimits() const { return m_lightLimits; }
+
 	protected:
 		bool m_meshletCulling = true;
+		Scene::LightLimits m_lightLimits;
 	};
 }

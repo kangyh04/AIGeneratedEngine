@@ -1,8 +1,8 @@
 // Tests the spatial module through worlds that use it: the bounds of each kind of component (meshes and the skinned fox of the
 // built assets, the fox in random poses, sprites and billboards, colliders, parented game objects), that sphere, box and nearest
 // queries find what tests of each game object find and in the same order, the refresh once per frame and after deletes, the same
-// results with the null graphics module, the argument checks, and that a frustum keeps every game object that meets it. Also
-// tests the octree that the module keeps the game objects in.
+// results with the null graphics module, the light limits that a graphics module takes, the argument checks, and that a frustum
+// keeps every game object that meets it. Also tests the octree that the module keeps the game objects in.
 // Prints every failed check and returns 1 if there is one.
 
 #include "TestComponents.h"
@@ -21,6 +21,7 @@
 #include "..\Physics\CharacterController.h"
 #include "..\Physics\Collider.h"
 #include "..\Physics\PhysicsModule.h"
+#include "..\Renderer\GraphicsModule.h"
 #include "..\Scene\Camera.h"
 #include "..\Scene\MeshInstances.h"
 #include "..\Scene\MeshRenderer.h"
@@ -1487,6 +1488,47 @@ namespace
 		Check(run(true) == without, "the null graphics module finds the same game objects in the same order");
 	}
 
+	// The light limits of a graphics module: the least and the most, and one above the most of each kind, which changes nothing.
+	void TestLightLimits()
+	{
+		using Scene::LightLimits;
+		const std::unique_ptr<Scene::Module> module = CustomEngine::CreateNullGraphicsModule(nullptr, 1, {}, {});
+		CustomEngine::GraphicsModule& graphics = dynamic_cast<CustomEngine::GraphicsModule&>(*module);
+		Check(graphics.GetLightLimits() == LightLimits{ .directional = 4, .point = 16, .spot = 16, .shadowSpot = 8 }, "the limits at first");
+
+		// 32 MiB of lights of 32, 32 and 64 bytes, and 256 slices less the 6 faces of the point light.
+		constexpr LightLimits c_most = { .directional = 1u << 20, .point = 1u << 20, .spot = 1u << 19, .shadowSpot = 250 };
+		for (const LightLimits& limits : { c_most, LightLimits{ 0, 0, 0, 0 }, LightLimits{ .spot = 1, .shadowSpot = 2 } })
+		{
+			graphics.SetLightLimits(limits);
+			Check(graphics.GetLightLimits() == limits, std::format("the limits {}, {}, {} and {} are kept", limits.directional, limits.point,
+				limits.spot, limits.shadowSpot));
+		}
+
+		const LightLimits before = graphics.GetLightLimits();
+		const auto rejects = [&](uint32_t LightLimits::* limit, uint32_t value, const std::string& part)
+		{
+			LightLimits limits;
+			limits.*limit = value;
+			CheckThrows<std::invalid_argument>([&] { graphics.SetLightLimits(limits); }, part, "a limit above the most");
+			Check(graphics.GetLightLimits() == before, "a rejected limit keeps the limits before");
+		};
+		// The bytes of 2^27 and 2^26 lights are 0 in 32 bits.
+		for (const uint32_t value : { c_most.directional + 1, 1u << 27, UINT32_MAX })
+		{
+			rejects(&LightLimits::directional, value, std::format("{} directional lights is above 1048576", value));
+			rejects(&LightLimits::point, value, std::format("{} point lights is above 1048576", value));
+		}
+		for (const uint32_t value : { c_most.spot + 1, 1u << 26, UINT32_MAX })
+		{
+			rejects(&LightLimits::spot, value, std::format("{} spot lights is above 524288", value));
+		}
+		for (const uint32_t value : { c_most.shadowSpot + 1, UINT32_MAX - 5, UINT32_MAX })
+		{
+			rejects(&LightLimits::shadowSpot, value, std::format("{} spot lights that cast shadows is above 250", value));
+		}
+	}
+
 	void TestArgumentChecks()
 	{
 		SpatialWorld scene;
@@ -1651,6 +1693,7 @@ int main()
 		TestBoundsInOrder();
 		TestInstanceBounds();
 		TestNullGraphics();
+		TestLightLimits();
 		TestArgumentChecks();
 		TestFrustums();
 	}

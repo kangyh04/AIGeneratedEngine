@@ -272,7 +272,7 @@ float3 DirectLight(Surface surface, FrameConstants frame)
 		if (p == frame.pointShadowLight && distance < light.range && dot(surface.normal, toLight) > 0.0f)
 		{
 			const uint face = PointShadowFace(-offset);
-			arriving *= PerspectiveShadow(surface, toLight, frame, frame.pointShadowMatrices[face], c_pointShadowFirstSlice + face,
+			arriving *= PerspectiveShadow(surface, toLight, frame, frame.pointShadowMatrices[face], frame.pointShadowFirstSlice + face,
 				frame.pointShadowTexelScale);
 		}
 		color += Reflect(surface, toEye, toLight, arriving);

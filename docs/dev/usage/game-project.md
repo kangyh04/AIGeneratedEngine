@@ -41,6 +41,7 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ LPWSTR, _I
 - `Game::createScene`은 프리팹 모듈을 넣은 뒤, 창과 다른 모듈보다 먼저 한 번 불린다.
 - `Game::plugins`의 순서가 플러그인 모듈과 렌더 패스의 순서다.
 - `Game::inputActions`는 액션 파일의 에셋 경로다(예: `.inputActions = "Input/Actions.json"`). 적지 않으면 액션이 없는 게임이다([input.md](input.md)).
+- `Game::lightLimits`는 시작할 때의 조명 상한이다. 적지 않으면 기본값이다([lighting.md](lighting.md)의 "조명 상한").
 
 ### 플러그인 서술자
 

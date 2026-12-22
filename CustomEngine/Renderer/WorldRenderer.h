@@ -69,6 +69,11 @@ namespace CustomEngine
 		// first.
 		void SetMeshletCulling(bool on) { m_meshletCulling = on; }
 
+		// The most lights of the frames that Render draws from now on, the defaults at first. Other limits than before create the buffers
+		// and the shadow maps that they size, also between RHI::Device::BeginFrame and Render: the GPU keeps the old ones until it
+		// finished with them. The limits must pass CheckLightLimits (GraphicsModule.h).
+		void SetLightLimits(const Scene::LightLimits& limits);
+
 		// Takes the render target in TextureState::Undefined and leaves it in TextureState::Present.
 		void Render(RHI::CommandList& commandList, RHI::Texture& renderTarget, const Scene::World& world);
 
@@ -82,14 +87,8 @@ namespace CustomEngine
 		void RemoveTexture(const std::string& name) { m_sprites.RemoveTexture(name); }
 
 	private:
-		// Match the constants of Frame.hlsli. The map of the spot lights and the point light has a slice for each spot light first,
-		// SpotLight::shadowMap, then the faces of the point light.
+		// Matches the constant of Frame.hlsli.
 		static constexpr uint32_t c_shadowCascades = 4;
-		static constexpr uint32_t c_pointShadowFirstSlice = Scene::c_maxShadowSpotLights;
-		static_assert(c_pointShadowFirstSlice == 8, "Change c_pointShadowFirstSlice of Frame.hlsli too");
-		static constexpr uint32_t c_spotPointShadowSlices = c_pointShadowFirstSlice + Scene::c_pointShadowFaces;
-		// The cascades, then a pass for each slice of the map of the spot lights and the point light.
-		static constexpr uint32_t c_shadowPasses = c_shadowCascades + c_spotPointShadowSlices;
 
 		// Matches FrameConstants in Frame.hlsli.
 		struct FrameConstants
@@ -124,7 +123,8 @@ namespace CustomEngine
 			float exposure;
 			uint32_t autoExposure;
 			uint32_t ambientOcclusion;
-			std::array<uint32_t, 3> padding;
+			uint32_t pointShadowFirstSlice;
+			std::array<uint32_t, 2> padding;
 		};
 		static_assert(sizeof(FrameConstants) == 928);
 
@@ -151,6 +151,9 @@ namespace CustomEngine
 		// The views of InstanceCulling: that of the camera, then m_shadowViews.
 		static constexpr uint32_t c_cameraView = 0;
 		static constexpr uint32_t c_firstShadowView = 1;
+
+		// Creates what the limits size and keeps them.
+		void CreateLightResources(const Scene::LightLimits& limits);
 
 		// Finds the cubes, one for every game object whose first MeshRenderer has no mesh file or for each object of its
 		// Scene::MeshInstances, with the bounds of each from the spatial module, and the game objects that draw.
@@ -183,18 +186,23 @@ namespace CustomEngine
 		std::unique_ptr<RHI::Buffer> m_meshlets;
 		std::unique_ptr<RHI::Buffer> m_triangles;
 		std::unique_ptr<RHI::PerFrameBuffer> m_frameConstantsBuffer;
+		Scene::LightLimits m_lightLimits;
+		// These are as long as the limits, but have at least one element.
 		std::unique_ptr<RHI::PerFrameBuffer> m_directionalLightBuffer;
 		std::unique_ptr<RHI::PerFrameBuffer> m_pointLightBuffer;
 		std::unique_ptr<RHI::PerFrameBuffer> m_spotLightBuffer;
 		std::unique_ptr<RHI::PerFrameBuffer> m_spotShadowBuffer;
+		std::vector<SpotShadowConstants> m_spotShadows;	// What a frame writes into the buffer, by SpotLight::shadowMap.
 		Scene::Lights m_lights = {};
 		std::unique_ptr<RHI::GraphicsPipeline> m_pipeline;
 		std::unique_ptr<RHI::GraphicsPipeline> m_shadowPipeline;	// The cube into the shadow map.
 		std::unique_ptr<RHI::GraphicsPipeline> m_depthPipeline;	// The cube into m_opaqueDepth.
 		std::unique_ptr<RHI::DepthTexture> m_shadowMap;			// A slice for each cascade.
-		std::unique_ptr<RHI::DepthTexture> m_spotPointShadowMap;	// The slices of the spot lights, then the faces of the point light.
-		// The frame constants that each shadow pass draws with: its view and projection, and nothing else.
-		std::array<std::unique_ptr<RHI::PerFrameBuffer>, c_shadowPasses> m_shadowPassConstantsBuffers;
+		// A slice for each spot light that can cast shadows, SpotLight::shadowMap, then the faces of the point light.
+		std::unique_ptr<RHI::DepthTexture> m_spotPointShadowMap;
+		// The frame constants that each shadow pass draws with, its view and projection and nothing else: a buffer for each cascade and
+		// each slice of m_spotPointShadowMap.
+		std::vector<std::unique_ptr<RHI::PerFrameBuffer>> m_shadowPassConstantsBuffers;
 		std::unique_ptr<RHI::DepthBuffer> m_depthBuffer;
 		std::unique_ptr<RHI::DepthTexture> m_opaqueDepth;	// Of DrawAmbientOcclusion, with one sample in each pixel.
 		std::unique_ptr<RHI::Texture> m_sceneColor;

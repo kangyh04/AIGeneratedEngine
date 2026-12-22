@@ -191,7 +191,14 @@ namespace CustomEngine
 				{
 					return;
 				}
+				// A lost device creates nothing, as other light limits need; the next frame draws with a new one.
+				if (m_device->IsLost())
+				{
+					m_device->SubmitFrame();
+					return;
+				}
 				m_renderer->SetMeshletCulling(m_meshletCulling);
+				m_renderer->SetLightLimits(m_lightLimits);
 				m_renderer->Render(*m_commandList, *backBuffer, world);
 				// Kept here, as the renderer goes with a lost device.
 				m_drawStats = m_renderer->GetDrawStats();

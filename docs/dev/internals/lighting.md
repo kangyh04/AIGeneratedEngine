@@ -14,17 +14,24 @@
 
 ## 프레임 흐름
 
-1. **조명 모으기:** `Scene::CollectLights`가 활성 게임오브젝트의 조명을 Level·게임오브젝트 순서로 모은다. 상한과 값 범위를 넘으면 예외를 던진다. 모은 조명은 종류별 프레임별 버퍼에 쓴다.
+1. **조명 모으기:** `Scene::CollectLights`가 활성 게임오브젝트의 조명을 Level·게임오브젝트 순서로 모은다. 게임이 정한 상한(`Scene::LightLimits`)과 값 범위를 넘으면 예외를 던진다. 모은 조명은 종류별 프레임별 버퍼에 쓴다.
 2. **프레임 상수**(`Renderer\Frame.hlsli`)를 쓴다. 담는 것:
    - 뷰·투영, 카메라 위치, 조명 버퍼 번호와 개수
    - 환경: 정반사·irradiance 큐브와 BRDF 표 번호, 샘플러, 세기, 정반사 밉 수
    - 그림자: 종류별 그림자 조명 번호, 캐스케이드마다 행렬·끝 뷰 깊이·혼합 시작 깊이·텍셀 크기, 점 6면의 행렬·텍셀 배율, 스포트마다 행렬·텍셀 배율을 담은 버퍼 번호, 그림자 맵 둘과 비교 샘플러 번호. 스포트의 그림자 조명 번호는 프레임 상수가 아니라 조명마다 있는 `SpotLight::shadowMap`이다
 3. **그림자 맵:** 그림자를 드리우는 조명이 있으면 메인 패스 전에 그린다.
    - 방향광: 캐스케이드마다 `RHI::DepthTexture` 하나의 슬라이스에 그린다.
-   - 스포트(조명마다 한 장)와 점(여섯 면, 큐브 면 순서): 다른 `DepthTexture` 하나의 슬라이스들에 그린다. 스포트의 슬라이스가 `c_maxShadowSpotLights`개 먼저 오고, 조명의 슬라이스 번호가 `SpotLight::shadowMap`이다. 슬라이스는 조명 수와 상관없이 모두 만들어 둔다.
+   - 스포트(조명마다 한 장)와 점(여섯 면, 큐브 면 순서): 다른 `DepthTexture` 하나의 슬라이스들에 그린다. 스포트의 슬라이스가 `LightLimits::shadowSpot`개 먼저 오고, 조명의 슬라이스 번호가 `SpotLight::shadowMap`이다. 점의 첫 슬라이스 번호는 프레임 상수 `pointShadowFirstSlice`로 넘긴다. 슬라이스는 조명 수와 상관없이 모두 만들어 둔다.
    - 깊이를 그리는 것: 큐브, 정적·스키닝 메시, 컷아웃 스프라이트(`SpritePass::DrawShadows`), 플러그인 패스의 `DrawShadows`(파티클).
    - 깊이 바이어스를 건다. 그림자 패스는 뒷면을 컬링한다(스프라이트 그림자 패스는 컬링하지 않음).
 4. **메인 패스:** 메시·큐브 픽셀 셰이더가 `Lighting.hlsli`로 음영을 넣는다.
+
+## 조명 상한
+
+- **흐름:** `GraphicsModule`이 상한을 검사해 갖고 있고, `RhiGraphics::Render`가 프레임마다 `WorldRenderer::SetLightLimits`에 넘긴다. 디바이스를 다시 만들어도 모듈의 값이 남는다.
+- **다시 만들기:** 값이 달라졌을 때만 `CreateLightResources`가 조명 버퍼, 스포트 그림자 버퍼, 스포트·점 그림자 맵, 그림자 패스 상수 버퍼를 만든다. 프레임을 기록하는 중에 불리며, 이전 자원은 기록 중인 프레임까지 GPU가 끝낸 뒤에 풀린다(`D3D12Device::ReleaseAfterGpu`). 상한이 0인 종류도 버퍼는 원소 하나를 가진다.
+- **디바이스 손실:** 손실된 디바이스는 자원을 만들지 못하므로 `RhiGraphics::Render`가 그 프레임을 그리지 않는다. 다음 `BeginFrame`이 새 디바이스를 만든다.
+- **최댓값:** `CheckLightLimits`(`Renderer\GraphicsModule.h`)가 `RHI::c_maxPerFrameBufferSize`와 `RHI::c_maxTextureSlices`에서 구한다.
 
 ## 음영
 

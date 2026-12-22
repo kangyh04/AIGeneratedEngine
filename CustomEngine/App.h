@@ -2,6 +2,7 @@
 
 #include "Plugin.h"
 #include "Common\StepTimer.h"
+#include "Scene\LightComponents.h"
 #include "Scene\SaveCheck.h"
 #include "Scene\World.h"
 
@@ -23,6 +24,7 @@ namespace CustomEngine
 		CreateSceneFunction createScene;
 		std::span<const Plugin> plugins;	// In the order of their modules and passes.
 		const char* inputActions;	// The asset path of the action file (Input\InputActions.h), or nullptr for a game without actions.
+		Scene::LightLimits lightLimits;	// At the start; GraphicsModule::SetLightLimits changes them while the game runs.
 	};
 
 	// All of the wWinMain of a game: checks that the CPU and the operating system support AVX2 and FMA before any code compiled for

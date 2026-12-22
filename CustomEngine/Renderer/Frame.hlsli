@@ -3,7 +3,6 @@
 // Match the constants of WorldRenderer.h and c_pointShadowFaces of Scene\SpotPointShadows.h.
 static const uint c_shadowCascades = 4;
 static const uint c_pointShadowFaces = 6;
-static const uint c_pointShadowFirstSlice = 8;	// After a slice for each spot light, Scene::c_maxShadowSpotLights.
 
 // Matches FrameConstants in WorldRenderer.h: the camera, the lights, the environment and the shadow maps of a frame, one element of
 // a StructuredBuffer.
@@ -40,7 +39,8 @@ struct FrameConstants
 	float exposure;				// These two scale the light before tone mapping (TotalExposure in SceneColor.hlsli).
 	uint autoExposure;
 	uint ambientOcclusion;		// Bindless index of the texture of AmbientOcclusion (Lighting.hlsli), or c_noAmbientOcclusion.
-	uint padding[3];
+	uint pointShadowFirstSlice;	// Of the faces in the map, after a slice for each spot light that can cast shadows.
+	uint padding[2];
 };
 
 // The inverse transpose of the upper 3 x 3 part of a matrix for row vectors, up to a positive factor: its cofactors divided by the

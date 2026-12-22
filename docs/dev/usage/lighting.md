@@ -38,10 +38,41 @@ light->castShadows = true;
 - 그림자를 드리우는 점·스포트 조명은 `range`가 `Scene::c_shadowNearZ`보다 커야 한다. 스포트는 바깥 원뿔 각이 π/2 미만이어야 한다.
 - 빌보드 스프라이트는 그림자 맵에서만 조명 쪽으로 돈다. 그래서 카메라를 돌려도 그림자 모양이 같다. 조명이 바로 위나 아래에 있으면 그림자가 거의 없다.
 
+### 조명 상한
+
+조명의 최대 수는 게임이 `Scene::LightLimits`(`Scene\LightComponents.h`, 기본값도 여기)로 정한다.
+
+| 멤버 | 뜻 |
+|---|---|
+| `directional`, `point`, `spot` | 종류별 조명 수. 빛을 받는 픽셀마다 모든 조명을 계산하므로 셰이더 비용의 상한이다 |
+| `shadowSpot` | 그림자를 드리우는 스포트 수. 하나마다 그림자 맵이 한 장이다 |
+
+그림자를 드리우는 방향광과 점광의 수는 게임이 바꾸지 못한다(`c_maxShadowDirectionalLights`·`c_maxShadowPointLights`).
+
+시작할 때의 상한은 `Game::lightLimits`에 적는다. 적지 않은 멤버는 기본값이다.
+
+```cpp
+constexpr Game c_game = { .windowTitle = L"MyGame", .createScene = CreateScene, .plugins = c_plugins,
+	.lightLimits = { .spot = 32, .shadowSpot = 12 } };
+```
+
+실행 중에는 컴포넌트가 그래픽스 모듈로 바꾼다. `createScene`은 그래픽스 모듈보다 먼저 불리므로 거기서는 부를 수 없다.
+
+```cpp
+CustomEngine::GraphicsModule& graphics = GetGameObject().GetLevel().GetWorld().GetModule<CustomEngine::GraphicsModule>();
+Scene::LightLimits limits = graphics.GetLightLimits();
+limits.shadowSpot = 4;
+graphics.SetLightLimits(limits);
+```
+
+렌더러가 만들 수 없는 값이면 `std::invalid_argument`를 던지고 이전 상한을 유지한다(`Renderer\GraphicsModule.h`의 `CheckLightLimits`). `Game::lightLimits`가 그런 값이면 창을 띄우기 전에 오류로 끝난다.
+
 ## 한도와 함정
 
-- **조명 수:** 종류별 상한은 `c_max*Lights`, 그림자를 드리우는 조명의 종류별 상한은 `c_maxShadow*Lights`다(`Scene\LightComponents.h`). 넘거나 값이 범위 밖이면 게임오브젝트 이름을 담은 `std::runtime_error`다.
-- **스포트 그림자의 비용:** 그림자를 켠 스포트마다 그림자 맵을 프레임마다 한 장 더 그린다. 카메라에 보이지 않는 조명도 그린다.
+- **조명 수:** World의 활성 조명이 게임이 정한 상한(위의 "조명 상한")을 넘으면 그리는 프레임에서 게임오브젝트 이름을 담은 `std::runtime_error`다. 카메라에 보이지 않는 조명도 센다. 조명의 값이 범위 밖일 때도 같은 예외다.
+- **상한을 낮출 때:** 다음 프레임부터 적용되므로, 그 전에 게임이 조명도 줄여야 한다.
+- **상한을 바꾸는 비용:** 값이 달라지면 조명 버퍼와 스포트·점 그림자 맵을 다시 만든다. 이전 맵은 GPU가 다 쓸 때까지 함께 남는다. 매 프레임이 아니라 장면이나 옵션이 바뀔 때 부른다.
+- **스포트 그림자의 비용:** 그림자를 켠 스포트마다 그림자 맵을 프레임마다 한 장 더 그린다. 카메라에 보이지 않는 조명도 그린다. 맵의 메모리는 조명이 없어도 `shadowSpot`만큼 든다.
 - **환경이 없을 때:** 조명을 등진 면은 검다. 환경을 넣으면 간접광이 생긴다.
 - **해를 두 번 세지 않기:** 환경의 HDRI에 해가 있으면 변환 도구가 그 해를 환경광에서 빼고 방향광 값을 출력한다. 그 값을 방향광으로 쓴다([usage/environment.md](environment.md)).
 - **노출·톤 매핑:** 조명의 빛에 카메라의 노출을 곱하고 Khronos PBR Neutral로 톤 매핑한다. 노출과 자동 노출은 카메라의 `Scene::PostProcessComponent`에서 정한다([post-processing.md](post-processing.md)).

@@ -263,10 +263,6 @@ namespace CustomEngine
 		m_meshlets(device.CreateBuffer(std::as_bytes(std::span(c_meshlets)), sizeof(Meshlet), "Cube meshlets")),
 		m_triangles(device.CreateBuffer(std::as_bytes(std::span(c_triangles)), sizeof(uint32_t), "Cube triangles")),
 		m_frameConstantsBuffer(device.CreatePerFrameBuffer(sizeof(FrameConstants), 1, "Frame constants")),
-		m_directionalLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::DirectionalLight), Scene::c_maxDirectionalLights, "Directional lights")),
-		m_pointLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::PointLight), Scene::c_maxPointLights, "Point lights")),
-		m_spotLightBuffer(device.CreatePerFrameBuffer(sizeof(Scene::SpotLight), Scene::c_maxSpotLights, "Spot lights")),
-		m_spotShadowBuffer(device.CreatePerFrameBuffer(sizeof(SpotShadowConstants), Scene::c_maxShadowSpotLights, "Spot shadows")),
 		m_meshes(device, c_sceneFormat, c_depthFormat, sampleCount, c_shadowFormat, c_shadowBias, assetRoot),
 		m_sprites(device, c_sceneFormat, renderTargetFormat, c_depthFormat, sampleCount, c_shadowFormat, c_shadowBias, assetRoot),
 		m_passes(CreatePasses(passes, device, sampleCount, assetRoot)),
@@ -314,16 +310,38 @@ namespace CustomEngine
 			.Depth = RHI::DepthMode::Off,
 			.Cull = RHI::CullMode::None }, "Tone map pipeline");
 
-		// shortcut: the shadow maps take their 64 MiB and 56 MiB also in worlds without lights that cast shadows; create them when the
-		// first such light appears if memory gets tight.
+		// shortcut: the shadow maps take their 64 MiB, and 4 MiB for each slice of the spot and point lights, also in worlds without lights
+		// that cast shadows; create them when the first such light appears if memory gets tight.
 		m_shadowMap = device.CreateDepthTexture(c_shadowSettings.mapSize, c_shadowSettings.mapSize, c_shadowCascades, c_shadowFormat, "Shadow map");
-		m_spotPointShadowMap = device.CreateDepthTexture(c_spotPointShadowSettings.mapSize, c_spotPointShadowSettings.mapSize,
-			c_spotPointShadowSlices, c_shadowFormat, "Spot and point shadow map");
-		for (uint32_t pass = 0; pass < c_shadowPasses; pass++)
+		CreateLightResources(m_lightLimits);
+	}
+
+	void WorldRenderer::SetLightLimits(const Scene::LightLimits& limits)
+	{
+		if (limits != m_lightLimits)
 		{
-			m_shadowPassConstantsBuffers[pass] = device.CreatePerFrameBuffer(sizeof(FrameConstants), 1,
-				std::format("Shadow pass {} constants", pass).c_str());
+			CreateLightResources(limits);
 		}
+	}
+
+	void WorldRenderer::CreateLightResources(const Scene::LightLimits& limits)
+	{
+		m_directionalLightBuffer = m_device.CreatePerFrameBuffer(sizeof(Scene::DirectionalLight), std::max(limits.directional, 1u), "Directional lights");
+		m_pointLightBuffer = m_device.CreatePerFrameBuffer(sizeof(Scene::PointLight), std::max(limits.point, 1u), "Point lights");
+		m_spotLightBuffer = m_device.CreatePerFrameBuffer(sizeof(Scene::SpotLight), std::max(limits.spot, 1u), "Spot lights");
+		m_spotShadows.resize(std::max(limits.shadowSpot, 1u));
+		m_spotShadowBuffer = m_device.CreatePerFrameBuffer(sizeof(SpotShadowConstants), static_cast<uint32_t>(m_spotShadows.size()), "Spot shadows");
+
+		const uint32_t slices = limits.shadowSpot + Scene::c_pointShadowFaces;
+		m_spotPointShadowMap = m_device.CreateDepthTexture(c_spotPointShadowSettings.mapSize, c_spotPointShadowSettings.mapSize, slices,
+			c_shadowFormat, "Spot and point shadow map");
+		m_shadowPassConstantsBuffers.clear();
+		for (uint32_t pass = 0; pass < c_shadowCascades + slices; pass++)
+		{
+			m_shadowPassConstantsBuffers.push_back(m_device.CreatePerFrameBuffer(sizeof(FrameConstants), 1,
+				std::format("Shadow pass {} constants", pass).c_str()));
+		}
+		m_lightLimits = limits;
 	}
 
 	void WorldRenderer::SetOutputSize(uint32_t width, uint32_t height, uint32_t windowWidth, uint32_t windowHeight)
@@ -381,7 +399,7 @@ namespace CustomEngine
 			view = Scene::ViewMatrix(camera);
 			const Math::Matrix4x4 projection = Scene::ProjectionMatrix(lens, aspectRatio);
 			viewProjection = view * projection;
-			Scene::CollectLights(world, m_lights);
+			Scene::CollectLights(world, m_lightLimits, m_lights);
 			environment = m_environment.GetLighting(world);
 			const std::span<const Spatial::Bounds> bounds = spatial.GetBounds();
 			Prepare(gameObjects, spatial);
@@ -410,6 +428,7 @@ namespace CustomEngine
 				.exposure = postProcess->exposure,
 				.autoExposure = autoExposure,
 				.ambientOcclusion = ambientOcclusion ? m_ambientOcclusion.GetBindlessIndex() : c_noAmbientOcclusion,
+				.pointShadowFirstSlice = m_lightLimits.shadowSpot,
 			};
 			// Before the shadow maps, which draw the world passes of this frame too.
 			for (const std::unique_ptr<WorldPass>& pass : m_passes)
@@ -638,7 +657,6 @@ namespace CustomEngine
 		{
 			// shortcut: the maps of all spot lights draw, also of those whose light the camera does not see; skip those if many spot
 			// shadows cost too much.
-			std::array<SpotShadowConstants, Scene::c_maxShadowSpotLights> shadows = {};
 			for (const Scene::SpotLight& light : std::span(m_lights.spot).first(m_lights.spotCount))
 			{
 				if (light.shadowMap == Scene::c_noShadowLight)
@@ -646,11 +664,11 @@ namespace CustomEngine
 					continue;
 				}
 				const Scene::SpotShadow shadow = Scene::ComputeSpotShadow(light, c_spotPointShadowSettings);
-				shadows[light.shadowMap] = { Math::Transpose(shadow.viewProjection), shadow.texelScale, {} };
+				m_spotShadows[light.shadowMap] = { Math::Transpose(shadow.viewProjection), shadow.texelScale, {} };
 				m_shadowViews.push_back({ m_spotPointShadowMap.get(), light.shadowMap, c_mapSize, shadow.viewProjection,
 					{ light.position.x, light.position.y, light.position.z, 1.0f } });
 			}
-			frameConstants.spotShadows = m_spotShadowBuffer->Write(std::as_bytes(std::span(shadows)));
+			frameConstants.spotShadows = m_spotShadowBuffer->Write(std::as_bytes(std::span(m_spotShadows)));
 		}
 		if (m_lights.pointShadowLight != Scene::c_noShadowLight)
 		{
@@ -662,7 +680,7 @@ namespace CustomEngine
 			for (uint32_t face = 0; face < Scene::c_pointShadowFaces; face++)
 			{
 				frameConstants.pointShadowMatrices[face] = Math::Transpose(shadow.viewProjections[face]);
-				m_shadowViews.push_back({ m_spotPointShadowMap.get(), c_pointShadowFirstSlice + face, c_mapSize, shadow.viewProjections[face],
+				m_shadowViews.push_back({ m_spotPointShadowMap.get(), m_lightLimits.shadowSpot + face, c_mapSize, shadow.viewProjections[face],
 					{ light.position.x, light.position.y, light.position.z, 1.0f } });
 			}
 		}

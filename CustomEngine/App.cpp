@@ -7,6 +7,7 @@
 #include "Common\Win32Helper.h"
 #include "Modules\AppModule.h"
 #include "Physics\PhysicsModule.h"
+#include "Renderer\GraphicsModule.h"
 #include "Scene\AssetPath.h"
 #include "Scene\PrefabModule.h"
 #include "Scene\SaveModule.h"
@@ -372,6 +373,7 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 {
 	// Before the window, so that a wrong command line or game ends the app before anything shows.
 	Scene::CheckSlotName(WideToUtf8(game.windowTitle), "game folder");
+	CheckLightLimits(game.lightLimits);
 	const auto& graphics = Choose(c_graphicsOption, c_graphicsModules, "graphics module");
 	const auto& sampleCount = Choose(c_msaaOption, c_sampleCounts, "sample count");
 	const auto& physics = Choose(c_physicsOption, c_physicsModules, "physics module");
@@ -431,6 +433,7 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 		}
 	}
 	m_world.AddModule(graphics.value(m_window.get(), sampleCount.value, assetRoot, worldPasses));
+	m_world.GetModule<GraphicsModule>().SetLightLimits(game.lightLimits);
 	// Also before the physics module, so that what the modules of the plugins move takes part in the steps of the same frame.
 	for (const Plugin& plugin : game.plugins)
 	{

@@ -5097,13 +5097,19 @@ namespace
 
 	constexpr RHI::Format c_pictureFormat = RHI::Format::R16G16B16A16Float;	// For the render target of DrawPicture.
 
-	// Draws a frame of the world with a renderer for c_pictureFormat and the output size of the picture.
-	ColorImage DrawPicture(RHI::Device& device, CustomEngine::WorldRenderer& renderer, PictureWorld& picture)
+	// Draws a frame of the world with a renderer for c_pictureFormat and the output size of the picture. The renderer gets the light
+	// limits, if there are any, while the frame records, as RhiGraphics sets them.
+	ColorImage DrawPicture(RHI::Device& device, CustomEngine::WorldRenderer& renderer, PictureWorld& picture,
+		const std::optional<Scene::LightLimits>& limits = std::nullopt)
 	{
 		picture.world.Update(c_frameSeconds);
 		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
 		const TestRenderTarget target = CreateRenderTarget(native, picture.width, picture.height, {}, c_pictureFormat);
 		RHI::CommandList& commandList = device.BeginFrame();
+		if (limits)
+		{
+			renderer.SetLightLimits(*limits);
+		}
 		renderer.Render(commandList, *target.Texture, picture.world);
 		device.SubmitFrame();
 		const std::vector<std::byte> bytes = ReadTexture(native, *target.Resource.Get());
@@ -8261,19 +8267,23 @@ namespace
 		Check(translucent == 0, std::format("a translucent sprite casts no shadow: {} pixels differ", translucent).c_str());
 	}
 
-	// As many spot lights in a row as can cast shadows, each over a cube of its own: with all their shadows the picture shows for each
-	// pixel what it shows with only the shadow that reaches it, so no light gets the map of another.
-	void TestSpotShadows(RHI::Device& device)
+	// As many spot lights in rows as can cast shadows, up to 24, each over a cube of its own: with all their shadows the picture shows
+	// for each pixel what it shows with only the shadow that reaches it, so no light gets the map of another.
+	void TestSpotShadows(RHI::Device& device, const Scene::LightLimits& limits)
 	{
 		constexpr uint32_t c_size = 256;
 		constexpr size_t c_minShadowPixels = 20;
 		constexpr float c_spacing = 2.0f;	// Meters.
-		constexpr uint32_t c_all = (1u << Scene::c_maxShadowSpotLights) - 1;
+		constexpr uint32_t c_columns = 8;
+		const uint32_t count = limits.shadowSpot;
+		const uint32_t rows = (count + c_columns - 1) / c_columns;
+		const uint32_t allCast = (1u << count) - 1;
 		const Math::Quaternion down = Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 0.0f }, -90.0f * c_degree);
 
 		const TemporaryAssets assets;
 		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, 1, assets.root, {});
 		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		renderer.SetLightLimits(limits);
 		// The lights whose bits are set cast shadows.
 		const auto draw = [&](uint32_t casting)
 		{
@@ -8284,15 +8294,16 @@ namespace
 			ground.transform.position = { 0.0f, -1.0f, 0.0f };
 			ground.transform.scale = { 30.0f, 0.2f, 30.0f };
 			ground.AddComponent<Scene::MeshRenderer>();
-			for (uint32_t i = 0; i < Scene::c_maxShadowSpotLights; i++)
+			for (uint32_t i = 0; i < count; i++)
 			{
-				const float x = (static_cast<float>(i) - 0.5f * static_cast<float>(Scene::c_maxShadowSpotLights - 1)) * c_spacing;
+				const float x = (static_cast<float>(i % c_columns) - 0.5f * static_cast<float>(c_columns - 1)) * c_spacing;
+				const float z = (static_cast<float>(i / c_columns) - 0.5f * static_cast<float>(rows - 1)) * c_spacing;
 				Scene::GameObject& cube = *picture.level->CreateGameObject("Cube");
-				cube.transform.position = { x, 1.0f, 0.0f };
+				cube.transform.position = { x, 1.0f, z };
 				cube.transform.scale = { 0.3f, 0.3f, 0.3f };
 				cube.AddComponent<Scene::MeshRenderer>();
 				Scene::GameObject& lightObject = *picture.level->CreateGameObject("Light");
-				lightObject.transform.position = { x, 4.0f, 0.0f };
+				lightObject.transform.position = { x, 4.0f, z };
 				lightObject.transform.rotation = down;
 				Scene::SpotLightComponent& light = *lightObject.AddComponent<Scene::SpotLightComponent>();
 				light.intensity = 30.0f;
@@ -8303,7 +8314,7 @@ namespace
 		};
 		const ColorImage unshadowed = draw(0);
 		ColorImage expected = unshadowed;
-		for (uint32_t i = 0; i < Scene::c_maxShadowSpotLights; i++)
+		for (uint32_t i = 0; i < count; i++)
 		{
 			const ColorImage one = draw(1u << i);
 			size_t shadowed = 0;
@@ -8320,14 +8331,118 @@ namespace
 			Check(shadowed >= c_minShadowPixels && shared == 0, std::format("spot light {} casts a shadow of its own: {} pixels, {} of them in the "
 				"shadow of another", i, shadowed, shared).c_str());
 		}
-		const ColorImage all = draw(c_all);
+		const ColorImage all = draw(allCast);
 		size_t different = 0;
 		for (size_t pixel = 0; pixel < all.colors.size(); pixel++)
 		{
 			different += all.colors[pixel] != expected.colors[pixel] ? 1 : 0;
 		}
 		Check(different == 0, std::format("{} spot lights cast their shadows at once: {} pixels differ from those of one at a time",
-			Scene::c_maxShadowSpotLights, different).c_str());
+			count, different).c_str());
+	}
+
+	// Light limits that change while frames record, with the GPU idle and with frames before still in flight: the shadows of the point
+	// light, whose faces come after the slices of the spot lights, and of a spot light stay as they were.
+	void TestLightLimitChanges(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 256;
+		constexpr size_t c_minShadowPixels = 100;
+		const Math::Quaternion down = Math::QuaternionFromAxisAngle({ 1.0f, 0.0f, 0.0f }, -90.0f * c_degree);
+
+		const TemporaryAssets assets;
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, 1, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		// A ground from above with a point light and a cube to each of its sides, whose shadows the faces along x and z show, one below it,
+		// and, if the world has a spot light, a cube below that.
+		const auto fill = [&](PictureWorld& picture, bool pointShadow, bool spot, bool spotShadow)
+		{
+			picture.camera->transform.position = { 0.0f, 13.0f, 0.0f };
+			picture.camera->transform.rotation = down;
+			const auto addCube = [&](const Math::Vector3& position, const Math::Vector3& scale)
+			{
+				Scene::GameObject& cube = *picture.level->CreateGameObject("Cube");
+				cube.transform.position = position;
+				cube.transform.scale = scale;
+				cube.AddComponent<Scene::MeshRenderer>();
+			};
+			addCube({ 0.0f, -1.0f, 0.0f }, { 30.0f, 0.2f, 30.0f });
+			for (const Math::Vector3& position : { Math::Vector3{ 2.5f, 1.0f, 0.0f }, Math::Vector3{ -2.5f, 1.0f, 0.0f }, Math::Vector3{ 0.0f, 1.0f, 2.5f },
+				Math::Vector3{ 0.0f, 1.0f, -2.5f }, Math::Vector3{ 0.3f, 0.5f, 0.3f }, Math::Vector3{ 5.0f, 1.0f, 5.0f } })
+			{
+				addCube(position, { 0.3f, 0.3f, 0.3f });
+			}
+			Scene::GameObject& pointObject = *picture.level->CreateGameObject("Point light");
+			pointObject.transform.position = { 0.0f, 2.0f, 0.0f };
+			Scene::PointLightComponent& pointLight = *pointObject.AddComponent<Scene::PointLightComponent>();
+			pointLight.intensity = 30.0f;
+			pointLight.range = 30.0f;
+			pointLight.castShadows = pointShadow;
+			if (spot)
+			{
+				Scene::GameObject& spotObject = *picture.level->CreateGameObject("Spot light");
+				spotObject.transform.position = { 5.0f, 4.0f, 5.0f };
+				spotObject.transform.rotation = down;
+				Scene::SpotLightComponent& spotLight = *spotObject.AddComponent<Scene::SpotLightComponent>();
+				spotLight.intensity = 30.0f;
+				spotLight.outerConeAngle = 0.25f;
+				spotLight.castShadows = spotShadow;
+			}
+		};
+		const auto draw = [&](bool pointShadow, bool spot, bool spotShadow, const Scene::LightLimits& limits)
+		{
+			PictureWorld picture(assets, c_size, c_size);
+			fill(picture, pointShadow, spot, spotShadow);
+			return DrawPicture(device, renderer, picture, limits);
+		};
+		const auto different = [](const ColorImage& a, const ColorImage& b)
+		{
+			size_t pixels = 0;
+			for (size_t pixel = 0; pixel < a.colors.size(); pixel++)
+			{
+				pixels += a.colors[pixel] != b.colors[pixel] ? 1 : 0;
+			}
+			return pixels;
+		};
+		constexpr Scene::LightLimits c_defaults;
+		const ColorImage expected = draw(true, true, true, c_defaults);
+		const ColorImage pointOnly = draw(true, false, false, c_defaults);
+		const size_t pointShadowed = different(expected, draw(false, true, true, c_defaults));
+		const size_t spotShadowed = different(expected, draw(true, true, false, c_defaults));
+		Check(pointShadowed >= c_minShadowPixels && spotShadowed > 0, std::format("the point light and the spot light cast shadows: {} and {} pixels",
+			pointShadowed, spotShadowed).c_str());
+
+		constexpr std::array<Scene::LightLimits, 5> c_changes = { { { .shadowSpot = 1 }, { .directional = 0, .point = 1, .spot = 1, .shadowSpot = 20 },
+			{ .directional = 9, .point = 300, .spot = 300, .shadowSpot = 3 }, { .spot = 1, .shadowSpot = 2 }, c_defaults } };
+		for (const Scene::LightLimits& limits : c_changes)
+		{
+			const size_t pixels = different(expected, draw(true, true, true, limits));
+			Check(pixels == 0, std::format("a picture with {} shadow maps for spot lights is as with the defaults: {} pixels differ", limits.shadowSpot,
+				pixels).c_str());
+			const size_t withoutSpot = different(pointOnly, draw(true, false, false, { .directional = 0, .point = 1, .spot = 0, .shadowSpot = 0 }));
+			Check(withoutSpot == 0, std::format("a picture of a point light without any spot light allowed is as with the defaults: {} pixels differ",
+				withoutSpot).c_str());
+		}
+
+		// No frame waits for the GPU, except in BeginFrame for the oldest, so that the maps and buffers before are still in use.
+		PictureWorld picture(assets, c_size, c_size);
+		fill(picture, true, true, true);
+		picture.world.Update(c_frameSeconds);
+		const TestRenderTarget target = CreateRenderTarget(static_cast<RHI::D3D12Device&>(device), c_size, c_size, {}, c_pictureFormat);
+		for (uint32_t frame = 0; frame < 4 * RHI::c_frameCount; frame++)
+		{
+			RHI::CommandList& commandList = device.BeginFrame();
+			renderer.SetLightLimits(c_changes[(frame + 1) % c_changes.size()]);	// Replaced before any frame uses it.
+			renderer.SetLightLimits(c_changes[frame % c_changes.size()]);
+			renderer.Render(commandList, *target.Texture, picture.world);
+			device.SubmitFrame();
+		}
+		const std::vector<std::byte> last = ReadTexture(static_cast<RHI::D3D12Device&>(device), *target.Resource.Get());
+		renderer.SetLightLimits(c_defaults);	// Between two frames.
+		RHI::CommandList& commandList = device.BeginFrame();
+		renderer.Render(commandList, *target.Texture, picture.world);
+		device.SubmitFrame();
+		Check(ReadTexture(static_cast<RHI::D3D12Device&>(device), *target.Resource.Get()) == last,
+			"the picture after limits that changed in every frame is as with the defaults");
 	}
 
 	// Frames with no world sprites, only opaque ones, only translucent ones, and more and fewer from frame to frame: each shows
@@ -8823,7 +8938,10 @@ int main()
 		TestTranslucentSpriteOrder(*device);
 		TestBillboardSprites(*device);
 		TestSpriteShadows(*device);
-		TestSpotShadows(*device);
+		TestSpotShadows(*device, {});
+		TestSpotShadows(*device, { .spot = 20, .shadowSpot = 20 });
+		TestSpotShadows(*device, { .spot = 3, .shadowSpot = 3 });
+		TestLightLimitChanges(*device);
 		TestSpriteCounts(*device);
 		TestMeshTextures(*device);
 		TestSheetSlices(*device);

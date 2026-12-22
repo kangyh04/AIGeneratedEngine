@@ -6,6 +6,7 @@
 
 #include "..\Math\Matrix4x4.h"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <stdexcept>
@@ -93,19 +94,22 @@ namespace Scene
 		}
 
 		// The next element of an array of lights of a kind, or an error past its limit.
-		template <typename T, size_t N>
-		T& Next(std::array<T, N>& lights, uint32_t& count, const GameObject& gameObject, std::string_view light)
+		template <typename T>
+		T& Next(std::vector<T>& lights, uint32_t& count, uint32_t limit, const GameObject& gameObject, std::string_view light)
 		{
-			if (count == N)
+			if (count == limit)
 			{
-				Fail(gameObject, light, std::format("the world has more than the limit of {} such lights", N));
+				Fail(gameObject, light, std::format("the world has more than the limit of {} such lights", limit));
 			}
 			return lights[count++];
 		}
 	}
 
-	void CollectLights(const World& world, Lights& lights)
+	void CollectLights(const World& world, const LightLimits& limits, Lights& lights)
 	{
+		lights.directional.resize(std::max(limits.directional, 1u));
+		lights.point.resize(std::max(limits.point, 1u));
+		lights.spot.resize(std::max(limits.spot, 1u));
 		lights.directionalCount = 0;
 		lights.pointCount = 0;
 		lights.spotCount = 0;
@@ -130,7 +134,8 @@ namespace Scene
 					{
 						SetShadowLight(lights.shadowLight, lights.directionalCount, c_maxShadowDirectionalLights, *gameObject, c_name);
 					}
-					Next(lights.directional, lights.directionalCount, *gameObject, c_name) = { light->color, light->intensity, direction, 0.0f };
+					Next(lights.directional, lights.directionalCount, limits.directional, *gameObject, c_name) =
+						{ light->color, light->intensity, direction, 0.0f };
 				}
 				if (const PointLightComponent* const light = gameObject->GetComponent<PointLightComponent>())
 				{
@@ -143,7 +148,8 @@ namespace Scene
 						SetShadowLight(lights.pointShadowLight, lights.pointCount, c_maxShadowPointLights, *gameObject, c_name);
 					}
 					const Math::Vector3 position = Position(gameObject->transform.GetWorldMatrix());
-					Next(lights.point, lights.pointCount, *gameObject, c_name) = { light->color, light->intensity, position, light->range };
+					Next(lights.point, lights.pointCount, limits.point, *gameObject, c_name) =
+						{ light->color, light->intensity, position, light->range };
 				}
 				if (const SpotLightComponent* const light = gameObject->GetComponent<SpotLightComponent>())
 				{
@@ -164,9 +170,9 @@ namespace Scene
 							Fail(*gameObject, c_name, std::format("the outer cone angle {} of a light that casts shadows is not below pi / 2",
 								light->outerConeAngle));
 						}
-						if (spotShadowCount == c_maxShadowSpotLights)
+						if (spotShadowCount == limits.shadowSpot)
 						{
-							FailShadowLimit(*gameObject, c_name, c_maxShadowSpotLights);
+							FailShadowLimit(*gameObject, c_name, limits.shadowSpot);
 						}
 						if (spotShadowCount == 0)
 						{
@@ -176,8 +182,8 @@ namespace Scene
 					}
 					const Math::Matrix4x4 matrix = gameObject->transform.GetWorldMatrix();
 					const Math::Vector3 direction = Direction(*gameObject, c_name, matrix);
-					Next(lights.spot, lights.spotCount, *gameObject, c_name) = { light->color, light->intensity, Position(matrix), light->range, direction,
-						light->innerConeAngle, light->outerConeAngle, shadowMap, {} };
+					Next(lights.spot, lights.spotCount, limits.spot, *gameObject, c_name) = { light->color, light->intensity, Position(matrix),
+						light->range, direction, light->innerConeAngle, light->outerConeAngle, shadowMap, {} };
 				}
 			}
 		}

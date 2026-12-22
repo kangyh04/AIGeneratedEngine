@@ -159,7 +159,7 @@ Level·프리팹의 `type`에 쓰는 이름이다. 속성 이름과 뜻은 "문�
 | AI | 걷는 면(내비 메시) 자동 생성, 길찾기, 행동 트리, 시야 | 움직이는 장애물을 피하지 않고, 에이전트끼리 피하지 않는다 | [dev/usage/ai.md](../dev/usage/ai.md) |
 | 파티클 | GPU 입자, 방출 모양 4종, 곡선, 시트 애니메이션, 충돌, 깊이 페이드, 그림자 | 입자는 태어난 뒤 게임오브젝트를 따라가지 않는다. 최대 수를 넘으면 오래된 입자를 덮어쓴다. 조명을 받지 않는다 | [dev/usage/particles.md](../dev/usage/particles.md) |
 | 스프라이트 | 월드 스프라이트(컷아웃·반투명·빌보드), 화면 스프라이트, 프레임 애니메이션 | 조명을 받지 않는다 | [dev/usage/sprites.md](../dev/usage/sprites.md) |
-| 조명·그림자 | 방향광(캐스케이드 그림자), 점광, 스포트, PBR 재질 | 종류별 조명 수와 그림자 조명 수에 상한이 있다. 그림자 해상도는 코드 상수다 | [dev/usage/lighting.md](../dev/usage/lighting.md) |
+| 조명·그림자 | 방향광(캐스케이드 그림자), 점광, 스포트, PBR 재질 | 종류별 조명 수와 그림자 스포트 수의 상한을 게임이 정하고 실행 중에 바꿀 수 있다. 그림자를 드리우는 방향광·점광의 수는 고정이다. 그림자 해상도는 코드 상수다 | [dev/usage/lighting.md](../dev/usage/lighting.md) |
 | 환경 | HDRI 하늘 배경과 주변광 | 한 번에 하나. 섞기, 바꿀 때의 보간, 반사 프로브는 없다 | [dev/usage/environment.md](../dev/usage/environment.md) |
 | 후처리 | 노출·자동 노출, 블룸, 주변 차폐, 피사계 심도, 색 보정, 비네트 | 화면을 그리는 카메라의 게임오브젝트에 붙인다. 주변 차폐가 가장 비싸다 | [dev/usage/post-processing.md](../dev/usage/post-processing.md) |
 | 안티앨리어싱 | MSAA(컷아웃 스프라이트 윤곽 포함) | 화면 스프라이트·UI에는 걸리지 않는다 | [dev/usage/antialiasing.md](../dev/usage/antialiasing.md) |
