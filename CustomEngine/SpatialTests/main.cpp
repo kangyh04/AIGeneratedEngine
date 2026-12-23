@@ -1230,6 +1230,34 @@ namespace
 		World& m_world;
 	};
 
+	// The bounds hold only what is enabled, from the next refresh, and the game object stays in the queries at its position.
+	void TestEnabled()
+	{
+		SpatialWorld scene(Physics::CreateImpulsePhysicsModule);
+		Spatial::SpatialModule& spatial = scene.Index();
+		GameObject* const cube = AddCube(scene.level, "Cube", { 0.0f, 0.0f, 0.0f });
+		Physics::BoxCollider* const collider = cube->AddComponent<Physics::BoxCollider>();
+		collider->size = { 4.0f, 4.0f, 4.0f };
+		Scene::MeshRenderer* const renderer = cube->GetComponent<Scene::MeshRenderer>();
+		const auto reaches = [&](float x)
+		{
+			const Vector3 point = { x, 0.0f, 0.0f };
+			return Finds(spatial, { point, point }, cube);
+		};
+		const auto check = [&](bool collides, bool draws, bool atCollider, bool atCube, const std::string& expectation)
+		{
+			collider->enabled = collides;
+			renderer->enabled = draws;
+			scene.world.Update(c_step);
+			Check(reaches(1.9f) == atCollider && reaches(0.4f) == atCube && Finds(spatial, c_everywhere, cube), expectation);
+		};
+		check(true, true, true, true, "the bounds hold the collider and the mesh");
+		check(false, true, false, true, "the bounds hold only the mesh while the collider is not enabled");
+		check(true, false, true, true, "the bounds hold the collider while the mesh is not enabled");
+		check(false, false, false, false, "a game object without enabled components has no bounds, but is found at its position");
+		check(true, true, true, true, "the bounds hold both again");
+	}
+
 	void TestRefresh()
 	{
 		SpatialWorld scene;
@@ -1690,6 +1718,7 @@ int main()
 		TestQueriesMatchTests();
 		TestNearest();
 		TestRefresh();
+		TestEnabled();
 		TestBoundsInOrder();
 		TestInstanceBounds();
 		TestNullGraphics();

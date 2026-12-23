@@ -3846,6 +3846,76 @@ namespace
 		CheckVector(name + ": the hips", stage.Position("Hips"), c_up * hips, tolerance, location);
 	}
 
+	void TestEnabled()
+	{
+		{
+			EventStage stage;
+			Listener* const listener = AddListener(stage.root, "L");
+			AddListener(stage.root, "M");
+			Animator* const animator = stage.root->AddComponent<Animator>();
+			animator->Play("events.json");
+			animator->enabled = false;
+			listener->enabled = false;
+			stage.Frame();
+			CheckHeard({});
+			Check(animator->GetTime() == 0.0f && stage.root->transform.position.x == 0.0f, "an animator that was never enabled does not play");
+			animator->enabled = true;
+			stage.Frame();
+			CheckHeard({ "M start - events.json 1", "M quarter s:q events.json 1" });
+			animator->enabled = false;
+			stage.root->transform.position.x = 9.0f;
+			stage.Frame();
+			CheckHeard({});
+			Check(animator->GetTime() == 0.25f && stage.root->transform.position.x == 9.0f, "an animator that is not enabled holds its time and writes no pose");
+			animator->enabled = true;
+			listener->enabled = true;
+			stage.Frame();
+			CheckHeard({ "L half f:1.5 events.json 1", "M half f:1.5 events.json 1" });
+			Check(animator->GetTime() == 0.5f && stage.root->transform.position.x == 0.5f, "and goes on from there once enabled again");
+		}
+		{
+			IKStage stage(LegJoints());
+			Animation::TwoBoneIK* const ik = AddLegIK(stage);
+			stage.target->transform.position = c_legTarget;
+			ik->enabled = false;
+			stage.Frame();
+			Check(stage.IsBind() && !ik->HasStarted(), "a two-bone IK that is not enabled leaves the pose");
+			ik->enabled = true;
+			stage.Frame();
+			CheckVector("enabled it solves", stage.Position("Foot"), c_legTarget, c_ikTolerance);
+			ik->enabled = false;
+			stage.Frame();
+			Check(stage.IsBind(), "disabled again it leaves the pose");
+		}
+		{
+			IKStage stage(HeadJoints());
+			Animation::LookAtIK* const ik = AddLookAt(stage, "Head");
+			stage.target->transform.position = { 1.0f, 1.0f, 1.0f };
+			stage.Frame();
+			Check(!stage.IsBind(), "a look-at IK turns its joint");
+			ik->enabled = false;
+			stage.Frame();
+			Check(stage.IsBind(), "one that is not enabled leaves the pose");
+			ik->enabled = true;
+			stage.Frame();
+			Check(!stage.IsBind(), "and turns it again once enabled");
+		}
+		{
+			IKStage stage(BodyJoints());
+			stage.AddPhysics();
+			Animation::FootPlacement* const feet = AddFeet(stage);
+			stage.AddBox({ 0.0f, -0.7f, 0.0f }, c_floor);
+			stage.Frame();
+			CheckFeet(stage, "enabled on lower ground", { -0.2f, -0.2f, -0.2f });
+			feet->enabled = false;
+			stage.Frame();
+			Check(stage.IsBind(), "a foot placement that is not enabled leaves the pose");
+			feet->enabled = true;
+			stage.Frame();
+			CheckFeet(stage, "enabled again on lower ground", { -0.2f, -0.2f, -0.2f });
+		}
+	}
+
 	void TestFootPlacement()
 	{
 		{
@@ -4196,6 +4266,7 @@ int main()
 		TestCrossFadeCoverage();
 		TestBlendTypes();
 		TestInactiveAndDestroyed();
+		TestEnabled();
 		TestBeforeStart();
 		TestSetTime();
 		TestPlayErrors();

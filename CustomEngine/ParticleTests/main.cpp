@@ -971,6 +971,37 @@ namespace
 		Check(first.GetSpawn().count == 2, "the module goes on after a system leaves");
 	}
 
+	void TestEnabled(const std::filesystem::path& assetRoot)
+	{
+		TestWorld scene(assetRoot);
+		ParticleSystem& system = scene.AddSystem("System");
+		ParticleSystem& other = *system.GetGameObject().AddComponent<ParticleSystem>();
+		other.effect = system.effect;
+		system.enabled = false;
+		scene.world.Update(c_frameSeconds);
+		Check(system.GetEffect() == nullptr && !system.IsPlaying() && other.GetSpawn().count == 2, "a system that was never enabled does not start");
+		system.enabled = true;
+		scene.world.Update(c_frameSeconds);
+		Check(system.IsPlaying() && system.GetSpawn().count == 2 && system.GetSpawn().first == 0, "it plays from the start once enabled");
+		system.enabled = false;
+		scene.world.Update(c_frameSeconds);
+		Check(system.GetSpawn().count == 0 && system.GetStepSeconds() == 0.0f && system.IsPlaying(), "a system that is not enabled does not move");
+		system.enabled = true;
+		scene.world.Update(c_frameSeconds);
+		Check(system.GetSpawn().count == 3 && system.GetSpawn().first == 2 && system.GetStepSeconds() == c_frameSeconds,
+			"enabled again it goes on from where it stopped");
+
+		Physics::BoxCollider& box = AddCollider<Physics::BoxCollider>(scene.level, "Box", {});
+		std::vector<Collider> colliders;
+		for (const bool enabled : { true, false, true })
+		{
+			box.enabled = enabled;
+			colliders.clear();
+			Particles::CollectColliders(scene.world, colliders);
+			Check(colliders.size() == (enabled ? 1u : 0u), "particles meet a collider only while it is enabled");
+		}
+	}
+
 	void TestPlayBeforeStart(const std::filesystem::path& assetRoot)
 	{
 		TestWorld scene(assetRoot);
@@ -1135,6 +1166,7 @@ int main()
 		WriteFile(folder.path / "Particles" / "Test.json", c_testEffect);
 		WriteFile(folder.path / "Particles" / "Damaged.json", EffectText({ { "rate", "-1" } }));
 		TestSystem(folder.path);
+		TestEnabled(folder.path);
 		TestPlayBeforeStart(folder.path);
 		TestRejectedFiles(folder.path);
 		TestLevelRoundTrip();

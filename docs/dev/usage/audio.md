@@ -51,8 +51,8 @@ engine->minDistance = 2.0f;
 
 ## 한도와 함정
 
-- **리스너 수:** 활성인 리스너만 센다. 둘 이상이거나, 리스너 없이 3D 소스가 재생 중이면 모듈이 `EndUpdate`에서 `std::runtime_error`를 던진다.
-- **비활성:** 비활성 게임오브젝트의 소리는 그 자리에 멈추고, 다시 활성이 되면 이어서 재생한다. 멈춘 동안 `IsPlaying`은 true다. 그동안의 `Play`·`Stop` 규칙은 `Audio\AudioSource.h`가 정본이다.
+- **리스너 수:** 활성 게임오브젝트의 켜진 리스너만 센다. 둘 이상이거나, 리스너 없이 3D 소스가 재생 중이면 모듈이 `EndUpdate`에서 `std::runtime_error`를 던진다.
+- **비활성:** 비활성 게임오브젝트의 소리와 `enabled`를 끈 소스의 소리는 그 자리에 멈추고, 다시 활성이 되면 이어서 재생한다. 멈춘 동안 `IsPlaying`은 true다. 그동안의 `Play`·`Stop` 규칙은 `Audio\AudioSource.h`가 정본이다.
 - **입력 오류:** 범위 밖 속성, `Scene::AssetFilePath`가 거부하는 경로, 읽거나 디코드할 수 없는 파일은 게임오브젝트 이름과 클립을 담은 `std::runtime_error`다.
 - **형식:** WAV와 Ogg Vorbis만 받는다. FLAC·MP3는 꺼져 있다. 소리 파일은 신뢰하지 않는 입력이지만 디코더에 퍼징 수준의 보장은 없다.
 - **도플러:** 속도는 모듈이 프레임마다 월드 위치 차이로 구한다. 첫 프레임과 다시 활성이 된 첫 프레임은 0이다. 순간이동이 음높이를 무한히 올리지 않도록 속력에 상한이 있다(`Audio\MiniaudioAudio.cpp`의 `c_maxSpeedShare`).

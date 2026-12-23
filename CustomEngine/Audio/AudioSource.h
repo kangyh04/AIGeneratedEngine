@@ -14,7 +14,7 @@ namespace Audio
 	// spatial, from the position of its game object as the AudioListener (AudioListener.h) hears it, quieter with distance and higher
 	// or lower as they near or leave each other. The module loads the clip in Start, at once and on the calling thread, and throws
 	// there for a clip it cannot load. Calls of Play and Stop before Start choose whether it plays then.
-	// While its game object is inactive (IsActiveInHierarchy) a clip that plays holds where it is, from the next EndUpdate of the
+	// While it is not enabled or its game object is inactive a clip that plays holds where it is, from the next EndUpdate of the
 	// module, and goes on from there in the EndUpdate after it is active again; IsPlaying stays true meanwhile, so that code that
 	// plays the clip unless it plays does not restart it. Play then plays it from its start once active, and Stop stops it.
 	CLASS()

@@ -8792,6 +8792,134 @@ namespace
 			averages[0], averages[1], averages[2], averages[3], averages[4]).c_str());
 	}
 
+	// Each kind of component that draws is gone from the picture while it is not enabled, as while its game object is inactive, and
+	// back once enabled again.
+	void TestEnabledPicture(RHI::Device& device)
+	{
+		constexpr uint32_t c_size = 64;
+		const TemporaryAssets assets;
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, 1, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		PictureWorld picture(assets, c_size, c_size);
+		AddWhiteEnvironment(picture);
+		picture.settings->exposure = 0.5f;
+
+		std::vector<std::pair<const char*, Scene::Component*>> parts;
+		parts.emplace_back("a mesh", picture.AddLight({ 0.0f, 0.0f, 16.0f, 16.0f }, { 0.3f, 0.6f, 0.1f }).GetComponent<Scene::MeshRenderer>());
+		parts.emplace_back("a world sprite", picture.AddSprite({ 20.0f, 0.0f, 36.0f, 16.0f }, { 1.0f, 0.0f, 0.0f, 1.0f }).GetComponent<Sprites::SpriteRenderer>());
+		parts.emplace_back("a translucent sprite", picture.AddSprite({ 40.0f, 0.0f, 56.0f, 16.0f }, { 1.0f, 0.0f, 0.0f, 0.5f }).GetComponent<Sprites::SpriteRenderer>());
+
+		Scene::GameObject& cube = *picture.level->CreateGameObject("Cube");
+		cube.transform.position = { -0.8f, 0.0f, -3.0f };
+		parts.emplace_back("a cube", cube.AddComponent<Scene::MeshRenderer>());
+
+		const std::array face = { Math::Vector2{ -0.5f, 0.0f }, Math::Vector2{ 0.5f, 0.0f } };
+		Meshes::MeshData mesh = Fold(c_grayMaterial, face, 0.5f);
+		const Meshes::JointPose bind = { .rotation = { 0.0f, 0.0f, 0.0f, 1.0f }, .scale = { 1.0f, 1.0f, 1.0f } };
+		mesh.skeleton.joints = { { "Joint", Meshes::c_noParent, bind, Math::Translation({ 0.0f, 0.0f, 0.0f }) } };
+		mesh.skin.assign(mesh.vertices.size(), { Meshes::PackJoints(0, 0, 0, 0), { 1.0f, 0.0f, 0.0f, 0.0f } });
+		assets.Write("Skinned.mesh", Meshes::SaveMesh(mesh));
+		Scene::GameObject& skinnedObject = *picture.level->CreateGameObject("Skinned");
+		skinnedObject.transform.position = { 0.8f, 0.0f, -3.0f };
+		Scene::SkinnedMeshRenderer& skinned = *skinnedObject.AddComponent<Scene::SkinnedMeshRenderer>();
+		skinned.mesh = skinned.poseMesh = "Skinned.mesh";
+		skinned.poses = { bind };
+		parts.emplace_back("a skinned mesh", &skinned);
+
+		Sprites::ScreenSprite& screen = *picture.level->CreateGameObject("Screen sprite")->AddComponent<Sprites::ScreenSprite>();
+		screen.sheet = "White.json";
+		screen.frame = "corner";
+		screen.position = { 0.0f, 48.0f };
+		parts.emplace_back("a screen sprite", &screen);
+		Scene::GameObject& buttonObject = *picture.level->CreateGameObject("Button");
+		UI::ScreenRect& rect = *buttonObject.AddComponent<UI::ScreenRect>();
+		rect.position = { 20.0f, 48.0f };
+		rect.size = { 30.0f, 14.0f };
+		UI::Button& button = *buttonObject.AddComponent<UI::Button>();
+
+		// Every character takes the one glyph, a filled square.
+		assets.Write("Test.font", Fonts::SaveFont({ .emPixels = 16, .ascent = 14.0f, .descent = -2.0f, .lineHeight = 18.0f, .edgeValue = 0.5f,
+			.valuePerTexel = 0.0625f, .atlasWidth = 16, .atlasHeight = 16, .glyphs = { { Fonts::c_notdefCodepoint, 12.0f, 0, -14, 0, 0, 16, 16 } },
+			.atlas = std::vector<uint8_t>(16 * 16, 255) }));
+		UI::Text& text = *buttonObject.AddComponent<UI::Text>();
+		text.font = "Test.font";
+		text.text = "a";
+		text.color = { 1.0f, 0.0f, 0.0f, 1.0f };
+		parts.emplace_back("the camera", picture.camera->GetComponent<Scene::CameraComponent>());
+
+		const ColorImage all = DrawPicture(device, renderer, picture);
+		for (const auto& [name, component] : parts)
+		{
+			component->enabled = false;
+			const ColorImage disabled = DrawPicture(device, renderer, picture);
+			component->enabled = true;
+			component->GetGameObject().active = false;
+			const ColorImage inactive = DrawPicture(device, renderer, picture);
+			component->GetGameObject().active = true;
+			Check(disabled.colors != all.colors, std::format("{} that is not enabled is gone from the picture", name).c_str());
+			Check(disabled.colors == inactive.colors, std::format("{} that is not enabled leaves the picture of an inactive game object", name).c_str());
+			Check(DrawPicture(device, renderer, picture).colors == all.colors, std::format("{} is back once enabled again", name).c_str());
+		}
+
+		// The button and the text share a game object: each goes without the other.
+		text.enabled = false;
+		const ColorImage buttonAlone = DrawPicture(device, renderer, picture);
+		text.enabled = true;
+		button.enabled = false;
+		const ColorImage textAlone = DrawPicture(device, renderer, picture);
+		text.enabled = false;
+		const ColorImage neither = DrawPicture(device, renderer, picture);
+		text.enabled = button.enabled = true;
+		buttonObject.active = false;
+		Check(neither.colors == DrawPicture(device, renderer, picture).colors, "a button and a text that are not enabled are gone");
+		buttonObject.active = true;
+		Check(buttonAlone.colors != all.colors && textAlone.colors != all.colors && buttonAlone.colors != neither.colors &&
+			textAlone.colors != neither.colors, "a button and a text of a game object are gone each by itself");
+		Check(DrawPicture(device, renderer, picture).colors == all.colors, "and both are back once enabled again");
+
+		picture.settings->enabled = false;
+		const ColorImage plain = DrawPicture(device, renderer, picture);
+		picture.settings->enabled = true;
+		picture.settings->exposure = Scene::PostProcessComponent().exposure;
+		Check(plain.colors != all.colors && plain.colors == DrawPicture(device, renderer, picture).colors,
+			"post-processing that is not enabled draws the picture of its defaults");
+	}
+
+	// A particle system that is not enabled neither draws nor moves its particles on the GPU, and goes on from them.
+	void TestEnabledParticles(RHI::Device& device)
+	{
+		constexpr int c_frames = 20;
+		const TemporaryAssets assets;
+		std::filesystem::create_directories(assets.root / "Particles");
+		assets.WriteText("Particles/Save.json", c_saveEffect);
+		assets.Write("Particles/White.png", Sprites::EncodeOpaquePng({ 2, 2, std::vector<std::byte>(16, std::byte{ 255 }) }));
+		const auto systemOf = [](ParticleWorld& scene) { return scene.level->GetGameObjects()[1]->GetComponent<Particles::ParticleSystem>(); };
+		ParticleWorld scene(device, assets.root);
+		ParticleWorld steady(device, assets.root);
+		Particles::ParticleSystem& system = *systemOf(scene);
+		system.enabled = false;
+		scene.Run(1);
+		const std::vector<std::byte> empty = scene.graphics->ReadPixels();
+		Check(scene.Read().empty(), "a system that was never enabled has no particles on the GPU");
+		system.enabled = true;
+		scene.Run(c_frames);
+		steady.Run(c_frames);
+		const std::vector<std::byte> drawn = scene.graphics->ReadPixels();
+		const Particles::GpuParticleBytes particles = scene.Read();
+		Check(drawn != empty && drawn == steady.graphics->ReadPixels(), "an enabled system draws its particles");
+
+		system.enabled = false;
+		scene.Run(1);
+		Check(scene.graphics->ReadPixels() == empty, "a system that is not enabled is gone from the picture in the next frame");
+		scene.Run(c_frames);
+		Check(scene.Read() == particles, "and its particles do not move");
+		system.enabled = true;
+		scene.Run(c_frames);
+		steady.Run(c_frames);
+		Check(scene.graphics->ReadPixels() == steady.graphics->ReadPixels() && scene.Read().begin()->second == steady.Read().begin()->second,
+			"enabled again it goes on as if it had never stopped, bit for bit");
+	}
+
 	// Saving and loading a world gives back the particles of its systems on the GPU, which then move as they would have moved,
 	// bit for bit, in the world that saved and in another one.
 	void TestParticleSaveLoad(RHI::Device& device)
@@ -8962,6 +9090,8 @@ int main()
 		TestParticleSheetTexture(*device);
 		TestMultisampledParticleFade(*device);
 		TestParticleSaveLoad(*device);
+		TestEnabledPicture(*device);
+		TestEnabledParticles(*device);
 
 		Check(!device->IsLost(), "the device is not lost");
 #if defined(_DEBUG)

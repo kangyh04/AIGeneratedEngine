@@ -39,13 +39,13 @@ namespace CustomEngine
 		// A solid button reads no texture.
 		constexpr Math::Vector4 c_noUvRect = { 0.0f, 0.0f, 0.0f, 0.0f };
 
-		// Calls `add` for each component of the type on the game object.
+		// Calls `add` for each enabled component of the type on the game object.
 		template <typename TComponent, typename TFunction>
 		void ForEachComponent(const Scene::GameObject& gameObject, TFunction add)
 		{
 			for (const std::unique_ptr<Scene::Component>& component : gameObject.GetComponents())
 			{
-				if (const TComponent* const typed = dynamic_cast<const TComponent*>(component.get()))
+				if (const TComponent* const typed = dynamic_cast<const TComponent*>(component.get()); typed != nullptr && typed->enabled)
 				{
 					add(*typed);
 				}

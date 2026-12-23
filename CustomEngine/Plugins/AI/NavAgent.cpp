@@ -172,7 +172,8 @@ namespace AI
 			throw std::logic_error(std::format("The game object \"{}\" has a NavAgent but has a parent. A NavAgent moves only game objects "
 				"without a parent.", gameObject.name));
 		}
-		if (const Physics::Rigidbody* const body = gameObject.GetComponent<Physics::Rigidbody>(); body != nullptr && !body->kinematic)
+		if (const Physics::Rigidbody* const body = gameObject.GetComponent<Physics::Rigidbody>();
+			body != nullptr && body->enabled && !body->kinematic)
 		{
 			throw std::logic_error(std::format("The game object \"{}\" has a NavAgent and a Rigidbody that is not kinematic, which physics "
 				"would move too.", gameObject.name));

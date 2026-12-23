@@ -45,7 +45,7 @@ namespace Particles
 			for (const std::unique_ptr<Scene::GameObject>& gameObject : level->GetGameObjects())
 			{
 				const Physics::Collider* const collider = gameObject->GetComponent<Physics::Collider>();
-				if (collider == nullptr || collider->trigger || !gameObject->IsActiveInHierarchy())
+				if (collider == nullptr || !collider->enabled || collider->trigger || !gameObject->IsActiveInHierarchy())
 				{
 					continue;
 				}

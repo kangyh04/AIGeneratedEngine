@@ -203,7 +203,7 @@ namespace Audio
 				{
 					CheckProperties(*source);
 					SetProperties(*source, *sound.sound);
-					const bool active = source->GetGameObject().IsActiveInHierarchy();
+					const bool active = IsActive(*source);
 					if (!active && !sound.held && PlaysNow(*sound.sound))
 					{
 						ma_sound_stop(sound.sound.get());
@@ -437,12 +437,17 @@ namespace Audio
 				return m_frameSeconds > 0.0f ? (position - last) / m_frameSeconds : Math::Vector3{ 0.0f, 0.0f, 0.0f };
 			}
 
-			// The listener whose game object is active, or nullptr. Throws std::runtime_error if there are more.
+			static bool IsActive(const Scene::Component& component)
+			{
+				return component.enabled && component.GetGameObject().IsActiveInHierarchy();
+			}
+
+			// The active listener, or nullptr. Throws std::runtime_error if there are more.
 			const AudioListener* FindListener() const
 			{
 				std::vector<const AudioListener*> active;
 				std::ranges::copy_if(m_listeners, std::back_inserter(active),
-					[](const AudioListener* listener) { return listener->GetGameObject().IsActiveInHierarchy(); });
+					[](const AudioListener* listener) { return IsActive(*listener); });
 				if (active.size() > 1)
 				{
 					std::string names;
@@ -532,7 +537,7 @@ namespace Audio
 				{
 					Fail(source, std::format("the clip cannot play from its start: {}", Describe(seek)));
 				}
-				sound.held = !source.GetGameObject().IsActiveInHierarchy();
+				sound.held = !IsActive(source);
 				if (!sound.held)
 				{
 					Start(source, *sound.sound);

@@ -1071,6 +1071,36 @@ namespace
 		Check(ClicksAre({ "E E" }), "the button there clicks with a new press");
 	}
 
+	void TestEnabled()
+	{
+		UIWorld ui;
+		UI::Button& lower = ui.AddButton("Lower", 100.0f, 100.0f, 200.0f, 50.0f, 0);
+		UI::Button& upper = ui.AddButton("Upper", 100.0f, 100.0f, 200.0f, 50.0f, 1);
+		upper.enabled = false;
+		ui.Frame(QuickClick(150.5f, 120.5f));
+		Check(ClicksAre({ "Lower Lower" }) && upper.GetState() == UI::ButtonState::Normal && lower.GetState() == UI::ButtonState::Hover,
+			"a button that is not enabled lets the pointer through to the one under it");
+		upper.enabled = true;
+		ui.Frame(QuickClick(150.5f, 120.5f));
+		Check(ClicksAre({ "Lower Lower", "Upper Upper" }), "enabled it is on top and clicks");
+
+		ui.Frame(Press(150.5f, 120.5f));
+		upper.enabled = false;
+		ui.Frame(Hold(150.5f, 120.5f));
+		Check(upper.GetState() == UI::ButtonState::Normal, "a pressed button that is not enabled any more is normal");
+		upper.enabled = true;
+		ui.Frame(Release(150.5f, 120.5f));
+		Check(ClicksAre({ "Lower Lower", "Upper Upper" }), "and its press has ended");
+
+		Testing::ClickLog& log = *upper.GetGameObject().GetComponent<Testing::ClickLog>();
+		log.enabled = false;
+		ui.Frame(QuickClick(150.5f, 120.5f));
+		Check(ClicksAre({ "Lower Lower", "Upper Upper" }), "a listener that is not enabled does not hear the click");
+		log.enabled = true;
+		ui.Frame(QuickClick(150.5f, 120.5f));
+		Check(ClicksAre({ "Lower Lower", "Upper Upper", "Upper Upper" }), "and hears the next one once enabled");
+	}
+
 	void TestListenerChanges()
 	{
 		UIWorld ui;
@@ -1194,6 +1224,7 @@ int main()
 		TestLeaveAndReturn();
 		TestTopmost();
 		TestCancel();
+		TestEnabled();
 		TestListenerChanges();
 		TestModuleChecks();
 		TestButtonRoundTrip();

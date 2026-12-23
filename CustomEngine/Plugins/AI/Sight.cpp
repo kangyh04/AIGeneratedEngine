@@ -38,7 +38,7 @@ namespace AI
 			throw std::invalid_argument(std::format("The game object \"{}\" has a Sight with the eye height {}, which is not finite.",
 				gameObject.name, eyeHeight));
 		}
-		if (target == nullptr)
+		if (!enabled || target == nullptr)
 		{
 			return false;
 		}

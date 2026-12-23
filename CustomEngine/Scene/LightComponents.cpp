@@ -125,7 +125,7 @@ namespace Scene
 				{
 					continue;
 				}
-				if (const DirectionalLightComponent* const light = gameObject->GetComponent<DirectionalLightComponent>())
+				if (const DirectionalLightComponent* const light = gameObject->GetComponent<DirectionalLightComponent>(); light != nullptr && light->enabled)
 				{
 					constexpr std::string_view c_name = "DirectionalLightComponent";
 					CheckColor(*gameObject, c_name, light->color, light->intensity);
@@ -137,7 +137,7 @@ namespace Scene
 					Next(lights.directional, lights.directionalCount, limits.directional, *gameObject, c_name) =
 						{ light->color, light->intensity, direction, 0.0f };
 				}
-				if (const PointLightComponent* const light = gameObject->GetComponent<PointLightComponent>())
+				if (const PointLightComponent* const light = gameObject->GetComponent<PointLightComponent>(); light != nullptr && light->enabled)
 				{
 					constexpr std::string_view c_name = "PointLightComponent";
 					CheckColor(*gameObject, c_name, light->color, light->intensity);
@@ -151,7 +151,7 @@ namespace Scene
 					Next(lights.point, lights.pointCount, limits.point, *gameObject, c_name) =
 						{ light->color, light->intensity, position, light->range };
 				}
-				if (const SpotLightComponent* const light = gameObject->GetComponent<SpotLightComponent>())
+				if (const SpotLightComponent* const light = gameObject->GetComponent<SpotLightComponent>(); light != nullptr && light->enabled)
 				{
 					constexpr std::string_view c_name = "SpotLightComponent";
 					CheckColor(*gameObject, c_name, light->color, light->intensity);

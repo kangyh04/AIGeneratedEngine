@@ -201,7 +201,7 @@ namespace CustomEngine
 		{
 			for (Scene::GameObject* const gameObject : gameObjects)
 			{
-				if (const Scene::CameraComponent* const camera = gameObject->GetComponent<Scene::CameraComponent>())
+				if (const Scene::CameraComponent* const camera = gameObject->GetComponent<Scene::CameraComponent>(); camera != nullptr && camera->enabled)
 				{
 					return camera;
 				}
@@ -215,6 +215,10 @@ namespace CustomEngine
 			for (const std::unique_ptr<Scene::Component>& component : gameObject.GetComponents())
 			{
 				const Scene::Component* const base = component.get();
+				if (!base->enabled)
+				{
+					continue;
+				}
 				if (dynamic_cast<const Scene::MeshRenderer*>(base) != nullptr)
 				{
 					return true;
@@ -571,11 +575,12 @@ namespace CustomEngine
 		{
 			Scene::GameObject& gameObject = *gameObjects[index];
 			const Scene::MeshRenderer* const renderer = gameObject.GetComponent<Scene::MeshRenderer>();
-			if (renderer != nullptr)
+			const bool draws = renderer != nullptr && renderer->enabled;
+			if (draws)
 			{
 				CheckEmissive(gameObject, renderer->emissive);
 			}
-			if (renderer != nullptr && renderer->mesh.empty())
+			if (draws && renderer->mesh.empty())
 			{
 				const Math::Matrix4x4 world = gameObject.transform.GetWorldMatrix();
 				const uint32_t emissive = PackEmissive(renderer->emissive);

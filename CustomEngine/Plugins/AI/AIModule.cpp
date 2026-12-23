@@ -369,7 +369,7 @@ namespace AI
 		std::vector<Physics::Placement> placements;
 		for (const std::unique_ptr<Scene::GameObject>& gameObject : level.GetGameObjects())
 		{
-			if (gameObject->GetComponent<Physics::Rigidbody>() != nullptr)
+			if (const Physics::Rigidbody* const body = gameObject->GetComponent<Physics::Rigidbody>(); body != nullptr && body->enabled)
 			{
 				continue;
 			}

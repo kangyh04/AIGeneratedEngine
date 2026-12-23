@@ -88,7 +88,7 @@ namespace Scene
 			module->BeginUpdate(deltaSeconds);
 		}
 
-		// Checked at each call, because the components that ran before can deactivate or destroy the next ones.
+		// Checked at each call, because the components that ran before can disable, deactivate or destroy the next ones.
 		for (Component* component : m_starting)
 		{
 			if (CanTick(*component))
@@ -144,7 +144,7 @@ namespace Scene
 	bool World::CanTick(const Component& component)
 	{
 		const GameObject& gameObject = component.GetGameObject();
-		if (component.m_destroyRequested || gameObject.GetLevel().m_removeRequested)
+		if (!component.enabled || component.m_destroyRequested || gameObject.GetLevel().m_removeRequested)
 		{
 			return false;
 		}

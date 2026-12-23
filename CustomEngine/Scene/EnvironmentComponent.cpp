@@ -20,7 +20,8 @@ namespace Scene
 				{
 					continue;
 				}
-				if (const EnvironmentComponent* const environment = gameObject->GetComponent<EnvironmentComponent>())
+				if (const EnvironmentComponent* const environment = gameObject->GetComponent<EnvironmentComponent>();
+					environment != nullptr && environment->enabled)
 				{
 					if (!(environment->intensity >= 0.0f) || !std::isfinite(environment->intensity))
 					{

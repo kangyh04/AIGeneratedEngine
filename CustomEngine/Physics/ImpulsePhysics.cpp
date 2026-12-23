@@ -124,8 +124,8 @@ namespace Physics
 			// when the collider started. c_noPlace and 0 for a collider at its game object.
 			uint32_t place = c_noPlace;
 			uint32_t placeCount = 0;
-			// In the broad phase while it has a collider and its game object was active in the last step or in a query that tested it
-			// since. Queries update it.
+			// In the broad phase while it has a collider that was enabled and whose game object was active in the last step or in a
+			// query that tested it since. Queries update it.
 			mutable int32_t proxy = c_noProxy;
 			// What GetWorldShape read (ReadQueryInputs) when the proxy was last made to hold the shape of the collider; the swept bounds
 			// that a step can give it since hold that shape too.
@@ -149,15 +149,26 @@ namespace Physics
 			return body.collider != nullptr && body.shapeType == ShapeType::Capsule;
 		}
 
+		// A body whose Rigidbody is not enabled is a static collider.
+		bool HasEnabledRigidbody(const Body& body)
+		{
+			return body.rigidbody != nullptr && body.rigidbody->enabled;
+		}
+
+		bool HasEnabledCollider(const Body& body)
+		{
+			return body.collider != nullptr && body.collider->enabled;
+		}
+
 		// A body that something moves, which triggers report (ContactListener.h).
 		bool Moves(const Body& body)
 		{
-			return body.rigidbody != nullptr || IsController(body);
+			return HasEnabledRigidbody(body) || IsController(body);
 		}
 
 		bool IsDynamic(const Body& body)
 		{
-			return body.rigidbody != nullptr && !body.rigidbody->kinematic;
+			return HasEnabledRigidbody(body) && !body.rigidbody->kinematic;
 		}
 
 		// A body of an active game object during one step.
@@ -1189,7 +1200,7 @@ namespace Physics
 			// step for a game object with a parent or a collider on a layer that does not exist.
 			static bool IsQueried(const Body& body, uint32_t layerMask, const Collider* ignored)
 			{
-				if (body.collider == nullptr || body.collider == ignored || body.collider->trigger || !body.gameObject->IsActiveInHierarchy())
+				if (!HasEnabledCollider(body) || body.collider == ignored || body.collider->trigger || !body.gameObject->IsActiveInHierarchy())
 				{
 					return false;
 				}
@@ -1631,9 +1642,10 @@ namespace Physics
 				}
 				const auto platform = std::ranges::lower_bound(m_bodies, body.platformId, {}, &Body::id);
 				const Math::Vector3& rider = body.riderPosition;
-				if (platform == m_bodies.end() || platform->id != body.platformId || platform->rigidbody == nullptr ||
-					!platform->rigidbody->kinematic || !platform->gameObject->IsActiveInHierarchy() || capsule.center.x != rider.x ||
-					capsule.center.y != rider.y || capsule.center.z != rider.z)
+				if (platform == m_bodies.end() || platform->id != body.platformId || !HasEnabledRigidbody(*platform) ||
+					!platform->rigidbody->kinematic || (platform->collider != nullptr && !platform->collider->enabled) ||
+					!platform->gameObject->IsActiveInHierarchy() || capsule.center.x != rider.x || capsule.center.y != rider.y ||
+					capsule.center.z != rider.z)
 				{
 					body.platformId = c_noPlatform;
 					return;
@@ -1662,7 +1674,7 @@ namespace Physics
 					return;
 				}
 				const Body& platform = *FindBody(ground->GetGameObject());
-				if (platform.rigidbody != nullptr && platform.rigidbody->kinematic)
+				if (HasEnabledRigidbody(platform) && platform.rigidbody->kinematic)
 				{
 					body.platformId = platform.id;
 					body.platformPosition = platform.gameObject->transform.position;
@@ -1943,20 +1955,22 @@ namespace Physics
 					Scene::GameObject& gameObject = *body.gameObject;
 					CheckRoot(gameObject);
 					// A character controller is kinematic too: its moves give it a velocity, which pushes dynamic bodies.
-					const bool controller = IsController(body);
-					const bool kinematic = controller || (body.rigidbody != nullptr && body.rigidbody->kinematic);
 					const bool active = gameObject.IsActiveInHierarchy();
-					if (!kinematic || !active)
+					const bool collides = active && HasEnabledCollider(body);
+					const bool hasRigidbody = active && HasEnabledRigidbody(body);
+					const bool controller = collides && IsController(body);
+					const bool kinematic = controller || (hasRigidbody && body.rigidbody->kinematic);
+					if (!kinematic)
 					{
 						body.hasLast = false;
 					}
-					if (!active)
+					if (!collides && body.proxy != c_noProxy)
 					{
-						if (body.proxy != c_noProxy)
-						{
-							m_broadPhase->Remove(body.proxy);
-							body.proxy = c_noProxy;
-						}
+						m_broadPhase->Remove(body.proxy);
+						body.proxy = c_noProxy;
+					}
+					if (!collides && !hasRigidbody)
+					{
 						continue;
 					}
 
@@ -1968,8 +1982,8 @@ namespace Physics
 					ReadPlacement(gameObject, placement, step.shape);
 					// The capsule of a controller does not turn with its game object.
 					step.rotation = controller ? c_noRotation : placement.rotation;
-					step.dynamic = body.rigidbody != nullptr && !kinematic;
-					step.collides = body.collider != nullptr;
+					step.dynamic = hasRigidbody && !kinematic;
+					step.collides = collides;
 
 					if (step.collides)
 					{
@@ -2230,17 +2244,16 @@ namespace Physics
 				std::swap(m_pairs, m_stepPairs);
 			}
 
-			// A pair of the last step that this step did not find. It ends without an event if a game object is inactive now; the pairs
-			// of removed colliders are gone already (RemoveCollider).
+			// A pair of the last step that this step did not find. It ends without an event if a collider is not enabled or a game object
+			// is inactive now; the pairs of removed colliders are gone already (RemoveCollider).
 			void EndPair(const Pair& pair)
 			{
 				const StepBody* const a = FindStepBody(static_cast<uint32_t>(pair.key >> 32));
 				const StepBody* const b = FindStepBody(static_cast<uint32_t>(pair.key));
-				if (a == nullptr || b == nullptr)
+				if (a == nullptr || b == nullptr || !a->collides || !b->collides)
 				{
 					return;
 				}
-				assert(a->collides && b->collides && "RemoveCollider forgets the pairs of the collider");
 				AddEvent(pair.trigger ? ContactEventType::TriggerExit : ContactEventType::CollisionExit, *a, *b);
 			}
 

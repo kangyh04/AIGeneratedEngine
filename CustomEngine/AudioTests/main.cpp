@@ -1111,6 +1111,66 @@ namespace
 		}
 	}
 
+	// A source that is not enabled holds its clip as one of an inactive game object does, and a listener that is not enabled does not
+	// count.
+	void TestEnabled(const std::filesystem::path& folder)
+	{
+		constexpr size_t c_playedFrames = 1000;
+		constexpr size_t c_heldFrames = 2000;
+		constexpr size_t c_comparedFrames = 100;
+		constexpr size_t c_resumeTolerance = 2;
+		const std::vector<int16_t> samples = RampSamples(c_longClipFrames);
+		WriteClip(folder, "Long.wav", samples);
+		WriteTone(folder);
+		const std::vector<float> clip = ToFloat(samples);
+		{
+			TestWorld scene(folder);
+			AudioSource& source = scene.AddSource("Held", "Long.wav");
+			source.playOnStart = true;
+			source.enabled = false;
+			scene.Update();
+			Check(!source.IsPlaying() && IsSilent(scene.Mix(c_heldFrames)), "a source that was never enabled does not play on start");
+			source.enabled = true;
+			scene.Update();
+			const size_t heard = EndOfSound(scene.Mix(c_playedFrames)) - c_startFrames;
+			source.enabled = false;
+			scene.Update();
+			Check(source.IsPlaying() && IsSilent(scene.Mix(c_heldFrames)), "a clip whose source is not enabled is silent and still playing");
+			source.enabled = true;
+			scene.Update();
+			Check(Find(scene.Mix(c_playedFrames), std::span(clip).subspan(heard, c_comparedFrames), c_resumeTolerance).has_value(),
+				"a clip goes on from where it was held once its source is enabled again");
+
+			source.enabled = false;
+			source.Play();
+			Check(source.IsPlaying() && IsSilent(scene.Mix(c_heldFrames)), "Play while not enabled is playing and silent");
+			source.enabled = true;
+			scene.Update();
+			Check(Find(scene.Mix(c_playedFrames), std::span(clip).first(c_comparedFrames), c_readAheadFrames + c_startFrames).has_value(),
+				"Play while not enabled plays the clip from its start once enabled");
+		}
+		{
+			TestWorld scene(folder);
+			GameObject& first = AddListener(scene, "Left ear");
+			AddTone(scene, "Tone", { 0.0f, 0.0f, -1.0f });
+			first.GetComponent<Audio::AudioListener>()->enabled = false;
+			GameObject& second = AddListener(scene, "Right ear");
+			scene.Update();
+			Check(!IsSilent(scene.Mix(c_playedFrames)), "the enabled one of two listeners hears");
+			second.GetComponent<Audio::AudioListener>()->enabled = false;
+			CheckThrows<std::runtime_error>([&] { scene.Update(); }, { "Tone", "AudioListener" }, "a spatial clip without an enabled listener throws");
+		}
+		{
+			TestWorld scene(folder);
+			Audio::AudioListener& first = *AddListener(scene, "Left ear").GetComponent<Audio::AudioListener>();
+			Audio::AudioListener& second = *AddListener(scene, "Right ear").GetComponent<Audio::AudioListener>();
+			first.enabled = second.enabled = false;
+			scene.Update();
+			first.enabled = second.enabled = true;
+			CheckThrows<std::runtime_error>([&] { scene.Update(); }, { "Left ear", "Right ear" }, "two enabled listeners throw");
+		}
+	}
+
 	// A tone on the right of the listener is louder on the right; turned a quarter to the left, the listener has the tone behind
 	// it, as loud on both sides, and hears one in front of where it faced on the right; upside down, it hears the first on the left.
 	void TestPanning(const std::filesystem::path& folder)
@@ -1394,6 +1454,7 @@ int main()
 		TestLevelRoundTrip();
 		TestInactive(folder.path);
 		TestListenerRules(folder.path);
+		TestEnabled(folder.path);
 		TestPanning(folder.path);
 		TestCameraForward(folder.path);
 		TestDistance(folder.path);

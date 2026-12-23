@@ -161,7 +161,7 @@ namespace CustomEngine
 		{
 			Scene::GameObject& gameObject = *gameObjects[index];
 			const Scene::MeshRenderer* const renderer = gameObject.GetComponent<Scene::MeshRenderer>();
-			if (renderer == nullptr || renderer->mesh.empty())
+			if (renderer == nullptr || !renderer->enabled || renderer->mesh.empty())
 			{
 				continue;
 			}
@@ -187,7 +187,7 @@ namespace CustomEngine
 		{
 			Scene::GameObject& gameObject = *gameObjects[index];
 			const Scene::SkinnedMeshRenderer* const renderer = gameObject.GetComponent<Scene::SkinnedMeshRenderer>();
-			if (renderer == nullptr)
+			if (renderer == nullptr || !renderer->enabled)
 			{
 				continue;
 			}

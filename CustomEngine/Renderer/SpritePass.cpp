@@ -49,7 +49,7 @@ namespace CustomEngine
 		// Only opaque sprites, which cut out, read the cutoff.
 		constexpr float c_unusedCutoff = 0.0f;
 
-		// Calls `draw` with each component of the type and its game object, for the active game objects of the world in order.
+		// Calls `draw` with each enabled component of the type and its game object, for the active game objects of the world in order.
 		template <typename TComponent, typename TFunction>
 		void ForEachActive(const Scene::World& world, TFunction draw)
 		{
@@ -63,7 +63,7 @@ namespace CustomEngine
 					}
 					for (const std::unique_ptr<Scene::Component>& component : gameObject->GetComponents())
 					{
-						if (const TComponent* const typed = dynamic_cast<const TComponent*>(component.get()))
+						if (const TComponent* const typed = dynamic_cast<const TComponent*>(component.get()); typed != nullptr && typed->enabled)
 						{
 							draw(*typed, *gameObject);
 						}
@@ -151,7 +151,7 @@ namespace CustomEngine
 			for (const std::unique_ptr<Scene::Component>& component : gameObject.GetComponents())
 			{
 				const auto* const sprite = dynamic_cast<const Sprites::SpriteRenderer*>(component.get());
-				if (sprite == nullptr || sprite->sheet.empty())
+				if (sprite == nullptr || !sprite->enabled || sprite->sheet.empty())
 				{
 					continue;
 				}

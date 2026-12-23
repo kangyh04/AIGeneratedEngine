@@ -12,7 +12,7 @@ namespace Scene
 	const PostProcessComponent* FindPostProcess(GameObject& camera)
 	{
 		const PostProcessComponent* const component = camera.GetComponent<PostProcessComponent>();
-		if (component == nullptr)
+		if (component == nullptr || !component->enabled)
 		{
 			return nullptr;
 		}

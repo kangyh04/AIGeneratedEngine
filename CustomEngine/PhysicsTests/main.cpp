@@ -531,6 +531,114 @@ namespace
 		CheckBelow("the height of a box whose floor became inactive", falling->transform.position.y, 0.0);
 	}
 
+	// A collider that is not enabled meets nothing, and a Rigidbody that is not enabled leaves a static collider.
+	void TestEnabled()
+	{
+		constexpr float c_rayStart = 10.0f;
+		TestWorld scene;
+		Physics::PhysicsModule& physics = scene.world.GetModule<Physics::PhysicsModule>();
+		GameObject* const floor = AddFloor(scene.level);
+		BoxCollider& floorCollider = *floor->GetComponent<BoxCollider>();
+		GameObject* const box = AddBox(scene.level, "Box", { 0.0f, 4.0f, 0.0f }, c_unitSize, true);
+		BoxCollider& boxCollider = *box->GetComponent<BoxCollider>();
+		Rigidbody& rigidbody = RigidbodyOf(box);
+		const auto rayHits = [&]() -> const Physics::Collider*
+		{
+			const auto hit = physics.Raycast({ 0.0f, c_rayStart, 0.0f }, { 0.0f, -1.0f, 0.0f }, 2.0f * c_rayStart, Physics::c_allLayers);
+			return hit ? hit->collider : nullptr;
+		};
+		const auto overlapped = [&]
+		{
+			std::vector<Physics::Collider*> found;
+			physics.OverlapSphere(box->transform.position, 0.1f, Physics::c_allLayers, found);
+			return std::ranges::find(found, &boxCollider) != found.end();
+		};
+
+		// Never enabled: it does not fall, but its collider is there.
+		rigidbody.enabled = false;
+		scene.Run(0.5f);
+		Check(SameBits(box->transform.position, { 0.0f, 4.0f, 0.0f }), "a box whose Rigidbody was never enabled does not fall");
+		Check(rayHits() == &boxCollider && overlapped(), "queries find the collider of a box whose Rigidbody is not enabled");
+		GameObject* const upper = AddBox(scene.level, "Upper", { 0.0f, 5.5f, 0.0f }, c_unitSize, true);
+		scene.Run(1.5f);
+		CheckNear("the height of a box on one whose Rigidbody is not enabled", upper->transform.position.y, 5.0, c_restingOverlap);
+		Check(SameBits(box->transform.position, { 0.0f, 4.0f, 0.0f }), "a box whose Rigidbody is not enabled is not pushed");
+		upper->Destroy();
+
+		rigidbody.enabled = true;
+		scene.Run(0.25f);
+		const Vector3 position = box->transform.position;
+		const Vector3 velocity = rigidbody.linearVelocity;
+		CheckBelow("the vertical velocity of a box whose Rigidbody is enabled", velocity.y, 0.0);
+		rigidbody.enabled = false;
+		scene.Run(0.5f);
+		Check(SameBits(box->transform.position, position) && SameBits(rigidbody.linearVelocity, velocity),
+			"a Rigidbody that is not enabled keeps its place and its velocity");
+		rigidbody.enabled = true;
+		scene.world.Update(c_step);
+		CheckNear("the vertical velocity one step after the Rigidbody is enabled again", rigidbody.linearVelocity.y,
+			velocity.y + Physics::c_defaultGravity.y * c_step, 1e-6);
+		scene.Run(2.0f);
+		CheckNear("the height of the box on the floor", box->transform.position.y, 0.5, c_restingOverlap);
+
+		// Queries see the change at once, before a step.
+		boxCollider.enabled = false;
+		Check(rayHits() == &floorCollider && !overlapped(), "queries skip a collider that is not enabled");
+		boxCollider.enabled = true;
+		Check(rayHits() == &boxCollider && overlapped(), "queries find a collider that is enabled again");
+
+		// The floor holds up nothing, while its game object stays active, and a box without its collider falls through the floor.
+		floorCollider.enabled = false;
+		scene.Run(0.5f);
+		CheckBelow("the height of a box whose floor is not enabled", box->transform.position.y, 0.0);
+		floorCollider.enabled = true;
+		box->transform.position = { 0.0f, 2.0f, 0.0f };
+		rigidbody.linearVelocity = { 0.0f, 0.0f, 0.0f };
+		boxCollider.enabled = false;
+		scene.Run(1.0f);
+		CheckBelow("the height of a box whose collider is not enabled", box->transform.position.y, -1.0);
+		box->transform.position = { 0.0f, 2.0f, 0.0f };
+		rigidbody.linearVelocity = { 0.0f, 0.0f, 0.0f };
+		boxCollider.enabled = true;
+		scene.Run(2.0f);
+		CheckNear("the height of a box whose collider is enabled again", box->transform.position.y, 0.5, c_restingOverlap);
+	}
+
+	// A controller that is not enabled does not block bodies, and one leaves a platform whose body or collider is not enabled.
+	void TestControllerEnabled()
+	{
+		TestWorld blocking;
+		AddFloor(blocking.level);
+		GameObject* const blocker = AddController(blocking.level, "Blocker", { 0.0f, c_standingHeight, 0.0f });
+		ControllerOf(blocker).enabled = false;
+		GameObject* const ball = AddBall(blocking.level, "Ball", { 0.0f, 4.0f, 0.0f }, 0.25f);
+		blocking.Run(2.0f);
+		CheckNear("the height of a ball that fell through a controller that is not enabled", ball->transform.position.y, 0.25, c_restingOverlap);
+		ball->transform.position = { 0.0f, 4.0f, 0.0f };
+		RigidbodyOf(ball).linearVelocity = { 0.0f, 0.0f, 0.0f };
+		ControllerOf(blocker).enabled = true;
+		blocking.Run(0.75f);
+		CheckAbove("the height of a ball on a controller that is enabled again", ball->transform.position.y, 1.5);
+
+		for (const bool disableBody : { true, false })
+		{
+			TestWorld scene;
+			GameObject* const platform = AddBox(scene.level, "Platform", { 0.0f, 1.0f, 0.0f }, { 3.0f, 0.2f, 3.0f }, true);
+			RigidbodyOf(platform).kinematic = true;
+			GameObject* const rider = AddController(scene.level, "Rider", { 0.0f, 1.1f + c_standingHeight + 0.1f, 0.0f });
+			Walk(scene, rider, {}, 0.5f);
+			Check(ControllerOf(rider).IsGrounded(), "a controller stands on the platform");
+			const Vector3 before = rider->transform.position;
+			Scene::Component* const disabled = disableBody ? static_cast<Scene::Component*>(&RigidbodyOf(platform)) : platform->GetComponent<BoxCollider>();
+			disabled->enabled = false;
+			platform->transform.position.x += 0.5f;
+			scene.world.Update(c_step);
+			ControllerOf(rider).Move({ 0.0f, 0.0f, 0.0f });
+			CheckNear(disableBody ? "a rider of a platform whose Rigidbody is not enabled" : "a rider of a platform whose collider is not enabled",
+				rider->transform.position, before, 0.0);
+		}
+	}
+
 	// A ball that hits a box beside its middle and near its top turns it around the y axis, and tips it only if it is not upright.
 	void TestUpright()
 	{
@@ -1199,6 +1307,43 @@ namespace
 		scene.Run(0.5f);
 		CheckEvents({ "Floor CollisionEnter Box", "Box CollisionEnter Floor", "Floor CollisionEnter Box", "Box CollisionEnter Floor" },
 			"a box that is inactive for a while on the floor enters again without exiting");
+	}
+
+	void TestEventsEnabled()
+	{
+		const std::vector<std::string> entered = { "Floor CollisionEnter Box", "Box CollisionEnter Floor" };
+		// The collider of the floor and of the box: the pair ends without an exit and enters again, as with an inactive game object.
+		for (const bool disableFloor : { true, false })
+		{
+			g_events.clear();
+			TestWorld scene;
+			SetNoGravity(scene);
+			GameObject* const floor = AddFloor(scene.level);
+			Listen(floor);
+			GameObject* const box = AddBox(scene.level, "Box", { 0.0f, 0.499f, 0.0f }, c_unitSize, true);
+			Listen(box);
+			scene.Run(0.5f);
+			CheckEvents(entered, "a box that touches the floor");
+			BoxCollider& collider = *(disableFloor ? floor : box)->GetComponent<BoxCollider>();
+			collider.enabled = false;
+			scene.Run(0.5f);
+			CheckEvents({}, "a pair of a collider that is not enabled any more");
+			collider.enabled = true;
+			scene.Run(0.5f);
+			CheckEvents(entered, "a collider enabled again while it still touches");
+		}
+
+		// A listener that is not enabled hears nothing; the other of its game object does.
+		{
+			g_events.clear();
+			TestWorld scene;
+			GameObject* const floor = AddFloor(scene.level);
+			Listen(floor)->enabled = false;
+			GameObject* const box = AddBox(scene.level, "Box", { 0.0f, 0.5f, 0.0f }, c_unitSize, true);
+			Listen(box);
+			scene.Run(0.5f);
+			CheckEvents({ "Box CollisionEnter Floor" }, "a listener that is not enabled");
+		}
 	}
 
 	void TestChangesDuringEvents()
@@ -5443,12 +5588,15 @@ int main()
 			broadPhaseName = broadPhase.name;
 			const int failures = g_failures;
 			TestInactive();
+			TestEnabled();
+			TestControllerEnabled();
 			TestRemovalStopsSimulation();
 			TestRaycast();
 			TestTriggers();
 			TestCollisionEvents();
 			TestListenerWithAnotherInterface();
 			TestEventsAfterRemoval();
+			TestEventsEnabled();
 			TestChangesDuringEvents();
 			TestTurnedBoxCorner();
 			TestEventsInOneFrame();

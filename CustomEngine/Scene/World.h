@@ -74,8 +74,8 @@ namespace Scene
 
 		std::span<const std::unique_ptr<Level>> GetLevels() const { return m_levels; }
 
-		// Whether the world would start or update the component now: neither it, its game object, an ancestor nor its level is
-		// inactive or destroyed. For modules that call components outside Update.
+		// Whether the world would start or update the component now: it is enabled, and neither it, its game object, an ancestor nor
+		// its level is inactive or destroyed. For modules that call components outside Update.
 		static bool CanTick(const Component& component);
 
 		// Grows each time the world deletes game objects, components or levels, before any code runs that could find them gone, so

@@ -21,7 +21,7 @@ namespace Scene
 namespace Spatial
 {
 	// The game objects of a world by where they are, as its components and modules see them: World::GetModule<Spatial::SpatialModule>().
-	// - Each active game object (IsActiveInHierarchy) has bounds along the world axes that hold what it draws and collides, with
+	// - Each active game object (IsActiveInHierarchy) has bounds along the world axes that hold what its enabled components draw and collide, with
 	//   the world matrix of its game object: the mesh of a Scene::MeshRenderer or, without a mesh file, its cube of 1 unit; the
 	//   mesh of a Scene::SkinnedMeshRenderer in the pose that the graphics module draws (the bind pose while the poses are not of
 	//   its mesh); the frame of a Sprites::SpriteRenderer, for a billboard in any turn; and the shape of a Physics::BoxCollider,

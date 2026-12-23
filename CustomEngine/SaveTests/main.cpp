@@ -793,6 +793,35 @@ namespace
 		Check(Testing::g_starts == 3, "the worlds are apart: the other world starts its own");
 	}
 
+	// A snapshot keeps which components are enabled, started or not.
+	void TestEnabled()
+	{
+		using Testing::StartCounter;
+		World world;
+		Level& level = world.AddLevel();
+		StartCounter* const started = level.CreateGameObject("Started")->AddComponent<StartCounter>();
+		level.CreateGameObject("Waiting")->AddComponent<StartCounter>()->enabled = false;
+		level.CreateGameObject("Enabled")->AddComponent<StartCounter>();
+		Run(world, 1);
+		started->enabled = false;
+		const Bytes saved = WorldSnapshot::Save(world);
+
+		World loaded;
+		WorldSnapshot::Load(loaded, saved);
+		Check(WorldSnapshot::Save(loaded) == saved, "a loaded snapshot with components that are not enabled saves to the same bytes");
+		const auto counter = [&](const char* name) { return FindObject(loaded, name)->GetComponent<StartCounter>(); };
+		Check(!counter("Started")->enabled && !counter("Waiting")->enabled && counter("Enabled")->enabled, "a snapshot keeps which components are enabled");
+		Testing::g_starts = 0;
+		Run(loaded, 1);
+		Check(Testing::g_starts == 0 && counter("Started")->HasStarted() && counter("Started")->frames == 1 && counter("Enabled")->frames == 2,
+			"after a load only the enabled one goes on");
+		counter("Started")->enabled = true;
+		counter("Waiting")->enabled = true;
+		Run(loaded, 1);
+		Check(Testing::g_starts == 1 && counter("Started")->frames == 2 && counter("Waiting")->frames == 1,
+			"enabled after a load, the started one goes on and the waiting one starts");
+	}
+
 	// Saving and loading happen between frames, when nothing waits to be deleted.
 	void TestBetweenFrames()
 	{
@@ -1961,6 +1990,7 @@ int main()
 	{
 		TestFloats();
 		TestStart();
+		TestEnabled();
 		TestBetweenFrames();
 		TestRoundTrip();
 		TestContinuity();

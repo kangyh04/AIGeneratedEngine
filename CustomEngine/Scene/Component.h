@@ -25,8 +25,8 @@ namespace Scene
 
 	// Behavior and data of a game object, which owns it. Added with GameObject::AddComponent.
 	// World calls Start once before the first Update, Update every frame, and OnDestroy once before deleting a component that
-	// got Start. Start and Update do not run while the game object or one of its ancestors is inactive; OnDestroy does. A destructor
-	// must not change the World: it runs while the World deletes objects.
+	// got Start. Start and Update do not run while the component is not enabled or the game object or one of its ancestors is inactive;
+	// OnDestroy does. A destructor must not change the World: it runs while the World deletes objects.
 	CLASS()
 	class Component
 	{
@@ -35,6 +35,10 @@ namespace Scene
 		Component(const Component&) = delete;
 		Component& operator=(const Component&) = delete;
 		virtual ~Component() = default;
+
+		// While false, the world and its modules treat this component alone as if its game object were inactive. GetComponent still
+		// finds it. A Transform, a ScreenRect and a MeshInstances, which only say where other components are, count also while false.
+		PROPERTY() bool enabled = true;
 
 		virtual void Start() {}
 		virtual void Update([[maybe_unused]] float deltaSeconds) {}

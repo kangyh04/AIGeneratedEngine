@@ -316,6 +316,10 @@ namespace Spatial
 				for (const std::unique_ptr<Scene::Component>& component : gameObject.GetComponents())
 				{
 					const Scene::Component* const base = component.get();
+					if (!base->enabled)
+					{
+						continue;
+					}
 					if (const auto* const renderer = dynamic_cast<const Scene::MeshRenderer*>(base))
 					{
 						growAtPlaces(renderer->mesh.empty() ? c_unitCube : GetMesh(renderer->mesh).bounds, instances != nullptr && renderer == firstRenderer);

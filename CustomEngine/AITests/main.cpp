@@ -2243,6 +2243,97 @@ namespace
 		return gameObject;
 	}
 
+	void TestEnabled()
+	{
+		const TemporaryFolder folder;
+		std::filesystem::create_directories(folder.path / "AI");
+		WriteText(folder.path / "AI" / "Move.json", c_moveTree);
+		WriteText(folder.path / "AI" / "Patrol.json", c_patrolTree);
+		{
+			AIWorld world(folder.path);
+			AddFloor(world.level, -1.0f, 1.0f, -0.5f, 0.5f);
+			NavAgent* const agent = AddAgent(world.level, { -0.7f, 0.0f, 0.0f });
+			GameObject& gameObject = agent->GetGameObject();
+			AI::BehaviorTreeComponent* const tree = AddTree(gameObject, "AI/Move.json");
+			tree->enabled = false;
+			world.Run(1);
+			Check(tree->GetTree() == nullptr, "a tree that was never enabled does not start");
+			tree->enabled = true;
+			world.Run(1);
+			SetGoal(gameObject, { 0.6f, 0.0f, 0.0f });
+			tree->enabled = false;
+			world.Run(FramesFor(0.5f));
+			constexpr uint64_t leafRequest = 1;
+			Check(agent->GetSpeed() == 0.0f, "a tree that is not enabled asks nothing");
+			tree->enabled = true;
+			world.Run(1);
+			Check(agent->GetStatus(leafRequest) == MoveStatus::Moving && agent->GetSpeed() > 0.0f, "enabled again it asks its agent to move");
+
+			agent->enabled = false;
+			const Vector3 held = gameObject.transform.position;
+			world.Run(FramesFor(0.5f));
+			Check(Near(gameObject.transform.position, held, 0.0f) && agent->GetStatus(leafRequest) == MoveStatus::Moving,
+				"an agent that is not enabled stays where it is and keeps its request");
+			agent->enabled = true;
+			world.Run(1);
+			Check(GroundDistance(gameObject.transform.position, held) > 0.0f, "enabled again it moves on");
+
+			// The tree stops asking, but the agent goes on to where it was asked.
+			tree->enabled = false;
+			RunUntilDone(world, *agent, leafRequest, c_maxSeconds);
+			Check(agent->GetStatus(leafRequest) == MoveStatus::Arrived, "an agent arrives without its tree");
+
+			// Physics would move the game object too only with a Rigidbody that is enabled.
+			Rigidbody* const body = gameObject.AddComponent<Rigidbody>();
+			body->enabled = false;
+			agent->SetDestination({ 0.0f, 0.0f, 0.0f }, c_walk);
+			world.Run(2);
+			Check(agent->GetSpeed() > 0.0f, "an agent moves beside a Rigidbody that is not enabled");
+			body->enabled = true;
+			CheckThrows<std::logic_error>([&] { world.Run(1); }, "a Rigidbody that is not kinematic", "one that is enabled");
+		}
+		{
+			AIWorld world(folder.path);
+			AddFloor(world.level, -1.0f, 1.0f, -0.5f, 0.5f);
+			const Vector3 start = { -0.7f, 0.0f, 0.0f };
+			const Vector3 last = { 0.7f, 0.0f, 0.0f };
+			AddWaypoint(world.level, "Not enabled", start)->GetComponent<AI::Waypoint>()->enabled = false;
+			AddWaypoint(world.level, "Last", last);
+			NavAgent* const agent = AddAgent(world.level, start);
+			AddTree(agent->GetGameObject(), "AI/Patrol.json");
+			world.Run(FramesFor(c_maxSeconds));
+			Check(GroundDistance(agent->GetGameObject().transform.position, last) <= c_near, "a patrol starts at the nearest enabled waypoint");
+		}
+		{
+			AIWorld world;
+			AI::Sight* const sight = world.level.CreateGameObject("Watcher")->AddComponent<AI::Sight>();
+			sight->target = world.level.CreateGameObject("Target");
+			sight->target->transform.position = { 0.0f, 0.0f, 1.0f };
+			GameObject* const wall = AddBox(world.level, "Wall", { 0.0f, 0.0f, 0.5f }, { 1.0f, 1.0f, 0.1f });
+			world.Run(1);
+			Check(!sight->CanSeeTarget(), "the wall hides the target");
+			wall->GetComponent<BoxCollider>()->enabled = false;
+			Check(sight->CanSeeTarget(), "a wall that is not enabled hides nothing");
+			sight->enabled = false;
+			Check(!sight->CanSeeTarget(), "a sight that is not enabled sees nothing");
+			sight->enabled = true;
+			Check(sight->CanSeeTarget(), "and sees again once enabled");
+		}
+		{
+			World world;
+			Level& level = world.AddLevel();
+			GameObject* const box = AddBox(level, "Box", {}, { 1.0f, 1.0f, 1.0f });
+			BoxCollider* const collider = box->GetComponent<BoxCollider>();
+			Rigidbody* const body = box->AddComponent<Rigidbody>();
+			const auto boxes = [&] { return AI::CollectNavMeshShapes(level).boxes.size(); };
+			Check(boxes() == 0, "a box with a Rigidbody is not in the nav mesh");
+			body->enabled = false;
+			Check(boxes() == 1, "one whose Rigidbody is not enabled is static, so it is");
+			collider->enabled = false;
+			Check(boxes() == 0, "a collider that is not enabled is not");
+		}
+	}
+
 	void TestPatrol()
 	{
 		const TemporaryFolder folder;
@@ -2536,6 +2627,7 @@ int main()
 		TestSight();
 		TestTreeComponent();
 		TestModuleTicks();
+		TestEnabled();
 		TestPatrol();
 		TestFoxScenario();
 		TestLevelFile();

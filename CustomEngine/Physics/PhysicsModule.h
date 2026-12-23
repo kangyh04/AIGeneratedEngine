@@ -88,8 +88,8 @@ namespace Physics
 		// The nearest collider that the ray from the origin along the direction hits within the distance, or nothing. Reads the
 		// transforms when it is called, so between frames and in any Update it sees the bodies where the last step left them plus
 		// whatever code moved since. Skips triggers, colliders on layers outside the mask, colliders that have not started,
-		// colliders of inactive game objects and colliders that the origin is inside; a ray that starts on a surface hits it if it
-		// points inwards. A collider destroyed in this frame is hit, as it collides, until World deletes it at the end of the frame.
+		// colliders that are not enabled or of inactive game objects and colliders that the origin is inside; a ray that starts on a
+		// surface hits it if it points inwards. A collider destroyed in this frame is hit, as it collides, until World deletes it at the end of the frame.
 		// Throws std::invalid_argument if the origin is not finite, the direction is not of length 1 or the distance is negative or
 		// NaN, and like a step for a collider it cannot use.
 		virtual std::optional<RaycastHit> Raycast(const Math::Vector3& origin, const Math::Vector3& direction, float maxDistance,
@@ -116,9 +116,9 @@ namespace Physics
 		// mesh, lies inside it, as for a trigger. Each collider is there once, also one that the shape touches at several objects of
 		// a Scene::MeshInstances. The colliders go in the order in which the module took the first Rigidbody or collider of their game
 		// objects, which a game object keeps while it has either. Read the transforms as Raycast does and
-		// skip triggers, colliders on layers outside the mask, colliders that have not started and colliders of inactive game
-		// objects; a collider destroyed in this frame counts until World deletes it at the end of the frame. Throw
-		// std::invalid_argument for a center or point that is not finite, a radius or half extent that is not more than 0 or a
+		// skip triggers, colliders on layers outside the mask, colliders that have not started and colliders that are not
+		// enabled or of inactive game objects; a collider destroyed in this frame counts until World deletes it at the end of the
+		// frame. Throw std::invalid_argument for a center or point that is not finite, a radius or half extent that is not more than 0 or a
 		// rotation that is not of length 1, and like a step for a collider they cannot use.
 		virtual void OverlapSphere(const Math::Vector3& center, float radius, uint32_t layerMask, std::vector<Collider*>& colliders) const = 0;
 		virtual void OverlapBox(const Math::Vector3& center, const Math::Vector3& halfExtents, const Math::Quaternion& rotation,

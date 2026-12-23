@@ -36,7 +36,7 @@ Scene::GameObject* const enemy = spatial.FindNearest(GetGameObject().transform.p
 
 ### 경계
 
-게임오브젝트의 경계는 아래 컴포넌트 경계의 합집합이다. 월드 행렬(부모 포함)로 옮긴 뒤 월드 축 상자로 만든다.
+게임오브젝트의 경계는 아래 컴포넌트 중 켜진 것(`enabled`)의 경계를 합친 것이다. 월드 행렬(부모 포함)로 옮긴 뒤 월드 축 상자로 만든다.
 
 | 컴포넌트 | 경계 |
 |---|---|

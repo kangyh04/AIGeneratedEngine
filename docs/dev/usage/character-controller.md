@@ -92,7 +92,7 @@ void PlayerSounds::OnControllerColliderHit(const Physics::ControllerColliderHit&
   - **내리기:** 다음 때 발판을 따라가지 않는다.
     - 뛰어서 발판을 떠났을 때
     - 코드가 컨트롤러의 Transform을 바꿨을 때
-    - 발판이 키네마틱이 아니게 됐거나 비활성일 때
+    - 발판이 키네마틱이 아니게 됐거나 비활성이거나, 발판의 `Rigidbody`나 콜라이더가 꺼졌을 때(`enabled`)
 - **프레임 안 순서:** 발판을 옮기는 컴포넌트 → `Move` → 따라가는 카메라 순서로 둔다. 예를 들면 발판은 `PrePhysics`, `Move`는 `DuringPhysics`, 카메라는 `PostPhysics`다.
 
 ### 다른 물리와 함께

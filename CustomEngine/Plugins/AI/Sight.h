@@ -17,8 +17,8 @@ namespace AI
 	{
 		GENERATED_BODY()
 	public:
-		// False without a target. Throws std::invalid_argument for a property out of its range, and std::logic_error if the world
-		// has no physics module.
+		// False without a target or while not enabled. Throws std::invalid_argument for a property out of its range, and
+		// std::logic_error if the world has no physics module.
 		bool CanSeeTarget() const;
 
 		PROPERTY() Scene::GameObject* target = nullptr;

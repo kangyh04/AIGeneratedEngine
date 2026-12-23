@@ -434,6 +434,80 @@ namespace
 		Check(started.updates == 2, "a component deactivated earlier in the frame gets no Update");
 	}
 
+	void TestEnabled()
+	{
+		Calls own;
+		Calls other;
+		World world;
+		Level& level = world.AddLevel();
+		GameObject* const gameObject = level.CreateGameObject("A");
+		Probe* const probe = AddProbe(gameObject, own);
+		AddProbe(gameObject, other);
+		Check(probe->enabled && gameObject->transform.enabled, "a new component is enabled");
+
+		probe->enabled = false;
+		world.Update(c_deltaSeconds);
+		Check(own.starts == 0 && own.updates == 0 && !probe->HasStarted() && !World::CanTick(*probe), "a component that was never enabled gets no Start");
+		Check(other.starts == 1 && other.updates == 1, "another component of the game object starts and updates");
+		Check(gameObject->GetComponent<Probe>() == probe && gameObject->active, "GetComponent finds a component that is not enabled");
+
+		probe->enabled = true;
+		Check(own.starts == 0, "enabling calls nothing by itself");
+		world.Update(c_deltaSeconds);
+		Check(own.starts == 1 && own.updates == 1, "a component starts in the frame after it is first enabled");
+		probe->enabled = false;
+		world.Update(c_deltaSeconds);
+		Check(own.updates == 1 && own.destroys == 0 && probe->HasStarted(), "a started component gets no Update and no OnDestroy while not enabled");
+		probe->enabled = true;
+		world.Update(c_deltaSeconds);
+		Check(own.starts == 1 && own.updates == 2, "a component enabled again updates without a second Start");
+
+		gameObject->active = false;
+		world.Update(c_deltaSeconds);
+		Check(own.updates == 2, "an enabled component of an inactive game object gets no Update");
+		gameObject->active = true;
+
+		// By components that update before and after it in the same frame, then by itself.
+		Calls switches;
+		bool enable = false;
+		GameObject* const switcher = level.CreateGameObject("Switch");
+		Probe* const before = AddProbe(switcher, switches, "", TickGroup::PrePhysics);
+		before->onUpdate = [&] { probe->enabled = enable; };
+		world.Update(c_deltaSeconds);
+		Check(own.updates == 2, "a component disabled earlier in the frame gets no Update");
+		enable = true;
+		world.Update(c_deltaSeconds);
+		Check(own.updates == 3, "a component enabled earlier in the frame updates in it");
+		before->enabled = false;
+		Probe* const after = AddProbe(switcher, switches, "", TickGroup::PostPhysics);
+		after->onUpdate = [&] { probe->enabled = false; };
+		world.Update(c_deltaSeconds);
+		Check(own.updates == 4, "a component disabled later in the frame has updated in it");
+		world.Update(c_deltaSeconds);
+		Check(own.updates == 4, "and does not in the next");
+		after->enabled = false;
+		probe->enabled = true;
+		probe->onUpdate = [&] { probe->enabled = false; };
+		world.Update(c_deltaSeconds);
+		world.Update(c_deltaSeconds);
+		Check(own.updates == 5, "a component that disables itself gets no more Updates");
+
+		// Disabled by the Start of the component before it.
+		Calls starter;
+		Calls started;
+		GameObject* const pair = level.CreateGameObject("Pair");
+		Probe* const first = AddProbe(pair, starter);
+		Probe* const second = AddProbe(pair, started);
+		first->onStart = [&] { second->enabled = false; };
+		world.Update(c_deltaSeconds);
+		Check(starter.starts == 1 && started.starts == 0, "a component disabled by an earlier Start does not start");
+
+		probe->Destroy();
+		second->Destroy();
+		world.Update(c_deltaSeconds);
+		Check(own.destroys == 1 && started.destroys == 0, "OnDestroy comes for a started component that is not enabled, not for one that never started");
+	}
+
 	// ---------------------------------------------------------------------------------------------------------------- Destroy
 
 
@@ -847,8 +921,9 @@ namespace
 
 		Check(component->parent == nullptr && transform->parent == component && gameObject->parent == nullptr,
 			"Transform is a Component, which has no parent, and GameObject has none either");
-		Check(component->properties.empty() && transform->properties.size() == 3 && gameObject->properties.size() == 2,
+		Check(component->properties.size() == 1 && transform->properties.size() == 3 && gameObject->properties.size() == 2,
 			"the numbers of properties");
+		CheckProperty(*component, 0, "enabled", PropertyType::Bool);
 		CheckProperty(*transform, 0, "position", PropertyType::Vector3);
 		CheckProperty(*transform, 1, "rotation", PropertyType::Quaternion);
 		CheckProperty(*transform, 2, "scale", PropertyType::Vector3);
@@ -3335,6 +3410,81 @@ namespace
 		}
 	}
 
+	// The lights, the environment and the post-processing of a component that is not enabled do not count, and count again after.
+	void TestEnabledSettings()
+	{
+		World world;
+		GameObject& gameObject = *world.AddLevel().CreateGameObject("All");
+		Scene::DirectionalLightComponent& directional = *gameObject.AddComponent<Scene::DirectionalLightComponent>();
+		Scene::PointLightComponent& point = *gameObject.AddComponent<Scene::PointLightComponent>();
+		Scene::SpotLightComponent& spot = *gameObject.AddComponent<Scene::SpotLightComponent>();
+		Scene::EnvironmentComponent& environment = *gameObject.AddComponent<Scene::EnvironmentComponent>();
+		Scene::PostProcessComponent& postProcess = *gameObject.AddComponent<Scene::PostProcessComponent>();
+		directional.castShadows = point.castShadows = spot.castShadows = true;
+		Scene::Component* const components[] = { &directional, &point, &spot, &environment, &postProcess };
+		const auto check = [&](const std::string& when)
+		{
+			Scene::Lights lights;
+			Scene::CollectLights(world, c_defaultLimits, lights);
+			Check(lights.directionalCount == (directional.enabled ? 1u : 0u) && lights.pointCount == (point.enabled ? 1u : 0u) &&
+				lights.spotCount == (spot.enabled ? 1u : 0u), when + ": the lights are those that are enabled");
+			Check((lights.shadowLight != Scene::c_noShadowLight) == directional.enabled && (lights.pointShadowLight != Scene::c_noShadowLight) ==
+				point.enabled && (lights.spotShadowLight != Scene::c_noShadowLight) == spot.enabled, when + ": so are the lights that cast shadows");
+			Check(Scene::FindEnvironment(world) == (environment.enabled ? &environment : nullptr), when + ": the environment");
+			Check(Scene::FindPostProcess(gameObject) == (postProcess.enabled ? &postProcess : nullptr), when + ": the post-processing");
+		};
+		check("all enabled");
+		for (size_t i = 0; i < std::size(components); i++)
+		{
+			components[i]->enabled = false;
+			check(std::format("component {} not enabled", i));
+			components[i]->enabled = true;
+			check(std::format("component {} enabled again", i));
+		}
+
+		environment.enabled = false;
+		Scene::EnvironmentComponent* const next = world.AddLevel().CreateGameObject("Next")->AddComponent<Scene::EnvironmentComponent>();
+		Check(Scene::FindEnvironment(world) == next, "the next environment counts while the first is not enabled");
+	}
+
+	// Level and prefab files keep whether a component is enabled, and one that they say nothing about is enabled.
+	void TestSaveEnabled()
+	{
+		using Scene::PointLightComponent;
+		using Scene::SpotLightComponent;
+		World world;
+		GameObject& lamp = *world.AddLevel().CreateGameObject("Lamp");
+		lamp.AddComponent<PointLightComponent>()->enabled = false;
+		lamp.AddComponent<SpotLightComponent>();
+		const auto check = [](const GameObject& loaded, const std::string& from)
+		{
+			const PointLightComponent* const point = loaded.GetComponent<PointLightComponent>();
+			const SpotLightComponent* const spot = loaded.GetComponent<SpotLightComponent>();
+			Check(point != nullptr && !point->enabled && spot != nullptr && spot->enabled && loaded.transform.enabled,
+				from + " keeps which components are enabled");
+		};
+		const std::vector<std::byte> saved = LevelFile::Save(lamp.GetLevel());
+		World reloaded;
+		const Level& level = LevelFile::Load(reloaded, saved);
+		check(*level.GetGameObjects()[0], "a level");
+		Check(LevelFile::Save(level) == saved, "the loaded level saves to the same bytes");
+
+		const TemporaryFolder folder;
+		WriteTestFile(folder.path / c_testPrefab, LevelFile::SavePrefab(lamp));
+		World placed;
+		check(LevelFile::Instantiate(placed.AddLevel(), folder.path, c_testPrefab, nullptr), "an instantiated prefab");
+		const std::string placing = PlacingLevelText("", PlacementText(1, "null", c_testPrefab));
+		check(*LevelFile::Load(placed, std::as_bytes(std::span(placing)), folder.path).GetGameObjects()[0], "a prefab that a level places");
+
+		constexpr std::string_view c_oldLevel = R"({"format": "CustomEngine.Level", "version": 1, "gameObjects": [
+			{"id": 1, "parent": null, "properties": {"Scene::GameObject": {"name": "Old"}}, "transform": {"id": 2, "properties": {}},
+			 "components": [{"id": 3, "type": "Scene::PointLightComponent", "properties": {"Scene::PointLightComponent": {"range": 2}}}]}]})";
+		World old;
+		const GameObject& oldLamp = *LevelFile::Load(old, Bytes(c_oldLevel)).GetGameObjects()[0];
+		Check(oldLamp.transform.enabled && oldLamp.GetComponent<PointLightComponent>()->enabled,
+			"components of a level that does not say whether they are enabled are");
+	}
+
 #if !defined(NDEBUG)
 	struct InvalidInput
 	{
@@ -3462,6 +3612,7 @@ int main(int argumentCount, char* arguments[])
 		TestTickGroups();
 		TestCreatedDuringFrame();
 		TestInactive();
+		TestEnabled();
 		TestDestroyGameObject();
 		TestDestroyComponent();
 		TestOnDestroy();
@@ -3519,6 +3670,8 @@ int main(int argumentCount, char* arguments[])
 		TestLoadAmbientOcclusion();
 		TestFindDepthOfField();
 		TestLoadDepthOfField();
+		TestEnabledSettings();
+		TestSaveEnabled();
 	}
 	catch (const std::exception& exception)
 	{
