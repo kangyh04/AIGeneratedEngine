@@ -14,13 +14,14 @@ namespace RHI
 		~D3D12SwapChain() override;
 
 		Texture* AcquireNextImage() override;
-		void Present() override;
+		void Present(bool vsync) override;
 		void Resize(uint32_t width, uint32_t height) override;
 
 	private:
 		void CreateImages();
 
 		D3D12Device& m_device;
+		const bool m_tearing;	// Whether the system supports DXGI_PRESENT_ALLOW_TEARING.
 		ComPtr<IDXGISwapChain3> m_swapChain;
 		ComPtr<ID3D12DescriptorHeap> m_viewHeap;
 		DXGI_FORMAT m_viewFormat;	// Of the render target views, which can be the sRGB form of the format of the images.

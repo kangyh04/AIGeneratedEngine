@@ -4,7 +4,7 @@
 // or does not know and of assets that changed; assets in text and in binary data, which are the same to a save; rejected data that
 // leaves the world as it was; the playing position of sounds; floats that come back exactly; and slots: saving, listing, loading,
 // deleting, names, failures, slots in text, cut and damaged slots and the file that a failed write keeps; what a FootPlacement
-// follows; and the active contexts of the input actions. Prints every failed check and returns 1 if there is one.
+// follows; the active contexts of the input actions; and the intervals of -frametimes (FrameTimes.h). Prints every failed check and returns 1 if there is one.
 
 #include "TestComponents.h"
 
@@ -13,6 +13,7 @@
 #include "..\Audio\MiniaudioOffline.h"
 #include "..\Common\Base64.h"
 #include "..\Common\Fingerprint.h"
+#include "..\Common\FrameTimes.h"
 #include "..\Input\InputModule.h"
 #include "..\Meshes\MeshFile.h"
 #include "..\Physics\Collider.h"
@@ -1977,6 +1978,32 @@ namespace
 		WorldSnapshot::Load(loaded, none);
 		Check(loadedActions.GetActiveContexts() == Active(3), "a snapshot without contexts turns them all off");
 	}
+
+	// ------------------------------------------------------------------------------------------------------------- Frame times
+
+	// The times are sums of powers of two, so that every expected value is exact.
+	void TestFrameTimes()
+	{
+		using Interval = CustomEngine::FrameTimes::Interval;
+		const auto is = [](const std::optional<Interval>& interval, uint32_t frames, double average, double max, double gpu)
+			{
+				return interval && interval->frames == frames && interval->averageSeconds == average && interval->maxSeconds == max &&
+					interval->averageGpuSeconds == gpu;
+			};
+
+		CustomEngine::FrameTimes times;
+		Check(!times.Add(0.25, 0.0) && !times.Add(0.5, 0.125), "frames of less than a second end no interval");
+		Check(is(times.Add(0.25, 0.375), 3, 1.0 / 3.0, 0.5, 0.25),
+			"the frame that completes a second ends the interval, with the longest frame and the GPU times of the frames that have one");
+
+		Check(!times.Add(0.75, 0.0), "the next interval starts empty");
+		Check(is(times.Add(0.75, 0.0), 2, 0.75, 0.75, 0.0), "a frame across the end of the second counts whole, and without GPU times their average is 0");
+		Check(!times.Add(0.5, 0.0), "what the last interval had beyond a second is not in the next");
+		Check(is(times.Add(0.5, 0.5), 2, 0.5, 0.5, 0.5), "the interval after it has only its own frames");
+
+		Check(is(times.Add(2.5, 0.25), 1, 2.5, 2.5, 0.25), "a frame longer than a second is an interval of its own");
+		Check(!times.Add(0.5, 0.0), "a frame of several seconds ends one interval");
+	}
 }
 
 int main()
@@ -2008,6 +2035,7 @@ int main()
 		TestSaveCheck();
 		TestFootPlacementState();
 		TestInputContexts();
+		TestFrameTimes();
 	}
 	catch (const std::exception& exception)
 	{

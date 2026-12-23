@@ -16,10 +16,26 @@ namespace RHI
 			default:								return viewFormat;
 			}
 		}
+
+		// A failed query means that the system does not know the feature, so it counts as not supported.
+		bool SupportsTearing(IDXGIFactory4& factory)
+		{
+			ComPtr<IDXGIFactory5> factory5;
+			BOOL supported = FALSE;
+			return SUCCEEDED(factory.QueryInterface(IID_PPV_ARGS(&factory5))) &&
+				SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &supported, sizeof(supported))) && supported;
+		}
+
+		// ResizeBuffers needs the flags of the creation.
+		UINT ToSwapChainFlags(bool tearing)
+		{
+			return tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+		}
 	}
 
 	D3D12SwapChain::D3D12SwapChain(D3D12Device& device, HWND window, uint32_t width, uint32_t height, Format format) :
 		m_device(device),
+		m_tearing(SupportsTearing(device.GetFactory())),
 		m_viewHeap(CreateViewHeap(device.GetNative(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, c_frameCount)),
 		m_viewFormat(ToNative(format))
 	{
@@ -33,6 +49,7 @@ namespace RHI
 		desc.Scaling = DXGI_SCALING_STRETCH;
 		desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 		desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+		desc.Flags = ToSwapChainFlags(m_tearing);
 
 		IDXGIFactory4& factory = device.GetFactory();
 		ComPtr<IDXGISwapChain1> swapChain;
@@ -55,9 +72,10 @@ namespace RHI
 		return m_device.IsLost() ? nullptr : &*m_images[m_swapChain->GetCurrentBackBufferIndex()];
 	}
 
-	void D3D12SwapChain::Present()
+	void D3D12SwapChain::Present(bool vsync)
 	{
-		m_device.Succeeded(m_swapChain->Present(1, 0));
+		// DXGI allows the tearing flag only with the sync interval 0.
+		m_device.Succeeded(m_swapChain->Present(vsync ? 1 : 0, !vsync && m_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0));
 	}
 
 	void D3D12SwapChain::Resize(uint32_t width, uint32_t height)
@@ -69,7 +87,7 @@ namespace RHI
 		{
 			image.reset();
 		}
-		if (m_device.Succeeded(m_swapChain->ResizeBuffers(c_frameCount, width, height, DXGI_FORMAT_UNKNOWN, 0)))
+		if (m_device.Succeeded(m_swapChain->ResizeBuffers(c_frameCount, width, height, DXGI_FORMAT_UNKNOWN, ToSwapChainFlags(m_tearing))))
 		{
 			CreateImages();
 		}

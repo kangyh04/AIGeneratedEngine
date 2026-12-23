@@ -28,11 +28,12 @@ CustomEngine::LogLine(text);								// 이미 만든 std::string_view
 
 | 언제 | 줄 |
 |---|---|
-| 시작 | `Graphics module <이름>, physics module <이름> with broad phase <이름>, audio module <이름>`, `Asset root <경로>` |
+| 시작 | `Graphics module <이름> with sample count <표본 수> and vsync <on\|off>, physics module <이름> with broad phase <이름>, audio module <이름>`, `Asset root <경로>` |
 | 프리팹 파일을 프로세스에서 처음 읽을 때(경로마다 한 번) | `First read of the prefab file <경로>` |
 | Level 파일을 읽었을 때 | `Read the level file <경로> with <수> game objects` |
 | 그래픽 디바이스를 만들 때마다(다시 만들 때 포함) | `Graphics adapter <GPU 이름>` |
 | 창을 만든 뒤 | `Window client area <너비> x <높이> pixels` |
+| `-frametimes`로 띄웠을 때 1초마다 | `Frame times: ...`([frame-timing.md](frame-timing.md)) |
 | Debug, 디버그 레이어 메시지가 날 때 | `Validation layer: <심각도> #<ID>: <설명>`(`debug-layer.log`와 같은 형식) |
 | 최상위 오류 | `Error: <메시지>`, 같은 내용의 메시지 박스와 함께 |
 

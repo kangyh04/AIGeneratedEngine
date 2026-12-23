@@ -39,6 +39,7 @@ namespace RHI
 
 		CommandList& BeginFrame() override;
 		void SubmitFrame() override;
+		float GetGpuFrameSeconds() const override { return m_gpuFrameSeconds; }
 		void WaitForGpu() override;
 		std::vector<std::byte> ReadBuffer(const WritableBuffer& buffer) override;
 		TexturePixels ReadTexture(const Texture& texture) override;
@@ -96,6 +97,7 @@ namespace RHI
 			ComPtr<ID3D12CommandAllocator> Allocator;
 			uint64_t Submission = 0;
 			uint64_t Number = 0;	// Of the frame last submitted with it, 0 for none.
+			bool HasTimestamps = false;	// Whether that frame's timestamps are still to be read.
 		};
 
 		// What a destroyed object leaves behind: a native object or a bindless index.
@@ -108,6 +110,9 @@ namespace RHI
 
 		void CreateRootSignature();
 		void CreateSamplers();
+		void CreateTimestamps();
+		// Of the last frame submitted with the current slot, which the GPU must have finished.
+		void ReadTimestamps();
 
 		// Fills an upload buffer of the size, records the copy from it to the destination in a list of its own and executes
 		// the list.
@@ -170,6 +175,12 @@ namespace RHI
 		uint64_t m_frameNumber = 0;	// Of the frame being recorded or the last one.
 		std::unique_ptr<D3D12CommandList> m_commandList;
 		bool m_recording = false;
+
+		// The start and the end of the frame of each slot, slot after slot in both.
+		ComPtr<ID3D12QueryHeap> m_timestampHeap;
+		ComPtr<ID3D12Resource> m_timestampReadback;
+		uint64_t m_timestampFrequency = 0;	// Ticks per second.
+		float m_gpuFrameSeconds = 0.0f;
 
 		std::vector<Released> m_released;
 

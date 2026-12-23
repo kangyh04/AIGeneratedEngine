@@ -81,6 +81,8 @@ AI 예: `TechDemo\AIDemo.cpp`의 `CreateFoxAIModule`(설정 `c_foxNavMeshSetting
 |---|---|
 | `-graphics=<이름>`, `-physics=<이름>`, `-broadphase=<이름>`, `-audio=<이름>` | 모듈 구현을 고른다. 이름과 기본값은 `App.cpp`의 `c_graphicsModules`·`c_physicsModules`·`c_broadPhases`·`c_audioModules` |
 | `-msaa=<표본 수>` | 장면을 픽셀마다 표본 몇 개로 그릴지 고른다. 값과 기본값은 `App.cpp`의 `c_sampleCounts`([antialiasing.md](antialiasing.md)) |
+| `-vsync=<on\|off>` | `off`면 모니터를 기다리지 않고 바로 표시한다. 화면이 갈라져 보일 수 있으므로 성능을 잴 때 쓴다. 기본값은 `on` |
+| `-frametimes` | 프레임 시간과 GPU 시간을 로그와 `frame-times.csv`에 남긴다([frame-timing.md](frame-timing.md)) |
 | `-console` | Release에서도 콘솔 로그 창을 연다([logging.md](logging.md)) |
 | `-savecheck=<K>,<M>` | 불러온 게임이 저장한 게임과 똑같이 이어지는지 검사하고 끝낸다([save-load.md](save-load.md)) |
 

@@ -88,6 +88,7 @@
 #include <set>
 #include <source_location>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 namespace
@@ -1535,6 +1536,115 @@ namespace
 		const ReverseAddConstants constants = { source, sourceWritable ? 1u : 0u, destination, count, add };
 		commandList.SetComputeConstants(std::as_bytes(std::span(&constants, 1)));
 		commandList.Dispatch((count + c_reverseAddGroupSize - 1) / c_reverseAddGroupSize, 1, 1);
+	}
+
+	// Fails a check for each message of the validation layer. For the tests with a device of their own.
+	void CheckNoValidationMessages([[maybe_unused]] RHI::Device& device)
+	{
+#if defined(_DEBUG)
+		device.WaitForGpu();
+		for (const std::string& message : device.GetValidationMessages())
+		{
+			Check(false, message.c_str());
+		}
+#endif
+	}
+
+	// A device of its own, as the time is 0 only until its first frame is finished, and as it loses the device at the end.
+	void TestGpuFrameTime()
+	{
+		constexpr uint32_t c_count = 1u << 20;
+		const std::unique_ptr<RHI::Device> device = RHI::CreateD3D12Device(nullptr);
+		const std::unique_ptr<RHI::WritableBuffer> source = device->CreateWritableBuffer(sizeof(uint32_t), c_count, {}, "Test source buffer");
+		const std::unique_ptr<RHI::WritableBuffer> destination = device->CreateWritableBuffer(sizeof(uint32_t), c_count, {}, "Test destination buffer");
+		const std::unique_ptr<RHI::ComputePipeline> pipeline = CreateReverseAddPipeline(*device);
+
+		bool zero = device->GetGpuFrameSeconds() == 0.0f;
+		for (uint32_t frame = 0; frame < RHI::c_frameCount; frame++)
+		{
+			RHI::CommandList& commandList = device->BeginFrame();
+			zero = zero && device->GetGpuFrameSeconds() == 0.0f;
+			commandList.SetPipeline(*pipeline);
+			ReverseAdd(commandList, source->GetBindlessIndex(), false, destination->GetWritableIndex(), c_count, 1);
+			device->SubmitFrame();
+		}
+		Check(zero, "the GPU time is 0 until BeginFrame finds a finished frame");
+
+		bool positive = true;
+		for (uint32_t frame = 0; frame < RHI::c_frameCount; frame++)
+		{
+			device->BeginFrame();
+			const float seconds = device->GetGpuFrameSeconds();
+			positive = positive && seconds > 0.0f && std::isfinite(seconds);
+			device->SubmitFrame();
+		}
+		Check(positive, "a finished frame that dispatched has a GPU time");
+
+		bool valid = true;
+		for (uint32_t frame = 0; frame < RHI::c_frameCount; frame++)
+		{
+			device->BeginFrame();
+			const float seconds = device->GetGpuFrameSeconds();
+			valid = valid && seconds >= 0.0f && std::isfinite(seconds);
+			device->SubmitFrame();
+		}
+		Check(valid, "an empty frame has a GPU time that is not negative");
+		CheckNoValidationMessages(*device);
+
+		const float last = device->GetGpuFrameSeconds();
+		static_cast<RHI::D3D12Device&>(*device).GetNative().RemoveDevice();
+		for (uint32_t frame = 0; frame <= RHI::c_frameCount; frame++)
+		{
+			device->BeginFrame();
+			device->SubmitFrame();
+		}
+		Check(device->GetGpuFrameSeconds() == last, "the frames of a lost device leave the GPU time as it was");
+	}
+
+	// Frames with and without vsync, in turn and across a Resize, in a window that is never shown.
+	void TestPresent()
+	{
+		constexpr uint32_t c_size = 64;
+		struct WindowDeleter
+		{
+			void operator()(HWND window) const noexcept { DestroyWindow(window); }
+		};
+		const std::unique_ptr<std::remove_pointer_t<HWND>, WindowDeleter> window(CreateWindowExW(0, L"STATIC", L"Test window", WS_OVERLAPPEDWINDOW,
+			0, 0, c_size, c_size, nullptr, nullptr, nullptr, nullptr));
+		if (!window)
+		{
+			throw std::runtime_error("The test window cannot be created.");
+		}
+		const std::unique_ptr<RHI::Device> device = RHI::CreateD3D12Device(nullptr);
+		const std::unique_ptr<RHI::SwapChain> swapChain = device->CreateSwapChain(window.get(), c_size, c_size, RHI::Format::B8G8R8A8Srgb);
+		const auto present = [&](bool vsync)
+		{
+			RHI::Texture* const image = swapChain->AcquireNextImage();
+			if (image == nullptr)
+			{
+				return false;
+			}
+			RHI::CommandList& commandList = device->BeginFrame();
+			commandList.TextureBarrier(*image, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
+			commandList.BeginRendering(*image);
+			commandList.EndRendering();
+			commandList.TextureBarrier(*image, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
+			device->SubmitFrame();
+			swapChain->Present(vsync);
+			return true;
+		};
+
+		bool presented = true;
+		for (uint32_t size = c_size; size <= 3 * c_size; size += c_size)
+		{
+			swapChain->Resize(size, size);
+			for (const bool vsync : { false, true, false, false, true, true, false })
+			{
+				presented = present(vsync) && presented;
+			}
+		}
+		Check(presented && !device->IsLost(), "frames present with and without vsync, also after a Resize");
+		CheckNoValidationMessages(*device);
 	}
 
 	void TestComputeArguments(RHI::Device& device)
@@ -9087,6 +9197,8 @@ int main()
 #if defined(_DEBUG)
 		TestValidationMessageFunction();
 #endif
+		TestGpuFrameTime();
+		TestPresent();
 
 		const std::unique_ptr<RHI::Device> device = RHI::CreateD3D12Device(nullptr);
 		TestAdapterName(*device);

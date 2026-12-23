@@ -73,6 +73,9 @@
     <ClInclude Include="Common\Fingerprint.h">
       <Filter>Common</Filter>
     </ClInclude>
+    <ClInclude Include="Common\FrameTimes.h">
+      <Filter>Common</Filter>
+    </ClInclude>
     <ClInclude Include="Common\StepTimer.h">
       <Filter>Common</Filter>
     </ClInclude>

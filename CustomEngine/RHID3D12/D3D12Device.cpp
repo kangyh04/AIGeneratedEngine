@@ -60,6 +60,8 @@ namespace RHI
 		// Submission of objects released while a frame is recorded, until SubmitFrame gives the frame its number.
 		constexpr uint64_t c_recordingSubmission = UINT64_MAX;
 
+		constexpr uint32_t c_timestampsPerFrame = 2;	// The start and the end.
+
 		std::string ToUtf8(const wchar_t* text)
 		{
 			const int length = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
@@ -223,6 +225,7 @@ namespace RHI
 			SetName(*frame.Allocator.Get(), "Frame command allocator");
 		}
 		m_commandList = std::make_unique<D3D12CommandList>(*m_device.Get());
+		CreateTimestamps();
 	}
 
 	D3D12Device::~D3D12Device()
@@ -286,6 +289,44 @@ namespace RHI
 				createSampler(AnisotropicSampler(TextureWrap{ u }, TextureWrap{ v }), D3D12_FILTER_ANISOTROPIC, c_addressModes[u], c_addressModes[v],
 					c_maxAnisotropy, D3D12_COMPARISON_FUNC_NEVER);
 			}
+		}
+	}
+
+	void D3D12Device::CreateTimestamps()
+	{
+		constexpr uint32_t c_count = c_timestampsPerFrame * c_frameCount;
+		D3D12_QUERY_HEAP_DESC desc = {};
+		desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+		desc.Count = c_count;
+		ThrowIfFailed(m_device->CreateQueryHeap(&desc, IID_PPV_ARGS(&m_timestampHeap)));
+		SetName(*m_timestampHeap.Get(), "Frame timestamp heap");
+		m_timestampReadback = CreateBufferResource(D3D12_HEAP_TYPE_READBACK, c_count * sizeof(uint64_t), D3D12_RESOURCE_FLAG_NONE,
+			"Frame timestamp readback buffer");
+		ThrowIfFailed(m_queue->GetTimestampFrequency(&m_timestampFrequency));
+	}
+
+	void D3D12Device::ReadTimestamps()
+	{
+		// A lost device signals every fence, so the GPU may not have written them.
+		if (!std::exchange(m_frames[m_frameIndex].HasTimestamps, false) || IsLost())
+		{
+			return;
+		}
+		const SIZE_T first = SIZE_T{ m_frameIndex } * c_timestampsPerFrame;
+		const D3D12_RANGE readRange = { first * sizeof(uint64_t), (first + c_timestampsPerFrame) * sizeof(uint64_t) };
+		void* mapped = nullptr;
+		if (!Succeeded(m_timestampReadback->Map(0, &readRange, &mapped)))
+		{
+			return;
+		}
+		const uint64_t* const timestamps = static_cast<const uint64_t*>(mapped) + first;
+		const uint64_t start = timestamps[0];
+		const uint64_t end = timestamps[1];
+		const D3D12_RANGE noWrite = {};
+		m_timestampReadback->Unmap(0, &noWrite);
+		if (end >= start)
+		{
+			m_gpuFrameSeconds = static_cast<float>(static_cast<double>(end - start) / static_cast<double>(m_timestampFrequency));
 		}
 	}
 
@@ -381,11 +422,13 @@ namespace RHI
 		Frame& frame = m_frames[m_frameIndex];
 		Succeeded(WaitForSubmission(frame.Submission));
 		ReleaseFinished();
+		ReadTimestamps();
 
 		ID3D12GraphicsCommandList7& list = m_commandList->GetNative();
 		Succeeded(frame.Allocator->Reset());
 		Succeeded(m_commandList->Reset(*frame.Allocator.Get()));
 		m_recording = true;
+		list.EndQuery(m_timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, m_frameIndex * c_timestampsPerFrame);
 
 		// Direct heap indexing requires the heaps to be set before the root signatures.
 		ID3D12DescriptorHeap* const heaps[] = { m_bindlessHeap.Get(), m_samplerHeap.Get() };
@@ -400,10 +443,16 @@ namespace RHI
 		// Before Close, so that the frame can still end its rendering and be submitted. Vulkan: VUID-vkEndCommandBuffer-commandBuffer-00060.
 		Require(!m_commandList->IsRendering(), "SubmitFrame is not allowed between BeginRendering and EndRendering.");
 		ID3D12GraphicsCommandList7& list = m_commandList->GetNative();
+		const UINT firstTimestamp = m_frameIndex * c_timestampsPerFrame;
+		list.EndQuery(m_timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, firstTimestamp + 1);
+		// No barrier: a buffer can be used without one in every ExecuteCommandLists call that did not use it before.
+		list.ResolveQueryData(m_timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, firstTimestamp, c_timestampsPerFrame, m_timestampReadback.Get(),
+			firstTimestamp * sizeof(uint64_t));
 		if (Succeeded(list.Close()) && Execute(list))
 		{
 			m_frames[m_frameIndex].Submission = m_lastSubmission;
 			m_frames[m_frameIndex].Number = m_frameNumber;
+			m_frames[m_frameIndex].HasTimestamps = true;
 		}
 
 		for (Released& released : m_released)

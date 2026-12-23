@@ -66,6 +66,7 @@
 | `name` 인자 | `ID3D12Object::SetName`(UTF-16) | `vkSetDebugUtilsObjectNameEXT`(UTF-8) | L/api/d3d12/nf-d3d12-id3d12object-setname, R/vkSetDebugUtilsObjectNameEXT.html |
 | `BeginFrame` | 펜스 대기, 할당자와 리스트 `Reset`, `SetDescriptorHeaps`(리소스 힙과 샘플러 힙), `SetGraphicsRootSignature`. 힙을 루트 시그니처보다 먼저 설정해야 한다 | timeline semaphore 대기, 커맨드 풀 리셋, `vkBeginCommandBuffer`, 디스크립터 셋 바인드 | SM66(SetDescriptorHeaps and Set*RootSignature), R/vkWaitSemaphores.html |
 | `SubmitFrame` | `Close`, `ExecuteCommandLists`, `Signal` | `vkQueueSubmit2`. 획득 세마포어를 기다리고, 표시 세마포어와 timeline semaphore에 신호를 보낸다 | L/api/d3d12/nf-d3d12-id3d12commandqueue-signal, R/vkQueueSubmit2.html |
+| `GetGpuFrameSeconds` | 프레임 명령 목록의 처음과 끝에 타임스탬프 질의(`EndQuery`), 끝에서 읽기 힙으로 `ResolveQueryData`. 차이를 `GetTimestampFrequency`(초당 틱)로 나눈다 | 처음과 끝에 `vkCmdWriteTimestamp2`. 쓰기 전에 질의를 리셋한다. 차이에 `VkPhysicalDeviceLimits::timestampPeriod`(틱당 나노초)를 곱한다. 큐 패밀리의 `timestampValidBits`가 0이면 지원하지 않으므로 0을 돌려준다 | L/direct3d12/timing, L/api/d3d12/nf-d3d12-id3d12graphicscommandlist-resolvequerydata, R/vkCmdWriteTimestamp2.html, R/VkQueueFamilyProperties.html |
 | `IsLost` | `GetDeviceRemovedReason`, 또는 호출이 `DXGI_ERROR_DEVICE_REMOVED`·`DXGI_ERROR_DEVICE_RESET`을 돌려준 적이 있음 | 호출이 `VK_ERROR_DEVICE_LOST`를 돌려준 적이 있음 | L/api/d3d12/nf-d3d12-id3d12device-getdeviceremovedreason, V/devsandqueues.html(Lost Device) |
 | `HasDefaultGpuChanged` | 새로 만든 팩토리의 `EnumAdapters1(0)`과 디바이스를 만들 때의 LUID 비교 | 새로 만든 `VkInstance`의 첫 물리 디바이스와 `VkPhysicalDeviceIDProperties::deviceLUID` 비교 **[추론]** | L/api/dxgi/nf-dxgi-idxgifactory1-enumadapters1, R/VkPhysicalDeviceIDProperties.html |
 | `GetValidationMessages` | `ID3D12InfoQueue` | debug utils 콜백의 심각도, `messageIdNumber`, `pMessage` | L/api/d3d12sdklayers/nn-d3d12sdklayers-id3d12infoqueue, V/debugging.html |
@@ -79,7 +80,8 @@ Vulkan 명세는 물리 디바이스의 순서를 정하지 않는다. Windows�
 | RHI | DirectX 12 | Vulkan | 근거 |
 |---|---|---|---|
 | `AcquireNextImage` | `GetCurrentBackBufferIndex`. 디바이스를 잃었을 때만 null | `vkAcquireNextImageKHR`. `VK_ERROR_OUT_OF_DATE_KHR`는 이미지를 얻지 못한 것이므로 null, `VK_SUBOPTIMAL_KHR`는 얻은 것이므로 그대로 그린다 | L/api/dxgi1_4/nf-dxgi1_4-idxgiswapchain3-getcurrentbackbufferindex, V/VK_KHR_surface/wsi.html |
-| `Present` | `Present(1, 0)` | `vkQueuePresentKHR`. FIFO는 모든 구현이 지원한다. 스왑체인이 낡은 것을 여기서 알게 되면 다음 `AcquireNextImage`가 null을 돌려준다 | L/api/dxgi/nf-dxgi-idxgiswapchain-present, V/VK_KHR_surface/wsi.html |
+| `Present(vsync)`의 `false` | sync interval 0과 `DXGI_PRESENT_ALLOW_TEARING`. 스왑체인 생성과 `ResizeBuffers`에 같은 `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING`이 있어야 한다. `IDXGIFactory5::CheckFeatureSupport`가 지원하지 않는다고 하면 플래그 없이 간격만 0 | 표시 방식이 스왑체인에 묶이므로 `VK_PRESENT_MODE_IMMEDIATE_KHR`로 다시 만든다 **[추론]**. FIFO만 필수라 지원 여부를 묻고, 없으면 FIFO로 둔다 | L/direct3ddxgi/variable-refresh-rate-displays, L/direct3ddxgi/dxgi-present, R/VkPresentModeKHR.html |
+| `Present(vsync)`의 `true` | `Present(1, 0)` | `vkQueuePresentKHR`. FIFO는 모든 구현이 지원한다. 스왑체인이 낡은 것을 여기서 알게 되면 다음 `AcquireNextImage`가 null을 돌려준다 | L/api/dxgi/nf-dxgi-idxgiswapchain-present, V/VK_KHR_surface/wsi.html |
 | `Resize` | GPU 대기, 이미지 참조 해제, `ResizeBuffers` | GPU 대기, `oldSwapchain`을 넘겨 다시 만들기 | L/api/dxgi/nf-dxgi-idxgiswapchain-resizebuffers, V/VK_KHR_surface/wsi.html |
 | `~SwapChain` | GPU 대기 뒤 바로 해제. 창 하나에 플립 모델 스왑체인은 하나만 된다 | GPU 대기 뒤 바로 해제. 이미 쓰는 창이면 `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR`가 나온다 | L/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforhwnd, V/VK_KHR_surface/wsi.html |
 

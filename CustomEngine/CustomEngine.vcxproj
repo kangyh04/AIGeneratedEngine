@@ -96,6 +96,7 @@
     <ClInclude Include="Common\Log.h" />
     <ClInclude Include="Common\Base64.h" />
     <ClInclude Include="Common\Fingerprint.h" />
+    <ClInclude Include="Common\FrameTimes.h" />
     <ClInclude Include="Common\StepTimer.h" />
     <ClInclude Include="Common\Win32Helper.h" />
     <ClInclude Include="Renderer\ImageTexture.h" />

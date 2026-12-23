@@ -105,6 +105,11 @@ namespace RHI
 		// Throws between BeginRendering and EndRendering without submitting, so that EndRendering and SubmitFrame can follow.
 		virtual void SubmitFrame() = 0;
 
+		// The seconds that the GPU took for the commands of a frame, from its first to its last: of the latest frame that BeginFrame
+		// found finished, which is c_frameCount frames before the one it began. 0 until there is one. Without the uploads and reads
+		// outside of the frame's own commands (the Create functions with data, ReadBuffer, ReadTexture).
+		virtual float GetGpuFrameSeconds() const = 0;
+
 		// Waits until the GPU finished every submitted frame and releases the objects kept for them.
 		virtual void WaitForGpu() = 0;
 

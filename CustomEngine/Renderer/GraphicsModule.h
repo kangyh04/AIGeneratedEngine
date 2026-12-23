@@ -87,6 +87,14 @@ namespace CustomEngine
 		void SetMeshletCulling(bool on) { m_meshletCulling = on; }
 		bool GetMeshletCulling() const { return m_meshletCulling; }
 
+		// Whether the frames from the next one on wait for the display refresh (RHI::SwapChain::Present). On at first.
+		void SetVsync(bool on) { m_vsync = on; }
+		bool GetVsync() const { return m_vsync; }
+
+		// The seconds that the GPU took for a frame a few before the last (RHI::Device::GetGpuFrameSeconds). 0 before the first one
+		// and under a module that draws nothing.
+		virtual float GetGpuFrameSeconds() const { return 0.0f; }
+
 		// The most lights of each kind from the next frame that draws on: a world with more throws there (Scene::CollectLights). At first
 		// Game::lightLimits. Other limits than before create the shadow maps again, so not for every frame. Throws std::invalid_argument
 		// for limits that CheckLightLimits rejects, and keeps those before.
@@ -99,6 +107,7 @@ namespace CustomEngine
 
 	protected:
 		bool m_meshletCulling = true;
+		bool m_vsync = true;
 		Scene::LightLimits m_lightLimits;
 	};
 }

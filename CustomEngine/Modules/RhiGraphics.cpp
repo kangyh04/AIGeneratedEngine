@@ -175,6 +175,8 @@ namespace CustomEngine
 					return;
 				}
 				m_commandList = &m_device->BeginFrame();
+				// Kept here, as the device is gone after Shutdown.
+				m_gpuFrameSeconds = m_device->GetGpuFrameSeconds();
 			}
 
 			// The renderer draws after the update, so it has the time of the frame by then.
@@ -208,7 +210,7 @@ namespace CustomEngine
 				{
 					CaptureThumbnail(*backBuffer);
 				}
-				m_swapChain->Present();
+				m_swapChain->Present(m_vsync);
 			}
 
 			// Render has only a const world.
@@ -224,6 +226,11 @@ namespace CustomEngine
 			DrawStats GetDrawStats() const override
 			{
 				return m_drawStats;
+			}
+
+			float GetGpuFrameSeconds() const override
+			{
+				return m_gpuFrameSeconds;
 			}
 
 			std::span<const std::unique_ptr<WorldPass>> GetWorldPasses() const override
@@ -323,6 +330,7 @@ namespace CustomEngine
 			std::unique_ptr<RHI::SwapChain> m_swapChain;
 			std::unique_ptr<WorldRenderer> m_renderer;
 			DrawStats m_drawStats = {};
+			float m_gpuFrameSeconds = 0.0f;
 			std::map<std::string, Sprites::Image, std::less<>> m_textures;	// By name, for the renderer of each device.
 			std::optional<Sprites::Image> m_thumbnail;	// Of the frame of a save, from Render to EndFrame.
 

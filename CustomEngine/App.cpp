@@ -21,6 +21,7 @@
 #include <charconv>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace CustomEngine;
@@ -122,6 +123,20 @@ namespace
 		{ L"4", RHI::c_multisampleCount },
 		{ L"1", 1 },
 	};
+
+	// -vsync=<on or off> chooses whether frames wait for the display refresh (GraphicsModule::SetVsync), also with -graphics=null,
+	// which ignores it. Without the option, the first.
+	constexpr std::wstring_view c_vsyncOption = L"-vsync=";
+	constexpr Choice<bool> c_vsyncChoices[] =
+	{
+		{ L"on", true },
+		{ L"off", false },
+	};
+
+	// -frametimes writes the frame times of about each second (FrameTimes) to the log and as a line to this file next to the
+	// executable, which it replaces at the start. Without effect with -savecheck=.
+	constexpr std::wstring_view c_frameTimesOption = L"-frametimes";
+	constexpr wchar_t c_frameTimesFile[] = L"frame-times.csv";
 
 	// -physics=<name> chooses one. Without the option, the first.
 	constexpr std::wstring_view c_physicsOption = L"-physics=";
@@ -376,12 +391,20 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 	CheckLightLimits(game.lightLimits);
 	const auto& graphics = Choose(c_graphicsOption, c_graphicsModules, "graphics module");
 	const auto& sampleCount = Choose(c_msaaOption, c_sampleCounts, "sample count");
+	const auto& vsync = Choose(c_vsyncOption, c_vsyncChoices, "vsync setting");
 	const auto& physics = Choose(c_physicsOption, c_physicsModules, "physics module");
 	const auto& broadPhase = Choose(c_broadPhaseOption, c_broadPhases, "broad phase");
 	const auto& audio = Choose(c_audioOption, c_audioModules, "audio module");
 	m_saveCheck = FindSaveCheck();
-	Log("Graphics module {} with sample count {}, physics module {} with broad phase {}, audio module {}", WideToUtf8(graphics.name),
-		WideToUtf8(sampleCount.name), WideToUtf8(physics.name), WideToUtf8(broadPhase.name), WideToUtf8(audio.name));
+	if (HasFlag(c_frameTimesOption) && !m_saveCheck)
+	{
+		m_frameTimes.emplace();
+		m_frameTimesFile.open(GetExecutableDirectory() / c_frameTimesFile, std::ios::binary | std::ios::trunc);
+		WriteFrameTimes("frames,average frame ms,max frame ms,average gpu ms");
+	}
+	Log("Graphics module {} with sample count {} and vsync {}, physics module {} with broad phase {}, audio module {}",
+		WideToUtf8(graphics.name), WideToUtf8(sampleCount.name), WideToUtf8(vsync.name), WideToUtf8(physics.name),
+		WideToUtf8(broadPhase.name), WideToUtf8(audio.name));
 	const std::filesystem::path assetRoot = GetExecutableDirectory() / "Assets";
 	Log("Asset root {}", WideToUtf8(assetRoot.native()));
 	Input::ActionMap actions;
@@ -434,6 +457,7 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 	}
 	m_world.AddModule(graphics.value(m_window.get(), sampleCount.value, assetRoot, worldPasses));
 	m_world.GetModule<GraphicsModule>().SetLightLimits(game.lightLimits);
+	m_world.GetModule<GraphicsModule>().SetVsync(vsync.value);
 	// Also before the physics module, so that what the modules of the plugins move takes part in the steps of the same frame.
 	for (const Plugin& plugin : game.plugins)
 	{
@@ -511,6 +535,7 @@ int App::Run()
 
 		if (m_minimized)
 		{
+			m_lastUpdate.reset();
 			continue;
 		}
 		if (m_saveCheck)
@@ -526,6 +551,10 @@ int App::Run()
 		}
 		else
 		{
+			if (m_frameTimes)
+			{
+				MeasureFrame();
+			}
 			// The world asks for the time after its modules began the frame, so the timer only measures it.
 			m_world.Update([this]
 			{
@@ -533,6 +562,37 @@ int App::Run()
 				return static_cast<float>(m_timer.GetElapsedSeconds());
 			});
 		}
+	}
+}
+
+void App::MeasureFrame()
+{
+	// Not m_timer, which limits the time of a frame.
+	const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+	const std::optional<std::chrono::steady_clock::time_point> last = std::exchange(m_lastUpdate, now);
+	if (!last)
+	{
+		return;
+	}
+	const std::optional<FrameTimes::Interval> interval = m_frameTimes->Add(std::chrono::duration<double>(now - *last).count(),
+		m_world.GetModule<GraphicsModule>().GetGpuFrameSeconds());
+	if (interval)
+	{
+		constexpr double c_millisecondsPerSecond = 1000.0;
+		const double average = interval->averageSeconds * c_millisecondsPerSecond;
+		const double max = interval->maxSeconds * c_millisecondsPerSecond;
+		const double gpu = interval->averageGpuSeconds * c_millisecondsPerSecond;
+		Log("Frame times: {} frames, average {:.3f} ms, max {:.3f} ms, average GPU {:.3f} ms", interval->frames, average, max, gpu);
+		WriteFrameTimes(std::format("{},{:.3f},{:.3f},{:.3f}", interval->frames, average, max, gpu));
+	}
+}
+
+void App::WriteFrameTimes(const std::string& line)
+{
+	m_frameTimesFile << line << '\n' << std::flush;
+	if (!m_frameTimesFile)
+	{
+		throw std::runtime_error("Failed to write the frame time file.");
 	}
 }
 
