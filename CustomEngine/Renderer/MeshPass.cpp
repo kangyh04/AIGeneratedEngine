@@ -222,7 +222,7 @@ namespace CustomEngine
 				matrix = Math::Transpose(matrix);
 			}
 			m_skinnedInstances.push_back({ index, c_noObject, &mesh, Math::Transpose(gameObject.transform.GetWorldMatrix()),
-				static_cast<uint32_t>(firstJoint), true });
+				static_cast<uint32_t>(firstJoint), renderer->castShadows });
 		}
 		if (!m_jointMatrices.empty())
 		{

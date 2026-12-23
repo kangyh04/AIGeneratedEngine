@@ -44,7 +44,7 @@
 ## 묶음마다
 
 - **큐브:** 그림자를 드리우는 큐브와 그렇지 않은 대량 배치의 큐브를 따로 `Add`한다. 그림자 시점은 앞 묶음만 그린다.
-- **메시:** (메시, `castShadows`)를 키로 메시가 처음 나온 순서대로 모은다. 보통 게임오브젝트는 `castShadows`가 true다. 그림자 시점은 `castShadows`가 false인 묶음을 건너뛴다. 스킨 메시는 인스턴스마다 관절 행렬 자리를 `data`에 둔다.
+- **메시:** (메시, `castShadows`)를 키로 메시가 처음 나온 순서대로 모은다. 값은 `MeshInstances`와 `SkinnedMeshRenderer`의 속성에서 오고, 그 밖의 메시는 true다. 그림자 시점은 `castShadows`가 false인 묶음을 건너뛴다. 스킨 메시는 인스턴스마다 관절 행렬 자리를 `data`에 둔다.
 - **월드 스프라이트:** 스프라이트마다 인스턴스 하나, 그룹 하나다. 불투명 묶음은 World 순서로 카메라와 모든 그림자 시점에서, 반투명 묶음은 `SortFarToNear`로 정렬해 카메라 시점에서만 그린다. 빌보드 회전은 메시 셰이더가 한다. 카메라는 `transpose((float3x3)view)`, 그림자는 `ShadowBillboardRotation`이다. 한 그리기 안에서 스프라이트마다 시트가 다르므로 `SampleSprite`가 힙 번호를 `NonUniformResourceIndex`로 감싼다.
 
 ## 대량 배치를 읽는 곳

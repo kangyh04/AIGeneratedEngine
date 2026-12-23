@@ -19,6 +19,7 @@ namespace Scene
 		GENERATED_BODY()
 	public:
 		PROPERTY() std::string mesh;	// Like "Meshes/Fox/Fox.mesh", which the build converts from Assets\Meshes\Fox\Fox.gltf.
+		PROPERTY() bool castShadows = true;	// Whether the mesh is drawn into shadow maps.
 
 		// Not saved in levels. The animation module sets them for the game objects below an Animator before it plays its clips:
 		// `poseMesh` is the mesh path whose skeleton `skeleton` is, which the module owns, and `poses` the local pose of each of its

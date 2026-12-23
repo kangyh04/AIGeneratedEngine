@@ -63,7 +63,8 @@ namespace CustomEngine
 		void Draw(RHI::CommandList& commandList, uint32_t frameConstants, const InstanceCulling& instances, uint32_t view);
 
 		// Between BeginRendering and EndRendering of a slice of a shadow map: only the depth of the meshes that the view shows, through
-		// the view and projection of the frame constants, but not of the objects of a MeshInstances that casts no shadows.
+		// the view and projection of the frame constants, but not of the objects of a MeshInstances or of a SkinnedMeshRenderer that
+		// casts no shadows.
 		void DrawShadows(RHI::CommandList& commandList, uint32_t frameConstants, const InstanceCulling& instances, uint32_t view);
 
 		// Between BeginRendering and EndRendering of a depth texture of the depth format: what Draw draws, only its depth.

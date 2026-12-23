@@ -7626,6 +7626,113 @@ namespace
 		Check(variants[4] == variants[5], "a MeshInstances without objects draws nothing");
 	}
 
+	// Of two game objects with the same skinned mesh standing on a floor, those without castShadows cast no shadow of each of the three
+	// kinds of lights but draw as before, also into the depth of the ambient occlusion: the picture of static meshes of the same
+	// surfaces that cast no shadows.
+	void TestSkinnedMeshCastShadows(RHI::Device& device, uint32_t sampleCount)
+	{
+		constexpr uint32_t c_size = 128;
+		constexpr float c_eighthTurn = std::numbers::pi_v<float> / 4.0f;
+		constexpr Math::Vector3 c_axisX = { 1.0f, 0.0f, 0.0f };
+		const TemporaryAssets assets;
+		const TileSubmesh floorTile = { c_grayMaterial, { { { 0.0f, 0.0f, 0.0f }, { 3.0f, 2.0f } } } };
+		assets.Write("Floor.mesh", Meshes::SaveMesh(TileMesh(std::span(&floorTile, 1))));
+		const TileSubmesh tile = { c_grayMaterial, { { { 0.0f, 0.0f, 0.0f }, { 0.25f, 0.25f } } } };
+		Meshes::MeshData mesh = TileMesh(std::span(&tile, 1));
+		assets.Write("Static.mesh", Meshes::SaveMesh(mesh));
+		const Meshes::JointPose bind = { .rotation = { 0.0f, 0.0f, 0.0f, 1.0f }, .scale = { 1.0f, 1.0f, 1.0f } };
+		mesh.skeleton.joints = { { "Joint", Meshes::c_noParent, bind, Math::Translation({ 0.0f, 0.0f, 0.0f }) } };
+		mesh.skin.assign(mesh.vertices.size(), { Meshes::PackJoints(0, 0, 0, 0), { 1.0f, 0.0f, 0.0f, 0.0f } });
+		assets.Write("Skinned.mesh", Meshes::SaveMesh(mesh));
+
+		PictureWorld picture(assets, c_size, c_size);
+		AddWhiteEnvironment(picture).intensity = 0.25f;
+		picture.settings->ambientOcclusionIntensity = 1.0f;
+		Scene::GameObject& floor = *picture.level->CreateGameObject("Floor");
+		floor.transform.position = { 0.0f, -1.0f, -4.0f };
+		floor.transform.rotation = Math::QuaternionFromAxisAngle(c_axisX, -2.0f * c_eighthTurn);
+		floor.AddComponent<Scene::MeshRenderer>()->mesh = "Floor.mesh";
+
+		std::array<Scene::SkinnedMeshRenderer*, 2> skinned = {};
+		std::array<Scene::GameObject*, 2> shadowless = {};
+		for (size_t i = 0; i < skinned.size(); i++)
+		{
+			const Math::Vector3 position = { i == 0 ? -0.75f : 0.75f, -0.5f, -3.0f };
+			Scene::GameObject& skinnedObject = *picture.level->CreateGameObject("Skinned");
+			skinnedObject.transform.position = position;
+			skinned[i] = skinnedObject.AddComponent<Scene::SkinnedMeshRenderer>();
+			skinned[i]->mesh = "Skinned.mesh";
+			shadowless[i] = picture.level->CreateGameObject("Shadowless");
+			shadowless[i]->transform.position = position;
+			shadowless[i]->AddComponent<Scene::MeshRenderer>()->mesh = "Static.mesh";
+			Scene::MeshInstances& instances = *shadowless[i]->AddComponent<Scene::MeshInstances>();
+			instances.positions = { { 0.0f, 0.0f, 0.0f } };
+			instances.rotations = { { 0.0f, 0.0f, 0.0f, 1.0f } };
+			instances.scales = { { 1.0f, 1.0f, 1.0f } };
+			instances.castShadows = false;
+		}
+
+		// Each shines down and away from the camera, so that the shadows fall behind the meshes, where the camera sees them below.
+		const auto addLight = [&](const char* name)
+		{
+			Scene::GameObject& light = *picture.level->CreateGameObject(name);
+			light.transform.position = { 0.0f, 1.0f, -1.0f };
+			light.transform.rotation = Math::QuaternionFromAxisAngle(c_axisX, -c_eighthTurn);
+			return &light;
+		};
+		Scene::GameObject* const sun = addLight("directional light");
+		sun->AddComponent<Scene::DirectionalLightComponent>()->castShadows = true;
+		Scene::GameObject* const spot = addLight("spot light");
+		Scene::SpotLightComponent& spotLight = *spot->AddComponent<Scene::SpotLightComponent>();
+		spotLight.intensity = 10.0f;
+		spotLight.castShadows = true;
+		Scene::GameObject* const point = addLight("point light");
+		Scene::PointLightComponent& pointLight = *point->AddComponent<Scene::PointLightComponent>();
+		pointLight.intensity = 10.0f;
+		pointLight.castShadows = true;
+		const std::array lights = { sun, spot, point };
+
+		struct Case
+		{
+			std::array<bool, 2> castShadows;
+			bool skinned = true;
+			bool shadowless = false;
+		};
+		enum : size_t { Both, Neither, Reference, Empty, First, Second, BothAgain, CaseCount };
+		const std::array<Case, CaseCount> cases = { { { { true, true } }, { { false, false } }, { { true, true }, false, true },
+			{ { true, true }, false, false }, { { true, false } }, { { false, true } }, { { true, true } } } };
+
+		CustomEngine::WorldRenderer renderer(device, c_pictureFormat, sampleCount, assets.root, {});
+		renderer.SetOutputSize(c_size, c_size, c_size, c_size);
+		for (Scene::GameObject* const light : lights)
+		{
+			for (Scene::GameObject* const each : lights)
+			{
+				each->active = each == light;
+			}
+			const std::vector<std::vector<std::byte>> images = DrawFrames(device, renderer, picture, cases.size(), [&](size_t frame)
+			{
+				for (size_t i = 0; i < skinned.size(); i++)
+				{
+					skinned[i]->castShadows = cases[frame].castShadows[i];
+					skinned[i]->GetGameObject().active = cases[frame].skinned;
+					shadowless[i]->active = cases[frame].shadowless;
+				}
+			});
+			const auto check = [&](bool condition, const char* expectation)
+			{
+				Check(condition, std::format("{}: {}, with {} samples", light->name, expectation, sampleCount).c_str());
+			};
+			check(images[Both] != images[Neither], "skinned meshes without castShadows cast no shadows");
+			check(images[Neither] != images[Empty], "skinned meshes without castShadows draw");
+			check(images[Neither] == images[Reference], "skinned meshes without castShadows draw the picture of static meshes that cast no shadows");
+			check(images[First] != images[Both] && images[Second] != images[Both], "a skinned mesh without castShadows casts no shadow beside one that does");
+			check(images[First] != images[Neither] && images[Second] != images[Neither] && images[First] != images[Second],
+				"a skinned mesh keeps its shadow beside one without castShadows");
+			check(images[BothAgain] == images[Both], "with castShadows again the shadows are back");
+		}
+	}
+
 	// A MeshInstances whose arrays differ in length and one with a SkinnedMeshRenderer, whose objects it does not copy, are rejected.
 	void TestMeshInstancesErrors(RHI::Device& device)
 	{
@@ -9059,6 +9166,8 @@ int main()
 		TestMeshInstancesPicture(*device, 1);
 		TestMeshInstancesPicture(*device, RHI::c_multisampleCount);
 		TestMeshInstancesErrors(*device);
+		TestSkinnedMeshCastShadows(*device, 1);
+		TestSkinnedMeshCastShadows(*device, RHI::c_multisampleCount);
 		TestEmissiveProperty(*device, 1);
 		TestEmissiveProperty(*device, RHI::c_multisampleCount);
 		TestWorldSpriteValues(*device, 1);
