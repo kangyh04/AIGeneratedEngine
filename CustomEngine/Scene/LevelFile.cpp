@@ -37,7 +37,8 @@
 // A prefab is the same object with "format": "CustomEngine.Prefab" and "version": 1 but no placements: exactly one game object
 // has no parent, and the references are ids of the prefab.
 // Members of other names are ignored, and so is a property value of another shape, like an integer with a fraction or an
-// exponent or beyond the range of its type (Json::Value::AsNumber). Save numbers the objects in order: every game object, then
+// exponent or beyond the range of its type (Json::Value::AsNumber). Loading logs each class, property and property value that it
+// ignores. Save numbers the objects in order: every game object, then
 // its transform, then its components, and then the placements.
 
 namespace Scene
@@ -303,11 +304,11 @@ namespace Scene
 				const Id id = Add(node, TargetOf(*gameObject));
 				m_scope.gameObjects.emplace(id, m_level.m_gameObjects.size() - 1);
 				m_parents.push_back({ node.GetReferenceOrNull("parent"), c_root, node.Path() });
-				ReadProperties(node, "properties", &TypeInfo::properties, TargetOf(*gameObject), m_pointers);
+				ReadProperties(node, "properties", &TypeInfo::properties, TargetOf(*gameObject), m_pointers, CustomEngine::LogLine);
 
 				const Node transform = node.Child("transform");
 				const Id transformId = Add(transform, TargetOf(gameObject->transform));
-				ReadProperties(transform, "properties", &TypeInfo::properties, TargetOf(gameObject->transform), m_pointers);
+				ReadProperties(transform, "properties", &TypeInfo::properties, TargetOf(gameObject->transform), m_pointers, CustomEngine::LogLine);
 				if (instance)
 				{
 					gameObject->m_prefabInstance = instance;
@@ -338,7 +339,7 @@ namespace Scene
 					added.m_gameObject = gameObject;
 					gameObject->m_components.push_back(std::move(component));
 					const Id componentId = Add(componentNode, TargetOf(added));
-					ReadProperties(componentNode, "properties", &TypeInfo::properties, TargetOf(added), m_pointers);
+					ReadProperties(componentNode, "properties", &TypeInfo::properties, TargetOf(added), m_pointers, CustomEngine::LogLine);
 					if (instance)
 					{
 						added.m_prefabId = componentId;
@@ -396,9 +397,9 @@ namespace Scene
 				m_placements.emplace(id, Placement{ prefab, std::move(reader.m_scope) });
 
 				GameObject& rootObject = *m_level.m_gameObjects[root];
-				ReadProperties(node, "properties", &TypeInfo::properties, TargetOf(rootObject), m_pointers);
+				ReadProperties(node, "properties", &TypeInfo::properties, TargetOf(rootObject), m_pointers, CustomEngine::LogLine);
 				const Node transform = node.Child("transform");
-				ReadProperties(transform, "properties", &TypeInfo::properties, TargetOf(rootObject.transform), m_pointers);
+				ReadProperties(transform, "properties", &TypeInfo::properties, TargetOf(rootObject.transform), m_pointers, CustomEngine::LogLine);
 			}
 		}
 

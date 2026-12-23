@@ -414,7 +414,8 @@ namespace Scene
 			{
 				if (node.Find(member) != nullptr)
 				{
-					ReadProperties(node, member, list, target, m_pointers);
+					// Silent: a save of an earlier version of the game may hold members that the classes no longer have.
+					ReadProperties(node, member, list, target, m_pointers, [](std::string_view) {});
 				}
 			}
 		}

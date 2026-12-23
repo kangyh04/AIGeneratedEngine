@@ -46,27 +46,28 @@ namespace Scene
 		// Which members of each class: &TypeInfo::properties or &TypeInfo::states.
 		using MemberList = std::span<const PropertyInfo> TypeInfo::*;
 
-		// The member with this name in the list of the class named className, which is `type` or one of its parents, and that
-		// class. nullptr for both if there is none.
-		inline std::pair<const PropertyInfo*, const TypeInfo*> FindProperty(const TypeInfo& type, MemberList list, std::string_view className,
-			std::string_view name)
+		// The class of this name, which is `type` or one of its parents. nullptr if there is none.
+		inline const TypeInfo* FindClass(const TypeInfo& type, std::string_view name)
 		{
-			for (const TypeInfo* declaring = &type; declaring != nullptr; declaring = declaring->parent)
+			const TypeInfo* declaring = &type;
+			while (declaring != nullptr && declaring->name != name)
 			{
-				if (declaring->name != className)
-				{
-					continue;
-				}
-				for (const PropertyInfo& property : declaring->*list)
-				{
-					if (property.name == name)
-					{
-						return { &property, declaring };
-					}
-				}
-				break;
+				declaring = declaring->parent;
 			}
-			return { nullptr, nullptr };
+			return declaring;
+		}
+
+		// The member with this name in the list of the class itself. nullptr if there is none.
+		inline const PropertyInfo* FindProperty(const TypeInfo& declaring, MemberList list, std::string_view name)
+		{
+			for (const PropertyInfo& property : declaring.*list)
+			{
+				if (property.name == name)
+				{
+					return &property;
+				}
+			}
+			return nullptr;
 		}
 
 		inline std::string Utf8(const std::filesystem::path& path)
@@ -431,13 +432,15 @@ namespace Scene
 			return floats;
 		}
 
+		// Whether there is a value.
 		template <typename T>
-		void SetIfPresent(T& property, std::optional<T> value)
+		bool SetIfPresent(T& property, std::optional<T> value)
 		{
 			if (value)
 			{
 				property = std::move(*value);
 			}
+			return value.has_value();
 		}
 
 		// The value of a type before Pointer that the JSON can be. Nothing for another value.
@@ -501,77 +504,91 @@ namespace Scene
 #pragma warning(push)
 #pragma warning(error : 4062)
 
-		// Sets the member to the value if the value can be one of its type. path: of the value in the data, for errors.
-		inline void ReadValue(const Json::Value& value, const PropertyInfo& property, void* part, std::vector<PendingPointer>& pointers,
-			std::string path)
+		// The values that ReadElement takes for a type before Pointer, or that ReadValue takes for a pointer.
+		inline std::string_view KindOf(PropertyType type)
+		{
+			switch (type)
+			{
+			case PropertyType::Bool:
+				return "true or false";
+			case PropertyType::Int32:
+				return "an integer from -2147483648 to 2147483647 without a fraction or an exponent";
+			case PropertyType::UInt32:
+				return "an integer from 0 to 4294967295 without a fraction or an exponent";
+			case PropertyType::Float:
+				return "a number in the range of a float";
+			case PropertyType::Vector2:
+				return "an array of 2 numbers";
+			case PropertyType::Vector3:
+				return "an array of 3 numbers";
+			case PropertyType::Vector4:
+			case PropertyType::Quaternion:
+				return "an array of 4 numbers";
+			case PropertyType::String:
+				return "a string";
+			case PropertyType::Pointer:
+				return "an id, an array of two ids or null";
+			case PropertyType::Array:
+				assert(false && "arrays hold the types before Pointer");
+				break;
+			}
+			return {};
+		}
+
+		// Sets the member to the value if the value can be one of its type, and returns whether it can. path: of the value in the
+		// data, for errors.
+		inline bool ReadValue(const Json::Value& value, const PropertyInfo& property, void* part, std::vector<PendingPointer>& pointers,
+			const std::string& path)
 		{
 			const auto read = [&]<typename T>()
 			{
-				SetIfPresent(property.Value<T>(part), ReadElement<T>(value));
+				return SetIfPresent(property.Value<T>(part), ReadElement<T>(value));
 			};
 			const auto readArray = [&]<typename T>()
 			{
-				SetIfPresent(property.Value<std::vector<T>>(part), ReadArray<T>(value));
+				return SetIfPresent(property.Value<std::vector<T>>(part), ReadArray<T>(value));
 			};
 			switch (property.type)
 			{
 			case PropertyType::Bool:
-				read.template operator()<bool>();
-				break;
+				return read.template operator()<bool>();
 			case PropertyType::Int32:
-				read.template operator()<int32_t>();
-				break;
+				return read.template operator()<int32_t>();
 			case PropertyType::UInt32:
-				read.template operator()<uint32_t>();
-				break;
+				return read.template operator()<uint32_t>();
 			case PropertyType::Float:
-				read.template operator()<float>();
-				break;
+				return read.template operator()<float>();
 			case PropertyType::Vector2:
-				read.template operator()<Math::Vector2>();
-				break;
+				return read.template operator()<Math::Vector2>();
 			case PropertyType::Vector3:
-				read.template operator()<Math::Vector3>();
-				break;
+				return read.template operator()<Math::Vector3>();
 			case PropertyType::Vector4:
-				read.template operator()<Math::Vector4>();
-				break;
+				return read.template operator()<Math::Vector4>();
 			case PropertyType::Quaternion:
-				read.template operator()<Math::Quaternion>();
-				break;
+				return read.template operator()<Math::Quaternion>();
 			case PropertyType::String:
-				read.template operator()<std::string>();
-				break;
+				return read.template operator()<std::string>();
 			case PropertyType::Array:
 				switch (property.element)
 				{
 				case PropertyType::Bool:
-					readArray.template operator()<bool>();
-					break;
+					return readArray.template operator()<bool>();
 				case PropertyType::Int32:
-					readArray.template operator()<int32_t>();
-					break;
+					return readArray.template operator()<int32_t>();
 				case PropertyType::UInt32:
-					readArray.template operator()<uint32_t>();
-					break;
+					return readArray.template operator()<uint32_t>();
 				case PropertyType::Float:
-					readArray.template operator()<float>();
-					break;
+					return readArray.template operator()<float>();
 				case PropertyType::Vector2:
-					readArray.template operator()<Math::Vector2>();
-					break;
+					return readArray.template operator()<Math::Vector2>();
 				case PropertyType::Vector3:
-					readArray.template operator()<Math::Vector3>();
-					break;
+					return readArray.template operator()<Math::Vector3>();
 				case PropertyType::Vector4:
-					readArray.template operator()<Math::Vector4>();
-					break;
+					return readArray.template operator()<Math::Vector4>();
 				case PropertyType::Quaternion:
-					readArray.template operator()<Math::Quaternion>();
-					break;
+					return readArray.template operator()<Math::Quaternion>();
 				case PropertyType::String:
-					readArray.template operator()<std::string>();
-					break;
+					return readArray.template operator()<std::string>();
 				case PropertyType::Pointer:
 				case PropertyType::Array:
 					assert(false && "arrays hold the types before Pointer");
@@ -582,21 +599,31 @@ namespace Scene
 				if (value.IsNull())
 				{
 					property.writePointer(part, nullptr);
+					return true;
 				}
-				else if (const std::optional<Reference> reference = AsReference(value))
+				if (const std::optional<Reference> reference = AsReference(value))
 				{
-					pointers.push_back({ &property, part, *reference, std::move(path) });
+					pointers.push_back({ &property, part, *reference, path });
+					return true;
 				}
 				break;
 			}
+			return false;
 		}
 
 #pragma warning(pop)
 
-		// Reads the member of the node named `member`, which the list wrote (WriteProperties).
-		inline void ReadProperties(const Node& node, std::string_view member, MemberList list, const Target& target,
-			std::vector<PendingPointer>& pointers)
+		// Reads the member of the node named `member`, which the list wrote (WriteProperties). Skips the classes and the members
+		// that the target does not have and the values that a member cannot hold, and calls onSkip for each with a line of text that
+		// says where it is and why.
+		template <typename TOnSkip>
+		void ReadProperties(const Node& node, std::string_view member, MemberList list, const Target& target,
+			std::vector<PendingPointer>& pointers, TOnSkip onSkip)
 		{
+			const auto skip = [&](std::string_view where, std::string_view reason)
+			{
+				onSkip(std::format("{}, {}: skipped, {}.", node.Source(), where, reason));
+			};
 			const Node properties = node.Child(member);
 			for (const Json::Member& classMember : properties.Members())
 			{
@@ -605,13 +632,26 @@ namespace Scene
 				{
 					properties.Fail(std::format("\"{}\" is not an object", classMember.name));
 				}
+				const std::string classPath = std::format("{}.{}[\"{}\"]", node.Path(), member, classMember.name);
+				const TypeInfo* const declaring = FindClass(*target.type, classMember.name);
+				if (declaring == nullptr)
+				{
+					skip(classPath, std::format("{} has no class of this name, itself or a parent", target.type->name));
+					continue;
+				}
 				for (const Json::Member& valueMember : *values)
 				{
-					const auto [property, declaring] = FindProperty(*target.type, list, classMember.name, valueMember.name);
-					if (property != nullptr)
+					const std::string path = std::format("{}.{}", classPath, valueMember.name);
+					const PropertyInfo* const property = FindProperty(*declaring, list, valueMember.name);
+					if (property == nullptr)
 					{
-						ReadValue(valueMember.value, *property, Reflection::Upcast(target.object, *target.type, *declaring), pointers,
-							std::format("{}.{}[\"{}\"].{}", node.Path(), member, classMember.name, property->name));
+						skip(path, std::format("{} has no property of this name", declaring->name));
+					}
+					else if (!ReadValue(valueMember.value, *property, Reflection::Upcast(target.object, *target.type, *declaring), pointers, path))
+					{
+						const bool isArray = property->type == PropertyType::Array;
+						skip(path, std::format("the value is not {}{}", isArray ? "an array with every element " : "",
+							KindOf(isArray ? property->element : property->type)));
 					}
 				}
 			}

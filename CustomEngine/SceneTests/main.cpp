@@ -9,6 +9,7 @@
 #include "..\Scene\LightComponents.h"
 #include "..\Scene\PostProcessComponent.h"
 #include "..\Scene\PrefabModule.h"
+#include "..\Scene\SceneJson.h"
 
 #include <process.h>
 
@@ -1619,6 +1620,116 @@ namespace
 			.GetGameObjects()[0]->GetComponent<Arrays>();
 		Check(loaded != nullptr && loaded->positions.empty() && loaded->labels.empty() && loaded->scalars == std::vector<float>{ 1.0f, 2.5f } &&
 			loaded->flags == std::vector<bool>{ true }, "empty arrays replace the initial ones, and integers load into floats");
+	}
+
+	// The lines about what reading these classes, given as JSON members, into the component skips.
+	template <typename T>
+	std::vector<std::string> SkippedLines(T& component, std::string_view classes)
+	{
+		const Json::Value value = Json::Parse(std::format(R"({{"properties": {{{}}}}})", classes), "test");
+		std::vector<Scene::Data::PendingPointer> pointers;
+		std::vector<std::string> lines;
+		Scene::Data::ReadProperties(Scene::Data::Node(value, "File.json", "components[1]"), "properties", &Reflection::TypeInfo::properties,
+			Scene::Data::TargetOf(component), pointers, [&](std::string_view line) { lines.emplace_back(line); });
+		return lines;
+	}
+
+	void CheckSkipped(const std::vector<std::string>& lines, const std::vector<std::string>& expected, std::string_view classes,
+		const std::source_location& location = std::source_location::current())
+	{
+		std::string text;
+		for (const std::string& line : lines)
+		{
+			text += "\n  " + line;
+		}
+		Check(lines == expected, std::format("reading {} reports {} lines, not:{}", classes, expected.size(), text), location);
+	}
+
+	// Reading properties reports each class, property and value that it skips, with its source, path and reason, and nothing else.
+	void TestSkippedProperties()
+	{
+		{
+			AllTypes values;
+			constexpr std::string_view c_classes = R"("Testing::Removed": {"label": "a", "flag": true}, "Scene::Component": {"gone": 1},
+				"Testing::AllTypes": {"signedNumber": 12, "sclar": 9, "flag": 1, "label": "read"})";
+			CheckSkipped(SkippedLines(values, c_classes),
+				{
+					R"(File.json, components[1].properties["Testing::Removed"]: skipped, Testing::AllTypes has no class of this name, itself or a parent.)",
+					R"(File.json, components[1].properties["Scene::Component"].gone: skipped, Scene::Component has no property of this name.)",
+					R"(File.json, components[1].properties["Testing::AllTypes"].sclar: skipped, Testing::AllTypes has no property of this name.)",
+					R"(File.json, components[1].properties["Testing::AllTypes"].flag: skipped, the value is not true or false.)",
+				}, c_classes);
+			Check(values.signedNumber == 12 && values.label == "read", "the values around the skipped ones are read");
+			Check(!values.flag && values.scalar == 0.5f, "the skipped ones keep the initial values");
+		}
+		{
+			Child child;
+			constexpr std::string_view c_inherited = R"("Testing::Parent": {"shared": 10, "parentOnly": 4}, "Testing::Child": {"shared": 30},
+				"Scene::Component": {"enabled": false})";
+			CheckSkipped(SkippedLines(child, c_inherited), {}, c_inherited);
+			Check(child.shared == 30 && static_cast<const Parent&>(child).shared == 10 && child.parentOnly == 4.0f && !child.enabled,
+				"the properties under the names of the parents are read");
+			constexpr std::string_view c_wrongClass = R"("Testing::Child": {"parentOnly": 5})";
+			CheckSkipped(SkippedLines(child, c_wrongClass),
+				{ R"(File.json, components[1].properties["Testing::Child"].parentOnly: skipped, Testing::Child has no property of this name.)" },
+				c_wrongClass);
+		}
+
+		struct WrongValue
+		{
+			std::string_view name;
+			std::string_view value;
+			std::string_view kind;
+		};
+		const auto checkWrong = []<typename T>(std::string_view className, std::span<const WrongValue> wrongValues)
+		{
+			for (const WrongValue& wrong : wrongValues)
+			{
+				T component;
+				const std::string classes = std::format(R"("{}": {{"{}": {}}})", className, wrong.name, wrong.value);
+				CheckSkipped(SkippedLines(component, classes),
+					{ std::format(R"(File.json, components[1].properties["{}"].{}: skipped, the value is not {}.)", className, wrong.name, wrong.kind) },
+					classes);
+			}
+		};
+		constexpr std::string_view c_int32 = "an integer from -2147483648 to 2147483647 without a fraction or an exponent";
+		constexpr std::string_view c_uint32 = "an integer from 0 to 4294967295 without a fraction or an exponent";
+		constexpr std::string_view c_pointer = "an id, an array of two ids or null";
+		const WrongValue wrongValues[] =
+		{
+			{ "flag", "\"true\"", "true or false" },
+			{ "signedNumber", "1.5", c_int32 },
+			{ "signedNumber", "2147483648", c_int32 },
+			{ "unsignedNumber", "-1", c_uint32 },
+			{ "scalar", "\"1\"", "a number in the range of a float" },
+			{ "uv", "[1]", "an array of 2 numbers" },
+			{ "position", "[1, 2]", "an array of 3 numbers" },
+			{ "position", "[1, 2, \"3\"]", "an array of 3 numbers" },
+			{ "color", "[1, 2, 3]", "an array of 4 numbers" },
+			{ "rotation", "[1, 2, 3, 4, 5]", "an array of 4 numbers" },
+			{ "label", "5", "a string" },
+			{ "other", "\"2\"", c_pointer },
+			{ "other", "[2]", c_pointer },
+		};
+		checkWrong.operator()<AllTypes>("Testing::AllTypes", wrongValues);
+		const WrongValue wrongArrays[] =
+		{
+			{ "flags", "true", "an array with every element true or false" },
+			{ "signedNumbers", "[1, 1.5]", "an array with every element an integer from -2147483648 to 2147483647 without a fraction or an exponent" },
+			{ "positions", "[[1, 2, 3], [1, 2]]", "an array with every element an array of 3 numbers" },
+			{ "labels", "[\"a\", null]", "an array with every element a string" },
+		};
+		checkWrong.operator()<Arrays>("Testing::Arrays", wrongArrays);
+
+		AllTypes values;
+		constexpr std::string_view c_right = R"("Testing::AllTypes": {"flag": true, "signedNumber": -1, "unsignedNumber": 1, "scalar": 2,
+			"uv": [1, 2], "position": [1, 2, 3], "color": [1, 2, 3, 4], "rotation": [0, 0, 0, 1], "label": "", "gameObject": null,
+			"transform": 1, "other": [3, 4]})";
+		CheckSkipped(SkippedLines(values, c_right), {}, c_right);
+		Arrays arrays;
+		constexpr std::string_view c_rightArrays = R"("Testing::Arrays": {"flags": [false], "signedNumbers": [], "unsignedNumbers": [1],
+			"scalars": [1, 2.5], "uvs": [[1, 2]], "positions": [[1, 2, 3]], "colors": [[1, 2, 3, 4]], "rotations": [[0, 0, 0, 1]], "labels": ["a"]})";
+		CheckSkipped(SkippedLines(arrays, c_rightArrays), {}, c_rightArrays);
 	}
 
 	// Written by hand: other indentation, the members in another order, ids that are not in order or numbered from 0.
@@ -3633,6 +3744,7 @@ int main(int argumentCount, char* arguments[])
 		TestPropertyCompatibility();
 		TestSaveAndLoadArrays();
 		TestArrayCompatibility();
+		TestSkippedProperties();
 		TestHandWritten();
 		TestLoadErrors();
 		TestSaveErrors();
