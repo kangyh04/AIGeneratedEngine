@@ -108,6 +108,7 @@ namespace CustomEngine
 					instance.inWorld = true;
 					if (!Scene::World::CanTick(*system))
 					{
+						instance.emitterPosition.reset();
 						continue;
 					}
 
@@ -124,7 +125,9 @@ namespace CustomEngine
 						}
 					}
 					instance.particles->Update(commandList, m_pipelines, { system->GetSpawn(), system->GetStepSeconds(), Seed(system->GetInstance()),
-						emitter, camera.position, cameraForward, m_frameColliders }, *instance.effect->lifetimeSamples);
+						emitter, camera.position, cameraForward, m_frameColliders,
+						Particles::EmitterMove(instance.emitterPosition, position, system->GetStepSeconds()) }, *instance.effect->lifetimeSamples);
+					instance.emitterPosition = position;
 					m_draws.push_back({ &instance, Math::Dot(position - camera.position, cameraForward), sequence++ });
 				}
 			}

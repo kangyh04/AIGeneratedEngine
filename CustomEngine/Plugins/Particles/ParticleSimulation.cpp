@@ -3,6 +3,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <stdexcept>
 #include <string>
@@ -63,7 +64,8 @@ namespace CustomEngine
 		// These match the constants of the shaders of the same names.
 		struct SpawnConstants
 		{
-			Math::Matrix4x4 emitter;	// Transposed, because shaders read matrices column by column.
+			float emitter[3][4];	// The first three columns, because shaders read matrices column by column.
+			Math::Vector3 emitterMove;
 			uint32_t particles;
 			uint32_t capacity;
 			uint32_t first;
@@ -72,8 +74,8 @@ namespace CustomEngine
 			uint32_t seed;
 			uint32_t shape;
 			float radius;
-			Math::Vector3 boxSize;
 			float coneCos;
+			Math::Vector3 boxSize;
 			float lifetimeMin;
 			float lifetimeMax;
 			float speedMin;
@@ -304,9 +306,9 @@ namespace CustomEngine
 		}
 		if (frame.spawn.count > 0)
 		{
-			const SpawnConstants spawn =
+			SpawnConstants spawn =
 			{
-				.emitter = Math::Transpose(frame.emitter),
+				.emitterMove = frame.emitterMove,
 				.particles = m_particles->GetWritableIndex(),
 				.capacity = capacity,
 				.first = frame.spawn.first,
@@ -315,13 +317,15 @@ namespace CustomEngine
 				.seed = frame.seed,
 				.shape = static_cast<uint32_t>(effect.shape),
 				.radius = effect.radius,
-				.boxSize = effect.boxSize,
 				.coneCos = std::cos(effect.coneAngle),
+				.boxSize = effect.boxSize,
 				.lifetimeMin = effect.lifetime.min,
 				.lifetimeMax = effect.lifetime.max,
 				.speedMin = effect.speed.min,
 				.speedMax = effect.speed.max,
 			};
+			const Math::Matrix4x4 emitter = Math::Transpose(frame.emitter);
+			std::memcpy(spawn.emitter, emitter.m, sizeof(spawn.emitter));
 			commandList.SetPipeline(*pipelines.m_spawn);
 			commandList.SetComputeConstants(Bytes(spawn));
 			commandList.Dispatch(GroupCount(frame.spawn.count, c_computeGroupSize), 1, 1);

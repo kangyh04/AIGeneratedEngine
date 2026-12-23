@@ -62,6 +62,7 @@ namespace CustomEngine
 			std::unique_ptr<ParticleInstance> particles;
 			const LoadedEffect* effect;
 			bool inWorld;	// Found in the world in the last Update.
+			std::optional<Math::Vector3> emitterPosition;	// In the last Update, if that moved the system.
 		};
 
 		struct DrawItem

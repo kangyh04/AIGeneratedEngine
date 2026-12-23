@@ -3058,6 +3058,79 @@ namespace
 			"a spawn past the last slot overwrites the oldest particles, and a dead particle keeps its age");
 	}
 
+	bool Near(const float (&actual)[3], const Math::Vector3& expected)
+	{
+		return Near(actual[0], expected.x) && Near(actual[1], expected.y) && Near(actual[2], expected.z);
+	}
+
+	// Where particle i of the `count` of a step spawns when the emitter moved to the position in the step.
+	Math::Vector3 AlongPath(const Math::Vector3& position, const Math::Vector3& move, uint32_t i, uint32_t count)
+	{
+		return position + move * (static_cast<float>(i + 1) / static_cast<float>(count) - 1.0f);
+	}
+
+	// The particles of a step spawn evenly along the way of the emitter, the last one where it is, and otherwise as without the way,
+	// under a world matrix that scales, turns and moves them.
+	void TestParticleSpawnPath(RHI::Device& device, const CustomEngine::ParticlePipelines& pipelines)
+	{
+		RHI::D3D12Device& native = static_cast<RHI::D3D12Device&>(device);
+		constexpr Math::Vector3 c_position = { 1.0f, 2.0f, 3.0f };
+		constexpr Math::Vector3 c_move = { 4.0f, 0.5f, -2.0f };
+		const auto spawn = [&](const std::shared_ptr<Particles::ParticleEffect>& effect, const Particles::SpawnStep& step, const Math::Matrix4x4& emitter,
+			const Math::Vector3& move)
+		{
+			CustomEngine::ParticleInstance instance(device, effect, "Test particles along a path", {});
+			const std::unique_ptr<RHI::Buffer> samples = TestLifetimeSamples(device, *effect);
+			RHI::CommandList& commandList = device.BeginFrame();
+			instance.Update(commandList, pipelines, { .spawn = step, .deltaSeconds = 0.0f, .seed = c_particleSeed, .emitter = emitter,
+				.cameraPosition = c_cameraPosition, .cameraForward = c_cameraForward, .emitterMove = move }, *samples);
+			device.SubmitFrame();
+			return ReadElements<GpuParticle>(native, instance.GetParticles());
+		};
+
+		constexpr uint32_t c_capacity = 8;
+		const std::shared_ptr<Particles::ParticleEffect> point = TestEffect(c_capacity, Particles::Blend::Additive);
+		point->shape = Particles::EmitterShape::Point;
+		point->radius = 0.0f;
+		constexpr Particles::SpawnStep c_wrapping = { 6, 4, 0 };	// Into the last two slots and the first two.
+		const std::vector<GpuParticle> several = spawn(point, c_wrapping, Math::Translation(c_position), c_move);
+		bool even = several.size() == c_capacity;
+		for (uint32_t i = 0; even && i < c_wrapping.count; i++)
+		{
+			even = Near(several[(c_wrapping.first + i) % c_capacity].position, AlongPath(c_position, c_move, i, c_wrapping.count));
+		}
+		Check(even, "the particles of a step spawn evenly along the way of the emitter");
+		Check(several.size() == c_capacity && Near(several[1].position, c_position), "the last particle of a step spawns where the emitter is");
+		const std::vector<GpuParticle> one = spawn(point, { 0, 1, 0 }, Math::Translation(c_position), c_move);
+		Check(one.size() == c_capacity && Near(one[0].position, c_position), "the only particle of a step spawns where the emitter is");
+
+		constexpr uint32_t c_count = 200;	// More than a group of threads.
+		constexpr float c_speed = 2.0f;
+		const std::shared_ptr<Particles::ParticleEffect> box = TestEffect(c_count, Particles::Blend::Additive);
+		box->boxSize = { 1.0f, 2.0f, 3.0f };
+		box->lifetime = { 1.0f, 3.0f };
+		box->speed = { c_speed, c_speed };
+		const Math::Matrix4x4 emitter = Math::Scaling({ 2.0f, 0.5f, 1.5f }) * Math::RotationX(0.7f) * Math::RotationZ(0.4f) * Math::Translation(c_position);
+		const std::vector<GpuParticle> local = spawn(box, { 0, c_count, 0 }, c_noTransform, {});
+		const std::vector<GpuParticle> still = spawn(box, { 0, c_count, 0 }, emitter, {});
+		const std::vector<GpuParticle> moved = spawn(box, { 0, c_count, 0 }, emitter, c_move);
+		const Math::Vector3 velocity = Math::Normalize(Math::TransformDirection({ 0.0f, 1.0f, 0.0f }, emitter)) * c_speed;	// A box sends them up.
+		bool transformed = local.size() == c_count && still.size() == c_count && moved.size() == c_count;
+		bool along = transformed;
+		bool same = transformed;
+		for (uint32_t i = 0; transformed && along && same && i < c_count; i++)
+		{
+			const float* const p = local[i].position;
+			const Math::Vector3 world = Math::TransformPoint({ p[0], p[1], p[2] }, emitter);
+			transformed = Near(still[i].position, world) && Near(still[i].velocity, velocity);
+			along = Near(moved[i].position, AlongPath(world, c_move, i, c_count));
+			same = std::ranges::equal(moved[i].velocity, still[i].velocity) && moved[i].age == still[i].age && moved[i].lifetime == still[i].lifetime;
+		}
+		Check(transformed, "the world matrix of the emitter scales, turns and moves the particles that spawn");
+		Check(along, "particles spread over the shape of the emitter spawn along its way");
+		Check(same, "the way of the emitter leaves the velocities, ages and lifetimes of the particles");
+	}
+
 	float Length(const float vector[3])
 	{
 		return std::sqrt(vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]);
@@ -9137,6 +9210,65 @@ namespace
 			"enabled again it goes on as if it had never stopped, bit for bit");
 	}
 
+	// The particles of a frame spawn along the way of their game object since the frame before, but all where it is in its first frame,
+	// after it moved while the system was not enabled and after a jump.
+	void TestParticleEmitterPath(RHI::Device& device)
+	{
+		// Several particles in each frame, which stay where they spawn.
+		constexpr std::string_view c_effect = R"({
+  "format": "CustomEngine.ParticleEffect", "version": 1, "maxParticles": 50,
+  "emitter": { "shape": "point" }, "rate": 270, "bursts": [], "duration": 2, "loop": true,
+  "lifetime": [1, 1], "speed": [0, 0], "gravity": 0,
+  "colorOverLife": { "interpolation": "linear", "times": [0], "values": [[1, 1, 1, 1]] },
+  "sizeOverLife": { "interpolation": "linear", "times": [0], "values": [0.1] },
+  "blend": "translucent", "texture": "Particles/White.png", "sheet": { "columns": 1, "rows": 1, "animation": "off" },
+  "collision": { "enabled": false }, "depthFade": { "enabled": false }, "castShadows": false
+})";
+		const TemporaryAssets assets;
+		std::filesystem::create_directories(assets.root / "Particles");
+		assets.WriteText("Particles/Save.json", c_effect);
+		assets.Write("Particles/White.png", Sprites::EncodeOpaquePng({ 2, 2, std::vector<std::byte>(16, std::byte{ 255 }) }));
+		ParticleWorld scene(device, assets.root);
+		Scene::GameObject& gameObject = *scene.level->GetGameObjects()[1];
+		Particles::ParticleSystem& system = *gameObject.GetComponent<Particles::ParticleSystem>();
+
+		// Runs a frame with the game object at the position, and whether its particles spawned along the move to there.
+		const auto spawnsAlong = [&](const Math::Vector3& position, const Math::Vector3& move)
+		{
+			gameObject.transform.position = position;
+			scene.Run(1);
+			const std::vector<std::byte> bytes = scene.Read().at(system.GetInstance());
+			std::vector<GpuParticle> particles(bytes.size() / sizeof(GpuParticle));
+			std::memcpy(particles.data(), bytes.data(), particles.size() * sizeof(GpuParticle));
+			const Particles::SpawnStep& spawn = system.GetSpawn();
+			bool along = spawn.count > 1;
+			for (uint32_t i = 0; along && i < spawn.count; i++)
+			{
+				along = Near(particles.at((spawn.first + i) % particles.size()).position, AlongPath(position, move, i, spawn.count));
+			}
+			return along;
+		};
+		constexpr Math::Vector3 c_none = { 0.0f, 0.0f, 0.0f };
+		constexpr Math::Vector3 c_move = { 0.5f, 0.25f, -0.5f };	// In a frame, below Particles::c_maxEmitterSpeed.
+		constexpr Math::Vector3 c_jump = { 10.0f, 0.0f, 0.0f };		// Above it.
+		Math::Vector3 position = { 0.5f, 0.0f, 0.0f };
+		Check(spawnsAlong(position, c_none), "the particles of the first frame spawn where the game object is");
+		position = position + c_move;
+		Check(spawnsAlong(position, c_move), "the particles of a frame spawn along the way of the game object");
+		Check(spawnsAlong(position, c_none), "the particles of a game object that stays spawn where it is");
+
+		system.enabled = false;
+		scene.Run(1);
+		position = position + c_move;
+		system.enabled = true;
+		Check(spawnsAlong(position, c_none), "the particles do not spawn along the way that the game object took while the system was not enabled");
+
+		position = position + c_jump;
+		Check(spawnsAlong(position, c_none), "the particles do not spawn along a jump of the game object");
+		position = position + c_move;
+		Check(spawnsAlong(position, c_move), "after a jump the particles spawn along the way again");
+	}
+
 	// Saving and loading a world gives back the particles of its systems on the GPU, which then move as they would have moved,
 	// bit for bit, in the world that saved and in another one.
 	void TestParticleSaveLoad(RHI::Device& device)
@@ -9247,6 +9379,7 @@ int main()
 		{
 			const CustomEngine::ParticlePipelines particlePipelines = CreateParticlePipelines(*device);
 			TestParticleSimulation(*device, particlePipelines);
+			TestParticleSpawnPath(*device, particlePipelines);
 			TestParticleRandomRanges(*device, particlePipelines);
 			TestParticleSort(*device, particlePipelines);
 			TestParticleDraw(*device, particlePipelines, false);
@@ -9313,6 +9446,7 @@ int main()
 		TestParticleSaveLoad(*device);
 		TestEnabledPicture(*device);
 		TestEnabledParticles(*device);
+		TestParticleEmitterPath(*device);
 
 		Check(!device->IsLost(), "the device is not lost");
 #if defined(_DEBUG)

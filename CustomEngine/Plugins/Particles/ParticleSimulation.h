@@ -153,11 +153,14 @@ namespace CustomEngine
 		Particles::SpawnStep spawn;
 		float deltaSeconds;
 		uint32_t seed;					// Of the random values of the instance, with the slot and the spawn sequence number.
-		Math::Matrix4x4 emitter;		// World matrix of the emitter, where particles spawn.
+		Math::Matrix4x4 emitter;		// World matrix of the emitter, where particles spawn. Affine.
 		Math::Vector3 cameraPosition;	// For sorting.
 		Math::Vector3 cameraForward;
 		// For an effect with collision, at most Particles::c_maxColliders colliders that the particles bounce off.
 		std::span<const FrameCollider> colliders;
+		// From where the emitter was in the last frame to where it is, in world space (Particles::EmitterMove): the particles of the
+		// step spawn evenly along this way, the last one at the end.
+		Math::Vector3 emitterMove = {};
 	};
 
 	// How the particles are drawn.

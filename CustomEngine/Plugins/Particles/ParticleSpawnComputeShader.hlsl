@@ -3,7 +3,8 @@
 // Matches SpawnConstants in ParticleSimulation.cpp.
 struct SpawnConstants
 {
-	float4x4 emitter;	// World matrix of the emitter.
+	float4x3 emitter;	// World matrix of the emitter without its last column, which is 0, 0, 0, 1.
+	float3 emitterMove;	// From where the emitter was in the last frame to where it is, in world space.
 	uint particles;		// RWStructuredBuffer<Particle> of `capacity` slots.
 	uint capacity;
 	uint first;			// The slot of the first particle that spawns.
@@ -12,8 +13,8 @@ struct SpawnConstants
 	uint seed;
 	uint shape;			// Particles::EmitterShape.
 	float radius;
-	float3 boxSize;
 	float coneCos;		// Cosine of the cone angle.
+	float3 boxSize;
 	float lifetimeMin;
 	float lifetimeMax;
 	float speedMin;
@@ -92,12 +93,14 @@ void main(uint thread : SV_DispatchThreadID)
 	}
 
 	// A direction that the emitter scales to 0 stays 0.
-	float3 worldDirection = mul(float4(direction, 0.0f), g_constants.emitter).xyz;
+	float3 worldDirection = mul(float4(direction, 0.0f), g_constants.emitter);
 	const float length = sqrt(dot(worldDirection, worldDirection));
 	worldDirection = length > 0.0f ? worldDirection / length : worldDirection;
 
 	Particle particle;
-	particle.position = mul(float4(position, 1.0f), g_constants.emitter).xyz;
+	// Evenly along the way of the emitter in the frame, the last particle where the emitter is.
+	particle.position = mul(float4(position, 1.0f), g_constants.emitter) +
+		g_constants.emitterMove * (float(thread + 1) / g_constants.count - 1.0f);
 	particle.age = 0.0f;
 	particle.velocity = worldDirection * lerp(g_constants.speedMin, g_constants.speedMax, Random(slot, sequence, c_speedStream));
 	particle.lifetime = lerp(g_constants.lifetimeMin, g_constants.lifetimeMax, Random(slot, sequence, c_lifetimeStream));

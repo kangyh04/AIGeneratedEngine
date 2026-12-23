@@ -31,7 +31,7 @@
 그래픽스 모듈의 `WorldRenderer::Draw` 안, 카메라가 있을 때:
 
 1. `ParticlePass::Update`: 콜라이더를 한 번 모은다. 이어서 Level·게임오브젝트 순서로 `ParticleSystem`을 돌며 인스턴스가 없으면 만든다. `CanTick`이면 인스턴스마다 아래 컴퓨트를 기록하고, 그리기 목록에 넣는다. 월드에서 사라진 시스템의 인스턴스는 지운다.
-   1. 낳기(낳을 것이 있을 때): `ParticleSpawnComputeShader`. 배리어 입자 `ComputeReadWrite → ComputeReadWrite`.
+   1. 낳기(낳을 것이 있을 때): `ParticleSpawnComputeShader`. 배리어 입자 `ComputeReadWrite → ComputeReadWrite`. 인스턴스가 지난 `Update`의 이미터 위치를 들고 있고, `Particles::EmitterMove`가 이동 벡터를 정한다. 셰이더는 i번째 입자를 이동의 (i + 1) / `count` 지점에 놓는다. `CanTick`이 아닌 프레임은 지난 위치를 지운다. 지난 위치는 세이브에 담지 않는다.
    2. 움직이기: `ParticleSimulateComputeShader`. 중력, 이동, 나이, 충돌을 처리한다. 배리어 입자 `ComputeReadWrite → ShaderRead`.
    3. 반투명만: `ParticleSortKeysComputeShader`가 카메라 앞 방향 깊이를 쓰고(죽은 입자는 맨 뒤 값), 바이토닉 단계(`ParticleSortStepComputeShader`)를 블록 크기·거리마다 디스패치한다. 단계 앞마다 정렬 목록 `ComputeReadWrite → ComputeReadWrite`, 끝에 `ComputeReadWrite → ShaderRead`.
 2. 그림자 맵(방향광 캐스케이드, 스포트, 점 여섯 면): 각 패스 끝에서 `ParticlePass::DrawShadows`가 `castShadows` 효과를 조명의 뷰·투영으로 그린다. 사각형 축은 그 조명 행렬에서 뽑는다(`ProjectionAxis`). 컷아웃 픽셀 셰이더가 알파 × 색 알파 < `c_shadowAlphaCutoff`인 픽셀을 버리고, 깊이만 쓴다.
@@ -70,12 +70,12 @@
 ## 백엔드
 
 - 쓰는 RHI 기능: `WritableBuffer`, `BufferBarrier`(`BufferState`), `ComputePipeline`, `SetComputeConstants`, `Dispatch`, `DepthBuffer`의 `DepthRead`, 지우지 않는 `BeginRendering(rt, depth)`. 양쪽 API 대응과 근거는 [rhi-mapping.md](../rhi-mapping.md).
-- 상수는 셰이더마다 128바이트 이하다(`static_assert`).
+- 상수는 셰이더마다 `RHI::c_maxDrawConstantsSize` 이하다(`static_assert`). 낳기 셰이더는 그 안에 들도록 월드 행렬의 마지막 열을 빼고 `float4x3`로 받는다.
 - Vulkan: 셰이더는 `dxc -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout -fvk-bind-resource-heap 0 0 -fvk-bind-sampler-heap 1 0`로 컴파일되고 `spirv-val --target-env vulkan1.3`을 통과한다. 구조 버퍼 원소의 stride는 16의 배수여야 해서 수명 표 원소를 32바이트로 채웠다(D3D12도 같은 배치).
 - 깊이 페이드의 "같은 렌더링에서 깊이 시험과 샘플링"은 D3D12 `DIRECT_QUEUE_GENERIC_READ` 레이아웃, Vulkan `DEPTH_READ_ONLY_OPTIMAL` + `LOAD_OP_LOAD` + `STORE_OP_NONE` + 깊이 쓰기 끔으로 된다. Vulkan 쪽은 1.3 코어 기능만 쓴다.
 
 ## 시험
 
-- `ParticleTests`(GPU 없음): 효과 JSON의 모든 멤버와 거부되는 파일, 수명 표, 이미터(초당 개수·버스트·주기·반복 없는 끝·고리), 충돌 대상 모으기와 가까운 순 고르기, 메시 패킹, 모듈, `ParticleSystem`, Level 저장, 데모 에셋.
-- `RHID3D12Tests`(GPU): 컴퓨트 파이프라인·쓰기 버퍼·버퍼 배리어·읽기 전용 깊이, 낳기·움직이기·충돌(메시 포함)·정렬 결과, 깊이 페이드 값, 그림자 맵의 입자 깊이.
+- `ParticleTests`(GPU 없음): 효과 JSON의 모든 멤버와 거부되는 파일, 수명 표, 이미터(초당 개수·버스트·주기·반복 없는 끝·고리), 이미터의 이동과 순간이동 판정, 충돌 대상 모으기와 가까운 순 고르기, 메시 패킹, 모듈, `ParticleSystem`, Level 저장, 데모 에셋.
+- `RHID3D12Tests`(GPU): 컴퓨트 파이프라인·쓰기 버퍼·버퍼 배리어·읽기 전용 깊이, 낳기(이동 경로에 나누기 포함)·움직이기·충돌(메시 포함)·정렬 결과, 깊이 페이드 값, 그림자 맵의 입자 깊이.
 - 그림자 패스에서 입자가 빠지는 결함은 디버그 레이어로 드러나지 않아 실행 화면으로 확인한다.

@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace Particles
 {
@@ -35,4 +36,13 @@ namespace Particles
 	// or passes its time. A cycle that ends starts the next one if the effect loops, and otherwise stops the emitter. A step spawns
 	// at most maxParticles, which replace every particle of the ring, however many more the rate and the bursts give.
 	SpawnStep Advance(const ParticleEffect& effect, EmitterState& state, float deltaSeconds);
+
+	// Meters per second above which an emitter has jumped to its position instead of moving there.
+	constexpr float c_maxEmitterSpeed = 100.0f;
+
+	// The way along which the particles of a step of the seconds spawn: from the position of the emitter in the step before to its
+	// position now, or 0 without a position before or for a jump.
+	// shortcut: a jump that is short enough for c_maxEmitterSpeed spreads the particles of one step over it; add a function with
+	// which the game reports a jump when it needs one.
+	Math::Vector3 EmitterMove(const std::optional<Math::Vector3>& before, const Math::Vector3& now, float seconds);
 }

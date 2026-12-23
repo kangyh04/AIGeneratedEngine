@@ -518,6 +518,25 @@ namespace
 		return a.x == b.x && a.y == b.y && a.z == b.z;
 	}
 
+	// The way of an emitter in a step, which is 0 where it has not moved there.
+	void TestEmitterMove()
+	{
+		constexpr float c_seconds = 0.25f;
+		constexpr float c_most = Particles::c_maxEmitterSpeed * c_seconds;
+		constexpr Math::Vector3 c_none = { 0.0f, 0.0f, 0.0f };
+		constexpr Math::Vector3 c_before = { 1.0f, 2.0f, 3.0f };
+		Check(Same(Particles::EmitterMove(std::nullopt, c_before, c_seconds), c_none), "an emitter without a position before has not moved");
+		Check(Same(Particles::EmitterMove(c_before, c_before, c_seconds), c_none), "an emitter at the same position has not moved");
+		Check(Same(Particles::EmitterMove(c_before, { 3.0f, 1.0f, 3.5f }, c_seconds), { 2.0f, -1.0f, 0.5f }),
+			"an emitter moves from the position before to the one now");
+		Check(Same(Particles::EmitterMove(c_none, { 0.0f, 0.0f, -c_most }, c_seconds), { 0.0f, 0.0f, -c_most }), "an emitter moves at the most speed");
+		Check(Same(Particles::EmitterMove(c_none, { 0.0f, 0.0f, -c_most - 0.5f }, c_seconds), c_none), "an emitter that is faster has jumped");
+		// Each axis is below the most speed.
+		Check(Same(Particles::EmitterMove(c_none, { 0.75f * c_most, 0.75f * c_most, 0.0f }, c_seconds), c_none), "the speed is that along the way");
+		Check(Same(Particles::EmitterMove(c_before, { 1.0f, 2.0f, 3.5f }, 0.0f), c_none), "an emitter that moves in no time has jumped");
+		Check(Same(Particles::EmitterMove(c_before, c_before, 0.0f), c_none), "an emitter that stays in no time has not moved");
+	}
+
 	template <typename TCollider>
 	TCollider& AddCollider(Level& level, const std::string& name, const Math::Vector3& position)
 	{
@@ -1156,6 +1175,7 @@ int main()
 		TestNoLoopRate();
 		TestLoop();
 		TestRing();
+		TestEmitterMove();
 		TestCollectColliders();
 		TestCollidersAtObjects();
 		TestMeshColliders();

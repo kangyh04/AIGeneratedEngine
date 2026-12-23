@@ -91,4 +91,14 @@ namespace Particles
 		state.sequence += static_cast<uint32_t>(count);
 		return step;
 	}
+
+	Math::Vector3 EmitterMove(const std::optional<Math::Vector3>& before, const Math::Vector3& now, float seconds)
+	{
+		if (!before)
+		{
+			return {};
+		}
+		const Math::Vector3 move = now - *before;
+		return Math::Length(move) > c_maxEmitterSpeed * seconds ? Math::Vector3{} : move;
+	}
 }
