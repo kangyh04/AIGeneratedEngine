@@ -2,7 +2,7 @@
 
 ## 하는 일
 
-프레임 하나에 걸린 시간과 GPU가 그 프레임을 그린 시간을 1초마다 로그와 파일에 남긴다. 기능 하나가 얼마나 무거운지는 켰을 때와 껐을 때의 차이로 잰다.
+프레임 하나에 걸린 시간과 GPU가 그 프레임을 그린 시간을 1초마다 로그와 파일에 남긴다. CPU 시간은 단계별로도 나눠 파일에 남긴다. 기능 하나가 얼마나 무거운지는 켰을 때와 껐을 때의 차이로 잰다.
 
 ## 쓰는 법
 
@@ -21,6 +21,29 @@ TechDemo.exe -vsync=off -frametimes
 
 코드에서는 `World::GetModule<CustomEngine::GraphicsModule>()`의 `SetVsync(bool)`과 `GetGpuFrameSeconds()`를 쓴다.
 
+### 느린 CPU 단계 찾기
+
+`-frametimes`는 실행 파일 옆 `frame-phases.csv`에 CPU 단계별 시간도 쓴다. 단계마다 한 줄이고, 구간 안에서는 평균이 큰 순서다.
+
+| 열 | 뜻 |
+|---|---|
+| `second` | 구간 번호. `frame-times.csv`의 몇 번째 데이터 줄인지와 같다 |
+| `phase` | 단계 이름(아래 표) |
+| `owner` | 모듈 또는 컴포넌트의 클래스 이름. 컴포넌트는 같은 클래스를 모두 더한 값이다 |
+| `average ms`, `max ms` | 한 프레임에 쓴 시간의 평균과 최대 |
+
+| 단계 | 하는 일 |
+|---|---|
+| `Start`, `Update` | 컴포넌트의 `Start`, `Update` |
+| `BeginFrame`, `BeginUpdate`, `Simulate`, `Animate`, `EndUpdate`, `Render`, `EndFrame` | 모듈의 같은 이름 함수. `BeginFrame`의 `RhiGraphics`에는 GPU를 기다린 시간이 들어간다 |
+| `TickLists`, `DeleteDestroyed` | `World`가 갱신할 컴포넌트를 모으는 일, 파괴된 것을 지우는 일 |
+| `Render/Renderer`, `Render/SubmitFrame`, `Render/Present` | `Render`의 `RhiGraphics` 안에서 명령 만들기, 제출, 화면 표시 |
+| `Render/Renderer/...` | 명령 만들기의 부분: `Cull`(모으기·컬링), `WorldPassUpdate`(파티클 등 플러그인 패스), `ShadowMaps`, `Main`, `PostProcess`, `ScreenAndUI` |
+
+1. `frame-times.csv`에서 느린 줄을 찾는다.
+2. `frame-phases.csv`에서 `second`가 그 번호인 줄을 위에서부터 본다.
+3. 평균은 작고 최대만 크면 가끔 튀는 일이다(처음 그리는 메시를 올리는 일 등).
+
 ### 기능 하나의 무게 재기
 
 1. Release로 빌드한다. Debug는 디버그 레이어와 최적화 없는 코드 때문에 값이 크게 다르다.
@@ -30,6 +53,9 @@ TechDemo.exe -vsync=off -frametimes
 ## 한도와 함정
 
 - GPU 시간은 프레임 전체만 나온다. 그림자·파티클 같은 패스별 값은 없다.
+- 이름에 `/`가 있는 단계는 앞 단계의 일부다. 모두 더하면 같은 시간을 두 번 센다. `/`가 없는 단계만 더한 값도 프레임 시간보다 조금 작다(창 메시지 처리 등은 재지 않는다).
+- 단계의 최대는 저마다 다른 프레임에서 나올 수 있다. 최대끼리 더하지 않는다.
+- 평균과 최대가 모두 0.001 ms보다 짧은 단계는 쓰지 않는다.
 - GPU 시간은 몇 프레임 늦은 값이다. 구간 평균에는 영향이 거의 없지만 한순간의 값을 프레임과 짝지으면 틀린다.
 - GPU는 할 일이 적으면 클럭을 낮춘다. 그래서 `-vsync=on`에서 잰 GPU 시간은 더 길게 나올 수 있다. 비교는 `-vsync=off`끼리 한다.
 - 화면 갈라짐(tearing)을 지원하지 않는 시스템에서는 `-vsync=off`여도 화면 합성기가 표시 속도를 묶을 수 있다.
@@ -41,5 +67,6 @@ TechDemo.exe -vsync=off -frametimes
 
 ## 관련 소스와 시험
 
-- `App.cpp`(명령줄과 기록), `Renderer\GraphicsModule.h`, `Modules\RhiGraphics.cpp`, `RHI\Device.h`(`GetGpuFrameSeconds`), `RHI\SwapChain.h`(`Present`).
+- `App.cpp`(명령줄과 기록), `Renderer\GraphicsModule.h`, `Modules\RhiGraphics.cpp`, `RHI\Device.h`(`GetGpuFrameSeconds`), `RHI\SwapChain.h`(`Present`), `Common\PhaseTimes.h`(단계별 시간), `Scene\World.cpp`.
+- 시험: `SaveTests`와 `SceneTests`의 `TestPhaseTimes`.
 - 엔진 내부: [internals/frame-timing.md](../internals/frame-timing.md)

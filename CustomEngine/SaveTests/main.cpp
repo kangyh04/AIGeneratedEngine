@@ -4,7 +4,7 @@
 // or does not know and of assets that changed; assets in text and in binary data, which are the same to a save; rejected data that
 // leaves the world as it was; the playing position of sounds; floats that come back exactly; and slots: saving, listing, loading,
 // deleting, names, failures, slots in text, cut and damaged slots and the file that a failed write keeps; what a FootPlacement
-// follows; the active contexts of the input actions; and the intervals of -frametimes (FrameTimes.h). Prints every failed check and returns 1 if there is one.
+// follows; the active contexts of the input actions; and the intervals and phases of -frametimes (FrameTimes.h, PhaseTimes.h). Prints every failed check and returns 1 if there is one.
 
 #include "TestComponents.h"
 
@@ -14,6 +14,7 @@
 #include "..\Common\Base64.h"
 #include "..\Common\Fingerprint.h"
 #include "..\Common\FrameTimes.h"
+#include "..\Common\PhaseTimes.h"
 #include "..\Input\InputModule.h"
 #include "..\Meshes\MeshFile.h"
 #include "..\Physics\Collider.h"
@@ -2004,6 +2005,55 @@ namespace
 		Check(is(times.Add(2.5, 0.25), 1, 2.5, 2.5, 0.25), "a frame longer than a second is an interval of its own");
 		Check(!times.Add(0.5, 0.0), "a frame of several seconds ends one interval");
 	}
+
+	// The times are sums of powers of two and the frames of an interval are a power of two, so that every expected value is exact.
+	void TestPhaseTimes()
+	{
+		using Phase = Common::PhaseTimes::Phase;
+		const auto is = [](const Phase& phase, std::string_view name, std::string_view owner, double average, double max)
+			{
+				return phase.name == name && phase.owner == owner && phase.averageSeconds == average && phase.maxSeconds == max;
+			};
+
+		Common::PhaseTimes times;
+		Check(times.Take().empty(), "no frames have no phases");
+
+		// Four frames, of which the last two have no phase. The names of the second are other pointers to the same text.
+		const std::string update = "Update";
+		const std::string owner = "A";
+		times.Add("Update", "A", 0.25);
+		times.Add("Render", "A", 1.0);
+		times.Add("Update", "B", 1.5);
+		times.Add("Update", "A", 0.25);
+		times.EndFrame();
+		times.Add(update.c_str(), owner.c_str(), 0.25);
+		times.EndFrame();
+		times.EndFrame();
+		times.EndFrame();
+		const std::vector<Phase> phases = times.Take();
+		Check(phases.size() == 3, "a phase and an owner of the same text are one entry, whatever their pointers");
+		if (phases.size() == 3)
+		{
+			Check(is(phases[0], "Update", "B", 0.375, 1.5), "the phase with the largest average comes first");
+			Check(is(phases[1], "Render", "A", 0.25, 1.0), "the average is of all frames, also those without the phase");
+			Check(is(phases[2], "Update", "A", 0.1875, 0.5), "the times of a frame add up, and the max is the largest sum of a frame");
+		}
+
+		Check(times.Take().empty(), "Take leaves nothing");
+		times.Add("Update", "A", 0.125);
+		times.EndFrame();
+		const std::vector<Phase> next = times.Take();
+		Check(next.size() == 1 && is(next[0], "Update", "A", 0.125, 0.125), "the frames and times before Take do not count after it");
+
+		times.Add("Update", "A", 0.5);
+		times.EndFrame();
+		times.Add("Update", "A", 4.0);
+		times.DiscardFrame();
+		times.Add("Update", "A", 0.25);
+		times.EndFrame();
+		const std::vector<Phase> kept = times.Take();
+		Check(kept.size() == 1 && is(kept[0], "Update", "A", 0.375, 0.5), "a discarded frame counts neither as a frame nor with its times");
+	}
 }
 
 int main()
@@ -2036,6 +2086,7 @@ int main()
 		TestFootPlacementState();
 		TestInputContexts();
 		TestFrameTimes();
+		TestPhaseTimes();
 	}
 	catch (const std::exception& exception)
 	{

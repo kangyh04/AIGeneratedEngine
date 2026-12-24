@@ -134,9 +134,12 @@ namespace
 	};
 
 	// -frametimes writes the frame times of about each second (FrameTimes) to the log and as a line to this file next to the
-	// executable, which it replaces at the start. Without effect with -savecheck=.
+	// executable, which it replaces at the start. To the second file it writes, also for each of these intervals, the CPU times of
+	// the phases of the frames (Scene::World::SetPhaseTimes). Without effect with -savecheck=.
 	constexpr std::wstring_view c_frameTimesOption = L"-frametimes";
 	constexpr wchar_t c_frameTimesFile[] = L"frame-times.csv";
+	constexpr wchar_t c_phaseTimesFile[] = L"frame-phases.csv";
+	constexpr double c_minPhaseMilliseconds = 0.001;	// Phases that never took this long are left out.
 
 	// -physics=<name> chooses one. Without the option, the first.
 	constexpr std::wstring_view c_physicsOption = L"-physics=";
@@ -401,6 +404,9 @@ App::App(HINSTANCE instance, int showCommand, const Game& game)
 		m_frameTimes.emplace();
 		m_frameTimesFile.open(GetExecutableDirectory() / c_frameTimesFile, std::ios::binary | std::ios::trunc);
 		WriteFrameTimes("frames,average frame ms,max frame ms,average gpu ms");
+		m_phaseTimesFile.open(GetExecutableDirectory() / c_phaseTimesFile, std::ios::binary | std::ios::trunc);
+		WritePhaseTimes("second,phase,owner,average ms,max ms\n");
+		m_world.SetPhaseTimes(&m_phaseTimes.emplace());
 	}
 	Log("Graphics module {} with sample count {} and vsync {}, physics module {} with broad phase {}, audio module {}",
 		WideToUtf8(graphics.name), WideToUtf8(sampleCount.name), WideToUtf8(vsync.name), WideToUtf8(physics.name),
@@ -572,8 +578,11 @@ void App::MeasureFrame()
 	const std::optional<std::chrono::steady_clock::time_point> last = std::exchange(m_lastUpdate, now);
 	if (!last)
 	{
+		// The last frame before the window was minimized has no frame time either.
+		m_phaseTimes->DiscardFrame();
 		return;
 	}
+	m_phaseTimes->EndFrame();
 	const std::optional<FrameTimes::Interval> interval = m_frameTimes->Add(std::chrono::duration<double>(now - *last).count(),
 		m_world.GetModule<GraphicsModule>().GetGpuFrameSeconds());
 	if (interval)
@@ -584,6 +593,21 @@ void App::MeasureFrame()
 		const double gpu = interval->averageGpuSeconds * c_millisecondsPerSecond;
 		Log("Frame times: {} frames, average {:.3f} ms, max {:.3f} ms, average GPU {:.3f} ms", interval->frames, average, max, gpu);
 		WriteFrameTimes(std::format("{},{:.3f},{:.3f},{:.3f}", interval->frames, average, max, gpu));
+
+		m_intervalCount++;
+		std::string lines;
+		for (const Common::PhaseTimes::Phase& phase : m_phaseTimes->Take())
+		{
+			const double phaseAverage = phase.averageSeconds * c_millisecondsPerSecond;
+			const double phaseMax = phase.maxSeconds * c_millisecondsPerSecond;
+			if (phaseAverage >= c_minPhaseMilliseconds || phaseMax >= c_minPhaseMilliseconds)
+			{
+				// The name of a type is like "class Scene::Camera". An empty owner has neither character and stays empty.
+				const std::string_view owner = phase.owner.substr(phase.owner.find_last_of(": ") + 1);
+				lines += std::format("{},{},{},{:.3f},{:.3f}\n", m_intervalCount, phase.name, owner, phaseAverage, phaseMax);
+			}
+		}
+		WritePhaseTimes(lines);
 	}
 }
 
@@ -593,6 +617,15 @@ void App::WriteFrameTimes(const std::string& line)
 	if (!m_frameTimesFile)
 	{
 		throw std::runtime_error("Failed to write the frame time file.");
+	}
+}
+
+void App::WritePhaseTimes(const std::string& lines)
+{
+	m_phaseTimesFile << lines << std::flush;
+	if (!m_phaseTimesFile)
+	{
+		throw std::runtime_error("Failed to write the frame phase file.");
 	}
 }
 

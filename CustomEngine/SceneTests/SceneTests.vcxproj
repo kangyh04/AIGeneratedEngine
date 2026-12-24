@@ -75,6 +75,7 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="..\Common\PhaseTimes.h" />
     <ClInclude Include="..\Json\Json.h" />
     <ClInclude Include="..\Scene\AssetPath.h" />
     <ClInclude Include="..\Scene\Component.h" />

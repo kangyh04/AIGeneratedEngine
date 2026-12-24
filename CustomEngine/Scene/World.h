@@ -12,6 +12,11 @@
 #include <typeinfo>
 #include <vector>
 
+namespace Common
+{
+	class PhaseTimes;
+}
+
 namespace Scene
 {
 	// Owns the levels and the modules, and updates the game objects of the levels. Game objects, components and levels added
@@ -82,6 +87,12 @@ namespace Scene
 		// that a module that keeps pointers to them between frames can tell when those may no longer be valid.
 		uint64_t GetDeleteCount() const { return m_deleteCount; }
 
+		// Where Update adds the time of each call of its modules and components, by the name of their type, and of its own work, or
+		// nullptr, as at first, to measure nothing. It has to outlive the world or the next call of this. Update ends no frame of it.
+		// Modules can add the parts of their own calls.
+		void SetPhaseTimes(Common::PhaseTimes* times) { m_phaseTimes = times; }
+		Common::PhaseTimes* GetPhaseTimes() const { return m_phaseTimes; }
+
 	private:
 		friend class LevelFile;
 		friend class WorldSnapshot;
@@ -100,6 +111,7 @@ namespace Scene
 		std::array<std::vector<Component*>, c_tickGroupCount> m_ticking;
 		std::vector<Component*> m_destroying;
 
+		Common::PhaseTimes* m_phaseTimes = nullptr;
 		uint64_t m_deleteCount = 0;
 		bool m_updating = false;
 	};

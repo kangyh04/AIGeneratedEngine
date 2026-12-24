@@ -2,6 +2,7 @@
 
 #include "Plugin.h"
 #include "Common\FrameTimes.h"
+#include "Common\PhaseTimes.h"
 #include "Common\StepTimer.h"
 #include "Scene\LightComponents.h"
 #include "Scene\SaveCheck.h"
@@ -63,6 +64,7 @@ namespace CustomEngine
 		// Before each World::Update: adds the time since the one before, and writes the interval that this ends.
 		void MeasureFrame();
 		void WriteFrameTimes(const std::string& line);
+		void WritePhaseTimes(const std::string& lines);
 
 		// Destroyed after the world, also when an exception unwinds: the window outlives the swap chain of the graphics module.
 		std::unique_ptr<std::remove_pointer_t<HWND>, WindowDeleter> m_window;
@@ -80,6 +82,9 @@ namespace CustomEngine
 		// Only with -frametimes and without -savecheck=.
 		std::optional<FrameTimes> m_frameTimes;
 		std::ofstream m_frameTimesFile;
+		std::optional<Common::PhaseTimes> m_phaseTimes;	// Of the same frames as m_frameTimes. The world adds to it.
+		std::ofstream m_phaseTimesFile;
+		uint32_t m_intervalCount = 0;	// Intervals of m_frameTimes that ended.
 		std::optional<std::chrono::steady_clock::time_point> m_lastUpdate;	// None before the first and after the window was minimized.
 
 		// Last, so that it is destroyed first, while the rest of App is intact: destroying a module can send window messages

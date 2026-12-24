@@ -3,6 +3,7 @@
 
 #include "TestComponents.h"
 
+#include "..\Common\PhaseTimes.h"
 #include "..\Json\Json.h"
 #include "..\Scene\EnvironmentComponent.h"
 #include "..\Scene\LevelFile.h"
@@ -13,7 +14,9 @@
 
 #include <process.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1065,6 +1068,89 @@ namespace
 			return c_deltaSeconds;
 		});
 		CheckLog({ "BeginFrame", "BeginFrame","time", "BeginUpdate 0.25", "BeginUpdate 0.25", "Pre.Start", "Pre.Update" });
+	}
+
+	// Logs every call of a frame with its label.
+	class FrameProbeModule : public Scene::Module
+	{
+	public:
+		explicit FrameProbeModule(std::string label) : m_label(std::move(label)) {}
+
+		void BeginFrame() override { g_log.push_back(m_label + ".BeginFrame"); }
+		void BeginUpdate(float) override { g_log.push_back(m_label + ".BeginUpdate"); }
+		void Simulate(float) override { g_log.push_back(m_label + ".Simulate"); }
+		void Animate(float) override { g_log.push_back(m_label + ".Animate"); }
+		void EndUpdate() override { g_log.push_back(m_label + ".EndUpdate"); }
+		void Render(const World&) override { g_log.push_back(m_label + ".Render"); }
+		void EndFrame(World&) override { g_log.push_back(m_label + ".EndFrame"); }
+
+	private:
+		std::string m_label;
+	};
+
+	// A world calls the same in the same order with and without PhaseTimes, and adds the times of the calls to them.
+	void TestPhaseTimes()
+	{
+		constexpr std::chrono::milliseconds c_updateTime(2);
+
+		Common::PhaseTimes times;
+		for (Common::PhaseTimes* const used : { static_cast<Common::PhaseTimes*>(nullptr), &times })
+		{
+			g_log.clear();
+			Calls calls;
+			{
+				World world;
+				Check(world.GetPhaseTimes() == nullptr, "a new world measures nothing");
+				world.SetPhaseTimes(used);
+				Check(world.GetPhaseTimes() == used, "a world gives its modules the phase times it adds to");
+				world.AddModule(std::make_unique<FrameProbeModule>("A"));
+				world.AddModule(std::make_unique<FrameProbeModule>("B"));
+				GameObject* const gameObject = world.AddLevel().CreateGameObject("Object");
+				AddProbe(gameObject, calls, "During")->onUpdate = [&]
+				{
+					const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+					while (std::chrono::steady_clock::now() - start < c_updateTime)
+					{
+					}
+				};
+				AddProbe(gameObject, calls, "Pre", TickGroup::PrePhysics);
+
+				world.Update(c_deltaSeconds);
+				CheckLog({ "A.BeginFrame", "B.BeginFrame", "A.BeginUpdate", "B.BeginUpdate", "During.Start", "Pre.Start", "Pre.Update",
+					"A.Simulate", "B.Simulate", "During.Update", "A.Animate", "B.Animate", "A.EndUpdate", "B.EndUpdate", "A.Render", "B.Render",
+					"A.EndFrame", "B.EndFrame" });
+			}
+			g_log.clear();	// The OnDestroy calls of the destroyed world.
+
+			times.EndFrame();
+			const std::vector<Common::PhaseTimes::Phase> phases = times.Take();
+			if (used == nullptr)
+			{
+				Check(phases.empty(), "a world without phase times adds none");
+				continue;
+			}
+
+			// The two modules and the two components have a class each, so each of their phases is one entry.
+			const std::string_view moduleName = typeid(FrameProbeModule).name();
+			const std::string_view componentName = typeid(Probe).name();
+			const std::pair<std::string_view, std::string_view> expected[] =
+			{
+				{ "TickLists", "" }, { "BeginFrame", moduleName }, { "BeginUpdate", moduleName }, { "Start", componentName },
+				{ "Update", componentName }, { "Simulate", moduleName }, { "Animate", moduleName }, { "DeleteDestroyed", "" },
+				{ "EndUpdate", moduleName }, { "Render", moduleName }, { "EndFrame", moduleName },
+			};
+			Check(phases.size() == std::size(expected), std::format("a frame has {} phases instead of {}", phases.size(), std::size(expected)));
+			for (const auto& [name, owner] : expected)
+			{
+				Check(std::ranges::count_if(phases, [&](const Common::PhaseTimes::Phase& phase) { return phase.name == name && phase.owner == owner; }) == 1,
+					std::format("the phase {} of \"{}\" is measured", name, owner));
+			}
+			const double updateSeconds = std::chrono::duration<double>(c_updateTime).count();
+			Check(std::ranges::any_of(phases, [&](const Common::PhaseTimes::Phase& phase)
+				{
+					return phase.name == "Update" && phase.averageSeconds >= updateSeconds && phase.maxSeconds >= updateSeconds;
+				}), "the phase Update has the time that the components took");
+		}
 	}
 
 	void TestModulesPerWorld()
@@ -3735,6 +3821,7 @@ int main(int argumentCount, char* arguments[])
 		TestWorldOfLevel();
 		TestModuleFramePoints();
 		TestModuleBeginUpdate();
+		TestPhaseTimes();
 		TestModulesPerWorld();
 		TestFindModule();
 		TestModuleLifetime();

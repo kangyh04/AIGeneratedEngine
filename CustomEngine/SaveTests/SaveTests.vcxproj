@@ -136,6 +136,7 @@
     <ClInclude Include="..\Audio\MiniaudioOffline.h" />
     <ClInclude Include="..\Common\Fingerprint.h" />
     <ClInclude Include="..\Common\FrameTimes.h" />
+    <ClInclude Include="..\Common\PhaseTimes.h" />
     <ClInclude Include="..\Common\Base64.h" />
     <ClInclude Include="..\Scene\PrefabModule.h" />
     <ClInclude Include="..\Scene\SaveModule.h" />

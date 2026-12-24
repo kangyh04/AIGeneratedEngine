@@ -26,7 +26,7 @@
 |---|---|---|
 | 게임 프로젝트와 플러그인 | [usage/game-project.md](usage/game-project.md) | [internals/game-project.md](internals/game-project.md) |
 | 로그와 콘솔 | [usage/logging.md](usage/logging.md) | [internals/logging.md](internals/logging.md) |
-| 성능 재기(프레임 시간·GPU 시간·수직 동기) | [usage/frame-timing.md](usage/frame-timing.md) | [internals/frame-timing.md](internals/frame-timing.md) |
+| 성능 재기(프레임 시간·GPU 시간·CPU 단계별 시간·수직 동기) | [usage/frame-timing.md](usage/frame-timing.md) | [internals/frame-timing.md](internals/frame-timing.md) |
 | 입력 | [usage/input.md](usage/input.md) | [internals/input.md](internals/input.md) |
 | 물리 | [usage/physics.md](usage/physics.md) | [internals/physics.md](internals/physics.md) |
 | 캐릭터 컨트롤러 | [usage/character-controller.md](usage/character-controller.md) | [internals/character-controller.md](internals/character-controller.md) |

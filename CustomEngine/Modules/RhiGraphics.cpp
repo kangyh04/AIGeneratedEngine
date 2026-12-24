@@ -2,6 +2,7 @@
 #include "AppModule.h"
 
 #include "..\Common\Log.h"
+#include "..\Common\PhaseTimes.h"
 #include "..\Common\Win32Helper.h"
 #include "..\Renderer\WorldRenderer.h"
 #include "..\RHID3D12\CreateD3D12Device.h"
@@ -201,15 +202,24 @@ namespace CustomEngine
 				}
 				m_renderer->SetMeshletCulling(m_meshletCulling);
 				m_renderer->SetLightLimits(m_lightLimits);
-				m_renderer->Render(*m_commandList, *backBuffer, world);
+				// The names of these phases begin with that of the phase of the world that they are parts of.
+				Common::PhaseTimes* const phaseTimes = world.GetPhaseTimes();
+				{
+					const Common::PhaseTimer timer(phaseTimes, "Render/Renderer", "");
+					m_renderer->Render(*m_commandList, *backBuffer, world);
+				}
 				// Kept here, as the renderer goes with a lost device.
 				m_drawStats = m_renderer->GetDrawStats();
-				m_device->SubmitFrame();
+				{
+					const Common::PhaseTimer timer(phaseTimes, "Render/SubmitFrame", "");
+					m_device->SubmitFrame();
+				}
 				// Before Present, after which a flip model swap chain discards the image. Only the frame of a save waits for the GPU.
 				if (const Scene::SaveModule* const saves = FindSaveModule(world); saves != nullptr && saves->IsSavePending())
 				{
 					CaptureThumbnail(*backBuffer);
 				}
+				const Common::PhaseTimer timer(phaseTimes, "Render/Present", "");
 				m_swapChain->Present(m_vsync);
 			}
 

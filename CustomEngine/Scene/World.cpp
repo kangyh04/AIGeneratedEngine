@@ -1,11 +1,33 @@
 #include "World.h"
 
+#include "..\Common\PhaseTimes.h"
+
 #include <algorithm>
 #include <stdexcept>
 #include <string>
 
 namespace Scene
 {
+	namespace
+	{
+		// The owner of a phase, which only a measured frame looks up.
+		template <typename T>
+		const char* OwnerName(const Common::PhaseTimes* times, const T& owner)
+		{
+			return times != nullptr ? typeid(owner).name() : "";
+		}
+
+		template <std::invocable<Module&> TCall>
+		void CallModules(const std::vector<std::unique_ptr<Module>>& modules, Common::PhaseTimes* times, const char* phase, TCall call)
+		{
+			for (const std::unique_ptr<Module>& module : modules)
+			{
+				const Common::PhaseTimer timer(times, phase, OwnerName(times, *module));
+				call(*module);
+			}
+		}
+	}
+
 	World::~World()
 	{
 		for (const std::unique_ptr<Level>& level : m_levels)
@@ -55,38 +77,35 @@ namespace Scene
 		m_updating = true;
 
 		// Taken before any component or module runs, so what is added during the frame waits for the next one.
-		m_starting.clear();
-		for (std::vector<Component*>& group : m_ticking)
 		{
-			group.clear();
-		}
-		for (const std::unique_ptr<Level>& level : m_levels)
-		{
-			for (const std::unique_ptr<GameObject>& gameObject : level->m_gameObjects)
+			const Common::PhaseTimer timer(m_phaseTimes, "TickLists", "");
+			m_starting.clear();
+			for (std::vector<Component*>& group : m_ticking)
 			{
-				for (const std::unique_ptr<Component>& component : gameObject->m_components)
+				group.clear();
+			}
+			for (const std::unique_ptr<Level>& level : m_levels)
+			{
+				for (const std::unique_ptr<GameObject>& gameObject : level->m_gameObjects)
 				{
-					if (!component->m_started)
+					for (const std::unique_ptr<Component>& component : gameObject->m_components)
 					{
-						m_starting.push_back(component.get());
+						if (!component->m_started)
+						{
+							m_starting.push_back(component.get());
+						}
+						m_ticking[static_cast<size_t>(component->m_tickGroup)].push_back(component.get());
 					}
-					m_ticking[static_cast<size_t>(component->m_tickGroup)].push_back(component.get());
 				}
 			}
 		}
 
-		for (const std::unique_ptr<Module>& module : m_modules)
-		{
-			module->BeginFrame();
-		}
+		CallModules(m_modules, m_phaseTimes, "BeginFrame", [](Module& module) { module.BeginFrame(); });
 	}
 
 	void World::FinishFrame(float deltaSeconds)
 	{
-		for (const std::unique_ptr<Module>& module : m_modules)
-		{
-			module->BeginUpdate(deltaSeconds);
-		}
+		CallModules(m_modules, m_phaseTimes, "BeginUpdate", [deltaSeconds](Module& module) { module.BeginUpdate(deltaSeconds); });
 
 		// Checked at each call, because the components that ran before can disable, deactivate or destroy the next ones.
 		for (Component* component : m_starting)
@@ -94,6 +113,7 @@ namespace Scene
 			if (CanTick(*component))
 			{
 				component->m_started = true;
+				const Common::PhaseTimer timer(m_phaseTimes, "Start", OwnerName(m_phaseTimes, *component));
 				component->Start();
 			}
 		}
@@ -101,42 +121,35 @@ namespace Scene
 		{
 			if (group == static_cast<size_t>(TickGroup::DuringPhysics))
 			{
-				for (const std::unique_ptr<Module>& module : m_modules)
-				{
-					module->Simulate(deltaSeconds);
-				}
+				CallModules(m_modules, m_phaseTimes, "Simulate", [deltaSeconds](Module& module) { module.Simulate(deltaSeconds); });
 			}
 			else if (group == static_cast<size_t>(TickGroup::PostPhysics))
 			{
-				for (const std::unique_ptr<Module>& module : m_modules)
-				{
-					module->Animate(deltaSeconds);
-				}
+				CallModules(m_modules, m_phaseTimes, "Animate", [deltaSeconds](Module& module) { module.Animate(deltaSeconds); });
 			}
 			for (Component* component : m_ticking[group])
 			{
 				if (component->m_started && CanTick(*component))
 				{
+					const Common::PhaseTimer timer(m_phaseTimes, "Update", OwnerName(m_phaseTimes, *component));
 					component->Update(deltaSeconds);
 				}
 			}
 		}
 
-		DeleteDestroyed();
+		{
+			const Common::PhaseTimer timer(m_phaseTimes, "DeleteDestroyed", "");
+			DeleteDestroyed();
+		}
 
-		for (const std::unique_ptr<Module>& module : m_modules)
-		{
-			module->EndUpdate();
-		}
-		for (const std::unique_ptr<Module>& module : m_modules)
-		{
-			module->Render(*this);
-		}
+		CallModules(m_modules, m_phaseTimes, "EndUpdate", [](Module& module) { module.EndUpdate(); });
+		CallModules(m_modules, m_phaseTimes, "Render", [this](Module& module) { module.Render(*this); });
 		m_updating = false;
 
 		// By index, as between frames a module can be added.
 		for (size_t i = 0; i < m_modules.size(); i++)
 		{
+			const Common::PhaseTimer timer(m_phaseTimes, "EndFrame", OwnerName(m_phaseTimes, *m_modules[i]));
 			m_modules[i]->EndFrame(*this);
 		}
 	}

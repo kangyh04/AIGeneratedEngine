@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "WorldRenderer.h"
 
+#include "..\Common\PhaseTimes.h"
 #include "..\Common\Win32Helper.h"
 #include "..\Scene\CameraComponent.h"
 #include "..\Scene\MeshInstances.h"
@@ -9,6 +10,8 @@
 #include "..\Scene\SkinnedMeshRenderer.h"
 #include "..\Spatial\SpatialModule.h"
 #include "..\Sprites\Sprite.h"
+
+#include <optional>
 
 namespace CustomEngine
 {
@@ -366,6 +369,11 @@ namespace CustomEngine
 
 	void WorldRenderer::Render(RHI::CommandList& commandList, RHI::Texture& renderTarget, const Scene::World& world)
 	{
+		// Each call ends the phase before it and begins the next, which can be one that ran before in the frame.
+		std::optional<Common::PhaseTimer> timer;
+		const auto beginPhase = [&](const char* phase) { timer.emplace(world.GetPhaseTimes(), phase, ""); };
+		beginPhase("Render/Renderer/Cull");
+
 		commandList.BeginEvent("Draw the world");
 
 		// shortcut: every frame walks all active game objects and casts their components to find the camera, the cubes, the meshes
@@ -435,10 +443,12 @@ namespace CustomEngine
 				.pointShadowFirstSlice = m_lightLimits.shadowSpot,
 			};
 			// Before the shadow maps, which draw the world passes of this frame too.
+			beginPhase("Render/Renderer/WorldPassUpdate");
 			for (const std::unique_ptr<WorldPass>& pass : m_passes)
 			{
 				pass->Update(commandList, world, camera);
 			}
+			beginPhase("Render/Renderer/Cull");
 			m_shadowViews.clear();
 			const bool cascades = m_lights.shadowLight != Scene::c_noShadowLight;
 			if (cascades)
@@ -464,6 +474,7 @@ namespace CustomEngine
 			m_instances.Cull(commandList, m_viewProjections);
 			m_meshes.BeginViews(commandList, m_viewProjections, m_eyes, m_meshletCulling);
 
+			beginPhase("Render/Renderer/ShadowMaps");
 			if (cascades)
 			{
 				DrawShadowMap(commandList, *m_shadowMap, "Draw the shadow map");
@@ -472,6 +483,7 @@ namespace CustomEngine
 			{
 				DrawShadowMap(commandList, *m_spotPointShadowMap, "Draw the spot and point shadow map");
 			}
+			beginPhase("Render/Renderer/Cull");
 			frameConstantsIndex = m_frameConstantsBuffer->Write(std::as_bytes(std::span(&frameConstants, 1)));
 			spatial.FindInFrustum(Spatial::ToFrustum(viewProjection), m_cameraVisible);
 			m_drawStats = {
@@ -480,10 +492,12 @@ namespace CustomEngine
 				.gameObjects = static_cast<uint32_t>(m_drawing.size()) };
 			if (ambientOcclusion)
 			{
+				beginPhase("Render/Renderer/Main");
 				DrawAmbientOcclusion(commandList, lens, *postProcess, frameConstantsIndex);
 			}
 		}
 
+		beginPhase("Render/Renderer/Main");
 		// Undefined also takes the depth buffer and the scene texture from where the frame before left them.
 		commandList.TextureBarrier(*m_sceneColor, RHI::TextureState::Undefined, RHI::TextureState::RenderTarget);
 		commandList.TextureBarrier(*m_depthBuffer, RHI::TextureState::Undefined, RHI::TextureState::DepthWrite);
@@ -523,6 +537,7 @@ namespace CustomEngine
 		}
 		commandList.EndRendering();
 
+		beginPhase("Render/Renderer/PostProcess");
 		// Compute shaders read the scene only for the auto exposure, and making them wait for nothing would delay some frames.
 		commandList.TextureBarrier(*m_sceneColor, RHI::TextureState::RenderTarget,
 			postProcess->autoExposure ? RHI::TextureState::ShaderRead : RHI::TextureState::PixelShaderRead);
@@ -556,6 +571,7 @@ namespace CustomEngine
 		commandList.SetDrawConstants(std::as_bytes(std::span(&toneMapConstants, 1)));
 		commandList.DispatchMesh(1);
 		commandList.EndEvent();
+		beginPhase("Render/Renderer/ScreenAndUI");
 		m_sprites.DrawScreen(commandList, world, m_windowWidth, m_windowHeight);
 		m_ui.Draw(commandList, world, m_windowWidth, m_windowHeight);
 		commandList.EndRendering();
