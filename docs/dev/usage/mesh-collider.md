@@ -63,7 +63,7 @@ rock->AddComponent<Physics::Rigidbody>()->continuous = true;
 - **볼록 껍질 한도:** 정점·면 수 한도는 `c_maxConvexVertices`·`c_maxConvexFaces`(`Physics\ConvexHull.h`)다. 넘으면 자동으로 줄이지 않고 예외다. 충돌용으로 단순한 메시를 따로 만든다.
 - **콜라이더 사이 이음매:** 이음매를 매끄럽게 하는 처리는 한 메시 안에서만 된다. 지형을 여러 메시 콜라이더로 나누면 그 경계에서 물체가 걸려 튈 수 있다. 지형은 한 메시로 만든다.
 - **시작 시간:** 메시는 콜라이더가 시작할 때 읽고 경계 트리를 만든다. 시간은 삼각형 수에 거의 비례한다. 큰 지형은 Level을 여는 프레임이 길어진다.
-- **내비 메시와 순서:** 내비 메시는 Level의 첫 `NavAgent`가 시작할 때 만든다. 같은 Level에서 그때 아직 시작하지 않은 메시 콜라이더가 있으면 `std::logic_error`다. 메시 콜라이더를 `NavAgent`보다 먼저 만든다(데모 `TechDemo\HillDemo.cpp`).
+- **내비 메시와 순서:** 내비 메시는 Level의 첫 `NavAgent`가 시작할 때와 `AIModule::RebuildNavMesh`를 부를 때 만든다. 같은 Level에서 그때 아직 시작하지 않은 메시 콜라이더가 있으면 `std::logic_error`다. 메시 콜라이더를 `NavAgent`보다 먼저 만든다(데모 `TechDemo\HillDemo.cpp`).
 - **질량 계산:** 동적 볼록 강체는 스텝마다 질량 중심과 주축을 다시 계산한다. 아주 많이 두면 시간이 든다.
 - **Null 물리:** `-physics=null`이면 메시를 읽지 않고 아무것도 충돌하지 않는다. 내비 메시와 파티클도 메시 콜라이더를 건너뛴다.
 

@@ -4,7 +4,13 @@
 
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <vector>
+
+namespace Navigation
+{
+	class NavMesh;
+}
 
 namespace AI
 {
@@ -55,6 +61,10 @@ namespace AI
 		// Meters per second along the ground.
 		float GetSpeed() const { return m_speed; }
 
+		// Meters along the ground from where it is to the end of the path that it is on, also while it slows down to a stop on it; 0
+		// without a path.
+		float GetRemainingDistance() const;
+
 		PROPERTY() float acceleration = 2.0f;	// Meters per second squared, more than 0.
 		PROPERTY() float angularSpeed = 2.0f * std::numbers::pi_v<float>;	// Radians per second, more than 0.
 		PROPERTY() float turnInPlaceAngle = std::numbers::pi_v<float>;	// Radians, more than 0; from pi on it always turns as it walks.
@@ -65,12 +75,29 @@ namespace AI
 
 		void Move(float deltaSeconds);
 
+		// A path of the nav mesh from where it is to the destination of a request, or nothing.
+		std::optional<std::vector<Math::Vector3>> FindPath(const Navigation::NavMesh& navMesh, const Math::Vector3& destination) const;
+		// Takes the path for the last request, or slows down to a stop along the path it was on without one.
+		void Follow(std::optional<std::vector<Math::Vector3>> path, float speed) noexcept;
+
 		AIModule* m_ai = nullptr;	// Set once Start has added the agent.
 		std::vector<Math::Vector3> m_path;	// From where it found the path; empty once it stands.
 		size_t m_nextCorner = 0;	// Of m_path, which it goes to.
+		Math::Vector3 m_destination = {};	// Of the last request, as it was asked for.
 		uint64_t m_lastRequest = 0;
 		MoveStatus m_status = MoveStatus::Canceled;	// Of the last request.
 		STATE() float m_maxSpeed = 0.0f;	// Of the request that it follows, 0 while it slows down to stop.
 		STATE() float m_speed = 0.0f;
+	};
+
+	// Keeps the middles of agents out of a circle seen from above around the world position of its game object, which can have a parent
+	// and whose scale does not count (Navigation::Exclusion). A nav mesh takes the exclusions that World would update when it is built
+	// (AIModule.h), so enabling, moving or resizing one has an effect from the next AIModule::RebuildNavMesh on.
+	CLASS()
+	class NavExclusion : public Scene::Component
+	{
+		GENERATED_BODY()
+	public:
+		PROPERTY() float radius = 1.0f;	// Meters, more than 0, or building the nav mesh throws std::invalid_argument.
 	};
 }

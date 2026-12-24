@@ -60,6 +60,15 @@ namespace Navigation
 		std::string_view name;	// Names the shape of the triangle in error messages.
 	};
 
+	// A circle seen from above that the middle of an agent stays out of; the agent radius does not widen it. It holds at every height,
+	// so it also takes the ground of the floors above and below its center.
+	struct Exclusion
+	{
+		Math::Vector3 center;	// Its height does not matter.
+		float radius;			// More than 0.
+		std::string_view name;	// Names the exclusion in error messages.
+	};
+
 	// Convex polygons on the walkable surfaces of solid shapes, and paths along them. Built once from the shapes; the same shapes and
 	// settings give the same mesh and the same query results to the bit.
 	class NavMesh
@@ -68,8 +77,11 @@ namespace Navigation
 		// Voxelizes the shapes, boxes and spheres as solids and triangles as surfaces, keeps the walkable cells, shrinks them by the
 		// agent radius and turns them into polygons. Throws std::invalid_argument for a setting outside its range or a shape whose
 		// values are not finite, whose size is not more than 0 or whose rotation is not of length 1, and std::runtime_error if the grid
-		// would exceed a limit above. No shapes make an empty mesh.
-		NavMesh(const Settings& settings, std::span<const Box> boxes, std::span<const Sphere> spheres, std::span<const Triangle> triangles);
+		// would exceed a limit above. No shapes make an empty mesh. The columns of the grid that an exclusion overlaps are not walkable;
+		// the edges of the polygons are simplified by up to one cell size, so the mesh and its paths can reach that far into the circle.
+		// Exclusions are checked as shapes are, but do not grow the grid.
+		NavMesh(const Settings& settings, std::span<const Box> boxes, std::span<const Sphere> spheres, std::span<const Triangle> triangles,
+			std::span<const Exclusion> exclusions = {});
 
 		// The point of the mesh nearest to the point, within the box of the half extents around it, or nothing. The height of the
 		// mesh follows the walkable surface to about a cell height; in the half cell around the edge of a step it blends the two

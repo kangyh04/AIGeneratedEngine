@@ -36,8 +36,25 @@ constexpr Plugin c_plugins[] = { { .createModule = CreateMyAIModule }, /* ... */
 | `maxSlopeDegrees` | 걷는 면의 최대 기울기 |
 
 - **재료:** Level의 갱신 대상 `BoxCollider`·`SphereCollider`·`MeshCollider` 중 트리거가 아니고 Rigidbody가 없는 것(물리가 움직이지 않는 콜라이더)이다. 메시 콜라이더는 삼각형(볼록 방식은 껍질 면)을 표면으로 넣는다([usage/mesh-collider.md](mesh-collider.md)).
-- **만드는 때:** 그 Level의 첫 `NavAgent`가 시작할 때 한 번 만든다. 그 뒤 콜라이더를 바꿔도 메시는 그대로다. 그때 아직 시작하지 않은 `MeshCollider`가 있으면 `std::logic_error`이므로 메시 콜라이더를 `NavAgent`보다 먼저 만든다.
+- **만드는 때:** 그 Level의 첫 `NavAgent`가 시작할 때 만든다. 그 뒤 콜라이더나 `NavExclusion`을 바꿔도 `RebuildNavMesh`를 부르기 전에는 메시가 그대로다. 만들 때 아직 시작하지 않은 `MeshCollider`가 있으면 `std::logic_error`이므로 메시 콜라이더를 `NavAgent`보다 먼저 만든다.
 - **양자화:** 반지름·키는 칸 단위로 올림하고, `maxClimb`는 내림한다. 이웃 칸과 높이가 `maxClimb`보다 크게 다른 곳도 가파른 면으로 본다.
+
+### 게임 중에 걷는 면 바꾸기
+
+`NavExclusion`은 에이전트가 들어가지 않을 원이다. 속성은 `radius`(m, 양수) 하나이고, 원의 중심은 게임오브젝트의 월드 위치다. 켜거나 끄거나 옮긴 뒤 `AIModule::RebuildNavMesh`를 불러야 반영된다. 벽을 옮기거나 문을 연 뒤에도 같은 함수를 부른다.
+
+```cpp
+fire->GetComponent<AI::NavExclusion>()->enabled = true;
+world.GetModule<AI::AIModule>().RebuildNavMesh(level);
+```
+
+- **걷던 에이전트:** 상태가 `Moving`이면 같은 요청·속력으로 새 길을 간다. 새 길이 없으면 `NoPath`가 되고 감속해 멈춘다. 도착했거나 취소된 에이전트는 그대로다.
+- **원 안에 있던 에이전트:** 설 곳이 없어져 `NoPath`가 된다. 밖으로 내보내는 일은 게임이 한다.
+- **원 안의 목적지:** `destinationSearch` 안에 걷는 면이 남아 있으면 그 가장자리로 가고, 없으면 `NoPath`다.
+- **원의 크기:** 에이전트의 중심이 들어가지 않는 범위다. 에이전트 반지름을 더하지 않으므로 몸까지 막으려면 `radius`에 더한다. 메시 변을 단순화하므로 경로가 `cellSize`만큼까지 안으로 들어올 수 있다.
+- **높이:** 원은 모든 높이에 듣는다. 위아래 층의 같은 자리도 막힌다. 게임오브젝트의 배율은 쓰지 않는다.
+- **시간:** 메시 전체를 다시 만들고 나서 돌아오므로 그 프레임이 길어진다. 매 프레임 부르지 않는다. Debug는 Release보다 열 배 넘게 느리므로 시간은 Release로 판단한다(`NavigationTests`가 게임 크기의 예를 출력한다).
+- **실패:** 재료가 잘못되면 예외를 던지고, 메시와 에이전트는 부르기 전 그대로다. 아직 메시가 없는 Level에서는 아무 일도 하지 않는다.
 
 ### NavAgent
 
@@ -60,6 +77,7 @@ agent->Stop(request);	// 이 요청을 따르고 있을 때만 멈춘다
 - **제자리에서 돌기:** `turnInPlaceAngle`을 π보다 작게 주면, 걷던 중에는 `acceleration`으로 감속해 멈춘 뒤 돌고, 각도 안에 들어오면 나머지를 돌면서 걷는다. 도는 동안 상태는 `Moving`, 속력은 0이다.
 - **도는 쪽:** 가까운 쪽으로 돈다. 정반대로 돌 때는 늘 yaw가 줄어드는 쪽이다(-x에서 +x로는 -z를, +x에서 -x로는 +z를 거친다). 반대쪽으로 돌게 하려면 들어오는 길을 1° 이상 비스듬하게 둔다.
 - **상태:** `MoveStatus`는 `Moving`·`Arrived`·`NoPath`·`Canceled`다. 새 요청은 이전 요청을 `Canceled`로 만들고, 이전 속력을 이어받는다.
+- **남은 길:** `GetRemainingDistance()`는 지금 자리에서 경로 끝까지 땅을 따라 잰 거리(m)다. 경로가 없으면 0이므로, 0을 도착으로 읽지 말고 상태를 함께 본다. 멈추느라 감속하는 동안에는 따라가던 경로의 나머지다.
 - **조건:** 게임오브젝트는 루트여야 한다. Rigidbody가 있으면 키네마틱이어야 물리가 이동을 따른다. 그래서 에이전트는 상자를 밀지만 상자에 밀리지 않는다.
 
 ### Sight
@@ -144,7 +162,7 @@ leafTypes.Register("wait", { { "seconds", AI::ValueType::Float, false } }, {},
 - **트리 한도:** 노드 수·깊이·자식 수·키 수·이름 길이(`c_max*`, `Plugins\AI\BehaviorTree.h`)를 넘거나 형식이 틀리면, 읽을 때 위치를 담은 `std::runtime_error`다. 모르는 멤버도 거부한다.
 - **내비 메시 한도:** 격자 크기(`c_maxGrid*`·`c_maxSpans`, `NavMesh.h`)를 넘으면 `std::runtime_error`다.
 - **부모가 있는 콜라이더:** 재료 콜라이더가 부모 있는 게임오브젝트에 있으면 `std::logic_error`다(물리도 지원하지 않는다).
-- **동적 장애물:** 피하지 않는다. 메시를 다시 만들거나 일부만 갱신하는 기능도 없다.
+- **동적 장애물:** 피하지 않는다. 메시는 전체를 다시 만들 수만 있고(`RebuildNavMesh`), 일부만 갱신하는 기능은 없다.
 - **군중:** 에이전트끼리 피하는 군중 시뮬레이션이 없다.
 - **경로 형태:** A*가 폴리곤 통로를 고르고(공유 변 중점으로 거리를 잰다), 그 통로 안의 최단 경로를 funnel로 구한다. 그래서 전체 최단 경로가 아닐 수 있다.
 - **저장:** 블랙보드·실행 중 노드·경로·요청은 Level 파일에 쓰지 않는다(속성만 쓴다). 게임 세이브에는 담긴다([save-load.md](save-load.md)). 상태를 가진 잎을 만들면 `Leaf::SaveState`·`LoadState`를 재정의한다.

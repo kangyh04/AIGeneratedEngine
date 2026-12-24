@@ -4,7 +4,7 @@
 // the nav mesh from colliders, NavAgent paths, arrival, places without a path, its height over steps and ramps, requests and who
 // stops them, pushing a box, its rules, Sight, BehaviorTreeComponent and the leaves for game objects, the order in which the module
 // ticks trees and agents and that it skips inactive ones, a chase that loses its target, the tree of the fox demo through
-// a scripted camera, the same frames twice, and levels saved and loaded. Prints every failed check and returns 1 if there is one.
+// a scripted camera, the same frames twice, levels saved and loaded, and nav meshes built again with exclusions. Prints every failed check and returns 1 if there is one.
 
 #include "..\Plugins\AI\AIModule.h"
 #include "..\Plugins\AI\BehaviorTree.h"
@@ -22,6 +22,7 @@
 #include "..\Scene\LevelFile.h"
 #include "..\Scene\MeshInstances.h"
 #include "..\Scene\World.h"
+#include "..\Scene\WorldSnapshot.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -1990,7 +1991,7 @@ namespace
 			CheckThrows<std::invalid_argument>([&] { world.Run(1); }, "the turn in place angle 0", "a turn in place angle of 0");
 		}
 		{
-			// Each level has its own nav mesh, built once when its first agent starts.
+			// Each level has its own nav mesh, built when its first agent starts.
 			AIWorld world;
 			AddFloor(world.level, -1.0f, 1.0f, -0.5f, 0.5f);
 			NavAgent* const here = AddAgent(world.level, { -0.7f, 0.0f, 0.0f });
@@ -2593,6 +2594,332 @@ namespace
 		Check(loadedFirst->GetComponent<AI::Waypoint>()->next == loadedSecond && loadedSecond->GetComponent<AI::Waypoint>()->next == loadedFirst,
 			"a loop of waypoints loads");
 	}
+
+	constexpr Vector3 c_leftEnd = { -0.7f, 0.0f, 0.0f };
+	constexpr Vector3 c_rightEnd = { 0.7f, 0.0f, 0.0f };
+	constexpr float c_fireRadius = 0.3f;
+
+	AI::NavExclusion* AddFire(Level& level, const Vector3& position, float radius)
+	{
+		GameObject* const gameObject = level.CreateGameObject("Fire");
+		gameObject->transform.position = position;
+		AI::NavExclusion* const exclusion = gameObject->AddComponent<AI::NavExclusion>();
+		exclusion->radius = radius;
+		return exclusion;
+	}
+
+	void TestCollectExclusions()
+	{
+		World world;
+		Level& level = world.AddLevel();
+		GameObject* const parent = level.CreateGameObject("Parent");
+		parent->transform.position = { 1.0f, 0.0f, 0.0f };
+		parent->transform.scale = { 2.0f, 2.0f, 2.0f };
+		AI::NavExclusion* const child = AddFire(level, { 1.0f, 2.0f, 0.0f }, 0.5f);
+		child->GetGameObject().transform.SetParent(&parent->transform);
+		AddFire(level, { 5.0f, 0.0f, 0.0f }, 0.25f)->GetGameObject().AddComponent<Rigidbody>();
+		AddFire(level, {}, 1.0f)->enabled = false;
+		AddFire(level, {}, 1.0f)->GetGameObject().active = false;
+		AddFire(level, {}, 1.0f)->GetGameObject().Destroy();
+
+		const std::vector<Navigation::Exclusion> exclusions = AI::CollectNavMeshShapes(level).exclusions;
+		Check(exclusions.size() == 2, std::format("the exclusions that tick are collected: {} instead of 2", exclusions.size()));
+		if (exclusions.size() == 2)
+		{
+			Check(exclusions[0].name == "Fire" && Near(exclusions[0].center, { 3.0f, 4.0f, 0.0f }, c_near) && exclusions[0].radius == 0.5f,
+				std::format("an exclusion is at the world position of its game object, not scaled: {}", Shown(exclusions[0].center)));
+			Check(Near(exclusions[1].center, { 5.0f, 0.0f, 0.0f }, c_near) && exclusions[1].radius == 0.25f, "a Rigidbody does not matter");
+		}
+	}
+
+	void TestRebuildNavMesh()
+	{
+		const float straight = GroundDistance(c_leftEnd, c_rightEnd);
+		const float detour = 0.05f;	// Less than the way around the fire is longer.
+		{
+			AIWorld world;
+			AddFloor(world.level, -1.0f, 1.0f, -0.75f, 0.75f);
+			AI::NavExclusion* const fire = AddFire(world.level, {}, c_fireRadius);
+			fire->enabled = false;
+			NavAgent* const agent = AddAgent(world.level, c_leftEnd);
+			const Vector3& position = agent->GetGameObject().transform.position;
+			world.Run(1);
+			Check(agent->GetRemainingDistance() == 0.0f, "nothing remains without a path");
+
+			fire->enabled = true;
+			const uint64_t request = agent->SetDestination(c_rightEnd, c_walk);
+			Check(Near(agent->GetRemainingDistance(), straight, c_near), "an exclusion enabled later has no effect before the nav mesh is built again");
+			world.Run(FramesFor(0.5f));
+			const float speed = agent->GetSpeed();
+			world.GetAI().RebuildNavMesh(world.level);
+			Check(agent->GetStatus(request) == MoveStatus::Moving && agent->GetSpeed() == speed && speed > 0.0f,
+				"a walking agent keeps its request and its speed");
+			float remaining = agent->GetRemainingDistance();
+			Check(remaining > GroundDistance(position, c_rightEnd) + detour, std::format("its new path goes around the exclusion: {} m", remaining));
+
+			float nearest = std::numeric_limits<float>::infinity();
+			bool shrinks = true;
+			for (int frame = 0; frame < FramesFor(c_maxSeconds) && agent->GetStatus(request) == MoveStatus::Moving; frame++)
+			{
+				world.world.Update(c_step);
+				nearest = std::min(nearest, GroundDistance(position, {}));
+				shrinks = shrinks && agent->GetRemainingDistance() < remaining;
+				remaining = agent->GetRemainingDistance();
+			}
+			Check(agent->GetStatus(request) == MoveStatus::Arrived && GroundDistance(position, c_rightEnd) <= c_near,
+				std::format("it arrives where it was asked to go: {}", Shown(position)));
+			Check(nearest >= c_fireRadius - c_navMeshSettings.cellSize - c_near, std::format("it stays out of the exclusion, to a cell: {} m from "
+				"its middle", nearest));
+			Check(shrinks && remaining == 0.0f, std::format("the remaining distance shrinks as it walks, to 0: {} m", remaining));
+
+			fire->enabled = false;
+			Check(agent->GetStatus(request) == MoveStatus::Arrived, "disabling an exclusion changes no request");
+			const uint64_t around = agent->SetDestination(c_leftEnd, c_walk);
+			Check(agent->GetRemainingDistance() > straight + detour, "and has no effect before the nav mesh is built again");
+			world.GetAI().RebuildNavMesh(world.level);
+			Check(agent->GetStatus(around) == MoveStatus::Moving && Near(agent->GetRemainingDistance(), straight, c_near),
+				"after that the agent goes straight through");
+		}
+		{
+			// The destination burns. An agent that stands and one that stops are left alone.
+			AIWorld world;
+			AddFloor(world.level, -1.0f, 1.0f, -0.75f, 0.75f);
+			AI::NavExclusion* const fire = AddFire(world.level, c_rightEnd, c_fireRadius);
+			fire->enabled = false;
+			NavAgent* const agent = AddAgent(world.level, c_leftEnd);
+			agent->destinationSearch = { 0.1f, 0.1f, 0.1f };
+			NavAgent* const standing = AddAgent(world.level, { -0.7f, 0.0f, 0.4f }, "Standing");
+			NavAgent* const stopping = AddAgent(world.level, { -0.7f, 0.0f, -0.4f }, "Stopping");
+			world.Run(1);
+			const uint64_t stood = standing->SetDestination(standing->GetGameObject().transform.position, c_walk);
+			const uint64_t request = agent->SetDestination(c_rightEnd, c_walk);
+			const uint64_t stopped = stopping->SetDestination({ 0.7f, 0.0f, -0.4f }, c_walk);
+			world.Run(FramesFor(0.5f));
+			stopping->Stop(stopped);
+			const float stoppingDistance = stopping->GetRemainingDistance();
+			fire->enabled = true;
+			world.GetAI().RebuildNavMesh(world.level);
+			Check(agent->GetStatus(request) == MoveStatus::NoPath && agent->GetSpeed() > 0.0f, "a destination in an exclusion has no path");
+			Check(standing->GetStatus(stood) == MoveStatus::Arrived && stopping->GetStatus(stopped) == MoveStatus::Canceled &&
+				stopping->GetSpeed() > 0.0f && stopping->GetRemainingDistance() == stoppingDistance, "the other agents stay as they are");
+			world.Run(FramesFor(1.0f));
+			Check(agent->GetSpeed() == 0.0f && agent->GetRemainingDistance() == 0.0f && agent->GetGameObject().transform.position.x < 0.0f,
+				"the agent slows down to a stop on the path it was on");
+		}
+		{
+			AIWorld world;
+			AddFloor(world.level, -1.0f, 1.0f, -0.75f, 0.75f);
+			// Beside the floor, then across it.
+			GameObject* const wall = AddBox(world.level, "Wall", { 0.0f, 0.15f, 2.0f }, { 0.1f, 0.3f, 1.5f });
+			NavAgent* const agent = AddAgent(world.level, c_leftEnd);
+			world.Run(1);
+			const uint64_t request = agent->SetDestination(c_rightEnd, c_walk);
+			wall->transform.position.z = 0.0f;
+			Check(agent->GetStatus(agent->SetDestination(c_rightEnd, c_walk)) == MoveStatus::Moving, "a moved collider has no effect yet");
+			world.GetAI().RebuildNavMesh(world.level);
+			Check(agent->GetStatus(request + 1) == MoveStatus::NoPath, "the nav mesh built again has the collider where it is now");
+			wall->transform.position.z = 2.0f;
+			world.GetAI().RebuildNavMesh(world.level);
+			Check(agent->GetStatus(request + 1) == MoveStatus::NoPath, "a request that ended does not start again");
+			Check(agent->GetStatus(agent->SetDestination(c_rightEnd, c_walk)) == MoveStatus::Moving, "a new one finds the way that is free again");
+		}
+		{
+			// What throws leaves the nav mesh and the agents as they were.
+			AIWorld world;
+			AddFloor(world.level, -1.0f, 1.0f, -0.75f, 0.75f);
+			AI::NavExclusion* const fire = AddFire(world.level, {}, c_fireRadius);
+			fire->enabled = false;
+			NavAgent* const agent = AddAgent(world.level, c_leftEnd);
+			NavAgent* const other = AddAgent(world.level, c_rightEnd, "Other");
+			world.Run(1);
+			const uint64_t request = agent->SetDestination(c_rightEnd, c_walk);
+			const uint64_t otherRequest = other->SetDestination(c_leftEnd, c_walk);
+			const auto checkUnchanged = [&](const std::string& name)
+			{
+				Check(agent->GetStatus(request) == MoveStatus::Moving && agent->GetRemainingDistance() == straight &&
+					other->GetStatus(otherRequest) == MoveStatus::Moving && other->GetRemainingDistance() == straight, name + ": the agents keep "
+					"their paths");
+			};
+			fire->enabled = true;
+			fire->radius = 0.0f;
+			CheckThrows<std::invalid_argument>([&] { world.GetAI().RebuildNavMesh(world.level); }, "The exclusion \"Fire\" of the nav mesh has the "
+				"radius 0", "building with a radius of 0");
+			checkUnchanged("a radius of 0");
+			// The path of the second agent throws, after the first has found its own.
+			fire->radius = c_fireRadius;
+			other->destinationSearch = { -1.0f, 0.5f, 0.5f };
+			CheckThrows<std::invalid_argument>([&] { world.GetAI().RebuildNavMesh(world.level); }, "half extents (-1, 0.5, 0.5)",
+				"building with an agent whose destinationSearch is negative");
+			checkUnchanged("a negative destinationSearch");
+			static_cast<void>(agent->SetDestination(c_rightEnd, c_walk));
+			Check(Near(agent->GetRemainingDistance(), straight, c_near), "and the nav mesh is the one before");
+		}
+		{
+			// A radius that building rejects shows that nothing is built.
+			AIWorld world;
+			AddFloor(world.level, -1.0f, 1.0f, -0.75f, 0.75f);
+			AI::NavExclusion* const fire = AddFire(world.level, {}, 0.0f);
+			bool built = false;
+			try
+			{
+				world.GetAI().RebuildNavMesh(world.level);
+			}
+			catch (const std::invalid_argument&)
+			{
+				built = true;
+			}
+			Check(!built, "a level without a nav mesh does not get one");
+			fire->radius = c_fireRadius;
+			NavAgent* const agent = AddAgent(world.level, c_leftEnd);
+			world.Run(1);
+			static_cast<void>(agent->SetDestination(c_rightEnd, c_walk));
+			Check(agent->GetRemainingDistance() > straight + detour, "its first agent builds it, with the exclusions");
+		}
+	}
+
+	class RebuildLeaf final : public AI::Leaf
+	{
+	public:
+		explicit RebuildLeaf(GameObject& gameObject) : m_gameObject(gameObject) {}
+
+		Status Tick(Blackboard&) override
+		{
+			const Level& level = m_gameObject.GetLevel();
+			level.GetWorld().GetModule<AI::AIModule>().RebuildNavMesh(level);
+			return Status::Success;
+		}
+
+	private:
+		GameObject& m_gameObject;
+	};
+
+	// A tree that builds the nav mesh again in each frame, before the leaf that moves its agent.
+	void TestRebuildFromLeaf()
+	{
+		constexpr std::string_view tree = R"({ "format": "CustomEngine.BehaviorTree", "version": 1,
+			"keys": [ { "name": "goal", "type": "vector3" } ],
+			"root": { "type": "reactiveSequence", "children": [ { "type": "rebuild" }, { "type": "moveTo", "destination": "goal", "speed": 1.0 } ] } })";
+		constexpr float radius = 0.2f;
+		const TemporaryFolder folder;
+		std::filesystem::create_directories(folder.path / "AI");
+		WriteText(folder.path / "AI" / "Rebuild.json", tree);
+		AI::GameObjectLeafTypes leafTypes;
+		AI::RegisterNavigationLeaves(leafTypes);
+		leafTypes.Register("rebuild", {}, {}, [](GameObject& gameObject, const Parameters&) { return std::make_unique<RebuildLeaf>(gameObject); });
+		World world;
+		Level& level = world.AddLevel();
+		world.AddModule(AI::CreateAIModule(world, folder.path, c_navMeshSettings, std::move(leafTypes)));
+		world.AddModule(Physics::CreateImpulsePhysicsModule(Physics::BroadPhaseKind::AabbTree, folder.path));
+		AddFloor(level, -0.7f, 0.7f, -0.5f, 0.5f);
+		AI::NavExclusion* const fire = AddFire(level, {}, radius);
+		fire->enabled = false;
+		NavAgent* const agent = AddAgent(level, { -0.5f, 0.0f, 0.0f });
+		GameObject& gameObject = agent->GetGameObject();
+		AddTree(gameObject, "AI/Rebuild.json");
+		world.Update(c_step);
+		const Vector3 goal = { 0.5f, 0.0f, 0.0f };
+		SetGoal(gameObject, goal);
+		world.Update(c_step);
+		constexpr uint64_t leafRequest = 1;
+		Check(agent->GetStatus(leafRequest) == MoveStatus::Moving, "the leaf asked the agent to move");
+		fire->enabled = true;
+		float nearest = std::numeric_limits<float>::infinity();
+		for (int frame = 0; frame < FramesFor(c_maxSeconds) && agent->GetStatus(leafRequest) == MoveStatus::Moving; frame++)
+		{
+			world.Update(c_step);
+			nearest = std::min(nearest, GroundDistance(gameObject.transform.position, {}));
+		}
+		Check(agent->GetStatus(leafRequest) == MoveStatus::Arrived && GroundDistance(gameObject.transform.position, goal) <= c_near,
+			std::format("the agent arrives under the request of the leaf: {}", Shown(gameObject.transform.position)));
+		Check(nearest >= radius - c_navMeshSettings.cellSize - c_near, std::format("around the exclusion: {} m from its middle", nearest));
+	}
+
+	// The state of the AI module and of an agent, written and read as a snapshot of the world does.
+	void TestNavMeshState()
+	{
+		AIWorld world;
+		AddFloor(world.level, -1.0f, 1.0f, -0.75f, 0.75f);
+		AddFire(world.level, {}, c_fireRadius);
+		NavAgent* const agent = AddAgent(world.level, c_leftEnd);
+		world.Run(1);
+		const uint64_t request = agent->SetDestination(c_rightEnd, c_walk);
+		world.Run(FramesFor(0.5f));
+
+		constexpr Scene::Data::Id agentId = 1;
+		Scene::Data::ObjectIds ids;
+		ids.emplace(dynamic_cast<const void*>(agent), Json::Value(agentId));
+		const Scene::StateWriter writer(world.world, ids);
+		Scene::LoadedObjects loaded;
+		loaded.objects.emplace(agentId, Scene::Data::TargetOf(*agent));
+		loaded.components.push_back(agent);
+		loaded.levels.push_back(&world.level);
+		const Scene::StateReader reader(world.world, loaded, "Test state", "modules");
+
+		// What another module saves after it loaded the state.
+		const auto reload = [&](const Json::Object& modules)
+		{
+			const std::unique_ptr<AI::AIModule> other = AI::CreateAIModule(world.world, SourceAssets(), c_navMeshSettings, AI::GameObjectLeafTypes());
+			other->LoadState(modules, reader)();
+			Json::Object saved;
+			other->SaveState(saved, writer);
+			return Json::Write(saved);
+		};
+		// The module state with the navMeshes entry of the level changed.
+		const auto edited = [](Json::Object modules, const auto& edit)
+		{
+			Json::Object state = *modules.at(0).value.AsObject();
+			for (Json::Member& member : state)
+			{
+				if (member.name == "navMeshes")
+				{
+					Json::Array navMeshes = *member.value.AsArray();
+					Json::Object navMesh = *navMeshes.at(0).AsObject();
+					edit(navMesh);
+					navMeshes[0] = Json::Value(std::move(navMesh));
+					member.value = Json::Value(std::move(navMeshes));
+				}
+			}
+			modules[0].value = Json::Value(std::move(state));
+			return modules;
+		};
+		const auto isExclusions = [](const Json::Member& member) { return member.name == "exclusions"; };
+
+		Json::Object modules;
+		world.GetAI().SaveState(modules, writer);
+		const std::string text = Json::Write(modules);
+		Check(reload(modules) == text, "a nav mesh with an exclusion loads and saves the same");
+		const Json::Object without = edited(modules, [&](Json::Object& navMesh)
+		{
+			Check(std::erase_if(navMesh, isExclusions) == 1, "the saved nav mesh has its exclusions");
+		});
+		const Json::Object none = edited(modules, [&](Json::Object& navMesh)
+		{
+			std::ranges::find_if(navMesh, isExclusions)->value = Json::Value(Json::Array{});
+		});
+		Check(reload(without) == Json::Write(none) && Json::Write(none) != text, "a saved nav mesh without the member has no exclusions");
+
+		// Without its destination in the state, the agent goes on to where its path ends.
+		Json::Object agentState;
+		agent->SaveState(agentState, writer);
+		Check(std::erase_if(agentState, [](const Json::Member& member) { return member.name == "destination"; }) == 1, "an agent saves its destination");
+		agent->LoadState(agentState, reader);
+		world.GetAI().RebuildNavMesh(world.level);
+		RunUntilDone(world, *agent, request, c_maxSeconds);
+		Check(agent->GetStatus(request) == MoveStatus::Arrived && GroundDistance(agent->GetGameObject().transform.position, c_rightEnd) <= c_near,
+			"an agent loaded without its destination finds its path again");
+	}
+
+	void TestExclusionLevelFile()
+	{
+		World world;
+		Level& level = world.AddLevel();
+		AddFire(level, { 1.0f, 2.0f, 3.0f }, 6.0f)->enabled = false;
+		World loadedWorld;
+		const Level& loaded = Scene::LevelFile::Load(loadedWorld, Scene::LevelFile::Save(level));
+		const AI::NavExclusion* const exclusion = loaded.GetGameObjects().empty() ? nullptr :
+			loaded.GetGameObjects()[0]->GetComponent<AI::NavExclusion>();
+		Check(exclusion != nullptr && exclusion->radius == 6.0f && !exclusion->enabled, "a NavExclusion loads");
+	}
 }
 
 int main()
@@ -2631,6 +2958,11 @@ int main()
 		TestPatrol();
 		TestFoxScenario();
 		TestLevelFile();
+		TestCollectExclusions();
+		TestRebuildNavMesh();
+		TestRebuildFromLeaf();
+		TestNavMeshState();
+		TestExclusionLevelFile();
 	}
 	catch (const std::exception& exception)
 	{

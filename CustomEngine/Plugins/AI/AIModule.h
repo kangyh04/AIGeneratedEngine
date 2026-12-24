@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -31,6 +32,7 @@ namespace AI
 		std::vector<Navigation::Box> boxes;
 		std::vector<Navigation::Sphere> spheres;
 		std::vector<Navigation::Triangle> triangles;
+		std::vector<Navigation::Exclusion> exclusions;
 	};
 
 	// The BoxCollider, SphereCollider and MeshCollider components of the level that World would update (Scene::World::CanTick), that
@@ -39,12 +41,13 @@ namespace AI
 	// it (Collider.h); a mesh collider gives the triangles of its collision mesh
 	// where physics collides them (Physics::GetWorldTriangle), a convex one those of the faces of its hull. Throws std::logic_error
 	// for such a collider whose game object has a parent, which physics does not support, and for a MeshCollider that has not started.
-	// A started MeshCollider without a collision mesh, as the null physics module leaves it, gives nothing.
+	// A started MeshCollider without a collision mesh, as the null physics module leaves it, gives nothing. The exclusions are the
+	// NavExclusion components (NavAgent.h) that World would update, also of game objects with a parent or a Rigidbody.
 	NavMeshShapes CollectNavMeshShapes(const Scene::Level& level);
 
 	// The AI of a world, as its components see it: World::GetModule<AI::AIModule>().
-	// - The nav mesh of a level is built once, from CollectNavMeshShapes, when the first NavAgent of the level starts: for agents that
-	//   the level holds when it is added, in its first frame. Later changes of the colliders do not change it.
+	// - The nav mesh of a level is built from CollectNavMeshShapes when the first NavAgent of the level starts: for agents that the level
+	//   holds when it is added, in its first frame. Later changes of the colliders and exclusions change it only through RebuildNavMesh.
 	// - In Simulate, after the updates of the PrePhysics group, it ticks the tree of each BehaviorTreeComponent and then moves each
 	//   NavAgent that World would update, each kind in the order they started. Added to the world before the physics module, the
 	//   agents that it moves take part in the steps of the same frame.
@@ -59,12 +62,27 @@ namespace AI
 
 		virtual const GameObjectLeafTypes& GetLeafTypes() const = 0;
 
+		// Builds the nav mesh of the level again, before it returns, from what CollectNavMeshShapes gives now; does nothing for a level
+		// that has none yet, which the start of its first NavAgent builds. Each agent of the level whose request is Moving gets a new
+		// path to the destination that it was asked for, under the same request and at the speed it has; without a path the request
+		// becomes NoPath, as from NavAgent::SetDestination, also for an agent that stands where the new mesh has no ground. The other
+		// agents stay as they are. Between frames or during one, also from a leaf of a behavior tree. Throws what CollectNavMeshShapes,
+		// Navigation::NavMesh and NavAgent::SetDestination throw, and then leaves the nav mesh and the agents as they were.
+		virtual void RebuildNavMesh(const Scene::Level& level) = 0;
+
 	protected:
+		using Path = std::vector<Math::Vector3>;
+
 		AIModule() = default;
 
 		// For the implementations, which the components do not befriend.
 		static void TickTree(BehaviorTreeComponent& component);
 		static void MoveAgent(NavAgent& agent, float deltaSeconds);
+		static bool IsMoving(const NavAgent& agent);
+		// A path of the nav mesh for the last request of the agent, or nothing.
+		static std::optional<Path> FindPathAgain(const NavAgent& agent, const Navigation::NavMesh& navMesh);
+		// Goes on with the last request of the agent along the path, or ends it without one.
+		static void FollowPath(NavAgent& agent, std::optional<Path> path) noexcept;
 
 	private:
 		friend class BehaviorTreeComponent;

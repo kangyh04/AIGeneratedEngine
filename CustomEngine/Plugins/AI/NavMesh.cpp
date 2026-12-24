@@ -7,6 +7,7 @@
 // - A contour edge between two regions runs between the corners where the region across changes, which both regions see alike;
 //   wall edges are simplified within c_maxContourError. A simplified contour that is not a simple polygon falls back to the
 //   cell corners.
+// - Circles are cut out after the erosion (Exclusion), as rcMarkCylinderArea with the null area does, but at every height.
 // - There is no detail mesh: the mesh keeps the floor height of each walkable cell, which queries interpolate (NavMeshQuery.cpp).
 // Each step takes time in proportion to the spans and the columns, except triangulating and merging the polygons of a region.
 
@@ -155,12 +156,12 @@ namespace Navigation
 			}
 		}
 
-		void CheckSphere(const Sphere& sphere)
+		void CheckRound(const char* kind, std::string_view name, const Math::Vector3& center, float radius)
 		{
-			CheckCenter("sphere", sphere.name, sphere.center);
-			if (!IsPositive(sphere.radius))
+			CheckCenter(kind, name, center);
+			if (!IsPositive(radius))
 			{
-				ThrowShape("sphere", sphere.name, std::format("the radius {} instead of a finite value more than 0", sphere.radius));
+				ThrowShape(kind, name, std::format("the radius {} instead of a finite value more than 0", radius));
 			}
 		}
 
@@ -853,6 +854,38 @@ namespace Navigation
 			return removed;
 		}
 
+		// Removes the open spans of the columns whose squares overlap the circle, at every height.
+		void Exclude(const Exclusion& exclusion, const OpenField& open, const Grid& grid, std::vector<bool>& removed)
+		{
+			// In double, which holds the square of every float.
+			const double radius = exclusion.radius;
+			const Math::Vector3 reach = { exclusion.radius, exclusion.radius, exclusion.radius };
+			const ColumnRange columns = GetColumns(grid, exclusion.center - reach, exclusion.center + reach);
+			const auto distance = [&](float origin, int32_t cell, float center)
+			{
+				const double low = origin + static_cast<double>(cell) * grid.cellSize;
+				const double high = origin + static_cast<double>(cell + 1) * grid.cellSize;
+				return std::max({ low - center, 0.0, center - high });
+			};
+			for (int32_t z = columns.firstZ; z <= columns.lastZ; z++)
+			{
+				const double distanceZ = distance(grid.origin.z, z, exclusion.center.z);
+				for (int32_t x = columns.firstX; x <= columns.lastX; x++)
+				{
+					const double distanceX = distance(grid.origin.x, x, exclusion.center.x);
+					if (distanceX * distanceX + distanceZ * distanceZ >= radius * radius)
+					{
+						continue;
+					}
+					const int32_t column = grid.Column(x, z);
+					for (int32_t index = open.columnStarts[column]; index < open.columnStarts[column + 1]; index++)
+					{
+						removed[index] = true;
+					}
+				}
+			}
+		}
+
 		// Regions (rcBuildRegionsMonotone) ---------------------------------------------------------------------------------------
 
 		bool IsLinked(const OpenField& open, const std::vector<bool>& removed, int32_t index, int direction)
@@ -861,7 +894,7 @@ namespace Navigation
 			return link != c_none && !removed[link];
 		}
 
-		// Region numbers from 1 for the open spans that erosion kept, 0 for the others. Goes along rows of increasing z. A run of
+		// Region numbers from 1 for the open spans that are not removed, 0 for the others. Goes along rows of increasing z. A run of
 		// connected spans along x takes the region of the row before if it connects to that region alone, no other run of its row
 		// does, and it connects to each cell of that region that it touches; otherwise it starts a region. A run has one span in each
 		// column of its range, and so has a region in a row, so the run touches as many cells of the region as their ranges share.
@@ -1633,7 +1666,7 @@ namespace Navigation
 	}
 
 	NavMesh::NavMesh(const Settings& settings, std::span<const Box> boxes, std::span<const Sphere> spheres,
-		std::span<const Navigation::Triangle> triangles)
+		std::span<const Navigation::Triangle> triangles, std::span<const Exclusion> exclusions)
 		: m_settings(settings)
 	{
 		CheckSettings(settings);
@@ -1643,11 +1676,15 @@ namespace Navigation
 		}
 		for (const Sphere& sphere : spheres)
 		{
-			CheckSphere(sphere);
+			CheckRound("sphere", sphere.name, sphere.center, sphere.radius);
 		}
 		for (const Navigation::Triangle& triangle : triangles)
 		{
 			CheckTriangle(triangle);
+		}
+		for (const Exclusion& exclusion : exclusions)
+		{
+			CheckRound("exclusion", exclusion.name, exclusion.center, exclusion.radius);
 		}
 		const Grid grid = MakeGrid(settings, boxes, spheres, triangles);
 		if (boxes.empty() && spheres.empty() && triangles.empty())
@@ -1679,7 +1716,11 @@ namespace Navigation
 		FilterLowCeilings(field, grid);
 		const OpenField open = BuildOpenField(field, grid);
 		field = {};
-		const std::vector<bool> removed = Erode(open, grid);
+		std::vector<bool> removed = Erode(open, grid);
+		for (const Exclusion& exclusion : exclusions)
+		{
+			Exclude(exclusion, open, grid, removed);
+		}
 		int32_t regionCount = 0;
 		const std::vector<int32_t> regions = BuildRegions(open, grid, removed, regionCount);
 

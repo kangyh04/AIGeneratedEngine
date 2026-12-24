@@ -1,6 +1,6 @@
 // Tests the nav mesh: a flat floor, a box obstacle, slopes, stairs, low obstacles, low ceilings, separate floors, a turned floor, a
-// sphere, triangles, a bridge, the funnel at corners, fields of obstacles, random scenes, points off the mesh, an empty mesh, invalid settings and shapes,
-// the limits and determinism. Every mesh is checked to be convex polygons whose neighbors share their edges, and every path to
+// sphere, triangles, a bridge, the funnel at corners, fields of obstacles, random scenes, points off the mesh, an empty mesh, exclusions, the time to
+// build a large mesh, invalid settings and shapes, the limits and determinism. Every mesh is checked to be convex polygons whose neighbors share their edges, and every path to
 // start and end at its points, turn at distinct points and lie on the mesh. Prints every failed check and returns 1 if there is
 // one.
 
@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -26,6 +27,7 @@ namespace
 {
 	using Math::Vector3;
 	using Navigation::Box;
+	using Navigation::Exclusion;
 	using Navigation::NavMesh;
 	using Navigation::Settings;
 	using Navigation::Sphere;
@@ -1058,6 +1060,91 @@ namespace
 		Check(!empty.FindNearestPoint(onFloor, { 1.0f, 1.0f, 1.0f }).has_value(), "an empty mesh has no nearest point");
 	}
 
+	void TestExclusions()
+	{
+		constexpr float radius = 0.4f;
+		constexpr Vector3 start = { -1.5f, 0.0f, 0.05f };
+		constexpr Vector3 end = { 1.5f, 0.0f, 0.05f };
+		const Box floor = MakeBox("Floor", c_floorLow, c_floorHigh);
+		const auto build = [&](const Exclusion& exclusion) { return NavMesh(c_settings, { &floor, 1 }, {}, {}, { &exclusion, 1 }); };
+
+		const Exclusion circle = { { 0.0f, 0.0f, 0.0f }, radius, "Circle" };
+		const NavMesh mesh = build(circle);
+		CheckMesh(mesh, "exclusion");
+		const std::optional<Path> path = FindCheckedPath(mesh, start, end, "around the exclusion");
+		Check(path.has_value() && path->size() >= 3, "the path turns around the exclusion");
+		if (path)
+		{
+			// Contours are simplified by up to a cell. The agent radius does not count.
+			constexpr double rounding = 1e-4;
+			const float clearance = MinDistanceAlong(*path, [&](const Vector3& point) { return DistanceXZ(point, circle.center); });
+			CheckAtLeast("distance of the path from the middle of the exclusion", clearance, radius - c_cell - rounding);
+			CheckAtMost("distance of the path from the middle of the exclusion", clearance, radius + c_radius);
+		}
+		Check(!mesh.FindNearestPoint(circle.center, { 0.2f, 0.1f, 0.2f }).has_value(), "the middle of the exclusion is off the mesh");
+		Check(!mesh.FindNearestPoint({ 0.3f, 0.0f, 0.0f }, { 0.01f, 0.1f, 0.01f }).has_value(), "so is the exclusion near its edge");
+
+		Check(SameMesh(mesh, build({ { 0.0f, 50.0f, 0.0f }, radius, "High" })), "the height of an exclusion does not matter");
+		const Box bridge[] = { floor, MakeBox("Bridge", { -0.5f, 0.5f, -1.0f }, { 0.5f, 0.55f, 1.0f }) };
+		const NavMesh bridged(c_settings, bridge, {}, {}, { &circle, 1 });
+		CheckMesh(bridged, "exclusion at a bridge");
+		Check(!bridged.FindNearestPoint({ 0.0f, 0.0f, 0.0f }, { 0.2f, 0.1f, 0.2f }).has_value() &&
+			!bridged.FindNearestPoint({ 0.0f, 0.55f, 0.0f }, { 0.2f, 0.1f, 0.2f }).has_value(), "an exclusion takes the ground on and under a bridge");
+
+		const NavMesh plain(c_settings, { &floor, 1 }, {}, {});
+		Check(SameMesh(plain, build({ { 10.0f, 0.0f, 0.0f }, 1.0f, "Beside" })), "an exclusion beside the floor changes nothing");
+		const NavMesh split = build({ { 0.0f, 0.0f, 0.0f }, 1.2f, "Wide" });
+		CheckMesh(split, "wide exclusion");
+		Check(split.GetPolygonCount() > 0 && !split.FindPath(start, end).has_value(), "an exclusion across the floor leaves no path");
+		Check(build({ { 0.0f, 0.0f, 0.0f }, std::numeric_limits<float>::max(), "Everything" }).GetPolygonCount() == 0,
+			"an exclusion of the whole floor leaves no mesh");
+
+		constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+		constexpr float infinity = std::numeric_limits<float>::infinity();
+		for (const float bad : { 0.0f, -0.5f, nan, infinity })
+		{
+			CheckThrows<std::invalid_argument>([&] { build({ { 0.0f, 0.0f, 0.0f }, bad, "Broken" }); },
+				"The exclusion \"Broken\" of the nav mesh has the radius", std::format("an exclusion radius of {}", bad));
+		}
+		for (const float bad : { nan, infinity })
+		{
+			CheckThrows<std::invalid_argument>([&] { build({ { 0.0f, 0.0f, bad }, 1.0f, "Broken" }); },
+				"The exclusion \"Broken\" of the nav mesh has the center", std::format("an exclusion center of {}", bad));
+		}
+	}
+
+	// Prints how long a mesh of the size of a game level takes, without a limit to fail.
+	void TestBuildTime()
+	{
+		constexpr Settings settings = { 0.1f, 0.01f, 0.25f, 1.8f, 0.2f, 30.0f };
+		constexpr int boxCount = 40;
+		constexpr int runs = 5;
+		Random random = { 1 };
+		std::vector<Box> boxes = { MakeBox("Floor", { -20.0f, -0.1f, -22.5f }, { 20.0f, 0.0f, 22.5f }) };
+		for (int i = 0; i < boxCount; i++)
+		{
+			const Vector3 center = { random.Uniform(-19.0f, 19.0f), 1.0f, random.Uniform(-21.0f, 21.0f) };
+			const Vector3 halfExtents = { random.Uniform(0.3f, 1.5f), 1.0f, random.Uniform(0.3f, 1.5f) };
+			boxes.push_back({ center, Math::QuaternionFromAxisAngle(c_up, random.Uniform(0.0f, std::numbers::pi_v<float>)), halfExtents, "Box" });
+		}
+		const Exclusion exclusions[] = {
+			{ { -10.0f, 0.0f, -12.0f }, 6.0f, "Fire 1" },
+			{ { 10.0f, 0.0f, 0.0f }, 6.0f, "Fire 2" },
+			{ { -8.0f, 0.0f, 13.0f }, 6.0f, "Fire 3" },
+		};
+		std::vector<double> milliseconds;
+		for (int run = 0; run < runs; run++)
+		{
+			const std::chrono::steady_clock::time_point begin = std::chrono::steady_clock::now();
+			const NavMesh mesh(settings, boxes, {}, {}, exclusions);
+			milliseconds.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
+			Check(mesh.GetPolygonCount() > 0, "the level of 40 m by 45 m has a mesh");
+		}
+		std::ranges::sort(milliseconds);
+		std::printf("A nav mesh of 40 m by 45 m with %d boxes and 3 exclusions builds in %.1f ms (median of %d)\n", boxCount,
+			milliseconds[milliseconds.size() / 2], runs);
+	}
+
 	void TestInvalidInput()
 	{
 		const Box floor = MakeBox("Floor", c_floorLow, c_floorHigh);
@@ -1258,6 +1345,8 @@ int main()
 		TestObstacleField();
 		TestRandomScenes();
 		TestOffMesh();
+		TestExclusions();
+		TestBuildTime();
 		TestInvalidInput();
 		TestLimits();
 		TestDeterminism();

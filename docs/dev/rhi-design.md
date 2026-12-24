@@ -37,8 +37,8 @@
 | `AudioTests` | 콘솔 실행 파일 | 오디오 모듈·`AudioSource`·`AudioListener`·그룹·스트리밍·3D 감쇠·패닝·도플러·비활성·손상 파일·Level 저장 시험(장치 없이, [usage/audio.md](usage/audio.md)) | 없음 |
 | `FontConverter` | 콘솔 실행 파일 | 빌드 때 TrueType·OpenType 글꼴을 SDF 아틀라스 글꼴 파일로 바꾸는 변환 도구. `ThirdParty\stb_truetype`(public domain 또는 MIT)을 소스로 포함한다([usage/ui.md](usage/ui.md)) | 없음 |
 | `UITests` | 콘솔 실행 파일 | SDF 계산·글꼴 변환·글꼴 파일·UTF-8·텍스트 배치·`ScreenRect`·`Text`·`Button`·클릭 규칙·리스너·Level 저장 시험(GPU 없이, [usage/ui.md](usage/ui.md)). Windows의 `arial.ttf`를 읽는다 | 없음 |
-| `NavigationTests` | 콘솔 실행 파일 | 평면·장애물·경사·계단·낮은 장애물·낮은 천장·층·회전·구·다리·funnel 모서리·무작위 장면의 내비 메시와 길찾기, 메시 밖, 잘못된 입력, 한도, 결정성 시험([usage/ai.md](usage/ai.md)) | 없음 |
-| `AITests` | 콘솔 실행 파일 | 행동 트리 노드·선점·halt 순서·블랙보드·JSON 오류·한도·등록, AI 모듈·`NavAgent`·`Sight`·잎·내비 메시 입력·Level 저장, 데모 트리 시나리오 시험([usage/ai.md](usage/ai.md)) | 없음 |
+| `NavigationTests` | 콘솔 실행 파일 | 평면·장애물·경사·계단·낮은 장애물·낮은 천장·층·회전·구·다리·funnel 모서리·무작위 장면의 내비 메시와 길찾기, 메시 밖, 제외 원, 만드는 시간 출력, 잘못된 입력, 한도, 결정성 시험([usage/ai.md](usage/ai.md)) | 없음 |
+| `AITests` | 콘솔 실행 파일 | 행동 트리 노드·선점·halt 순서·블랙보드·JSON 오류·한도·등록, AI 모듈·`NavAgent`·`Sight`·잎·내비 메시 입력·다시 만들기·Level 저장, 데모 트리 시나리오 시험([usage/ai.md](usage/ai.md)) | 없음 |
 | `NetworkTests` | 콘솔 실행 파일 | Null 네트워크 모듈을 World에 넣고 찾기·프레임 갱신·소멸 시험([usage/network.md](usage/network.md)) | 없음 |
 | `ParticleTests` | 콘솔 실행 파일 | 파티클 효과 JSON(모든 멤버, 수명 표, 거부되는 파일)·이미터·충돌 대상 모으기와 가까운 순 고르기·모듈·`ParticleSystem`·Level 저장·데모 에셋 시험(GPU 없이, [internals/particles.md](internals/particles.md)) | 없음 |
 | `SaveTests` | 콘솔 실행 파일 | World 스냅샷의 이어하기 비트 비교·왕복·거부되는 데이터, 슬롯 파일, base64, 이어하기 검사 시험(GPU 없이, [internals/save-load.md](internals/save-load.md)) | 없음 |

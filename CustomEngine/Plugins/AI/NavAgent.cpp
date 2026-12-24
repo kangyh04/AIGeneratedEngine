@@ -70,6 +70,7 @@ namespace AI
 		}
 		state.push_back({ "path", std::move(path) });
 		state.push_back({ "nextCorner", m_nextCorner });
+		state.push_back({ "destination", Scene::StateWriter::Write(m_destination) });
 		state.push_back({ "lastRequest", m_lastRequest });
 		state.push_back({ "status", static_cast<int32_t>(m_status) });
 	}
@@ -93,6 +94,15 @@ namespace AI
 		{
 			reader.Fail(std::format("the next corner {} is not one of the {} of the path", m_nextCorner, m_path.size()));
 		}
+		// Snapshots without the destination have at least where the path to it ends.
+		if (const Json::Value* const destination = Scene::StateReader::Find(state, "destination"))
+		{
+			m_destination = reader.Vector3(*destination, "destination");
+		}
+		else if (!m_path.empty())
+		{
+			m_destination = m_path.back();
+		}
 		m_lastRequest = reader.GetNumber<uint64_t>(state, "lastRequest");
 		const int32_t status = reader.GetNumber<int32_t>(state, "status");
 		if (status < static_cast<int32_t>(MoveStatus::Moving) || status > static_cast<int32_t>(MoveStatus::Canceled))
@@ -115,20 +125,27 @@ namespace AI
 				gameObject.name));
 		}
 
-		// Both throw std::invalid_argument for a point that is not finite, and FindNearestPoint for half extents out of their range.
-		const Navigation::NavMesh& navMesh = m_ai->GetNavMesh(gameObject.GetLevel());
-		std::optional<std::vector<Math::Vector3>> path;
-		if (const std::optional<Math::Vector3> end = navMesh.FindNearestPoint(destination, destinationSearch))
-		{
-			path = navMesh.FindPath(gameObject.transform.position, *end);
-		}
-
+		std::optional<std::vector<Math::Vector3>> path = FindPath(m_ai->GetNavMesh(gameObject.GetLevel()), destination);
 		m_lastRequest++;
+		m_destination = destination;
+		Follow(std::move(path), speed);
+		return m_lastRequest;
+	}
+
+	std::optional<std::vector<Math::Vector3>> NavAgent::FindPath(const Navigation::NavMesh& navMesh, const Math::Vector3& destination) const
+	{
+		// Both throw std::invalid_argument for a point that is not finite, and FindNearestPoint for half extents out of their range.
+		const std::optional<Math::Vector3> end = navMesh.FindNearestPoint(destination, destinationSearch);
+		return end ? navMesh.FindPath(GetGameObject().transform.position, *end) : std::nullopt;
+	}
+
+	void NavAgent::Follow(std::optional<std::vector<Math::Vector3>> path, float speed) noexcept
+	{
 		if (!path)
 		{
 			m_status = MoveStatus::NoPath;
 			m_maxSpeed = 0.0f;
-			return m_lastRequest;
+			return;
 		}
 		// The path starts where the agent is, so it goes on to the next point.
 		m_maxSpeed = speed;
@@ -140,7 +157,20 @@ namespace AI
 			m_path.clear();
 			m_speed = 0.0f;
 		}
-		return m_lastRequest;
+	}
+
+	float NavAgent::GetRemainingDistance() const
+	{
+		if (m_path.empty())
+		{
+			return 0.0f;
+		}
+		float remaining = DistanceAlongGround(GetGameObject().transform.position, m_path[m_nextCorner]);
+		for (size_t corner = m_nextCorner + 1; corner < m_path.size(); corner++)
+		{
+			remaining += DistanceAlongGround(m_path[corner - 1], m_path[corner]);
+		}
+		return remaining;
 	}
 
 	MoveStatus NavAgent::GetStatus(uint64_t request) const
@@ -204,11 +234,7 @@ namespace AI
 		const bool turnsInPlace = (nextX != 0.0f || nextZ != 0.0f) && std::abs(getTurn(nextX, nextZ)) > turnInPlaceAngle;
 
 		// Slows down to stop where the rest of the path ends, or as soon as it can while it follows no request.
-		float remaining = DistanceAlongGround(transform.position, m_path[m_nextCorner]);
-		for (size_t corner = m_nextCorner + 1; corner < m_path.size(); corner++)
-		{
-			remaining += DistanceAlongGround(m_path[corner - 1], m_path[corner]);
-		}
+		const float remaining = GetRemainingDistance();
 		// Slowing down by speedChange in each frame from a speed v covers v * v / (2 * acceleration) + v * deltaSeconds / 2, which
 		// this speed makes the rest of the path, so that the agent arrives as slow as one frame of slowing down.
 		const float speedChange = acceleration * deltaSeconds;

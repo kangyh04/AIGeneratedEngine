@@ -4,6 +4,7 @@
 #include "NavAgent.h"
 
 #include "..\..\Json\Json.h"
+#include "..\..\Math\Matrix4x4.h"
 #include "..\..\Physics\Collider.h"
 #include "..\..\Physics\Collision.h"
 #include "..\..\Physics\Rigidbody.h"
@@ -20,6 +21,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -31,7 +33,7 @@ namespace AI
 		constexpr float c_half = 0.5f;
 
 		// The numbers of a shape of a nav mesh in a snapshot: the center, rotation and half extents of a box, the center and radius of
-		// a sphere, the corners of a triangle.
+		// a sphere or an exclusion, the corners of a triangle.
 		constexpr size_t c_boxNumbers = 10;
 		constexpr size_t c_sphereNumbers = 4;
 		constexpr size_t c_triangleNumbers = 9;
@@ -102,6 +104,30 @@ namespace AI
 			const GameObjectLeafTypes& GetLeafTypes() const override
 			{
 				return m_leafTypes;
+			}
+
+			void RebuildNavMesh(const Scene::Level& level) override
+			{
+				const auto found = m_navMeshes.find(&level);
+				if (found == m_navMeshes.end())
+				{
+					return;
+				}
+				// Everything that can throw comes before the first change.
+				LevelNavMesh rebuilt = BuildNavMesh(CollectNavMeshShapes(level));
+				std::vector<std::pair<NavAgent*, std::optional<Path>>> paths;
+				for (NavAgent* const agent : m_agents)
+				{
+					if (&agent->GetGameObject().GetLevel() == &level && IsMoving(*agent))
+					{
+						paths.emplace_back(agent, FindPathAgain(*agent, rebuilt.mesh));
+					}
+				}
+				found->second = std::move(rebuilt);
+				for (auto& [agent, path] : paths)
+				{
+					FollowPath(*agent, std::move(path));
+				}
 			}
 
 			void Simulate(float deltaSeconds) override
@@ -248,11 +274,19 @@ namespace AI
 					}
 					triangles.push_back(std::move(numbers));
 				}
+				Json::Array exclusions;
+				for (const Navigation::Exclusion& exclusion : shapes.exclusions)
+				{
+					Json::Array numbers;
+					add(numbers, exclusion.center.x, exclusion.center.y, exclusion.center.z, exclusion.radius);
+					exclusions.push_back(std::move(numbers));
+				}
 				Json::Object navMesh;
 				navMesh.push_back({ "level", std::move(level) });
 				navMesh.push_back({ "boxes", std::move(boxes) });
 				navMesh.push_back({ "spheres", std::move(spheres) });
 				navMesh.push_back({ "triangles", std::move(triangles) });
+				navMesh.push_back({ "exclusions", std::move(exclusions) });
 				return navMesh;
 			}
 
@@ -289,6 +323,14 @@ namespace AI
 						shapes.triangles.push_back({ { Math::Vector3{ n[0], n[1], n[2] }, Math::Vector3{ n[3], n[4], n[5] }, Math::Vector3{ n[6], n[7], n[8] } },
 							c_savedShape });
 					});
+				// Snapshots without the member have no exclusions.
+				if (Scene::StateReader::Find(navMesh, "exclusions") != nullptr)
+				{
+					ReadShapes(navMesh, reader, "exclusions", c_sphereNumbers, [&](const auto& n)
+						{
+							shapes.exclusions.push_back({ { n[0], n[1], n[2] }, n[3], c_savedShape });
+						});
+				}
 				return shapes;
 			}
 
@@ -315,7 +357,7 @@ namespace AI
 			// The shapes keep no names, which name game objects only while the mesh is built.
 			LevelNavMesh BuildNavMesh(NavMeshShapes shapes) const
 			{
-				Navigation::NavMesh mesh(m_settings, shapes.boxes, shapes.spheres, shapes.triangles);
+				Navigation::NavMesh mesh(m_settings, shapes.boxes, shapes.spheres, shapes.triangles, shapes.exclusions);
 				for (Navigation::Box& box : shapes.boxes)
 				{
 					box.name = c_savedShape;
@@ -327,6 +369,10 @@ namespace AI
 				for (Navigation::Triangle& triangle : shapes.triangles)
 				{
 					triangle.name = c_savedShape;
+				}
+				for (Navigation::Exclusion& exclusion : shapes.exclusions)
+				{
+					exclusion.name = c_savedShape;
 				}
 				return { std::move(shapes), std::move(mesh) };
 			}
@@ -356,7 +402,8 @@ namespace AI
 			const Navigation::Settings m_settings;
 			const GameObjectLeafTypes m_leafTypes;
 			std::map<std::string, std::shared_ptr<const TreeAsset>, std::less<>> m_trees;	// By asset path.
-			// Built from the colliders of the level when its first agent started, which a snapshot saves, as the colliders can move since.
+			// Built from the level when its first agent started or by RebuildNavMesh. A snapshot saves the shapes, as the level can change
+			// since.
 			std::map<const Scene::Level*, LevelNavMesh> m_navMeshes;
 			std::vector<BehaviorTreeComponent*> m_treeComponents;	// In the order they started.
 			std::vector<NavAgent*> m_agents;	// In the order they started.
@@ -369,6 +416,15 @@ namespace AI
 		std::vector<Physics::Placement> placements;
 		for (const std::unique_ptr<Scene::GameObject>& gameObject : level.GetGameObjects())
 		{
+			for (const std::unique_ptr<Scene::Component>& component : gameObject->GetComponents())
+			{
+				if (const NavExclusion* const exclusion = dynamic_cast<const NavExclusion*>(component.get());
+					exclusion != nullptr && Scene::World::CanTick(*exclusion))
+				{
+					const Math::Vector3 center = Math::TransformPoint({ 0.0f, 0.0f, 0.0f }, gameObject->transform.GetWorldMatrix());
+					shapes.exclusions.push_back({ center, exclusion->radius, gameObject->name });
+				}
+			}
 			if (const Physics::Rigidbody* const body = gameObject->GetComponent<Physics::Rigidbody>(); body != nullptr && body->enabled)
 			{
 				continue;
@@ -412,7 +468,7 @@ namespace AI
 					if (!mesh->HasStarted())
 					{
 						throw std::logic_error(std::format("The MeshCollider of the game object \"{}\" has no mesh for the nav mesh of its level: "
-							"it starts after the first NavAgent of the level.", gameObject->name));
+							"it has not started before the nav mesh is built.", gameObject->name));
 					}
 					// The null physics module loads no meshes and collides nothing.
 					if (mesh->GetCollisionMesh() == nullptr)
@@ -443,6 +499,21 @@ namespace AI
 	void AIModule::MoveAgent(NavAgent& agent, float deltaSeconds)
 	{
 		agent.Move(deltaSeconds);
+	}
+
+	bool AIModule::IsMoving(const NavAgent& agent)
+	{
+		return agent.m_status == MoveStatus::Moving;
+	}
+
+	std::optional<AIModule::Path> AIModule::FindPathAgain(const NavAgent& agent, const Navigation::NavMesh& navMesh)
+	{
+		return agent.FindPath(navMesh, agent.m_destination);
+	}
+
+	void AIModule::FollowPath(NavAgent& agent, std::optional<Path> path) noexcept
+	{
+		agent.Follow(std::move(path), agent.m_maxSpeed);
 	}
 
 	std::unique_ptr<AIModule> CreateAIModule(const Scene::World& world, std::filesystem::path assetRoot, const Navigation::Settings& navMesh,

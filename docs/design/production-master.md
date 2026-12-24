@@ -139,6 +139,7 @@ Level·프리팹의 `type`에 쓰는 이름이다. 속성 이름과 뜻은 "문�
 | `Animation::TwoBoneIK`, `ChainIK`, `LookAtIK`, `FootPlacement` | 팔·다리 끝 맞추기, 사슬, 바라보기, 발을 바닥에 맞추기 | [dev/usage/ik.md](../dev/usage/ik.md) |
 | `AI::BehaviorTreeComponent` | 행동 트리 파일을 돌린다 | [dev/usage/ai.md](../dev/usage/ai.md) |
 | `AI::NavAgent` | 내비 메시 위를 걷는다 | [dev/usage/ai.md](../dev/usage/ai.md) |
+| `AI::NavExclusion` | 에이전트가 들어가지 않을 원. 게임 중에 켜고 끄면 코드가 내비 메시를 다시 만들어야 반영된다 | [dev/usage/ai.md](../dev/usage/ai.md) |
 | `AI::Sight` | 대상을 시야각·거리·가림으로 본다 | [dev/usage/ai.md](../dev/usage/ai.md) |
 | `AI::Waypoint` | 순찰 경로의 점. `next`로 다음 점을 잇는다 | [dev/usage/ai.md](../dev/usage/ai.md) |
 | `Particles::ParticleSystem` | 파티클 효과를 재생한다 | [dev/usage/particles.md](../dev/usage/particles.md) |
@@ -156,7 +157,7 @@ Level·프리팹의 `type`에 쓰는 이름이다. 속성 이름과 뜻은 "문�
 | 공간 질의 | 위치로 게임오브젝트 찾기, 보이지 않는 물체 자동으로 빼고 그리기 | 같은 프레임에 옮긴 물체는 다음 프레임부터 질의에 반영된다 | [dev/usage/spatial.md](../dev/usage/spatial.md) |
 | 애니메이션 | 클립 재생·크로스페이드, 상태 머신, 1D·2D 블렌드 트리, 레이어·마스크, 이벤트, 스프라이트 프레임, 스켈레탈 | 비활성 게임오브젝트의 애니메이션은 멈춘다. 전환 중에는 다른 전이가 끼어들지 않는다 | [dev/usage/animation.md](../dev/usage/animation.md) |
 | IK | 손·발 끝 맞추기, 머리 돌리기, 경사에 발 맞추기 | 관절 한계가 없다(무릎이 반대로 꺾일 수 있다). 각도는 배율이 세 축 같을 때만 맞다 | [dev/usage/ik.md](../dev/usage/ik.md) |
-| AI | 걷는 면(내비 메시) 자동 생성, 길찾기, 행동 트리, 시야 | 움직이는 장애물을 피하지 않고, 에이전트끼리 피하지 않는다 | [dev/usage/ai.md](../dev/usage/ai.md) |
+| AI | 걷는 면(내비 메시) 자동 생성, 게임 중에 다시 만들기(들어가지 못할 원, 옮긴 벽), 길찾기, 행동 트리, 시야 | 움직이는 장애물을 피하지 않고, 에이전트끼리 피하지 않는다. 다시 만드는 프레임은 길어진다 | [dev/usage/ai.md](../dev/usage/ai.md) |
 | 파티클 | GPU 입자, 방출 모양 4종, 곡선, 시트 애니메이션, 충돌, 깊이 페이드, 그림자 | 입자는 태어난 뒤 게임오브젝트를 따라가지 않는다. 최대 수를 넘으면 오래된 입자를 덮어쓴다. 조명을 받지 않는다 | [dev/usage/particles.md](../dev/usage/particles.md) |
 | 스프라이트 | 월드 스프라이트(컷아웃·반투명·빌보드), 화면 스프라이트, 프레임 애니메이션 | 조명을 받지 않는다 | [dev/usage/sprites.md](../dev/usage/sprites.md) |
 | 조명·그림자 | 방향광(캐스케이드 그림자), 점광, 스포트, PBR 재질 | 종류별 조명 수와 그림자 스포트 수의 상한을 게임이 정하고 실행 중에 바꿀 수 있다. 그림자를 드리우는 방향광·점광의 수는 고정이다. 그림자 해상도는 코드 상수다 | [dev/usage/lighting.md](../dev/usage/lighting.md) |
