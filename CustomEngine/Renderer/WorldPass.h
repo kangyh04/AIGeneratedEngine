@@ -10,12 +10,17 @@
 
 namespace CustomEngine
 {
-	// What a plugin draws of a world with the renderer (WorldRenderer.h), at three points of each frame that has an active camera.
-	// The passes run in the order of the plugins.
+	// What a plugin draws of a world with the renderer (WorldRenderer.h), at three points of each frame that has an active camera,
+	// and what it loads for a level before. The passes run in the order of the plugins.
 	class WorldPass
 	{
 	public:
 		virtual ~WorldPass() = default;
+
+		// Once for each level of the world, in the first frame that the renderer draws with it, also without a camera, outside
+		// BeginRendering and EndRendering and before Update: loads what the components of the level draw with, also of those that are
+		// not enabled or whose game objects are inactive, so that no later frame waits for it.
+		virtual void Preload(const Scene::Level& /*level*/) {}
 
 		// Once per frame with a camera, outside BeginRendering and EndRendering, before the shadow maps and the main pass.
 		virtual void Update(RHI::CommandList& commandList, const Scene::World& world, const Scene::Camera& camera) = 0;

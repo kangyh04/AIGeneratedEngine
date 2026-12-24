@@ -236,6 +236,7 @@ namespace Spatial
 			void Refresh()
 			{
 				m_refreshedAtDeleteCount.reset();
+				PreloadLevels();
 				m_instanceBounds.clear();
 				m_firstInstanceBounds.assign(1, 0);
 				uint32_t count = 0;
@@ -276,6 +277,38 @@ namespace Spatial
 				m_handles.resize(count);
 				m_bounds.resize(count);
 				m_refreshedAtDeleteCount = m_world.GetDeleteCount();
+			}
+
+			// Loads the meshes of the levels that no refresh has seen, also of what is not active or enabled, so that showing it later
+			// reads no mesh file.
+			void PreloadLevels()
+			{
+				uint64_t newest = m_preloadedLevel;
+				for (const std::unique_ptr<Scene::Level>& level : m_world.GetLevels())
+				{
+					if (level->GetNumber() <= m_preloadedLevel)
+					{
+						continue;
+					}
+					newest = std::max(newest, level->GetNumber());
+					for (const std::unique_ptr<Scene::GameObject>& gameObject : level->GetGameObjects())
+					{
+						for (const std::unique_ptr<Scene::Component>& component : gameObject->GetComponents())
+						{
+							const Scene::Component* const base = component.get();
+							if (const auto* const renderer = dynamic_cast<const Scene::MeshRenderer*>(base); renderer != nullptr && !renderer->mesh.empty())
+							{
+								GetMesh(renderer->mesh);
+							}
+							else if (const auto* const skinned = dynamic_cast<const Scene::SkinnedMeshRenderer*>(base); skinned != nullptr && !skinned->mesh.empty())
+							{
+								GetMesh(skinned->mesh);
+							}
+						}
+					}
+				}
+				// Only after all loaded, so that the next refresh tries again after one that threw.
+				m_preloadedLevel = newest;
 			}
 
 			// shortcut: computes the bounds of every active game object in every frame, also of those that did not move; mark the
@@ -492,6 +525,8 @@ namespace Spatial
 			std::vector<uint32_t> m_firstInstanceBounds;
 			// The delete count of the world at the last refresh, or nothing before the first and after one that threw.
 			std::optional<uint64_t> m_refreshedAtDeleteCount;
+			// The largest Scene::Level::GetNumber of the levels that PreloadLevels loaded.
+			uint64_t m_preloadedLevel = 0;
 
 			// By asset path.
 			std::map<std::string, LoadedMesh, std::less<>> m_meshes;

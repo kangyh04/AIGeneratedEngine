@@ -50,6 +50,9 @@ namespace CustomEngine
 	// The camera pass and each shadow pass draw only the game objects whose bounds may meet their view, which a compute shader finds
 	// for all of them before the first (InstanceCulling). Render requires the spatial module of the world, which has the bounds
 	// (Spatial::SpatialModule): without it Render throws std::logic_error.
+	// The first Render with a level, also without a camera, loads the meshes, the sprite sheets and what the world passes preload of all
+	// its components, also of those that do not draw yet, and throws for a file that cannot be loaded. What is added to the level or
+	// changed later, the UI and the environment load when a frame first needs them.
 	class WorldRenderer
 	{
 	public:
@@ -155,6 +158,9 @@ namespace CustomEngine
 		// Creates what the limits size and keeps them.
 		void CreateLightResources(const Scene::LightLimits& limits);
 
+		// Loads what the levels that no Render has seen draw with.
+		void PreloadLevels(const Scene::World& world);
+
 		// Finds the cubes, one for every game object whose first MeshRenderer has no mesh file or for each object of its
 		// Scene::MeshInstances, with the bounds of each from the spatial module, and the game objects that draw.
 		void Prepare(std::span<Scene::GameObject* const> gameObjects, Spatial::SpatialModule& spatial);
@@ -218,6 +224,11 @@ namespace CustomEngine
 		AutoExposurePass m_autoExposure;
 
 		InstanceCulling m_instances;
+
+		// The largest Scene::Level::GetNumber of the levels that PreloadLevels loaded.
+		// shortcut: levels of a second world drawn by the same renderer count as seen up to this number and load when a frame first needs
+		// them; keep a number for each world if one renderer draws several.
+		uint64_t m_preloadedLevel = 0;
 
 		// Of the frame being drawn, kept so that their memory is reused: the cubes, the shadow views, and as indices into the game
 		// objects of the spatial module, ascending, those that draw and those that the camera pass sees.

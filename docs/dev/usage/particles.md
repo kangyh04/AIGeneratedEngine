@@ -101,8 +101,8 @@ Level·프리팹 파일의 컴포넌트 항목(`Assets\Prefabs\Campfire.json`):
 
 ## 한도와 함정
 
-- 효과 파일이 잘못되면 `ParticleSystem::Start`에서 `std::runtime_error`를 던진다. 메시지는 "Particle effect file <경로>"로 시작하고 위치를 적는다.
-- `.texture`의 칸 수가 `sheet`의 `columns` × `rows`와 다르면 처음 그릴 때 `std::runtime_error`를 던진다(효과와 텍스처 이름을 적는다).
+- 효과 파일이 잘못되면 `ParticleSystem::Start`에서, 꺼진 시스템이면 Level이 처음 그려지는 프레임에 `std::runtime_error`를 던진다. 메시지는 "Particle effect file <경로>"로 시작하고 위치를 적는다.
+- `.texture`의 칸 수가 `sheet`의 `columns` × `rows`와 다르면 텍스처를 올릴 때 `std::runtime_error`를 던진다(효과와 텍스처 이름을 적는다).
 - 입자는 월드 공간에서 움직인다. 태어난 뒤에는 게임오브젝트를 따라가지 않으므로, 움직이는 횃불은 꼬리를 남긴다.
 - 한 프레임에 나오는 입자는 게임오브젝트가 지난 프레임에 있던 자리와 지금 자리 사이의 곧은 선에 고르게 나눠 태어난다. 버스트도 그렇다. 회전과 크기는 지금 값을 쓴다.
   - 처음 그리는 프레임, 꺼졌다 켜진 프레임, 세이브를 불러온 프레임에는 모두 지금 자리에서 태어난다.
@@ -122,6 +122,7 @@ Level·프리팹 파일의 컴포넌트 항목(`Assets\Prefabs\Campfire.json`):
 | 시점 | 일 |
 |---|---|
 | 컴포넌트 `Start` | 모듈이 효과 파일을 읽는다(경로마다 한 번 읽고 공유) |
+| Level이 처음 그려지는 프레임의 `Render` | 꺼진 시스템까지 효과와 텍스처를 올린다([meshes.md](meshes.md) "미리 올리기"). 입자 칸은 시스템이 시작한 뒤에 만든다 |
 | 모듈 `Animate`(DuringPhysics 갱신 뒤, PostPhysics 앞) | 이미터를 프레임 시간만큼 진행하고, 이번 프레임에 낳을 수를 정한다 |
 | 그래픽스 `Render` | 그림자 맵 전에 컴퓨트로 낳기 → 움직이기(충돌) → 정렬. 그림자 맵에 그리고, 주 렌더링 뒤 구간에서 그린다 |
 

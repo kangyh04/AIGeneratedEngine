@@ -94,6 +94,7 @@ namespace Scene
 		Common::PhaseTimes* GetPhaseTimes() const { return m_phaseTimes; }
 
 	private:
+		friend class Level;
 		friend class LevelFile;
 		friend class WorldSnapshot;
 
@@ -113,6 +114,7 @@ namespace Scene
 
 		Common::PhaseTimes* m_phaseTimes = nullptr;
 		uint64_t m_deleteCount = 0;
+		uint64_t m_lastLevelNumber = 0;	// Of the last level created for the world (Level::GetNumber).
 		bool m_updating = false;
 	};
 }

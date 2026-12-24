@@ -49,6 +49,10 @@ meshoptimizer와 mikktspace(`ThirdParty\`)는 변환 도구와 `MeshTests`만 �
 ## 그리기
 
 - **로드:** `MeshPass`가 경로마다 메시를, (경로, 색인지 여부)마다 텍스처를 한 번 읽는다. 디바이스를 다시 만들면 새 패스가 다시 읽는다.
+- **미리 올리기:** `WorldRenderer::PreloadLevels`가 `Render`의 맨 앞에서, 아직 보지 못한 Level의 모든 컴포넌트를 켜짐과 상관없이 훑어 `MeshPass::Preload`와 `SpritePass::GetSheet`를 부르고, `WorldPass::Preload`로 플러그인에 넘긴다(`ParticlePass`가 효과·텍스처를 올린다).
+  - 새 Level은 `Level::GetNumber()`로 가린다. World 안에서 커지기만 하는 번호다. 주소는 지운 Level의 것이 다시 쓰일 수 있어 쓰지 않는다. 렌더러는 본 것 중 가장 큰 번호만 기억하고, 디바이스를 다시 만들면 렌더러도 새것이라 모두 다시 올린다.
+  - `texture:`로 시작하는 시트 이름은 게임이 나중에 더할 수 있어 건너뛴다.
+  - 공간 모듈도 경계를 구하려고 `.mesh`를 따로 읽으므로 같은 번호로 미리 읽는다([internals/spatial.md](spatial.md)).
 - **텍스처:** 기본색·방출은 sRGB 형식, 메탈릭-거칠기·노멀·오클루전은 선형 형식의 텍스처 파일이어야 하고, 아니면 오류다. 텍스처마다 반복 방식에 맞는 비등방 샘플러를 쓴다. 변환과 형식은 [internals/textures.md](textures.md).
 - **재질:** 서브메시 재질은 메시마다 `StructuredBuffer` 하나다(`Renderer\Mesh.hlsli`의 `Material`).
 - **게임오브젝트의 방출 색:** `MeshRenderer::emissive`는 재질이 아니라 인스턴스에 담는다([internals/instancing.md](instancing.md)). 그래서 색이 달라도 같은 메시를 한 번에 그린다. 메시 셰이더가 풀어 `nointerpolation`으로 넘기고, 픽셀 셰이더가 재질의 방출 계수에 더한 뒤 방출 텍스처를 곱한다. 값은 `WorldRenderer::Prepare`가 큐브와 메시를 함께 검사한다.

@@ -26,9 +26,9 @@ namespace CustomEngine
 {
 	// Draws the Sprites::SpriteRenderer components of game objects as instances of InstanceCulling and the Sprites::ScreenSprite
 	// components of the active game objects of a world, each with one mesh shader group. Loads each sheet and each image once, on the
-	// first AddInstances, draw or GetSheet that needs it, so a new device needs a new pass. Throws std::runtime_error for a sheet or an
-	// image that cannot be loaded, a texture file made with another sheet, a frame that the sheet lacks, and a pixelsPerUnit that is not
-	// finite and more than 0.
+	// first GetSheet, which WorldRenderer calls for the sheets of each new level, AddInstances or draw that needs it, so a new device
+	// needs a new pass. Throws std::runtime_error for a sheet or an image that cannot be loaded, a texture file made
+	// with another sheet, a frame that the sheet lacks, and a pixelsPerUnit that is not finite and more than 0.
 	class SpritePass
 	{
 	public:

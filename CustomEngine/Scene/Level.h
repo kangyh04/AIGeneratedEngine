@@ -2,6 +2,7 @@
 
 #include "GameObject.h"
 
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
@@ -25,14 +26,19 @@ namespace Scene
 		std::span<const std::unique_ptr<GameObject>> GetGameObjects() const { return m_gameObjects; }
 		World& GetWorld() const { return m_world; }
 
+		// Above 0 and larger than that of every level created for the world before, also of those that are gone, so that a module can
+		// tell which levels it has not seen. Not saved.
+		uint64_t GetNumber() const { return m_number; }
+
 	private:
 		friend class LevelFile;
 		friend class World;
 		friend class WorldSnapshot;
 
-		explicit Level(World& world) : m_world(world) {}
+		explicit Level(World& world);
 
 		World& m_world;
+		const uint64_t m_number;
 		std::vector<std::unique_ptr<GameObject>> m_gameObjects;
 		bool m_removeRequested = false;
 		bool m_dying = false;	// Set by World while it deletes objects at the end of a frame.

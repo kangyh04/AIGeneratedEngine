@@ -38,11 +38,11 @@ TechDemo.exe -vsync=off -frametimes
 | `BeginFrame`, `BeginUpdate`, `Simulate`, `Animate`, `EndUpdate`, `Render`, `EndFrame` | 모듈의 같은 이름 함수. `BeginFrame`의 `RhiGraphics`에는 GPU를 기다린 시간이 들어간다 |
 | `TickLists`, `DeleteDestroyed` | `World`가 갱신할 컴포넌트를 모으는 일, 파괴된 것을 지우는 일 |
 | `Render/Renderer`, `Render/SubmitFrame`, `Render/Present` | `Render`의 `RhiGraphics` 안에서 명령 만들기, 제출, 화면 표시 |
-| `Render/Renderer/...` | 명령 만들기의 부분: `Cull`(모으기·컬링), `WorldPassUpdate`(파티클 등 플러그인 패스), `ShadowMaps`, `Main`, `PostProcess`, `ScreenAndUI` |
+| `Render/Renderer/...` | 명령 만들기의 부분: `Preload`(새 Level의 리소스 올리기), `Cull`(모으기·컬링), `WorldPassUpdate`(파티클 등 플러그인 패스), `ShadowMaps`, `Main`, `PostProcess`, `ScreenAndUI` |
 
 1. `frame-times.csv`에서 느린 줄을 찾는다.
 2. `frame-phases.csv`에서 `second`가 그 번호인 줄을 위에서부터 본다.
-3. 평균은 작고 최대만 크면 가끔 튀는 일이다(처음 그리는 메시를 올리는 일 등).
+3. 평균은 작고 최대만 크면 가끔 튀는 일이다(실행 중에 만든 것의 메시를 올리는 일 등).
 
 ### 기능 하나의 무게 재기
 

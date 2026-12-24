@@ -18,10 +18,10 @@ namespace CustomEngine
 	// of each system in a ring of its own: in every frame in which the world would update the system (Scene::World::CanTick), as the
 	// particle module moved its emitter, and not at all in the others. Effects with collision bounce off the colliders of the world
 	// nearest to their emitter (Particles::SelectNearest). A system that leaves the world loses its particles. Loads each texture
-	// and the triangles of each collision mesh once, when a frame first needs them, and keeps the rings, so a new device needs a new
-	// pass, which starts without particles. The particle module saves the rings and gives them back on a load through
-	// Particles::GpuParticles. Throws std::runtime_error for a texture that cannot be loaded, and as ParticleMeshes::Get for a
-	// collision mesh that particles cannot take.
+	// once, in Preload or when a frame first needs it, and the triangles of each collision mesh once, when a frame first needs them,
+	// and keeps the rings, so a new device needs a new pass, which starts without particles. The particle module saves the rings
+	// and gives them back on a load through Particles::GpuParticles. Throws std::runtime_error for a texture that cannot be loaded,
+	// and as ParticleMeshes::Get for a collision mesh that particles cannot take.
 	class ParticlePass final : public WorldPass, public Particles::GpuParticles
 	{
 	public:
@@ -29,6 +29,10 @@ namespace CustomEngine
 		// bias are those of the shadow maps that DrawShadows draws into.
 		ParticlePass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount,
 			RHI::Format shadowFormat, const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
+
+		// Loads the effects of the systems of the level, also of those that did not start, with their textures, but makes no rings.
+		// Throws as Particles::ParticleModule::LoadEffect for an effect that cannot be loaded.
+		void Preload(const Scene::Level& level) override;
 
 		// Once per frame, outside BeginRendering and EndRendering, before DrawShadows and Draw: spawns, moves and sorts the particles.
 		void Update(RHI::CommandList& commandList, const Scene::World& world, const Scene::Camera& camera) override;
@@ -72,7 +76,8 @@ namespace CustomEngine
 			uint32_t sequence;
 		};
 
-		const LoadedEffect& GetEffect(const Particles::ParticleSystem& system);
+		// The path, that of the effect, is for the message of the exception.
+		const LoadedEffect& GetEffect(const std::shared_ptr<const Particles::ParticleEffect>& effect, const std::string& path);
 
 		// Throws std::logic_error unless Update ran since the last Draw.
 		void RequireUpdate(const char* caller) const;

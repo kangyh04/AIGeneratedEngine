@@ -62,6 +62,30 @@ namespace CustomEngine
 		return std::make_unique<ParticlePass>(device, renderTargetFormat, depthFormat, sampleCount, shadowFormat, shadowBias, assetRoot);
 	}
 
+	void ParticlePass::Preload(const Scene::Level& level)
+	{
+		for (const std::unique_ptr<Scene::GameObject>& gameObject : level.GetGameObjects())
+		{
+			for (const std::unique_ptr<Scene::Component>& component : gameObject->GetComponents())
+			{
+				const Particles::ParticleSystem* const system = dynamic_cast<const Particles::ParticleSystem*>(component.get());
+				if (system == nullptr)
+				{
+					continue;
+				}
+				if (system->GetEffect() != nullptr)
+				{
+					GetEffect(system->GetEffect(), system->GetEffectPath());
+				}
+				// A system that did not start has the effect that Start will get. The game can still set an empty one before that.
+				else if (!system->effect.empty())
+				{
+					GetEffect(level.GetWorld().GetModule<Particles::ParticleModule>().LoadEffect(system->effect), system->effect);
+				}
+			}
+		}
+	}
+
 	// shortcut: every frame walks all game objects and casts their components to find the systems; keep a list that the components
 	// register in when scenes grow to many game objects.
 	void ParticlePass::Update(RHI::CommandList& commandList, const Scene::World& world, const Scene::Camera& camera)
@@ -91,7 +115,7 @@ namespace CustomEngine
 					auto found = m_instances.find(system->GetInstance());
 					if (found == m_instances.end())
 					{
-						const LoadedEffect& effect = GetEffect(*system);
+						const LoadedEffect& effect = GetEffect(system->GetEffect(), system->GetEffectPath());
 						std::span<const std::byte> start;
 						if (m_replacement)
 						{
@@ -199,9 +223,9 @@ namespace CustomEngine
 		}
 	}
 
-	const ParticlePass::LoadedEffect& ParticlePass::GetEffect(const Particles::ParticleSystem& system)
+	const ParticlePass::LoadedEffect& ParticlePass::GetEffect(const std::shared_ptr<const Particles::ParticleEffect>& effect,
+		const std::string& path)
 	{
-		const std::shared_ptr<const Particles::ParticleEffect>& effect = system.GetEffect();
 		if (const auto found = m_effects.find(effect.get()); found != m_effects.end())
 		{
 			return found->second;
@@ -214,7 +238,7 @@ namespace CustomEngine
 		if (texture->second.frameInSlice && texture->second.sliceCount != effect->sheetColumns * effect->sheetRows)
 		{
 			throw std::runtime_error(std::format("The particle effect {} has a sheet of {} x {} frames, but the texture {} has {} slices: it was "
-				"made with another grid.", system.GetEffectPath(), effect->sheetColumns, effect->sheetRows, effect->texture,
+				"made with another grid.", path, effect->sheetColumns, effect->sheetRows, effect->texture,
 				texture->second.sliceCount));
 		}
 		LoadedEffect loaded = { effect, CreateLifetimeBuffer(m_device, *effect, "Particle lifetime samples"), &texture->second };

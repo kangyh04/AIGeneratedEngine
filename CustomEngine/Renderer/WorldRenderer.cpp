@@ -372,6 +372,8 @@ namespace CustomEngine
 		// Each call ends the phase before it and begins the next, which can be one that ran before in the frame.
 		std::optional<Common::PhaseTimer> timer;
 		const auto beginPhase = [&](const char* phase) { timer.emplace(world.GetPhaseTimes(), phase, ""); };
+		beginPhase("Render/Renderer/Preload");
+		PreloadLevels(world);
 		beginPhase("Render/Renderer/Cull");
 
 		commandList.BeginEvent("Draw the world");
@@ -579,6 +581,45 @@ namespace CustomEngine
 		commandList.TextureBarrier(renderTarget, RHI::TextureState::RenderTarget, RHI::TextureState::Present);
 
 		commandList.EndEvent();
+	}
+
+	void WorldRenderer::PreloadLevels(const Scene::World& world)
+	{
+		uint64_t newest = m_preloadedLevel;
+		for (const std::unique_ptr<Scene::Level>& level : world.GetLevels())
+		{
+			if (level->GetNumber() <= m_preloadedLevel)
+			{
+				continue;
+			}
+			newest = std::max(newest, level->GetNumber());
+			for (const std::unique_ptr<Scene::GameObject>& gameObject : level->GetGameObjects())
+			{
+				for (const std::unique_ptr<Scene::Component>& component : gameObject->GetComponents())
+				{
+					const Scene::Component* const base = component.get();
+					if (const auto* const renderer = dynamic_cast<const Scene::MeshRenderer*>(base); renderer != nullptr && !renderer->mesh.empty())
+					{
+						m_meshes.Preload(renderer->mesh);
+					}
+					else if (const auto* const skinned = dynamic_cast<const Scene::SkinnedMeshRenderer*>(base); skinned != nullptr && !skinned->mesh.empty())
+					{
+						m_meshes.Preload(skinned->mesh);
+					}
+					// The game may add the texture of a name with the prefix only later (GraphicsModule::AddTexture).
+					else if (const auto* const sprite = dynamic_cast<const Sprites::Sprite*>(base);
+						sprite != nullptr && !sprite->sheet.empty() && !sprite->sheet.starts_with(c_texturePrefix))
+					{
+						m_sprites.GetSheet(sprite->sheet);
+					}
+				}
+			}
+			for (const std::unique_ptr<WorldPass>& pass : m_passes)
+			{
+				pass->Preload(*level);
+			}
+		}
+		m_preloadedLevel = newest;
 	}
 
 	void WorldRenderer::Prepare(std::span<Scene::GameObject* const> gameObjects, Spatial::SpatialModule& spatial)

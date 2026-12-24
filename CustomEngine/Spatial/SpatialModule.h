@@ -34,9 +34,12 @@ namespace Spatial
 	//   one destroyed since is found until the world deletes it. A query after the world deleted something since the refresh
 	//   (World::GetDeleteCount), as in OnDestroy or in EndUpdate of a module before this one, refreshes first, so that no query
 	//   returns a deleted game object; so does a query before the first refresh or after one that threw.
-	// - It computes the bounds on the CPU, the same with any graphics module, and loads each mesh file and sprite sheet once. A
-	//   refresh throws std::runtime_error, as the graphics module does, for a mesh file or a sprite sheet that it cannot read, a
-	//   skinned mesh without a skeleton, a frame that its sheet lacks, and a pixelsPerUnit that is not finite and more than 0.
+	// - It computes the bounds on the CPU, the same with any graphics module, and loads each mesh file and sprite sheet once: the
+	//   meshes of all Scene::MeshRenderer and SkinnedMeshRenderer components of a level in the first refresh with the level, also
+	//   of those that are not active or enabled, and any other mesh and the sheets when the bounds first need them. A refresh
+	//   throws std::runtime_error, as the graphics module does, for a mesh file or a sprite sheet that it cannot read (so for a
+	//   missing mesh file already in the first refresh with its level), a skinned mesh without a skeleton, a frame that its sheet
+	//   lacks, and a pixelsPerUnit that is not finite and more than 0.
 	// - Results are in the order of the levels of the world and of their game objects.
 	class SpatialModule : public Scene::Module
 	{

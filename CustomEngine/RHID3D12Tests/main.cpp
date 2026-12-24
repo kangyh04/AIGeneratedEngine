@@ -8882,6 +8882,9 @@ namespace
 			m_renderer.SetOutputSize(c_size, c_size, c_size, c_size);
 		}
 
+		// Unlike the resources of the engine, m_target is released at once, so the GPU must be done with it.
+		~ParticleGraphics() override { m_device.WaitForGpu(); }
+
 		void Render(const Scene::World& world) override
 		{
 			RHI::CommandList& commandList = m_device.BeginFrame();
@@ -9005,6 +9008,211 @@ namespace
 			"the texture Particles/Frames.texture has 2 slices" }, "a particle effect whose sheet has another number of frames than its texture is rejected");
 		commandList.EndEvent();		// That the update left open.
 		device.SubmitFrame();
+	}
+
+	// The first frame of a level loads what its components draw with, also of those that do not draw yet: once shown they draw
+	// although the files are gone. So for the first level, whose first frame has no camera, and for levels added later, also after
+	// the level before was removed.
+	void TestPreloadLevels(RHI::Device& device)
+	{
+		constexpr uint32_t c_columns = 4;
+		constexpr uint32_t c_cell = ParticleGraphics::c_size / c_columns;	// In pixels: each thing is in the middle of a cell.
+		constexpr int c_bright = 150;	// The things are white, and the red of the background is 100.
+		// One particle of 0.3 x 0.3 m that stays where it is.
+		constexpr std::string_view c_effect = R"({{
+  "format": "CustomEngine.ParticleEffect", "version": 1, "maxParticles": 1,
+  "emitter": {{ "shape": "point" }}, "rate": 0, "bursts": [{{ "time": 0, "count": 1 }}], "duration": 2, "loop": false,
+  "lifetime": [1, 1], "speed": [0, 0], "gravity": 0,
+  "colorOverLife": {{ "interpolation": "linear", "times": [0], "values": [[1, 1, 1, 1]] }},
+  "sizeOverLife": {{ "interpolation": "linear", "times": [0], "values": [0.3] }},
+  "blend": "translucent", "texture": "{}", "sheet": {{ "columns": 1, "rows": 1, "animation": "off" }},
+  "collision": {{ "enabled": false }}, "depthFade": {{ "enabled": false }}, "castShadows": false
+}})";
+		constexpr std::string_view c_sheet = R"({{ "format": "CustomEngine.SpriteSheet", "version": 1, "image": "{}", "filter": "point",
+  "frames": [{{ "name": "all", "x": 0, "y": 0, "width": 8, "height": 8, "pivot": [0.5, 0.5] }}] }})";
+		const float viewHalf = std::tan(35.0f * std::numbers::pi_v<float> / 180.0f);	// Of the view 1 m before the camera.
+		const Sprites::Image white = { 8, 8, std::vector<std::byte>(8 * 8 * c_bytesPerPixel, std::byte{ 255 }) };
+
+		// The spatial module reads files on its own: the meshes in the first frame of a level too, but a sheet only when its sprite
+		// first has bounds, so it has a folder of its own, in which the sheets stay.
+		const TemporaryAssets assets;
+		const std::filesystem::path drawnRoot = assets.root / "Drawn";
+		const std::filesystem::path boundsRoot = assets.root / "Bounds";
+		Scene::World world;
+		auto created = std::make_unique<ParticleGraphics>(device, drawnRoot, 1);
+		const ParticleGraphics& graphics = *created;
+		world.AddModule(std::move(created));
+		world.AddModule(Particles::CreateParticleModule(drawnRoot));
+		world.AddModule(Spatial::CreateSpatialModule(world, boundsRoot));
+		Scene::GameObject& camera = *world.AddLevel().CreateGameObject("Camera");
+		camera.AddComponent<Scene::CameraComponent>();
+
+		for (const std::string prefix : { "First", "Added", "AddedAgain" })
+		{
+			std::filesystem::create_directories(drawnRoot);
+			const auto writeMesh = [&](const std::string& name, bool skinned)
+			{
+				const std::string texture = name + ".texture";
+				assets.Write("Drawn/" + texture, Textures::SaveTexture(Textures::BuildTexture(std::span(&white, 1), Textures::TextureUse::Color)));
+				Meshes::MeshData mesh = ViewQuad({ .baseColor = { 0.0f, 0.0f, 0.0f, 1.0f }, .roughness = 1.0f, .emissive = { 1.0f, 1.0f, 1.0f },
+					.emissiveTexture = texture }, 1.0f);
+				if (skinned)
+				{
+					const Meshes::JointPose bind = { .rotation = { 0.0f, 0.0f, 0.0f, 1.0f }, .scale = { 1.0f, 1.0f, 1.0f } };
+					mesh.skeleton.joints = { { "Joint", Meshes::c_noParent, bind, Math::Translation({ 0.0f, 0.0f, 0.0f }) } };
+					mesh.skin.assign(mesh.vertices.size(), { Meshes::PackJoints(0, 0, 0, 0), { 1.0f, 0.0f, 0.0f, 0.0f } });
+				}
+				assets.Write("Drawn/" + name + ".mesh", Meshes::SaveMesh(mesh));
+				return name + ".mesh";
+			};
+			const auto writeSheet = [&](const std::string& name)
+			{
+				assets.Write("Drawn/" + name + ".png", Sprites::EncodeOpaquePng(white));
+				assets.WriteText("Drawn/" + name + ".json", std::format(c_sheet, name + ".png"));
+				return name + ".json";
+			};
+
+			Scene::Level& level = world.AddLevel();
+			struct Hidden
+			{
+				const char* name;
+				std::function<void()> show;
+			};
+			std::vector<Hidden> hidden;
+			// A game object for the next of the hidden things, 1 m before the camera, or for a mesh of ViewQuad at the camera.
+			const auto add = [&](float z, float scale) -> Scene::GameObject&
+			{
+				const auto place = [&](size_t cell) { return (2.0f * static_cast<float>(cell) + 1.0f) / c_columns - 1.0f; };
+				Scene::GameObject& gameObject = *level.CreateGameObject("Hidden");
+				gameObject.transform.position = { place(hidden.size() % c_columns) * viewHalf, -place(hidden.size() / c_columns) * viewHalf, z };
+				gameObject.transform.scale = { scale, scale, 1.0f };
+				return gameObject;
+			};
+			constexpr float c_meshScale = 1.0f / c_columns;
+
+			Scene::GameObject& inactive = add(0.0f, c_meshScale);
+			inactive.AddComponent<Scene::MeshRenderer>()->mesh = writeMesh(prefix + "Inactive", false);
+			inactive.active = false;
+			hidden.push_back({ "a mesh of an inactive game object", [&] { inactive.active = true; } });
+
+			Scene::GameObject& parent = *level.CreateGameObject("Parent");
+			Scene::GameObject& child = add(0.0f, c_meshScale);
+			child.transform.SetParent(&parent.transform);
+			child.AddComponent<Scene::MeshRenderer>()->mesh = writeMesh(prefix + "Child", false);
+			parent.active = false;
+			hidden.push_back({ "a mesh below an inactive parent", [&] { parent.active = true; } });
+
+			Scene::MeshRenderer& disabled = *add(0.0f, c_meshScale).AddComponent<Scene::MeshRenderer>();
+			disabled.mesh = writeMesh(prefix + "Disabled", false);
+			disabled.enabled = false;
+			hidden.push_back({ "a MeshRenderer that is not enabled", [&] { disabled.enabled = true; } });
+
+			Scene::GameObject& objects = add(0.0f, c_meshScale);
+			objects.AddComponent<Scene::MeshRenderer>()->mesh = writeMesh(prefix + "Objects", false);
+			Scene::MeshInstances& instances = *objects.AddComponent<Scene::MeshInstances>();
+			hidden.push_back({ "a MeshInstances without objects", [&]
+			{
+				instances.positions = { { 0.0f, 0.0f, 0.0f } };
+				instances.rotations = { { 0.0f, 0.0f, 0.0f, 1.0f } };
+				instances.scales = { { 1.0f, 1.0f, 1.0f } };
+			} });
+
+			Scene::SkinnedMeshRenderer& skinned = *add(0.0f, c_meshScale).AddComponent<Scene::SkinnedMeshRenderer>();
+			skinned.mesh = writeMesh(prefix + "Skinned", true);
+			skinned.enabled = false;
+			hidden.push_back({ "a SkinnedMeshRenderer that is not enabled", [&] { skinned.enabled = true; } });
+
+			Sprites::SpriteRenderer& sprite = *add(-1.0f, viewHalf / c_columns).AddComponent<Sprites::SpriteRenderer>();
+			sprite.sheet = writeSheet(prefix + "Sprite");
+			sprite.frame = "all";
+			sprite.pixelsPerUnit = 8.0f;
+			sprite.enabled = false;
+			hidden.push_back({ "a world sprite that is not enabled", [&] { sprite.enabled = true; } });
+
+			Sprites::ScreenSprite& screen = *level.CreateGameObject("Hidden")->AddComponent<Sprites::ScreenSprite>();
+			screen.sheet = writeSheet(prefix + "Screen");
+			screen.frame = "all";
+			screen.position = { (hidden.size() % c_columns + 0.5f) * c_cell, (hidden.size() / c_columns + 0.5f) * c_cell };
+			screen.enabled = false;
+			hidden.push_back({ "a screen sprite that is not enabled", [&] { screen.enabled = true; } });
+
+			Particles::ParticleSystem& system = *add(-1.0f, 1.0f).AddComponent<Particles::ParticleSystem>();
+			assets.Write("Drawn/" + prefix + "Particle.png", Sprites::EncodeOpaquePng(white));
+			assets.WriteText("Drawn/" + prefix + "Effect.json", std::format(c_effect, prefix + "Particle.png"));
+			system.effect = prefix + "Effect.json";
+			system.enabled = false;
+			hidden.push_back({ "a particle system that is not enabled", [&] { system.enabled = true; } });
+
+			std::filesystem::copy(drawnRoot, boundsRoot, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+			const auto shows = [&](std::span<const std::byte> pixels, size_t thing)
+			{
+				const size_t x = thing % c_columns * c_cell + c_cell / 2;
+				const size_t y = thing / c_columns * c_cell + c_cell / 2;
+				return static_cast<int>(pixels[(y * ParticleGraphics::c_size + x) * c_bytesPerPixel]) >= c_bright;
+			};
+
+			camera.active = prefix != "First";
+			world.Update(c_frameSeconds);
+			camera.active = true;
+			std::filesystem::remove_all(drawnRoot);
+			for (const std::filesystem::directory_entry& file : std::filesystem::directory_iterator(boundsRoot))
+			{
+				if (file.path().extension() == ".mesh")
+				{
+					std::filesystem::remove(file.path());
+				}
+			}
+			world.Update(c_frameSeconds);
+			const std::vector<std::byte> before = graphics.ReadPixels();
+			for (const Hidden& each : hidden)
+			{
+				each.show();
+			}
+			world.Update(c_frameSeconds);
+			world.Update(c_frameSeconds);
+			const std::vector<std::byte> after = graphics.ReadPixels();
+			for (size_t i = 0; i < hidden.size(); i++)
+			{
+				Check(!shows(before, i) && shows(after, i), std::format("{}: {} draws once shown, without its files", prefix, hidden[i].name).c_str());
+			}
+
+			// The level is gone before the next one comes, which can then have its address.
+			world.RemoveLevel(level);
+			world.Update(c_frameSeconds);
+		}
+	}
+
+	// A sprite that does not draw yet may name a texture that the game adds later, but a mesh that does not draw yet needs its file in
+	// the first frame.
+	void TestPreloadMissing(RHI::Device& device)
+	{
+		const TemporaryAssets assets;
+		CustomEngine::WorldRenderer renderer(device, c_testTargetFormat, 1, assets.root, {});
+		renderer.SetOutputSize(c_worldImageSize, c_worldImageSize, c_worldImageSize, c_worldImageSize);
+		RendererWorld scene({ 0.0f, 0.0f, 0.0f });
+		Sprites::ScreenSprite& sprite = *scene.level.CreateGameObject("Picture")->AddComponent<Sprites::ScreenSprite>();
+		sprite.sheet = "texture:later";
+		sprite.frame = CustomEngine::c_textureFrame;
+		sprite.enabled = false;
+		const std::vector<std::byte> without = RenderWorld(device, renderer, scene.world).pixels;
+		renderer.AddTexture("texture:later", { 1, 1, std::vector<std::byte>(c_bytesPerPixel, std::byte{ 255 }) });
+		sprite.enabled = true;
+		Check(CountDifferentPixels(RenderWorld(device, renderer, scene.world).pixels, without).first == 1,
+			"a sprite draws a texture added after the first frame of its level");
+
+		Scene::GameObject& gameObject = *scene.world.AddLevel().CreateGameObject("Mesh");
+		gameObject.AddComponent<Scene::MeshRenderer>()->mesh = "Missing.mesh";
+		gameObject.active = false;
+		// The world cannot update again after this exception.
+		CheckThrowsWithAll([&] { scene.world.Update(c_frameSeconds); }, { "Missing.mesh: cannot read it" },
+			"the spatial module rejects a missing mesh of an inactive game object in the first update of its level");
+
+		const TestRenderTarget target = CreateRenderTarget(static_cast<RHI::D3D12Device&>(device), c_worldImageSize, c_worldImageSize,
+			c_worldBackgroundColor);
+		RHI::CommandList& commandList = device.BeginFrame();
+		CheckThrowsWithAll([&] { renderer.Render(commandList, *target.Texture, scene.world); }, { "Missing.mesh: cannot read it" },
+			"the renderer rejects a missing mesh of an inactive game object in the first frame of its level");
+		device.SubmitFrame();	// The frame that the exception left open, before the renderer began an event.
 	}
 
 	// A particle that fades near what is behind it, drawn with 1 sample and with several: the same away from the sides of objects,
@@ -9442,6 +9650,8 @@ int main()
 		TestAutoExposure(*device, RHI::c_multisampleCount);
 		TestSheetErrors(*device);
 		TestParticleSheetTexture(*device);
+		TestPreloadLevels(*device);
+		TestPreloadMissing(*device);
 		TestMultisampledParticleFade(*device);
 		TestParticleSaveLoad(*device);
 		TestEnabledPicture(*device);

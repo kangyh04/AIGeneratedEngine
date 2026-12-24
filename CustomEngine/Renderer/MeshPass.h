@@ -19,7 +19,7 @@ namespace CustomEngine
 	// Before the mesh shader of a static mesh a task shader may skip meshlets that the view does not show (BeginViews).
 	// A game object with a Scene::MeshInstances has its MeshRenderer drawn at each of its objects instead. The game objects and
 	// objects with the same mesh draw together (InstanceCulling), in their order.
-	// Loads each mesh and each texture once, when a frame first needs it, so a new device needs a new pass. Throws
+	// Loads each mesh and each texture once, in Preload or when a frame first needs it, so a new device needs a new pass. Throws
 	// std::runtime_error for a mesh or a texture that cannot be loaded, or a mesh without a skeleton in a SkinnedMeshRenderer, and
 	// std::logic_error for a game object with a MeshInstances whose arrays differ in length or that has a SkinnedMeshRenderer.
 	class MeshPass
@@ -29,6 +29,9 @@ namespace CustomEngine
 		// bias are those of the shadow map that DrawShadows draws into.
 		MeshPass(RHI::Device& device, RHI::Format renderTargetFormat, RHI::Format depthFormat, uint32_t sampleCount, RHI::Format shadowFormat,
 			const RHI::DepthBias& shadowBias, std::filesystem::path assetRoot);
+
+		// Loads the mesh file at the asset path with the textures of its materials, unless it is loaded.
+		void Preload(const std::string& path) { GetMesh(path); }
 
 		// Finds the meshes of the game objects, the active ones of the world in order (Spatial::SpatialModule::GetGameObjects), and
 		// poses the skinned ones for the frame. Once per frame, before AddInstances.

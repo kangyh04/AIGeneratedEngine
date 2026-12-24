@@ -115,7 +115,7 @@ graphics.RemoveTexture("texture:slot-1");
 
 ## 프레임 시점
 
-그래픽스 모듈의 `Render`에서 그린다. 시트와 그림은 처음 그릴 때 경로마다 한 번 읽는다.
+그래픽스 모듈의 `Render`에서 그린다. 시트와 그림은 경로마다 한 번, Level이 처음 그려지는 프레임에 꺼진 것까지 읽는다([meshes.md](meshes.md) "미리 올리기").
 
 ## 데모
 
